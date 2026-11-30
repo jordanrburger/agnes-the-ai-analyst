@@ -14,7 +14,8 @@
     not_filterable: true,
     time_range_not_allowed: true,
     filters_not_allowed: true,
-    params_not_allowed: true
+    params_not_allowed: true,
+    unexpected_parameter: true
   };
   var ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
   var LIMIT_CODES = {
@@ -25,6 +26,12 @@
   };
   var STILL_RUNNING_MS = 15000;
   var NUMERIC_STRING = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
+  var PARAM_OPTIONS_LIMIT = 5000;
+  var SEARCH_THRESHOLD = 6;
+  var SEARCH_SHOWN = 200;
+  var MAX_LIST_ITEMS = 100;
+  var MAX_PARAMS_BYTES = 4096;
+  var UNSENDABLE = /[\u0000-\u001f\u007f\\]/;
 
   var registry = [];
   var waiting = [];
@@ -36,6 +43,7 @@
   var expiryTimer = null;
   var expiryAt = 0;
   var reportRange = null;
+  var reportParams = {};
 
   var STYLE = [
     "agnes-filter,agnes-time-filter{display:inline-block;margin:0 1rem 1rem 0;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
@@ -44,6 +52,9 @@
     ".agnes-filter-box label{display:flex;flex-direction:column;gap:.2rem;font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
     ".agnes-range-custom{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.4rem}",
     ".agnes-range-custom[hidden]{display:none}",
+    ".agnes-filter-box .agnes-filter-option{flex-direction:row;align-items:center;gap:.4rem;font-size:1em;color:inherit}",
+    ".agnes-filter-list{display:flex;flex-direction:column;gap:.15rem;max-height:16rem;overflow:auto;min-width:12rem;padding:.25rem 0}",
+    ".agnes-filter-stack{display:flex;flex-direction:column;gap:.3rem}",
     "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;min-width:min(100%,var(--agnes-component-min,10rem));max-width:100%;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
     ".agnes-card{border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));background:var(--agnes-surface,var(--ds-surface,transparent));padding:var(--agnes-pad,1rem)}",
     ".agnes-label{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
@@ -146,13 +157,20 @@
     return parsed.toLocaleString();
   }
 
+  function paramsOf(selection) {
+    return (selection && selection.params) || {};
+  }
+
   function canonical(selection) {
     if (!selection) { return ""; }
     var dims = Object.keys(selection.filters).sort();
-    if (!dims.length && !selection.range) { return ""; }
+    var params = paramsOf(selection);
+    var names = Object.keys(params).sort();
+    if (!dims.length && !selection.range && !names.length) { return ""; }
     return JSON.stringify({
       f: dims.map(function (dim) { return [dim, selection.filters[dim].slice().sort()]; }),
-      r: selection.range || null
+      r: selection.range || null,
+      p: names.map(function (name) { return [name, params[name]]; })
     });
   }
 
@@ -167,6 +185,24 @@
       if (param && param.type === "date" && (param.name === "from" || param.name === "to")) { found[param.name] = param; }
     });
     return found.from && found.to ? found : null;
+  }
+
+  function declaredParam(info, name) {
+    if (!info || !Array.isArray(info.parameters)) { return null; }
+    for (var i = 0; i < info.parameters.length; i++) {
+      var param = info.parameters[i];
+      if (param && param.name === name) { return param; }
+    }
+    return null;
+  }
+
+  function isListType(type) {
+    return /\[\]$/.test(String(type));
+  }
+
+  function valueText(value) {
+    if (Array.isArray(value)) { return value.length ? value.map(String).join(", ") : "all"; }
+    return String(value);
   }
 
   function allowsRange(info) {
@@ -192,27 +228,46 @@
 
   function runOptions(name, selection) {
     var options = {};
+    var params = {};
     if (Object.keys(selection.filters).length) { options.filters = selection.filters; }
     var range = selection.range;
     if (range) {
       if (Array.isArray((entryInfo(name) || {}).parameters)) {
-        options.params = range.last_days
-          ? { from: { days_ago: range.last_days }, to: { days_ago: 1 } }
-          : { from: range.from, to: range.to };
+        if (range.last_days) {
+          params.from = { days_ago: range.last_days };
+          params.to = { days_ago: 1 };
+        } else {
+          params.from = range.from;
+          params.to = range.to;
+        }
       } else {
         options.time_range = range.last_days ? { last_days: range.last_days } : { from: range.from, to: shiftDay(range.to, 1) };
       }
     }
+    var chosen = paramsOf(selection);
+    Object.keys(chosen).forEach(function (key) { params[key] = chosen[key]; });
+    if (Object.keys(params).length) { options.params = params; }
     return options;
   }
 
   function effective(name, selection) {
-    if (!selection || !selection.range || !selection.range.report || takesRange(entryInfo(name))) { return selection; }
-    if (!Object.keys(selection.filters).length) { return null; }
-    return { filters: selection.filters, range: null };
+    if (!selection) { return selection; }
+    var info = entryInfo(name);
+    var dropRange = !!(selection.range && selection.range.report && !takesRange(info));
+    var reportNames = selection.reportNames || {};
+    var params = paramsOf(selection);
+    var dropped = Object.keys(params).filter(function (key) { return reportNames[key] && !declaredParam(info, key); });
+    if (!dropRange && !dropped.length) { return selection; }
+    var kept = {};
+    Object.keys(params).forEach(function (key) {
+      if (dropped.indexOf(key) < 0) { kept[key] = params[key]; }
+    });
+    var range = dropRange ? null : selection.range;
+    if (!Object.keys(selection.filters).length && !range && !Object.keys(kept).length) { return null; }
+    return { filters: selection.filters, range: range, params: kept, reportNames: reportNames };
   }
 
-  function failure(error, filtered, explained) {
+  function failure(error, filtered, explained, selection) {
     var code = (error && error.code) || null;
     var reason = "Data unavailable";
     if (filtered) {
@@ -224,8 +279,12 @@
         reason = "Filter limit reached, try again later";
       } else if (code === "time_range_outside_entry") {
         reason = "Selected period is outside this report's period";
-      } else if (code === "parameter_out_of_range") {
+      } else if (code === "parameter_out_of_range" && selection && selection.range && !Object.keys(paramsOf(selection)).length) {
         reason = "That period is outside the dates this report allows. Pick a shorter range.";
+      } else if (code === "invalid_parameter_value") {
+        reason = "That choice cannot be used in this report. Pick another value.";
+      } else if (code === "parameter_out_of_range" || code === "parameter_not_allowed") {
+        reason = "That choice is outside what this report allows. Pick another value.";
       } else if (code === "run_timeout") {
         reason = "These numbers are taking too long to compute. Try this selection again later.";
       } else {
@@ -245,6 +304,11 @@
       var values = echo.filters && echo.filters[dim];
       if (Array.isArray(values)) {
         parts.push(dim + ": " + (values.length ? values.join(", ") : "no matching values"));
+      }
+    });
+    Object.keys(paramsOf(selection)).sort().forEach(function (key) {
+      if (echo.params && Object.prototype.hasOwnProperty.call(echo.params, key)) {
+        parts.push(key + ": " + valueText(echo.params[key]));
       }
     });
     if (selection.range && echo.time_range && ISO_DATE.test(echo.time_range.to)) {
@@ -320,11 +384,16 @@
 
   function selectionRefused(name, selection) {
     var entry = entryInfo(name);
+    var chosen = Object.keys(paramsOf(selection));
     if (entry && Array.isArray(entry.parameters)) {
       var named = Object.keys(selection.filters);
       if (named.length) { return "This number does not support " + titleCase(named[0]) + " filtering"; }
+      for (var p = 0; p < chosen.length; p++) {
+        if (!declaredParam(entry, chosen[p])) { return "This number does not support " + titleCase(chosen[p]) + " filtering"; }
+      }
       return selection.range && !rangeOf(entry) ? "This number does not support Period filtering" : "";
     }
+    if (entry && chosen.length) { return "This number does not support " + titleCase(chosen[0]) + " filtering"; }
     if (!entry || !Array.isArray(entry.reader_filters)) { return ""; }
     var reasons = entry.reader_filter_reasons || {};
     var dims = Object.keys(selection.filters);
@@ -359,10 +428,10 @@
           var request = canon ? window.Agnes.run(name, runOptions(name, selection)) : window.Agnes.data(name);
           request.then(
             function (body) { resolve(normalise(body)); },
-            function (error) { resolve(canon ? failure(error, true) : normalise(null)); }
+            function (error) { resolve(canon ? failure(error, true, null, selection) : normalise(null)); }
           );
         } catch (err) {
-          resolve(canon ? failure(err, true) : normalise(null));
+          resolve(canon ? failure(err, true, null, selection) : normalise(null));
         }
       });
       var release = function () {
@@ -514,6 +583,8 @@
     var parts = Object.keys(selection.filters).sort().map(function (dim) {
       return dim + ": " + selection.filters[dim].join(", ");
     });
+    var chosen = paramsOf(selection);
+    Object.keys(chosen).sort().forEach(function (key) { parts.push(key + ": " + valueText(chosen[key])); });
     if (selection.range) { parts.push("period: " + rangeText(selection.range)); }
     var subject = parts.length ? " for " + parts.join("; ") : "";
     card.appendChild(node("div", "agnes-note", (still ? "Still running" : "Updating") + subject));
@@ -549,7 +620,14 @@
       connectedCallback() {
         installStyle();
         if (registry.indexOf(this) < 0) { registry.push(this); }
-        if (reportRange && !this._selection) { this.selection().range = reportRange; }
+        if (!this._selection && (reportRange || Object.keys(reportParams).length)) {
+          var inherited = this.selection();
+          inherited.range = reportRange;
+          Object.keys(reportParams).forEach(function (key) {
+            inherited.params[key] = reportParams[key];
+            inherited.reportNames[key] = true;
+          });
+        }
         this.update();
       }
 
@@ -560,8 +638,20 @@
       }
 
       selection() {
-        if (!this._selection) { this._selection = { filters: {}, range: null }; }
+        if (!this._selection) { this._selection = { filters: {}, range: null, params: {}, reportNames: {} }; }
         return this._selection;
+      }
+
+      applyParam(name, value, report) {
+        var selection = this.selection();
+        if (value === undefined) {
+          delete selection.params[name];
+          delete selection.reportNames[name];
+        } else {
+          selection.params[name] = JSON.parse(JSON.stringify(value));
+          if (report) { selection.reportNames[name] = true; } else { delete selection.reportNames[name]; }
+        }
+        this.update();
       }
 
       applyFilter(dimension, values) {
@@ -598,7 +688,12 @@
         var boundQuery = attr(this, "query").slice(0, 64);
         if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
         var raw = this._selection
-          ? { filters: JSON.parse(JSON.stringify(this._selection.filters)), range: this._selection.range }
+          ? {
+            filters: JSON.parse(JSON.stringify(this._selection.filters)),
+            range: this._selection.range,
+            params: JSON.parse(JSON.stringify(this._selection.params || {})),
+            reportNames: Object.assign({}, this._selection.reportNames)
+          }
           : null;
         var names = queryNames(this);
         var requested = names.some(function (name) { return effective(name, raw) === raw; })
@@ -917,9 +1012,461 @@
     return { values: values, note: null };
   }
 
+  function valueKey(value) {
+    return JSON.stringify(value);
+  }
+
+  function setKey(value) {
+    if (value === undefined) { return "undefined"; }
+    return Array.isArray(value) ? JSON.stringify(value.map(valueKey).sort()) : valueKey(value);
+  }
+
+  function pyJson(value) {
+    if (Array.isArray(value)) { return "[" + value.map(pyJson).join(", ") + "]"; }
+    if (value && typeof value === "object") {
+      return "{" + Object.keys(value).map(function (key) { return pyJson(key) + ": " + pyJson(value[key]); }).join(", ") + "}";
+    }
+    if (typeof value === "string") {
+      return JSON.stringify(value).replace(/[^\x20-\x7e]/g, function (ch) {
+        return "\\u" + ("000" + ch.charCodeAt(0).toString(16)).slice(-4);
+      });
+    }
+    return JSON.stringify(value);
+  }
+
+  function folded(text) {
+    var value = String(text);
+    if (typeof value.normalize === "function") { value = value.normalize("NFD"); }
+    return value.replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function matchesTerms(text, query) {
+    var terms = folded(query).split(/\s+/).filter(Boolean);
+    var haystack = folded(text);
+    return terms.every(function (term) { return haystack.indexOf(term) >= 0; });
+  }
+
+  function convertOption(raw, type) {
+    if (raw === null || raw === undefined) { return { skip: true }; }
+    if (type === "string") {
+      if (typeof raw === "string") { return { value: raw }; }
+      return typeof raw === "number" && isFinite(raw) ? { value: String(raw) } : null;
+    }
+    if (type === "int") {
+      var whole = typeof raw === "number" ? raw : typeof raw === "string" && /^-?\d+$/.test(raw.trim()) ? Number(raw) : NaN;
+      return Number.isSafeInteger(whole) ? { value: whole } : null;
+    }
+    if (type === "float") {
+      var number = typeof raw === "boolean" ? null : toNumber(raw);
+      return number === null ? null : { value: number };
+    }
+    if (type === "bool") {
+      if (typeof raw === "boolean") { return { value: raw }; }
+      return raw === "true" || raw === "false" ? { value: raw === "true" } : null;
+    }
+    if (type === "date") {
+      return typeof raw === "string" && ISO_DATE.test(raw) ? { value: raw } : null;
+    }
+    return null;
+  }
+
+  function convertOptions(raws, type) {
+    var values = [];
+    var seen = {};
+    for (var i = 0; i < raws.length; i++) {
+      var converted = convertOption(raws[i], type);
+      if (!converted) { return null; }
+      if (converted.skip) { continue; }
+      var key = valueKey(converted.value);
+      if (!seen[key]) {
+        seen[key] = true;
+        values.push(converted.value);
+      }
+    }
+    return values;
+  }
+
+  function paramTargets(el) {
+    var name = attr(el, "param");
+    if (reportScope(el)) {
+      return registry.filter(function (target) {
+        return typeof target.applyParam === "function" && !!declaredParam(entryInfo(target.getAttribute("query")), name);
+      });
+    }
+    return csv(attr(el, "for")).map(function (id) { return document.getElementById(id); }).filter(function (target) {
+      return target && typeof target.applyParam === "function";
+    });
+  }
+
+  function paramShape(el) {
+    var name = attr(el, "param");
+    var specs = paramTargets(el).map(function (target) {
+      return declaredParam(entryInfo(target.getAttribute("query")), name);
+    }).filter(Boolean);
+    if (!specs.length) {
+      return { error: reportScope(el) ? "No number on this page takes " + name : "None of this filter's numbers take " + name };
+    }
+    var type = String(specs[0].type);
+    if (specs.some(function (spec) { return String(spec.type) !== type; })) {
+      return { error: "This filter's targets disagree on " + name };
+    }
+    var defaults = specs.map(function (spec) { return setKey(spec["default"]); });
+    var allowed = specs.map(function (spec) { return Array.isArray(spec.allowed) ? setKey(spec.allowed) : ""; });
+    var list = isListType(type);
+    return {
+      name: name,
+      list: list,
+      type: type.replace(/\[\]$/, ""),
+      all: list && specs.every(function (spec) { return spec.all === true; }),
+      known: specs[0]["default"] !== undefined && defaults.every(function (key) { return key === defaults[0]; }),
+      def: specs[0]["default"],
+      allowed: allowed[0] && allowed.every(function (key) { return key === allowed[0]; }) ? specs[0].allowed : null
+    };
+  }
+
+  function typeWord(type) {
+    return { string: "text", int: "whole-number", float: "number", bool: "true or false", date: "date" }[type] || type;
+  }
+
+  function paramSource(el, shape) {
+    var optionsQuery = attr(el, "options-query");
+    if (optionsQuery) {
+      return fetchQuery(optionsQuery, null).then(function (result) {
+        var index = result.columns.indexOf(attr(el, "options-column"));
+        if (!result.ok || index < 0) { return { note: "Options unavailable" }; }
+        if (result.truncated || result.rows.length > PARAM_OPTIONS_LIMIT) { return { note: "Too many options" }; }
+        var found = convertOptions(result.rows.map(function (row) { return row[index]; }), shape.type);
+        return found ? { values: found } : { note: "Options unavailable" };
+      });
+    }
+    var raw = el.hasAttribute("options") ? csv(attr(el, "options")).filter(Boolean) : shape.allowed || [];
+    var values = convertOptions(raw, shape.type);
+    if (!values) { return Promise.resolve({ note: "Options must be " + typeWord(shape.type) + " values" }); }
+    if (!values.length) { return Promise.resolve({ note: "Set options or options-query to list the choices" }); }
+    return Promise.resolve({ values: values });
+  }
+
+  function sendProblem(el, name, value) {
+    var members = Array.isArray(value) ? value : [value];
+    if (members.length > MAX_LIST_ITEMS) {
+      return "Pick at most " + MAX_LIST_ITEMS + " values (" + members.length + " picked)";
+    }
+    for (var i = 0; i < members.length; i++) {
+      if (typeof members[i] === "string" && UNSENDABLE.test(members[i])) {
+        return "\"" + members[i].slice(0, 40) + "\" contains a backslash or control character, which this report cannot use";
+      }
+    }
+    var longest = 0;
+    paramTargets(el).forEach(function (target) {
+      var query = target.getAttribute("query");
+      var base = target._selection || { filters: {}, range: null, params: {}, reportNames: {} };
+      var params = Object.assign({}, paramsOf(base));
+      params[name] = value;
+      var next = effective(query, { filters: base.filters, range: base.range, params: params, reportNames: base.reportNames || {} });
+      var options = next ? runOptions(query, next) : {};
+      if (options.params) { longest = Math.max(longest, pyJson(options.params).length); }
+    });
+    return longest > MAX_PARAMS_BYTES ? "This selection is too long to send. Pick fewer or shorter values." : "";
+  }
+
+  function emitParam(el, name, value) {
+    var report = reportScope(el);
+    if (report) {
+      if (value === undefined) { delete reportParams[name]; } else { reportParams[name] = value; }
+    }
+    paramTargets(el).forEach(function (target) { target.applyParam(name, value, report); });
+  }
+
+  function problemBox(el, text) {
+    var box = node("div", "agnes-filter-box");
+    var label = node("label");
+    label.appendChild(node("span", null, attr(el, "label") || attr(el, "param") || "Filter"));
+    var select = node("select");
+    select.disabled = true;
+    select.title = text;
+    label.appendChild(select);
+    box.appendChild(label);
+    box.appendChild(node("span", "agnes-note", text));
+    replace(el, box);
+  }
+
+  function paramAuthorProblem(el) {
+    var name = attr(el, "param");
+    if (attr(el, "dimension")) { return "Use either param or dimension, not both"; }
+    if (!name) { return "Name the query parameter in param"; }
+    if (name === "from" || name === "to") { return "from and to are set by <agnes-time-filter>, not <agnes-filter>"; }
+    return "";
+  }
+
+  function appliedValues(st) {
+    var values = st.values.slice();
+    var current = st.has ? st.applied : st.shape.known ? st.shape.def : undefined;
+    var members = current === undefined ? [] : Array.isArray(current) ? current : [current];
+    var keys = values.map(valueKey);
+    if (st.has) {
+      members.forEach(function (member) {
+        if (keys.indexOf(valueKey(member)) < 0) {
+          keys.push(valueKey(member));
+          values.push(member);
+        }
+      });
+    }
+    return { values: values, current: current };
+  }
+
+  function searchField(st, onInput) {
+    var search = node("input");
+    search.type = "search";
+    search.placeholder = "Search";
+    search.value = st.search || "";
+    search.setAttribute("aria-label", "Search options");
+    search.addEventListener("input", function () {
+      st.search = search.value;
+      onInput();
+    });
+    return search;
+  }
+
+  function paramBox(el, content, onReset, extra) {
+    var box = node("div", "agnes-filter-box");
+    var group = node("span", "agnes-filter-stack");
+    group.appendChild(node("span", "agnes-label", attr(el, "label") || attr(el, "param")));
+    group.appendChild(content);
+    box.appendChild(group);
+    if (extra) { box.appendChild(extra); }
+    var reset = node("button", null, "Reset");
+    reset.type = "button";
+    reset.addEventListener("click", onReset);
+    box.appendChild(reset);
+    replace(el, box);
+  }
+
+  function visibleIndexes(values, query, keep) {
+    var matched = [];
+    var total = 0;
+    values.forEach(function (value, i) {
+      if (!query || matchesTerms(String(value), query)) {
+        total += 1;
+        if (matched.length < SEARCH_SHOWN) { matched.push(i); }
+      }
+    });
+    keep.forEach(function (i) { if (i >= 0 && matched.indexOf(i) < 0) { matched.push(i); } });
+    return { indexes: matched, total: total };
+  }
+
+  function shownNote(total) {
+    return total > SEARCH_SHOWN ? "Showing " + SEARCH_SHOWN + " of " + total + ", type to narrow" : "";
+  }
+
+  function renderSingle(el, st) {
+    var shape = st.shape;
+    var name = shape.name;
+    var known = appliedValues(st);
+    var values = known.values;
+    var current = known.current;
+    var choice = "d";
+    if (current !== undefined) {
+      if (shape.list && Array.isArray(current) && !current.length && shape.all) {
+        choice = "a";
+      } else {
+        var member = shape.list ? (Array.isArray(current) && current.length === 1 ? current[0] : undefined) : current;
+        var at = member === undefined ? -1 : values.map(valueKey).indexOf(valueKey(member));
+        if (at >= 0) { choice = "o" + at; }
+      }
+    }
+    var withAll = shape.list && shape.all;
+    var withDefault = !withAll || choice === "d";
+    var select = node("select");
+    select.setAttribute("aria-label", attr(el, "label") || name);
+    var search = values.length > SEARCH_THRESHOLD ? searchField(st, function () { fill(); }) : null;
+    var stack = node("span", "agnes-filter-stack");
+    var shown = node("span", "agnes-note");
+    var why = node("span", "agnes-note");
+    function fill() {
+      while (select.firstChild) { select.removeChild(select.firstChild); }
+      if (withAll) {
+        var all = node("option", null, "All");
+        all.value = "a";
+        select.appendChild(all);
+      }
+      if (withDefault) {
+        var reset = node("option", null, "Default");
+        reset.value = "d";
+        select.appendChild(reset);
+      }
+      var keep = choice.charAt(0) === "o" ? [Number(choice.slice(1))] : [];
+      var visible = visibleIndexes(values, search ? search.value : "", keep);
+      visible.indexes.forEach(function (i) {
+        var option = node("option", null, valueText(values[i]));
+        option.value = "o" + i;
+        select.appendChild(option);
+      });
+      select.value = choice;
+      shown.textContent = shownNote(visible.total);
+    }
+    fill();
+    select.addEventListener("change", function () {
+      var picked = select.value;
+      var value = picked === "a" ? [] : picked === "d" ? undefined : shape.list ? [values[Number(picked.slice(1))]] : values[Number(picked.slice(1))];
+      var problem = value === undefined ? "" : sendProblem(el, name, value);
+      if (problem) {
+        select.value = choice;
+        why.textContent = problem;
+        return;
+      }
+      why.textContent = "";
+      choice = picked;
+      st.has = value !== undefined;
+      st.applied = value;
+      emitParam(el, name, value);
+    });
+    if (search) { stack.appendChild(search); }
+    stack.appendChild(select);
+    stack.appendChild(shown);
+    paramBox(el, stack, function () {
+      st.has = false;
+      st.applied = undefined;
+      emitParam(el, name, undefined);
+      renderParam(el);
+    }, why);
+  }
+
+  function renderMultiple(el, st) {
+    var shape = st.shape;
+    var name = shape.name;
+    var known = appliedValues(st);
+    var values = known.values;
+    if (!st.draft) {
+      st.draft = {};
+      (Array.isArray(known.current) ? known.current : []).forEach(function (member) { st.draft[valueKey(member)] = true; });
+    }
+    var keys = values.map(valueKey);
+    var stack = node("span", "agnes-filter-stack");
+    var search = values.length > SEARCH_THRESHOLD ? searchField(st, function () { fill(); }) : null;
+    var list = node("div", "agnes-filter-list");
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", attr(el, "label") || name);
+    var shown = node("span", "agnes-note");
+    var count = node("span", "agnes-note");
+    var apply = node("button", null, "Apply");
+    apply.type = "button";
+    var why = node("span", "agnes-note");
+    function picked() {
+      return values.filter(function (value, i) { return st.draft[keys[i]]; });
+    }
+    function check() {
+      var chosen = picked();
+      count.textContent = !st.has && !shape.known && !chosen.length ? "Report default" : chosen.length ? chosen.length + " selected" : shape.all ? "All" : "None selected";
+      var problem = !chosen.length && !shape.all ? "Pick at least one value" : sendProblem(el, name, chosen);
+      apply.disabled = !!problem;
+      apply.title = problem;
+      why.textContent = problem;
+    }
+    function fill() {
+      while (list.firstChild) { list.removeChild(list.firstChild); }
+      var visible = visibleIndexes(values, search ? search.value : "", []);
+      visible.indexes.forEach(function (i) {
+        var row = node("label", "agnes-filter-option");
+        var box = node("input");
+        box.type = "checkbox";
+        box.checked = !!st.draft[keys[i]];
+        box.addEventListener("change", function () {
+          if (box.checked) { st.draft[keys[i]] = true; } else { delete st.draft[keys[i]]; }
+          check();
+        });
+        row.appendChild(box);
+        row.appendChild(node("span", null, valueText(values[i])));
+        list.appendChild(row);
+      });
+      shown.textContent = values.length && !visible.total ? "No option matches" : shownNote(visible.total);
+    }
+    apply.addEventListener("click", function () {
+      check();
+      if (apply.disabled) { return; }
+      st.has = true;
+      st.applied = picked();
+      emitParam(el, name, st.applied);
+      check();
+    });
+    fill();
+    check();
+    if (search) { stack.appendChild(search); }
+    stack.appendChild(list);
+    stack.appendChild(shown);
+    stack.appendChild(count);
+    var actions = node("span", "agnes-filter-box");
+    actions.appendChild(apply);
+    actions.appendChild(why);
+    paramBox(el, stack, function () {
+      st.has = false;
+      st.applied = undefined;
+      st.draft = null;
+      emitParam(el, name, undefined);
+      renderParam(el);
+    }, actions);
+  }
+
+  function renderParam(el) {
+    var st = el._param;
+    if (el.hasAttribute("multiple")) { renderMultiple(el, st); } else { renderSingle(el, st); }
+  }
+
+  function loadParam(el) {
+    var st = el._param;
+    st.ticket += 1;
+    var ticket = st.ticket;
+    var shape = paramShape(el);
+    if (shape.error) {
+      problemBox(el, shape.error);
+      return;
+    }
+    if (el.hasAttribute("multiple") && !shape.list) {
+      problemBox(el, "multiple needs a list parameter (string[] or int[]); " + shape.name + " takes one value");
+      return;
+    }
+    paramSource(el, shape).then(function (found) {
+      if (st.ticket !== ticket || !el.isConnected) { return; }
+      if (found.note) {
+        problemBox(el, found.note);
+        return;
+      }
+      st.shape = shape;
+      st.values = found.values;
+      renderParam(el);
+    });
+  }
+
+  function connectParam(el) {
+    var problem = paramAuthorProblem(el);
+    if (problem) {
+      problemBox(el, problem);
+      return;
+    }
+    if (!el._param) { el._param = { has: false, applied: undefined, draft: null, values: [], shape: null, ticket: 0, search: "" }; }
+    problemBox(el, "Loading options");
+    whenReady().then(function (available) {
+      if (!available) {
+        problemBox(el, "Options unavailable");
+        return;
+      }
+      if (el._listening) {
+        loadParam(el);
+        return;
+      }
+      el._listening = true;
+      window.Agnes.onData(function () {
+        if (el.isConnected) { loadParam(el); }
+      });
+    });
+  }
+
   window.customElements.define("agnes-filter", class extends HTMLElement {
     connectedCallback() {
       installStyle();
+      if (this.hasAttribute("param")) {
+        connectParam(this);
+        return;
+      }
       var self = this;
       var optionsQuery = attr(this, "options-query");
       if (!optionsQuery) {
@@ -964,7 +1511,7 @@
       filterBox(this, attr(this, "label") || dimension, select, function () {
         Array.prototype.forEach.call(select.options, function (option) { option.selected = !multiple && option.value === ""; });
         emit();
-      }, dimension ? note : "dimension is required");
+      }, dimension ? note : "Set param or dimension");
     }
   });
 

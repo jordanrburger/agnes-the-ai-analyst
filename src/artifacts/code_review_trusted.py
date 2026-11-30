@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "af058d2806b27a392e03dceb48d2915ac9c37d9c55340a7cf8db967a979c76ce",
+        "d85ba751ce73816765ef6517c888a3db78d1284725cd6f6e7761f4cd7355720f",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -28,14 +28,15 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "through Agnes.dataset (embedded in the page, no request), and renders the rows inside itself: text set with "
         "textContent, "
         "table cells (with a row's key value also in the row's data-agnes-key attribute when the key attribute "
-        "is set), a select's option labels, or a Chart.js canvas. It never assigns location, opens a window, posts to "
+        "is set), a select's option labels, a checkbox list's labels, or a Chart.js canvas. "
+        "It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "
         "result id (in Agnes's chat dock, the ?ask=1 frame only the main Agnes origin may embed, a click posts "
         "{type: 'open-numbers', result: <that id>} to window.parent with target origin '*' instead), and "
         "<agnes-action> links to /p/<share>/actions/<id> built from its action and results attributes. Every "
         "other attribute (value, label, format, unit, target, direction, at-risk, off-track, columns, labels, "
-        "key, type, x, y, series, dimension, options, options-column, multiple, for, presets, scope) only "
+        "key, type, x, y, series, dimension, param, options, options-column, multiple, for, presets, scope) only "
         "chooses what is shown. On their own the components keep the data on the page. They do not make author "
         "code safe: author script that reads rows back out of a component (its text, a table cell, a "
         "data-agnes-key attribute, an option label, its _results or _chart property, a chart) is reading live "

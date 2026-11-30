@@ -1232,6 +1232,38 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   page whose query takes a period and is applied to components connected
   later. A run with an empty `params` is refused (`422 no_filters`), as
   an empty metric filter is: the defaults alone are the published result.
+- **List parameters.** `string[]` and `int[]` are reader-parameter types only
+  (`normalize_parameters(..., allow_lists=True)` from `reader_params.specs`;
+  certified queries keep refusing them). A value is a JSON array of members,
+  each coerced by its element type; lists are sets (deduped and sorted on
+  coercion, so the cache key and the echo are order-free), at most 100
+  members, `[]` allowed, a lone scalar taken as a one-member list; `allowed`
+  constrains each member and `min`/`max` are refused. A list placeholder is
+  accepted in two positions only, checked at declaration and at bind: the
+  whole list of `col [NOT] IN ($p)` (rendered as plain scalar literals, `NULL`
+  for `[]`) and the operand of `$p IS [NOT] NULL` (`NULL` for `[]`, else the
+  first member), so the bound SQL stays portable to whole-statement warehouse
+  pushdown. `($p IS NULL OR col IN ($p))` makes an empty selection mean all;
+  the manifest marks such a parameter `"all": true` only when every `IN`
+  occurrence has that exact `OR` guard. Every reader string value on an
+  artifact SQL entry (list member or scalar, defaults and `allowed` included)
+  with a backslash or a control character is refused, because DuckDB and
+  BigQuery read backslashes in literals differently.
+- **`<agnes-filter param>`.** Drives one declared parameter on the components
+  in `for` or, with `scope="report"`, every registered component whose query
+  declares it (components connected later inherit it). Its targets must agree
+  on the type, else it is disabled; it offers *All* (`[]`) only when every
+  target says `all`, otherwise *Default* (no override); it initialises from
+  the targets' default only when they share one. `multiple` (list
+  parameters only) is a searchable checkbox list with *Apply* and *Reset*;
+  *Reset* removes that one parameter's override. Options come from `options`,
+  the parameters' common `allowed`, or `options-query`/`options-column` read
+  from the published result (at most 5,000 rows, converted strictly to the
+  element type, re-read on every data refresh). Before *Apply* it checks the
+  100-member cap, the 4,096-byte encoded size of the combined `params` object
+  (dates included, encoded as the server does) and backslashes; the server
+  stays the authority. The selection is sent as one `params` object with the
+  period's `from`/`to`.
 - **Artifacts or Apps.** A read-only report whose readers pick values the
   author declared (a period, a region from a fixed list) is an artifact with
   reader parameters; a hosted data app is for free-form input, write-back or
@@ -1828,7 +1860,8 @@ allowlist with no author callbacks.
   shows the first 200 rows and says when the result is truncated.
 - **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
   `options` or from an `options-query` entry, at most 200 distinct values,
-  `multiple` for several) and `<agnes-time-filter for=...>` set a selection
+  `multiple` for several; `param=...` drives a SQL reader parameter instead,
+  see *Reader parameters of SQL entries*) and `<agnes-time-filter for=...>` set a selection
   on the listed components; each re-requests through `Agnes.run(name,
   {filters, time_range})`, which admits a filtered run and follows it
   (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves

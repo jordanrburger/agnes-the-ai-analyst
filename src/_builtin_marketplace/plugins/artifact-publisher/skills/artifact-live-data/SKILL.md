@@ -171,7 +171,7 @@ Checked when you publish and again at every refresh:
   run: 60-second timeout, 5 MB result, 500 refreshes per day, and at least
   60 seconds between refreshes.
 
-### Let readers pick a date range (reader parameters)
+### Let readers pick a date range or a value (reader parameters)
 
 A SQL query can declare typed `parameters` and use them as `$name`
 placeholders, so a reader picks
@@ -187,8 +187,9 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
 ```
 
 - Parameters use the certified query format: `name` (lowercase snake),
-  `type` (`date`, `string`, `int`, `float`, `bool`), `default`, and `min`/`max`
-  or `allowed`. A date's `default`, `min` and `max` may be `"today"`,
+  `type` (`date`, `string`, `int`, `float`, `bool`, or the list types
+  `string[]` and `int[]`, see below), `default`, and `min`/`max` or
+  `allowed`. A date's `default`, `min` and `max` may be `"today"`,
   `{"days_ago": N}`, `{"months_ago": N}` (first day of the month N months
   back, `0` this month), `{"month_end_ago": N}` (last day of that month) or
   `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
@@ -200,7 +201,8 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   drives; `to` is the last day included, so write `day BETWEEN $from AND $to`.
   Agnes refuses a `from` after `to`.
 - A placeholder stands only for a value: a comparison operand, an `IN` list
-  item, a `BETWEEN` bound or a scalar function argument. `$from - INTERVAL 1
+  item, a `BETWEEN` bound or a scalar function argument (a list placeholder
+  has its own two positions, below). `$from - INTERVAL 1
   YEAR` is refused; write `date_add($from, INTERVAL '-1 year')`, which is also
   how you express year over year. SQL comments are not allowed in a query with
   parameters.
@@ -215,6 +217,50 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   over N queries costs N runs per new range; ask an admin to raise the limit
   for a busy report.
 - The numbers are your own SQL, so they are labelled unverified.
+
+#### Several values: list parameters
+
+A reader picking several accounts, campaigns or regions sends a list.
+Declare the parameter as `string[]` or `int[]` and put it where SQL takes a
+list of values:
+
+```json
+{"name": "spend_by_campaign",
+ "sql": "SELECT account, campaign, SUM(spend) AS spend FROM ad_spend WHERE day BETWEEN $from AND $to AND ($accounts IS NULL OR account IN ($accounts)) GROUP BY account, campaign",
+ "parameters": [
+   {"name": "from", "type": "date", "min": {"days_ago": 730}, "default": {"days_ago": 30}},
+   {"name": "to", "type": "date", "min": {"days_ago": 730}, "max": "today", "default": {"days_ago": 1}},
+   {"name": "accounts", "type": "string[]", "default": []}]}
+```
+
+- **Two positions only.** `col IN ($p)` / `col NOT IN ($p)`, with `$p` the
+  whole list, and `$p IS NULL` / `$p IS NOT NULL`. Anywhere else (`=`,
+  `BETWEEN`, a function argument, `IN ($p, 'x')`, the select list) the
+  publish is refused. Each value is bound as a plain literal, so the same SQL
+  also runs on a warehouse table.
+- **Empty means All only with the guard.** An empty list makes `$p IS NULL`
+  true, so `($p IS NULL OR col IN ($p))` returns every row when the reader
+  picked nothing. Without the guard an empty list matches no rows. The
+  report filter offers *All* only when every `IN ($p)` is guarded this way.
+- **Lists are sets.** Agnes removes repeats and sorts the values, so order
+  never matters, in the page, the CLI and MCP alike.
+- **Limits.** At most 100 values in a list, each string up to 1,000
+  characters; the whole `params` object at most 4,096 bytes as JSON. A
+  string value (in a list or not) must not contain a backslash or a control
+  character. `allowed` applies to each value, the `default` may be `[]`, and
+  `min`/`max` are refused on a list.
+- **`int[]` and large ids.** A page holds whole numbers exactly only up to
+  9,007,199,254,740,991. Declare ids above that as `string[]` and cast in
+  SQL (`CAST(id AS VARCHAR) IN ($ids)`).
+- **Same rules as the date filter.** Per-reader access, the cache and the
+  hourly limit `artifacts.limits.max_filtered_runs_per_hour` apply to every
+  new selection.
+
+In the page, `<agnes-filter param="accounts" ...>` builds the control (see
+the components reference); from script, `Agnes.run("spend_by_campaign",
+{params: {accounts: ["A", "B"]}})`. From the CLI repeat the flag,
+`agnes artifact query ID spend_by_campaign --param accounts=A --param
+accounts=B`, and send an empty list with `--param accounts=list:`.
 
 In the document, `Agnes.run(name, {params: {from: "2026-01-01", to:
 "2026-03-31"}})` resolves with the rows for that range, and
