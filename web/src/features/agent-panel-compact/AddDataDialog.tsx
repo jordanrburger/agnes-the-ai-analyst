@@ -1,12 +1,13 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { unwrap } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
 import { StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { agentBuilderApi } from '../agent-builder/api'
 import { KnowledgePicker } from '../agent-builder/IngredientPicker'
-import { agentDetailKey, agentReachKey, fetchAgentDetail } from '../agents-list/agentQueries'
+import { agentDetailKey, agentReachKey } from '../agents-list/agentQueries'
 import type { CompactPanelApi } from './api'
 
 const knowledgeOf = (row: unknown): string[] => {
@@ -31,7 +32,10 @@ export function AddDataDialog({
   })
   const detail = useQuery({
     queryKey: agentDetailKey(agentId),
-    queryFn: () => fetchAgentDetail(queryClient, api.client, agentId),
+    queryFn: () =>
+      unwrap(
+        api.client.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } }),
+      ),
     retry: false,
   })
   const [attached, setAttached] = useState<string[] | null>(null)

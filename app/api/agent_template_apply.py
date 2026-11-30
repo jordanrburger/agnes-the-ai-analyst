@@ -51,15 +51,16 @@ def apply_template(
     from src.agent_chat_setup.names import is_placeholder_name
 
     from src.agent_chat_setup.check_before import with_check_before
+    from src.agent_chat_setup.opening import _job
 
     prefill = _template_prefill(template_id, owner)
     title = _plain_agent_name(prefill.get("name", ""))
-    fresh = is_placeholder_name(agent.get("name"))
+    fresh = is_placeholder_name(agent.get("name")) or not _job(agent)
     held_check = current_settings(agent, str(owner["id"])).get("check_before")
     content = {key: prefill[key] for key in CONTENT_FIELDS if prefill.get(key)}
     if held_check and content.get("instructions"):
         content["instructions"] = with_check_before(content["instructions"], held_check)
-    if title and fresh:
+    if title and is_placeholder_name(agent.get("name")):
         content["name"] = title
     applied: dict[str, Any] = content if fresh else {}
     if applied:
@@ -109,7 +110,7 @@ def apply_agent_template(
     user: dict = Depends(require_person_or_their_agent_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
-    """Start an agent you own from a template. While the agent is still called New agent, the template's role, instructions, tone, greeting and name are set at once (a saved check-before rule is kept); on any other agent they join the proposal instead. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings proposal the owner confirms with Apply change on the card in the agent's conversation. From a chat only the owner's own live turn may do this (`403 human_turn_required`), and `self` names the agent of that chat. `404 agent_not_found` for an agent you do not own, `404 template_not_found` for a template you cannot read."""
+    """Start an agent you own from a template. On an agent that has no job yet (a New agent, or one just made from the template) the template's role, instructions, tone and greeting are set at once, with its name while the agent is still called New agent (a saved check-before rule is kept); on an agent already set up they join the proposal instead. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings proposal the owner confirms with Apply change on the card in the agent's conversation. From a chat only the owner's own live turn may do this (`403 human_turn_required`), and `self` names the agent of that chat. `404 agent_not_found` for an agent you do not own, `404 template_not_found` for a template you cannot read."""
     from app.api.agent_settings_changes import _human_turn
 
     owner = users_repo().get_by_id(str(user["id"]))

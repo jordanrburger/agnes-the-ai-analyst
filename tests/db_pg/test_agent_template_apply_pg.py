@@ -40,7 +40,11 @@ def test_template_gives_content_and_proposes_the_rest(settings_world):
     assert agent_settings_changes_repo().get(proposal["id"])["status"] == "pending"
 
     named = _plus(world)
-    world.client.put(f"/api/v1/agents/{named['id']}", headers=_auth(world.owner), json={"name": "Loads"})
+    world.client.put(
+        f"/api/v1/agents/{named['id']}",
+        headers=_auth(world.owner),
+        json={"name": "Loads", "instructions": "Watch the nightly loads."},
+    )
     kept = _apply(world, named["id"], world.owner)
     assert kept.status_code == 200, kept.text
     assert kept.json()["applied"] == []

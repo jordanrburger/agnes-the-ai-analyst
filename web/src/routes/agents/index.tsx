@@ -1,5 +1,6 @@
 import { retryWhileServerIsAway } from '../../api/queryClient'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ACTIVITY_KEY } from '../../features/agents-list/activityQuery'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -764,7 +765,10 @@ function AgentsRoute() {
     meta: { success: 'Agent created.' },
     onSuccess: async (created) => {
       setNaming(false)
-      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: ACTIVITY_KEY }),
+      ])
       openAgentById(created.id)
     },
   })
@@ -772,7 +776,10 @@ function AgentsRoute() {
     mutationFn: () => client.create('', { createdVia: 'agents_plus' }),
     meta: { success: 'Agent created.' },
     onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: ACTIVITY_KEY }),
+      ])
       openAgentById(created.id)
     },
   })
@@ -785,7 +792,10 @@ function AgentsRoute() {
     meta: { success: 'Agent created from the template.' },
     onSuccess: async (created) => {
       setPicking(false)
-      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: ACTIVITY_KEY }),
+      ])
       openAgentById(created.id)
     },
   })

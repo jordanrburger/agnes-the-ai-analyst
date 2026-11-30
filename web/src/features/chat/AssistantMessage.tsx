@@ -261,7 +261,7 @@ export const AssistantMessage = ({
   const timedOut = !live
     ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand)
     : []
-  const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
+  const actions = suggest || setupSuggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
@@ -316,16 +316,29 @@ export const AssistantMessage = ({
         }
       />
     ) : setupHandler && setup.length > 0 ? (
-      <SetupChoices
-        choices={setup}
-        disabled={setupHandler.disabled}
-        focus={latest}
-        onPick={(text) =>
-          setupHandler.onSend
-            ? setupHandler.onSend(text)
-            : setupHandler.onPick(text, message.turnId ?? null)
-        }
-      />
+      <>
+        <SetupChoices
+          choices={setup}
+          disabled={setupHandler.disabled}
+          focus={latest}
+          onPick={(text) =>
+            setupHandler.onSend
+              ? setupHandler.onSend(text)
+              : setupHandler.onPick(text, message.turnId ?? null)
+          }
+        />
+        {actions.length > 0 ? (
+          <ChatSuggestions
+            items={actions}
+            disabled={setupHandler.disabled}
+            onPick={(text) =>
+              setupHandler.onSend
+                ? setupHandler.onSend(text)
+                : setupHandler.onPick(text, message.turnId ?? null)
+            }
+          />
+        ) : null}
+      </>
     ) : suggest && actions.length > 0 && !live ? (
       <ChatSuggestions
         items={actions}

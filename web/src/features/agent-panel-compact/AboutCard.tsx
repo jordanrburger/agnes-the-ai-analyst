@@ -59,6 +59,7 @@ export function AboutCard({
                 placeholder="Name this agent"
                 lines={{ min: 1, max: 2 }}
                 tone="body"
+                singleLine
                 onEditingChange={onEditingChange}
                 onSave={(name) => save('name', { ...current, name })}
               />
