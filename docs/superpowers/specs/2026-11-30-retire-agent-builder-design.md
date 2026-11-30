@@ -133,9 +133,13 @@ owner can see and change it.
   templates and **All templates…**, which opens today's gallery). Picking one
   gives this agent the template's content and proposes its suggested data,
   connections and schedule as approval cards (see Decided).
-- A **+** agent the person never wrote to is deleted after 24 hours, so a
-  stray click leaves nothing (the same conditions as today's creation undo:
-  no message, no channel, no computer, no run). *(My call.)*
+- A **+** agent that still carries the placeholder name 24 hours after it
+  was created, and that nobody wrote to, is deleted by a daily job, so a stray
+  click leaves nothing (the checks of today's creation undo: no message, no
+  channel, no computer, no run; today's undo record covers only chat-created
+  agents, so the job keys on the placeholder name). *(My call.)*
+- Today a template copies its suggested data onto the agent at creation;
+  under the new rule that data becomes a proposal card too.
 - Asking Agnes in chat ("create an agent that …") and "Make it an agent" on an
   answer are unchanged; there the job is known, so the agent is named from it
   at creation, as `create_agent_from_conversation` already does.
@@ -213,8 +217,11 @@ the new-agent dialog or the template open. The route record
 ### 6. Removed
 
 - The builder route and its shell hook, the builder conversation
-  (`app/api/agent_builder.py`), its page endpoint, the builder chat profile,
-  the MCP tool `agent_builder_propose` and the Preview pane.
+  (`app/api/agent_builder.py`, after its `PATCHABLE` / `_sanitize_patch`
+  move to their own module, since `agent_settings_changes.py` imports them),
+  the builder chat profile, the MCP tool `agent_builder_propose` and the
+  Preview pane. `GET /api/v1/agent-builder/page-context` stays: the Advanced
+  settings page and the panel's pickers read it.
 - Section components move from `features/agent-builder/` to the Advanced
   settings feature folder; whatever only the builder used is deleted.
 
@@ -223,14 +230,13 @@ the new-agent dialog or the template open. The route record
 - One rollout switch, for example `agent_builder_retired` (starts off, with
   its issue and date), covers sections 1–5. Off: today's behaviour. On: the
   new flow and the redirects.
-- It does not depend on the other agent switches, which are all off by
-  default: **+** creates the agent directly whether or not `simple_agents_list` is on;
-  creating from **+** already posts the setup questions through
-  `POST /api/v1/agents` without `agent_chat_setup`; and where `agent_panel`
-  is off, the Advanced settings page holds every setting (the panel only adds
-  quicker edits). So deleting the builder leaves no instance without a
-  settings surface. *(My call.)*
-- First PR: the new dialog, panel editing, Advanced settings page and
+- The one-click **+** needs `agent_chat_setup` as well (the setup questions
+  and the self-naming run only there). Where `agent_chat_setup` is off, **+**
+  keeps today's name dialog. `simple_agents_list` does not matter, and where
+  `agent_panel` is off the Advanced settings page holds every setting (the
+  panel only adds quicker edits). So deleting the builder leaves no instance
+  without a way to create or set up an agent. *(My call.)*
+- First PR: the one-click +, panel editing, Advanced settings page and
   redirects behind the switch. Turn it on at Keboola dev, then Keboola prod,
   then other instances.
 - Second PR, after it has run on prod: delete the builder (section 6) and the
