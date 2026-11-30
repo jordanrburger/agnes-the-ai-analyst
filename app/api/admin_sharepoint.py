@@ -181,7 +181,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
 
 from app.api.admin_sharepoint_models import (
     SCOPE_RESPONSE,
@@ -2232,8 +2231,8 @@ async def bulk_add_scopes(
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         target_collection_id = body.collection_id
     elif collection_name is not None:
-        target_collection_id = await run_in_threadpool(
-            _create_named_collection, name=collection_name, created_by=user.get("id"), connection_name=row.get("name")
+        target_collection_id = _create_named_collection(
+            name=collection_name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
     if body.drive_id:
@@ -2889,8 +2888,8 @@ async def consolidate_collections(
         target_id = body.target_collection_id
     else:
         assert target_name is not None
-        target_id = await run_in_threadpool(
-            _create_named_collection, name=target_name, created_by=user.get("id"), connection_name=row.get("name")
+        target_id = _create_named_collection(
+            name=target_name, created_by=user.get("id"), connection_name=row.get("name")
         )
     target = corpora.get(target_id)
     source_ids = prospective_sources
@@ -3410,11 +3409,8 @@ async def apply_split(
     if shared_collection_ref is not None:
         shared_collection_id = shared_collection_ref["id"]
         if shared_collection_id is None:
-            shared_collection_id = await run_in_threadpool(
-                _create_named_collection,
-                name=shared_collection_ref["name"],
-                created_by=user.get("id"),
-                connection_name=row.get("name"),
+            shared_collection_id = _create_named_collection(
+                name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
             )
             minted = file_corpora_repo().get(shared_collection_id)
             if minted is not None:
@@ -3869,8 +3865,8 @@ async def merge_split_connections(
         target_collection_id = body.target.collection_id
     else:
         assert target_name is not None
-        target_collection_id = await run_in_threadpool(
-            _create_named_collection, name=target_name, created_by=user.get("id"), connection_name=row.get("name")
+        target_collection_id = _create_named_collection(
+            name=target_name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
     consolidation_summary: Dict[str, Any] = {}
