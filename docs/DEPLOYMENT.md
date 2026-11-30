@@ -2417,10 +2417,15 @@ backend apart from spending each one-shot ticket. A role-split deployment
 therefore routes the reader host's `/p/*/presence/*` paths (ticket,
 visibility, choice page and socket) to the gateway, the same way the main site
 pins chat and notifications: both `Caddyfile` and
-`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
-block. Readers only see each other when their sockets sit in the same process,
+`deploy/caddy/Caddyfile.mtier` carry an `@reader_gateway` matcher in their
+reader-host block. Readers only see each other when their sockets sit in the same process,
 so the gateway that serves them runs one uvicorn worker. A restart closes every
 cursor socket with `1012` and the readers' pages reconnect on their own.
+
+The same matcher pins `/p/*/data/refresh` and `/p/*/data/refresh/*` to the
+gateway: a per-reader refresh started with `?progressive=1` is tracked in the
+memory of the process that accepted it, and the page polls that process for
+each finished entry. A restart loses the run and the page starts a new one.
 
 ### Chat LLM credential failures (runbook)
 

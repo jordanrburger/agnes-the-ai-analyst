@@ -1004,6 +1004,8 @@ def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_r
     assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
 
     now[0] += runs.LEASE_S + 1
+    returned = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
+    assert returned.status_code == 202 and returned.json()["run_id"] != started.json()["run_id"]
     second.set()
     ended = client.get(f"{poll}?after=1", headers=token).json()
     while ended["status"] == "running" and time.monotonic() < deadline:

@@ -43,9 +43,16 @@ class ViewerRun:
     ended_at: float | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def joinable(self) -> bool:
+    def join(self) -> bool:
         with self.lock:
-            return self.status == "running" and not self.stopping
+            now = time.monotonic()
+            if self.status != "running" or self.stopping:
+                return False
+            if now >= self.lease_until:
+                self.stopping = True
+                return False
+            self.lease_until = now + LEASE_S
+            return True
 
     def touch(self) -> None:
         if self.expired():
@@ -192,8 +199,7 @@ def start(ctx: Any, live: Any, request: Any) -> ViewerRun | None:
     with _LOCK:
         _prune(now)
         running = _ACTIVE.get(key)
-        if running is not None and running.joinable():
-            running.touch()
+        if running is not None and running.join():
             return running
         mine = sum(1 for other in _ACTIVE.values() if other.reader_id == ctx.user_id and other.key != key)
         if len(_ACTIVE) >= MAX_ACTIVE or mine >= MAX_ACTIVE_PER_READER:
