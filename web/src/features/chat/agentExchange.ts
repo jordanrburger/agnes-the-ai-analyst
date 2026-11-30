@@ -1,7 +1,6 @@
-import { bareName } from './artifactResult'
 import type { ChatMessage, MessagePart, ToolPart, TranscriptItem } from './model'
 import { messageText } from './segments'
-import { unwrapped } from './toolText'
+import { isMessageCall, messageCallOutcome } from './messageCall'
 
 export interface ExchangeAgent {
   id?: string
@@ -26,7 +25,6 @@ export interface ExchangeStep {
   rowsAt?: ReadonlyMap<string, Exchange>
 }
 
-const MESSAGE_TOOL = 'message_agent'
 const QUOTED = '"(?:[^"\\\\]|\\\\.)*"'
 const FRAME = new RegExp(
   `^Message from agent ${QUOTED}(?: \\(working for .*?\\))?\\. Reply with message_agent\\(to=${QUOTED}\\) when an answer is expected\\.`,
@@ -46,28 +44,13 @@ export const agentMessageBody = (text: string): string => {
   return rest.replace(/^\n+/, '')
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const outcome = (part: ToolPart): Record<string, unknown> | null => {
-  if (part.result === undefined) return null
-  const out = unwrapped(part.result)
-  return isRecord(out) ? out : null
-}
-
-export const isMessageCall = (part: MessagePart): part is ToolPart => {
-  if (part.type !== 'tool' || bareName(part.tool) !== MESSAGE_TOOL) return false
-  if (part.state === 'output-error' || part.stopped) return false
-  return part.state !== 'output-available' || outcome(part)?.status === 'sent'
-}
-
 const stringArg = (part: ToolPart, key: string): string => {
   const value = part.args[key]
   return typeof value === 'string' ? value.trim() : ''
 }
 
 const recipient = (part: ToolPart): ExchangeAgent => {
-  const out = outcome(part)
+  const out = messageCallOutcome(part)
   const id = typeof out?.agent_id === 'string' && out.agent_id ? out.agent_id : undefined
   const resolved = typeof out?.to === 'string' ? out.to.trim() : ''
   const name = resolved || stringArg(part, 'to') || 'another agent'

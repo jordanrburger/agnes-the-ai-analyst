@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentMessageBody, exchangeMessages, exchangePlan } from './agentExchange'
+import { segmentsOf } from './segments'
 import type { MessagePart, ToolPart, TranscriptItem } from './model'
 
 const FRAME =
@@ -84,6 +85,20 @@ describe('exchangePlan', () => {
       ]),
     ])
     expect([...(plan[1]?.rowsAt?.keys() ?? [])]).toEqual(['t1', 't2'])
+  })
+
+  it('keeps a send as its own step group between other steps', () => {
+    const query = (id: string): MessagePart => ({
+      type: 'tool',
+      tool: 'query',
+      tool_use_id: id,
+      state: 'output-available',
+      args: {},
+    })
+    const groups = segmentsOf([query('q1'), sent('t1', 'Count is 12'), query('q2')])
+    expect(
+      groups.map((group) => (group.kind === 'steps' ? group.parts.map((p) => p.tool_use_id) : [])),
+    ).toEqual([['q1'], ['t1'], ['q2']])
   })
 
   it('leaves a refused message as an ordinary step', () => {
