@@ -203,6 +203,7 @@ import { QuestionOfferCard } from './QuestionOfferCard'
 import { useQuestionOffer } from './useQuestionOffer'
 import { DecisionOfferCard } from './DecisionOfferCard'
 import { decisionOfferApi } from './decisionOfferApi'
+import { isDecisionOfferHidden, rememberDecisionOfferHidden } from './decisionOfferHidden'
 import { decisionOfferKey, useDecisionOffer } from './useDecisionOffer'
 import { GapResolverCard } from './GapResolverCard'
 import { GAP_INTRO, gapCandidates, gapDone } from './gapResolver'
@@ -1485,6 +1486,14 @@ export const ChatPage = ({
     questionNoneFor,
     client: decisionClient,
   })
+  const [hiddenOffer, setHiddenOffer] = useState<string | null>(null)
+  const shownDecisionOffer =
+    decisionOffer?.offer &&
+    chatId &&
+    hiddenOffer !== `${chatId}:${decisionOffer.offer.offer_id}` &&
+    !isDecisionOfferHidden(chatId, decisionOffer.offer.offer_id)
+      ? decisionOffer.offer
+      : null
   useWelcomeTour({
     eligible:
       chatId === null &&
@@ -2470,15 +2479,20 @@ export const ChatPage = ({
               />
             </div>
           )}
-          {!showLanding && chatId && !questionOffer && decisionOffer?.offer && (
+          {!showLanding && chatId && !questionOffer && shownDecisionOffer && (
             <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <DecisionOfferCard
-                offer={decisionOffer.offer}
-                sentTo={decisionOffer.sent_to}
+                key={`${chatId}:${shownDecisionOffer.offer_id}`}
+                offer={shownDecisionOffer}
+                sentTo={decisionOffer?.sent_to ?? null}
                 seed={agent.seed}
                 client={decisionClient}
                 onChange={(next) => {
                   if (next.offer) queryClient.setQueryData(decisionOfferKey(chatId), next)
+                }}
+                onHide={() => {
+                  rememberDecisionOfferHidden(chatId, shownDecisionOffer.offer_id)
+                  setHiddenOffer(`${chatId}:${shownDecisionOffer.offer_id}`)
                 }}
               />
             </div>
