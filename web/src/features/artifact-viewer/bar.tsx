@@ -454,6 +454,7 @@ export function Lead({ space = false }: { space?: boolean }) {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  learnedHref?: string
   editInMenu?: boolean
   shownUrl?: string | null
   newTabHref?: string
@@ -522,6 +523,8 @@ export function viewerMenu(
   if (live && on.newTabHref && on.narrow)
     view.push({ label: 'Open full page', href: on.newTabHref, external: true })
   if (live && on.present) view.push({ label: 'Present', onSelect: on.present })
+  if (on.learnedHref && !trashed)
+    view.push({ label: 'What the Brain learned', href: on.learnedHref })
   if (on.versions && !hides.has('versions'))
     view.push({ label: 'All versions…', onSelect: on.versions })
   if (live && on.cursor) view.push(on.cursor)

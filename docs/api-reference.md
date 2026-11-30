@@ -12504,6 +12504,26 @@ Behind the `brain_pages` switch: `404` while it is off, on the DuckDB backend
 or while corporate memory is off. Both need a person's own sign-in or personal
 access token.
 
+- /api/brain-pages/learned
+  What the Brain learned: what changed in company memory and why, from
+  recorded events, never from a diff of page text. `?days=` (1 to 90, default
+  30) is how far back `events` go. The answer is `{days, week, contradictions,
+  events, sees_refused}`: `week` counts the last seven days (`learned`,
+  `changed`, `removed`, `settled`, `refused` (`null` unless the caller is an
+  admin) and `contradictions_open`); `contradictions` are the open conflicts
+  between stored memory and a new statement (`{id, question, item_id, current,
+  requested_at, settle_url, page}`, `settle_url` the decide page only when the
+  caller may open the request); each event is `{id, kind, at, fact, item_id,
+  reason, decided_by, sources, page, can_undo}` with `kind` one of `learned`,
+  `changed`, `removed`, `refused` (admins only) or `settled`. `reason` is the
+  decision note, `decided_by` is `Agnes` for the autopilot, `sources` are
+  `{name, conversation_url}` with the same conversation rule as the source
+  card below (a sensitive conversation is never linked), `page` the Brain page
+  `{url, title}` the caller may read, and `can_undo` true when the caller may
+  retire the item with `POST /api/memory/items/{item_id}/retire`. A caller
+  sees only the facts their sessions would receive. Needs a person's own
+  sign-in or token; `404` unless `brain_learned_page` and `brain_pages` are
+  on.
 - /api/brain-pages/pages/{artifact_id}/sentences
   The sentences of a Brain Page in page order, `{sentences: [{id, text}]}`, as
   of the page revision in `?revision=` (default the head). The viewer sends

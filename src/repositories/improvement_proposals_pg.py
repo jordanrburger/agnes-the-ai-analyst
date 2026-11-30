@@ -1972,6 +1972,22 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def decided_since(self, since: datetime, *, status: str, limit: int, reader: MemoryReader) -> list[dict]:
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status == status,
+                proposals.c.decided_at >= since,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.decided_at.desc(), proposals.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals

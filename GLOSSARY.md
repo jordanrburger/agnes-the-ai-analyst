@@ -1102,6 +1102,10 @@ _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
 
+**What the Brain learned**:
+The page in the Brain Space (`/brain/learned`, behind the `brain_learned_page` switch) that shows what changed in company memory and why, read from recorded events rather than from page text. Each entry is one kind: **Learned** (a new Memory Item), **Changed** (its statement changed), **Removed** (retired), **Contradiction settled** (a Disputed Memory Item whose decision request was decided) or, for admins only, **Refused** (an Improvement Proposal that Agnes or a person rejected). Its top counts the last seven days and lists the open contradictions, each a Disputed Memory Item with an open decision request. **Undo** retires the Memory Item and is offered only to people who may retire it.
+_Avoid_: Changelog, activity log, history (alone), audit log
+
 **Source Note**:
 The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
 _Avoid_: Footnote, citation, Sources table

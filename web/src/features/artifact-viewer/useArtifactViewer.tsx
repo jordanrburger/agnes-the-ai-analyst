@@ -2501,6 +2501,8 @@ export function useArtifactViewer(
           : []),
         ...viewerMenu(a, a.viewer, {
           brand,
+          learnedHref:
+            brain && bootstrap.flags?.guards.brain_learned === true ? '/brain/learned' : undefined,
           narrow,
           xlsxVersion: showing,
           present:

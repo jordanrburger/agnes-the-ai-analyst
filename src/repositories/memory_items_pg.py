@@ -281,7 +281,9 @@ class MemoryItemsPgRepository:
         )
         return {row.id: row.status for row in rows}
 
-    def domain_ids_for(self, item_ids: Sequence[str], *, conn: Connection, reader: MemoryReader) -> dict[str, list[str]]:
+    def domain_ids_for(
+        self, item_ids: Sequence[str], *, conn: Connection, reader: MemoryReader
+    ) -> dict[str, list[str]]:
         reader.require_organisation()
         return self._domain_map(conn, list(dict.fromkeys(item_ids)))
 
@@ -381,7 +383,9 @@ class MemoryItemsPgRepository:
                 found[item_id].append(proposal_id)
         return found
 
-    def active_ids_from_proposals(self, proposal_ids: Sequence[str], *, conn: Connection, reader: MemoryReader) -> list[str]:
+    def active_ids_from_proposals(
+        self, proposal_ids: Sequence[str], *, conn: Connection, reader: MemoryReader
+    ) -> list[str]:
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:
             return []
@@ -395,7 +399,11 @@ class MemoryItemsPgRepository:
         return [row[0] for row in conn.execute(stmt)]
 
     def list_items(
-        self, *, status: str | None = None, domain_id: str | None = None, limit: int | None = 50,
+        self,
+        *,
+        status: str | None = None,
+        domain_id: str | None = None,
+        limit: int | None = 50,
         reader: MemoryReader,
     ) -> list[dict]:
         stmt = (
@@ -508,6 +516,53 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {row["id"]: row for row in self._rows(conn, stmt)}
 
+    def revisions_since(self, since: datetime, *, limit: int, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        revisions, items = self._revisions, self._items
+        recent = sa.select(revisions.c.item_id).where(revisions.c.created_at >= since)
+        previous = sa.func.lag(revisions.c.statement).over(
+            partition_by=revisions.c.item_id, order_by=revisions.c.revision
+        )
+        ranked = (
+            sa.select(
+                revisions.c.id,
+                revisions.c.item_id,
+                revisions.c.revision,
+                revisions.c.title,
+                revisions.c.statement,
+                revisions.c.scope,
+                revisions.c.domain_ids,
+                revisions.c.proposal_id,
+                revisions.c.created_by,
+                revisions.c.created_at,
+                previous.label("previous_statement"),
+            )
+            .where(revisions.c.item_id.in_(recent))
+            .subquery()
+        )
+        stmt = (
+            sa.select(ranked, items.c.status.label("item_status"), items.c.private_source_at)
+            .join(items, items.c.id == ranked.c.item_id)
+            .where(ranked.c.created_at >= since, reader.item_clause(items))
+            .order_by(ranked.c.created_at.desc(), ranked.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in conn.execute(stmt)]
+
+    def retired_since(self, since: datetime, *, limit: int, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        items = self._items
+        stmt = (
+            self._select_current()
+            .add_columns(items.c.private_source_at)
+            .where(items.c.status == ITEM_RETIRED, items.c.retired_at >= since, reader.item_clause(items))
+            .order_by(items.c.retired_at.desc(), items.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
     def revisions_from_proposals(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
         wanted = list(dict.fromkeys(i for i in proposal_ids if i))
         if not wanted:
@@ -531,7 +586,9 @@ class MemoryItemsPgRepository:
         items, revisions = self._items, self._revisions
         stmt = (
             sa.select(items.c.id, revisions.c.scope)
-            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .join(
+                revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision)
+            )
             .where(items.c.id.in_(wanted), reader.item_clause(items))
         )
         with self._engine.connect() as conn:
@@ -544,7 +601,9 @@ class MemoryItemsPgRepository:
         items, revisions = self._items, self._revisions
         stmt = (
             sa.select(items.c.id, revisions.c.title)
-            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .join(
+                revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision)
+            )
             .where(items.c.id.in_(wanted), reader.item_clause(items))
         )
         with self._engine.connect() as conn:
@@ -673,7 +732,9 @@ class MemoryItemsPgRepository:
     def set_verification(self, item_id: str, verification: str, *, conn: Connection) -> None:
         conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(verification=verification))
 
-    def still_stale(self, item_id: str, *, stale_after_days: int, now: datetime, conn: Connection, reader: MemoryReader) -> bool:
+    def still_stale(
+        self, item_id: str, *, stale_after_days: int, now: datetime, conn: Connection, reader: MemoryReader
+    ) -> bool:
         reader.require_organisation()
         cutoff = now - timedelta(days=stale_after_days)
         return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
