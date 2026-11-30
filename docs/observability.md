@@ -1244,8 +1244,12 @@ including every 384-dim embedding — in one call.
 **Role-split instances.** `POST /api/admin/run-knowledge-packaging` only
 enqueues, so it answers the same on every process: an `api` replica that serves
 the scheduler's call enqueues the job and a `worker` replica claims it, like the
-other enqueue-only admin runs. A job nobody claims stays `queued` and shows as
-not run in Admin › Workflows › Built-in jobs.
+other enqueue-only admin runs. A job nobody claims stays `queued`. Once a job of
+a built-in row's kind has been due for more than an hour without a worker
+claiming it, Built-in jobs (Admin › Service workflows, `agnes admin jobs
+scheduled`, `GET /api/admin/scheduler/jobs`) shows that row's last result as
+failed, "queued since … and no worker has picked it up", instead of the last
+finished run.
 
 `GET /api/admin/knowledge-packaging/status` (`agnes admin knowledge packaging
 status`) reports the last run's outcome — including

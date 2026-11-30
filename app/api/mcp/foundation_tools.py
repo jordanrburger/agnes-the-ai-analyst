@@ -13858,8 +13858,9 @@ def register_foundation_tools(
         Mirrors ``POST /api/admin/run-knowledge-packaging`` and
         ``agnes admin knowledge packaging run``. Requires an admin PAT.
         Raises on a 409 (a run is already in flight — the error body
-        carries the in-flight ``job_id``) or a 501 (this process/instance
-        has no worker role, so nothing would ever claim the job).
+        carries the in-flight ``job_id``). Any process may enqueue it; a
+        worker process claims it, so on an instance with no worker at all
+        the job stays queued.
         """
         async with _self_call_client() as c:
             r = await c.post(

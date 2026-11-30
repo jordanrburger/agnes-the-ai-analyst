@@ -45,9 +45,9 @@ def run(
     Runs as a worker job, not synchronously — poll `agnes admin jobs show
     <job_id>` or `agnes admin knowledge packaging status` for the result.
     A run already in flight is reported as an in-progress error (409),
-    not a second redundant run. A process/instance with no worker role
-    fails clean with a typed 501 instead of queueing work nothing will
-    ever claim.
+    not a second redundant run. Any process may enqueue it; a worker
+    process claims it, so on an instance with no worker at all the job
+    stays queued.
     """
     resp = api_post("/api/admin/run-knowledge-packaging")
     if resp.status_code not in (202, 409):
