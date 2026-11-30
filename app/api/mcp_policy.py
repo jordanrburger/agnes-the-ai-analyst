@@ -1286,12 +1286,25 @@ EMBEDDED_FILE_WITHHELD = (
 )
 
 
+_TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def _embedded_file_text(embedded: str) -> str:
+    from src.mcp_tooling import passthrough_max_chars
+
+    cap = passthrough_max_chars()
+    clean = _TERMINAL_CONTROL.sub("", embedded[:cap])
+    if len(embedded) <= cap:
+        return clean
+    return f"{clean}\n[The embedded file was shortened from {len(embedded):,} to {cap:,} characters.]"
+
+
 def passthrough_text(result: Any, pii_fields: Optional[List[str]]) -> Tuple[str, Optional[Any]]:
     text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     embedded = getattr(result, "resource_text", "")
     if not isinstance(embedded, str) or not embedded:
         return text, data
-    addition = EMBEDDED_FILE_WITHHELD if pii_fields else embedded
+    addition = EMBEDDED_FILE_WITHHELD if pii_fields else _embedded_file_text(embedded)
     return (f"{text}\n{addition}" if text else addition), data
 
 
