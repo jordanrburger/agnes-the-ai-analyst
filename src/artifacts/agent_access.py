@@ -616,7 +616,8 @@ def read_query(
         result.setdefault("as_of", snapshot.get("as_of") or snapshot["refreshed_at"])
         if snapshot.get("run_date"):
             result.setdefault("run_date", snapshot["run_date"])
-        result["due"] = live.result_due(artifact, snapshot)
+        if "due" in snapshot:
+            result["due"] = bool(snapshot["due"])
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)

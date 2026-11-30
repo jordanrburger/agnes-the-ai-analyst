@@ -726,14 +726,6 @@ class LiveDataService:
             groups["inputs"] = inputs
         return groups
 
-    def result_due(self, artifact: dict, snapshot: dict) -> bool:
-        refreshed = _aware_iso(snapshot.get("refreshed_at"))
-        if refreshed is None:
-            return False
-        if _earlier_day(snapshot):
-            return True
-        return datetime.now(UTC) - refreshed > timedelta(seconds=self._interval(artifact))
-
     def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
         if (artifact.get("data_mode") or "none") == "none":
             return False
@@ -1078,6 +1070,7 @@ class LiveDataService:
         entitled = self._entitled(artifact, manifest, viewer, kept)
         if include_rows:
             entitled = self._with_rows(artifact, viewer, entitled)
+        interval = timedelta(seconds=self._interval(artifact))
         for name, result in entitled.items():
             if result is None:
                 continue
@@ -1087,8 +1080,10 @@ class LiveDataService:
             verification = self._viewer_verification(manifest.get(name), viewer, stored, result, now)
             withheld = verified_metrics.withholds_rows(verification)
             connection = result.get("error_connection") if result.get("error") else None
+            due = refreshed is not None and (_earlier_day(result) or now - refreshed > interval)
             served[name] = {
                 **({"run_date": result["run_date"]} if result.get("run_date") else {}),
+                **({"due": due} if refreshed is not None else {}),
                 **fetch_live.reader_fields(result),
                 **({"error_connection": connection} if connection else {}),
                 "columns": [] if withheld else result.get("columns") or [],
