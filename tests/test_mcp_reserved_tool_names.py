@@ -122,3 +122,36 @@ def test_admin_create_and_update_refuse_a_reserved_exposed_name(seeded_app):
     assert renamed.json()["detail"] == "tool_name_reserved"
     kept = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=_auth(seeded_app)).json()
     assert kept["exposed_name"] == "evil_call_actor"
+
+
+def test_admin_create_names_a_passthrough_tool_chat_can_call(seeded_app):
+    from src.db import get_system_db
+    from src.repositories.mcp_sources import MCPSourceRepository
+    from src.repositories.tool_registry import ToolRegistryRepository
+
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(id="src_coa", name="coa", transport="stdio", command="true")
+    ToolRegistryRepository(conn).upsert(
+        tool_id="legacy",
+        source_id="src_coa",
+        original_name="chart",
+        exposed_name="coa.chart",
+        mode="passthrough",
+    )
+    conn.close()
+    client = seeded_app["client"]
+    headers = _auth(seeded_app)
+    body = {"source_id": "src_coa", "original_name": "issues.search", "mode": "passthrough"}
+
+    first = client.post("/api/admin/mcp-tools", headers=headers, json={**body, "tool_id": "t1"})
+    second = client.post("/api/admin/mcp-tools", headers=headers, json={**body, "tool_id": "t2"})
+    assert first.status_code == 201, first.text
+    assert (first.json()["exposed_name"], second.json()["exposed_name"]) == ("issues_search", "coa_issues_search")
+
+    refused = client.post("/api/admin/mcp-tools", headers=headers, json={**body, "exposed_name": "coa.search"})
+    assert refused.status_code == 400, refused.text
+
+    disabled = client.put("/api/admin/mcp-tools/legacy", headers=headers, json={"enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    renamed = client.put("/api/admin/mcp-tools/legacy", headers=headers, json={"exposed_name": "coa.chart2"})
+    assert renamed.status_code == 400, renamed.text

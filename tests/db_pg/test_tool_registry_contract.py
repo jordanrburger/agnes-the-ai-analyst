@@ -229,20 +229,6 @@ def test_materialize_without_schedule_rejected(repo):
         )
 
 
-def test_passthrough_name_a_chat_model_cannot_call_is_rejected(repo):
-    from src.repositories.tool_registry import PASSTHROUGH
-
-    with pytest.raises(ValueError, match="letters, digits"):
-        repo.upsert(
-            tool_id="t1",
-            source_id="src1",
-            original_name="coa_chart",
-            exposed_name="fi_chart_of_accounts.coa_chart",
-            mode=PASSTHROUGH,
-        )
-    assert repo.get("t1") is None
-
-
 # ---------------------------------------------------------------------------
 # projection_map (v119) — which materialized columns the linked-apps
 # projection reads. Both backends must agree on the dict-in / dict-out

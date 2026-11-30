@@ -36068,7 +36068,7 @@ export interface components {
         CreateToolRequest: {
             description?: string | null;
             enabled: boolean;
-            exposed_name: string;
+            exposed_name?: string | null;
             input_schema?: {
                 [key: string]: unknown;
             } | null;
@@ -42469,6 +42469,7 @@ export interface components {
             tool_count: number;
         };
         MCPToolCreated: {
+            exposed_name: string;
             tool_id: string;
         };
         MCPToolDetail: {

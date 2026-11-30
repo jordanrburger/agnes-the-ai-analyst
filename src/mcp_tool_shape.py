@@ -29,6 +29,7 @@ rejected would be the drift this module exists to prevent.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Iterable
 from typing import Any, Dict, List, Optional
 
 #: Verbs that make a tool name write-shaped. Kept character-for-character in
@@ -110,6 +111,24 @@ def passthrough_name_problem(name: Any) -> Optional[str]:
 
 def passthrough_name(*parts: str) -> str:
     return "_".join(_NOT_IN_PASSTHROUGH_NAME.sub("_", part) for part in parts if part)
+
+
+def passthrough_renames(
+    rows: Iterable[tuple[str, str]], is_reserved: Callable[[str], bool] = lambda _name: False
+) -> Dict[str, str]:
+    listed = list(rows)
+    taken = {name for _tool_id, name in listed}
+    renames: Dict[str, str] = {}
+    for tool_id, name in listed:
+        if passthrough_name_problem(name) is None:
+            continue
+        base = passthrough_name(name) or "tool"
+        candidate, suffix = base, 2
+        while candidate in taken or is_reserved(candidate):
+            candidate, suffix = f"{base}_{suffix}", suffix + 1
+        taken.add(candidate)
+        renames[tool_id] = candidate
+    return renames
 
 
 OPEN_ARGUMENTS_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": True}

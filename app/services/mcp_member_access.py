@@ -287,6 +287,14 @@ def _assign_exposed_names(source_name: str, names: list[str], taken: set[str]) -
     return assigned
 
 
+def free_passthrough_name(source_name: str, original_name: str) -> str | None:
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    taken = {t["exposed_name"] for t in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)}
+    return _assign_exposed_names(source_name, [original_name], taken).get(original_name)
+
+
 def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, source_name: str) -> list[str]:
     from src.repositories import tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
