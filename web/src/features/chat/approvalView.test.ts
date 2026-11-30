@@ -40,6 +40,24 @@ describe('approvalView destructive tools with a server sentence', () => {
     expect(view.code).toContain('orders')
   })
 
+  it('names the buttons with the verb the sentence uses', () => {
+    const view = approvalView(
+      {
+        ...passwordCard('{"slug":"sales","name":"TOKEN"}'),
+        tool: 'mcp__agnes-foundation__data_app_secret_unset',
+        preview: {
+          kind: 'action',
+          tool: 'data_app_secret_unset',
+          headline: 'Remove the secret',
+          destructive: true,
+          sentence: [{ text: 'Remove the secret “TOKEN” from the app “sales”.' }],
+        },
+      },
+      'Agnes',
+    )
+    expect([view.allowLabel, view.denyLabel]).toEqual(['Remove', "Don't remove"])
+  })
+
   it('leaves a check that changes nothing as a plain Allow', () => {
     const view = approvalView(
       {
