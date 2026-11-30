@@ -344,6 +344,32 @@ export function overviewMeta(rangeLabel: string, updatingToDays: number | null):
     : `Updating to the last ${updatingToDays} days — still showing ${rangeLabel}. ${ACTIVE_DAY_METHOD}`
 }
 
+function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
+  const accounts = strip.claude_accounts
+  if (!accounts) return []
+  if (accounts.enterprise_org + accounts.other_account + accounts.no_account === 0) return []
+  return [
+    {
+      id: 'claude-account',
+      title: 'Claude account',
+      meta: 'Which Claude account your Claude Code sessions ran under.',
+      body: (
+        <FactList
+          layout="grid"
+          facts={[
+            { label: 'Enterprise organization', value: formatNumber(accounts.enterprise_org) },
+            { label: 'Another account', value: formatNumber(accounts.other_account) },
+            { label: 'No account', value: formatNumber(accounts.no_account) },
+            { label: 'Not labelled', value: formatNumber(accounts.unknown) },
+          ]}
+        />
+      ),
+      footer:
+        'Sessions started in this period. Not labelled covers sessions before the account label existed, uploaded sessions, and other tools. No account means an API key, Bedrock or Vertex.',
+    },
+  ]
+}
+
 function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const { strip, days } = summary
   const sections: DetailSection[] = [
@@ -417,6 +443,7 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
         </div>
       ),
     },
+    ...claudeAccountSections(strip),
     {
       id: 'prompts',
       title: 'Your prompts',

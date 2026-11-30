@@ -186,6 +186,22 @@ def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
     return rows
 
 
+def _claude_accounts(user_id: str, since: datetime) -> dict[str, int] | None:
+    from src.repositories import use_pg
+    from src.session_telemetry.account import ACCOUNT_KINDS
+
+    if not use_pg():
+        return None
+    try:
+        found = usage_repo().sessions_by_claude_account(user_id, since)
+    except Exception:
+        logger.warning("could not read Claude account split for %s", user_id, exc_info=True)
+        return None
+    counts = {kind: found.get(kind, 0) for kind in ACCOUNT_KINDS}
+    counts["unknown"] = sum(n for kind, n in found.items() if kind not in ACCOUNT_KINDS)
+    return counts
+
+
 def build_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
     """The caller's own "Your activity" strip for ``[now - period_days,
     now)``: active days, sessions, the tools and data they reached for,
@@ -297,6 +313,8 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             }
         )
 
+    claude_accounts = _claude_accounts(user_id, since)
+
     start_date = since.date()
     end_date = datetime.now(UTC).date()
     return {
@@ -305,6 +323,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         "active_days": active_days,
         "sessions": sessions,
         "pending_sessions": pending_sessions,
+        "claude_accounts": claude_accounts,
         "daily": daily,
         "daily_available": daily_available,
         "tools_explored": tools_explored,
