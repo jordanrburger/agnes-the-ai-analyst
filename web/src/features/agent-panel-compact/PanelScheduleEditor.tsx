@@ -70,6 +70,7 @@ export function PanelScheduleEditor({
         onCadence={state.setCadence}
         onSkill={state.pickSkill}
         onSave={state.save}
+        cancelable
         onCancel={() => {
           state.reset()
           onDone(false)
