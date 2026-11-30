@@ -64,6 +64,7 @@ from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
 from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
+from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -11356,6 +11357,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "On by default where a model credential exists. Turning this off sends no scanned page to "
                         "the model provider. Read on every file; no restart required."
+                    ),
+                },
+                "daily_spend_cap_usd": {
+                    "kind": "float",
+                    "default": DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD,
+                    "hint": (
+                        "Most scan OCR may spend in one UTC day, in US dollars. At the cap scanned documents wait "
+                        "until 00:00 UTC; 0 stops scan OCR. Read on every check."
                     ),
                 },
             },
