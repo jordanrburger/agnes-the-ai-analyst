@@ -12,8 +12,7 @@ const SIZES = {
 const ROUNDS = 2
 const RETRY_MS = 4000
 
-const IMAGE_CLASS =
-  'tw:shrink-0 tw:rounded-md tw:border tw:border-border tw:object-cover tw:object-top'
+const IMAGE_CLASS = 'tw:shrink-0 tw:rounded-md tw:border tw:border-border tw:object-cover'
 
 const withQuery = (href: string, version: string | undefined, round: number) =>
   `${href}${version ? `&v=${encodeURIComponent(version)}` : ''}${round > 0 ? `&retry=${round}` : ''}`
@@ -55,7 +54,7 @@ export const FileThumb = ({
     else setAttempt(next)
   }
   const src = withQuery(thumbHref(chat, path), version, round)
-  const style = { width: box.width, height: box.height }
+  const style = { width: box.width, height: box.height, objectPosition: 'top' }
   if (expandable)
     return (
       <ExpandableImage
