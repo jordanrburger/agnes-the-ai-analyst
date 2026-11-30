@@ -10,6 +10,7 @@ from scripts.ci.frontend_gates_scope import changed_paths, load_config
 from scripts.ci.selection_rules import matches_any
 
 UI_GLOBS = ("web/**", "app/web/**")
+TEMPLATE = Path(__file__).resolve().parents[2] / ".github" / "pull_request_template.md"
 SECTION = re.compile(r"^##\s+Evidence\s*$(.*?)(?=^##\s|\Z)", re.DOTALL | re.MULTILINE | re.IGNORECASE)
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
@@ -25,11 +26,16 @@ def evidence_text(body: str) -> str:
     return HTML_COMMENT.sub("", match.group(1)).strip()
 
 
-def report(paths: list[str], body: str, inert: list[str]) -> tuple[str, str]:
+def template_placeholder() -> str:
+    return evidence_text(TEMPLATE.read_text(encoding="utf-8"))
+
+
+def report(paths: list[str], body: str, inert: list[str], placeholder: str = "") -> tuple[str, str]:
     ui = ui_paths(paths, inert)
     if not ui:
         return "not-ui", "No page or web-app file changed, so no product evidence is expected."
-    if evidence_text(body):
+    text = evidence_text(body)
+    if text and " ".join(text.split()) != " ".join(placeholder.split()):
         return "present", f"{len(ui)} web file(s) changed and the Evidence section is filled in."
     return (
         "missing",
@@ -45,7 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repo = Path(__file__).resolve().parents[2]
     inert = load_config().get("inert", [])
-    status, message = report(changed_paths(repo, args.base, args.head), os.environ.get("PR_BODY", ""), inert)
+    status, message = report(
+        changed_paths(repo, args.base, args.head), os.environ.get("PR_BODY", ""), inert, template_placeholder()
+    )
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     text = f"### Product evidence: {status}\n\n{message}\n\nReport-only: this check never blocks a merge.\n"
     if summary:
