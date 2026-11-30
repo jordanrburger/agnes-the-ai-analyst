@@ -13,6 +13,8 @@ UI_GLOBS = ("web/**", "app/web/**")
 TEMPLATE = Path(__file__).resolve().parents[2] / ".github" / "pull_request_template.md"
 SECTION = re.compile(r"^##\s+Evidence\s*$(.*?)(?=^##\s|\Z)", re.DOTALL | re.MULTILINE | re.IGNORECASE)
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+BOILERPLATE = re.compile(r"^.*(?:Generated with \[Claude Code\]|Co-Authored-By:).*$", re.MULTILINE | re.IGNORECASE)
+NOT_UI = re.compile(r"^[\s`*_]*not a ui change[\s`*_.]*$", re.IGNORECASE)
 
 
 def ui_paths(paths: list[str], inert: list[str]) -> list[str]:
@@ -23,7 +25,7 @@ def evidence_text(body: str) -> str:
     match = SECTION.search(body or "")
     if not match:
         return ""
-    return HTML_COMMENT.sub("", match.group(1)).strip()
+    return BOILERPLATE.sub("", HTML_COMMENT.sub("", match.group(1))).strip()
 
 
 def template_placeholder() -> str:
@@ -35,7 +37,8 @@ def report(paths: list[str], body: str, inert: list[str], placeholder: str = "")
     if not ui:
         return "not-ui", "No page or web-app file changed, so no product evidence is expected."
     text = evidence_text(body)
-    if text and " ".join(text.split()) != " ".join(placeholder.split()):
+    unfilled = not text or " ".join(text.split()) == " ".join(placeholder.split()) or NOT_UI.match(text)
+    if not unfilled:
         return "present", f"{len(ui)} web file(s) changed and the Evidence section is filled in."
     return (
         "missing",
