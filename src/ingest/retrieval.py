@@ -177,6 +177,7 @@ class SearchResults(list):
 # with the query can ever lose a genuinely vector-best candidate this way —
 # see search_with_meta's docstring for the accepted, documented trade-off.
 _VECTOR_SHORTLIST_SIZE = 500
+_RERANK_SCORE_STEP = 0.0001
 
 # Sentinel distinguishing "no q_vec argument given" (compute it via
 # embed_query, the original contract) from "q_vec=None" meaning "no vector is
@@ -807,16 +808,20 @@ def reaches_collections(scope: RetrievalScope) -> bool:
 def _rerank_top(
     top: list[tuple[float, dict[str, Any]]], query: str, reranker: RerankerConfig
 ) -> list[tuple[float, dict[str, Any]]]:
-    if len(top) < 2:
+    head, tail = top[: reranker.top_n], top[reranker.top_n :]
+    if len(head) < 2:
         return top
-    passages = [(chunk.get("text") or "")[: reranker.passage_chars] for _score, chunk in top]
+    passages = [(chunk.get("text") or "")[: reranker.passage_chars] for _score, chunk in head]
     try:
         relevance = rerank(reranker, query, passages, time.monotonic() + reranker.timeout_ms / 1000)
     except SearchModelError as exc:
         log.info("collections: re-ranking skipped: %s", exc)
         return top
-    order = sorted(range(len(top)), key=lambda i: (-relevance[i], i))
-    return [(score, top[i][1]) for (score, _chunk), i in zip(top, order, strict=True)]
+    order = sorted(range(len(head)), key=lambda i: (-relevance[i], i))
+    ranked: list[tuple[float, dict[str, Any]]] = []
+    for (score, _chunk), i in zip(head, order, strict=True):
+        ranked.append((min(score, ranked[-1][0] - _RERANK_SCORE_STEP) if ranked else score, head[i][1]))
+    return ranked + tail
 
 
 def _search_with_meta(
@@ -979,7 +984,9 @@ def _search_with_meta(
             dict(ch, embedding=embeddings.get(ch.get("id"))) for ch in body_chunks if ch.get("id") in shortlist_ids
         ]
 
-    reranker = reranker_config()
+    from app.switches import switch_value
+
+    reranker = reranker_config() if switch_value("collections_rerank") else None
     top, confidence = rank_chunks(body_chunks, query, k=max(k, reranker.top_n) if reranker else k, q_vec=q_vec)
     if reranker is not None and not body_timed_out:
         top = _rerank_top(top, query, reranker)

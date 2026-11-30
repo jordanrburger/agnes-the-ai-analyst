@@ -967,8 +967,15 @@ def rerank_endpoint(monkeypatch):
     server.server_close()
 
 
-def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fails(e2e_env, rerank_endpoint):
+def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fails(
+    e2e_env, rerank_endpoint, monkeypatch
+):
+    from app import switches
     from src.ingest.retrieval import search
+
+    real = switches.switch_value
+    on = {"collections_rerank": False}
+    monkeypatch.setattr(switches, "switch_value", lambda name: on[name] if name in on else real(name))
 
     cid = _seed(
         "rerank",
@@ -981,13 +988,12 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
     )
     scope = collection_scope([cid])
     query = "invoice payment terms"
-    rerank_endpoint["settings"][("reranker", "url")] = ""
     plain = search(scope, query, k=2)
     assert len(plain) == 2
     assert 3 not in [h["ordinal"] for h in plain]
     assert rerank_endpoint["requests"] == []
 
-    rerank_endpoint["settings"][("reranker", "url")] = f"http://127.0.0.1:{rerank_endpoint['port']}/v1/rerank"
+    on["collections_rerank"] = True
     rerank_endpoint.update(mode="error", favour="zzmarker")
     failed = search(scope, query, k=2)
     assert [h["chunk_id"] for h in failed] == [h["chunk_id"] for h in plain]
@@ -997,3 +1003,22 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
     assert len(hits) == 2
     assert hits[0]["ordinal"] == 3
     assert [h["score"] for h in hits] == [h["score"] for h in plain]
+
+    rerank_endpoint["settings"][("reranker", "top_n")] = 2
+    before = len(rerank_endpoint["requests"])
+    wide = search(scope, query, k=3)
+    assert len(wide) == 3
+    assert [len(r["documents"]) for r in rerank_endpoint["requests"][before:]] == [2]
+
+    rerank_endpoint["settings"].pop(("reranker", "top_n"))
+    tied = _seed(
+        "rerank-tie",
+        [
+            {"ordinal": 0, "text": "invoice payment terms alpha"},
+            {"ordinal": 1, "text": "invoice payment terms beta"},
+        ],
+    )
+    rerank_endpoint.update(favour="beta")
+    pair = search(collection_scope([tied]), query, k=2)
+    assert [h["ordinal"] for h in pair] == [1, 0]
+    assert pair[0]["score"] > pair[1]["score"]

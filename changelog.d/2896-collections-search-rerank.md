@@ -1,2 +1,2 @@
-### Changed
-- **Collections search re-ranks its best passages with the search re-ranker.** When `search.reranker.url` and `.model` are set, the best `search.reranker.top_n` passages of a Collections search are re-ordered by the re-ranking model, as artifact search already does, and the top `k` are returned. Without a re-ranker, or when it fails or is cut off by the search deadline, the order is unchanged.
+### Added
+- **Collections search can re-rank its best passages with the search re-ranker.** A new rollout switch, `features.collections_rerank` (off by default), makes a Collections search re-order its best `search.reranker.top_n` passages with the re-ranking model set under `search.reranker`, as artifact search does. The text of those passages goes to that re-ranker, which is why it is opt-in. Without a re-ranker, when it fails or when it answers later than `search.reranker.timeout_ms`, the order is unchanged.
