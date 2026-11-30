@@ -2813,11 +2813,11 @@ class LiveDataService:
             if not result.get("rows") and not result.get("result_id") and result.get("refreshed_at") is None:
                 checked[name] = result_records.public_entry(result)
                 continue
+            if _earlier_day(result) and not self.keeps_last_good():
+                continue
             try:
                 held = self._certified_hold(artifact, query, result, "viewer")
                 denied = held.message if held is not None else self._denial(query, viewer, result)
-                if denied is None and _earlier_day(result) and not self.keeps_last_good():
-                    denied = _EARLIER_DAY_TEXT
             except Exception:
                 log.warning("artifacts: could not re-check table access for query %s", name, exc_info=True)
                 denied = "your access to this query's tables could not be verified"
@@ -3490,9 +3490,6 @@ def _life_s(entry: dict, fallback: int) -> int:
 def _catalog_life_s(results: dict[str, Any], fallback: int) -> int:
     lives = [_life_s(e, fallback) for e in results.values() if isinstance(e, dict) and e.get("expires_at")]
     return max(lives) if lives else max(1, int(fallback))
-
-
-_EARLIER_DAY_TEXT = "these numbers are from an earlier day; refresh to see today's"
 
 
 def _result_unavailable() -> ArtifactError:

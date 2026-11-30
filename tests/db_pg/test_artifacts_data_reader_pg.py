@@ -11,8 +11,10 @@ person asking and is never stored.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -460,6 +462,36 @@ def test_a_viewer_version_by_an_unapproved_author_is_held_even_when_reviewed(cli
     response = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
     assert response.status_code == 409 and response.json()["error"] == "viewer_data_author_not_approved"
     assert stack["runner"].calls == []
+
+
+def test_with_retention_off_an_earlier_day_result_asks_for_a_refresh(client, stack, monkeypatch):
+    share = stack["artifact"]["share_id"]
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    from src.artifacts import code_review as cr
+
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked by hand", admin_id=OWNER, repo=stack["repo"]
+    )
+    stack["live"].limits = {**stack["live"].limits, "viewer_result_retention_s": 0}
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+    assert client.get(f"/p/{share}/data/revenue", headers=_auth(stack)).json()["rows"] == [[1]]
+
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    cache = stack["live"].cache
+    for key, raw in list(cache.values.items()):
+        if key.startswith("artdata:"):
+            payload = json.loads(raw)
+            for entry in payload["results"].values():
+                entry["run_date"] = yesterday
+            cache.values[key] = json.dumps(payload)
+
+    response = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
+    assert response.status_code == 409 and response.json()["error"] == "refresh_required"
+    manifest = client.get(f"/p/{share}/data", headers=_auth(stack)).json()
+    assert manifest["can_refresh"] is True
+    assert {q["name"]: q["refreshed_at"] for q in manifest["queries"]}["revenue"] is None
 
 
 EDITOR = "artdata-editor"

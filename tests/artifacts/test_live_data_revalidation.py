@@ -586,7 +586,7 @@ def test_a_result_from_an_earlier_day_is_labelled_with_its_day_and_due(world, re
         assert snapshot["rows"] == [[100000]] and snapshot["run_date"] == yesterday
         assert query["run_date"] == yesterday and query["refreshed_at"]
     else:
-        assert snapshot["rows"] == [] and "earlier day" in snapshot["last_error"]
+        assert snapshot is None and query["refreshed_at"] is None
 
 
 def test_a_changed_policy_revision_withholds_rows_produced_under_the_old_one(world):

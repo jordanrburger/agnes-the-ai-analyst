@@ -9,4 +9,4 @@
   you or from a report that asks the warehouse with your own account, which
   keep two refresh periods as before. Every open re-checks your access, and
   with the setting at 0 nothing changes except that numbers from an earlier
-  day are not shown.
+  day are not kept and are computed again when the report opens.

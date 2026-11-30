@@ -290,6 +290,23 @@ const scenarios = {
     return {refreshes: count('POST /refresh')};
   },
 
+  async earlier_day_dropped_refreshes_once() {
+    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
+      {name: 'a', refreshed_at: null, last_error: null}]};
+    routes = {
+      'GET /': [[200, kept], [200, {...kept, can_refresh: false}]],
+      'GET /a': [[409, {error: 'refresh_required'}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['today']]}}}]],
+    };
+    const Agnes = load();
+    await settle();
+    await runNext();
+    const shown = (await Agnes.data('a')).rows[0][0];
+    await settle();
+    return {shown, refreshes: count('POST /refresh')};
+  },
+
   async late_read_after_open_refresh() {
     const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
       {name: 'a', own_sign_in: true, refreshed_at: '1969-12-31T23:59:00+00:00'}]};
@@ -689,6 +706,7 @@ def test_parallel_cold_panels_share_one_refresh():
     assert plain["refreshes"] == 1 and plain["due"] is True and plain["painted"][0] == "old"
     assert plain["painted"][-1] == "new"
     assert _run("plain_not_due_on_open") == {"refreshes": 0}
+    assert _run("earlier_day_dropped_refreshes_once") == {"shown": "today", "refreshes": 1}
 
     result = _run("parallel_cold_panels")
     assert result["a"] == result["a2"] == [["a"]] and result["b"] == result["b2"] == [["b"]]
