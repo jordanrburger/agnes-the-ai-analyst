@@ -659,6 +659,26 @@ describe('transcript reducer', () => {
     },
   )
 
+  it('keeps a reaction turn that stays silent out of the transcript and names the reaction while it decides', () => {
+    const deciding = run([
+      frame({ type: 'assistant_message', content: 'Shall I build it?', turn_id: 'a' }),
+      frame({ type: 'done', turn_id: 'a' }),
+      frame({ type: 'activity', kind: 'reaction', emoji: '👎' }),
+      frame({ type: 'activity', kind: 'thinking' }),
+    ])
+    expect(deciding.activity).toEqual({ kind: 'reaction', tool: null, emoji: '👎' })
+    const state = run(
+      [
+        frame({ type: 'assistant_message', content: '', parts: [], turn_id: 'b' }),
+        frame({ type: 'done', turn_id: 'b' }),
+      ],
+      deciding,
+    )
+    expect(messages(state).map((m) => m.parts)).toEqual([
+      [{ type: 'text', text: 'Shall I build it?' }],
+    ])
+  })
+
   it('drops an answer cut short by a follow-up and keeps only the merged answer', () => {
     const state = run([
       frame({ type: 'token', text: 'half an answer', turn_id: 'a' }),

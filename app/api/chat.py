@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import re
@@ -2725,6 +2726,18 @@ def set_reaction(
             upsert=True,
             attrs={"verdict": verdict, "turn_id": body.turn_id},
         )
+    if body.emoji is not None:
+        try:
+            anyio.from_thread.run(
+                functools.partial(
+                    inbound.publish_control,
+                    chat_id,
+                    "reaction",
+                    extra={"turn_id": body.turn_id, "anchor": body.anchor, "emoji": body.emoji},
+                )
+            )
+        except Exception:
+            logger.warning("reaction %s: control message failed", chat_id, exc_info=True)
     return {"turn_id": body.turn_id, "anchor": body.anchor, "emoji": body.emoji}
 
 

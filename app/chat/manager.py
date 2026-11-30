@@ -362,6 +362,7 @@ _ROUTING_LEASE_TTL_SEC = 180
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
+_REACTION_TURN_SETTLE_SEC = 2.0
 _CRASH_LOG_KINDS = frozenset(
     {
         "runner_exception",
@@ -1029,6 +1030,10 @@ class UserMessageClaimBusy(Exception):
         self.client_msg_id = client_msg_id
 
 
+class ReactionTurnMoot(Exception):
+    pass
+
+
 class UserMessagePersistedButUndelivered(Exception):
     """``send_user_message`` wrote the user row but could not hand it to the
     runner (a stdin write, the inbound publish, an audit write failed).
@@ -1260,6 +1265,9 @@ class LiveSession:
     artifact_states_told: dict = field(default_factory=dict)
     memory_notes_told: dict = field(default_factory=dict)
     brain_page_told: bool = False
+    reaction_turn_due: float | None = None
+    reaction_batch: set[tuple[str, str, str]] = field(default_factory=set)
+    reaction_turns: dict[str, str] = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
     settings_card_outcomes_told: dict = field(default_factory=dict)
@@ -1768,6 +1776,32 @@ def _outstanding_turn_ids(live: LiveSession) -> list[str]:
     if live.turn_in_flight and live.turn_id and live.turn_id not in turns:
         turns.append(live.turn_id)
     return turns
+
+
+def _hide_no_reply(live: LiveSession, frame: dict) -> bool:
+    turn_id = _executing_turn_id(live)
+    if turn_id not in live.reaction_turns:
+        return False
+    ftype = frame.get("type")
+    if ftype == "token":
+        held = live.reaction_turns[turn_id] + str(frame.get("text") or "")
+        if chat_reactions.NO_REPLY.startswith(held.strip()):
+            live.reaction_turns[turn_id] = held
+            return True
+        frame["text"] = held
+        del live.reaction_turns[turn_id]
+    elif ftype == "assistant_message":
+        del live.reaction_turns[turn_id]
+        if str(frame.get("content") or "").strip() == chat_reactions.NO_REPLY:
+            frame["content"] = ""
+            frame["parts"] = [
+                part
+                for part in frame.get("parts") or []
+                if not (part.get("type") == "text" and str(part.get("text") or "").strip() == chat_reactions.NO_REPLY)
+            ]
+    elif ftype == "done":
+        del live.reaction_turns[turn_id]
+    return False
 
 
 def _executing_turn_id(live: LiveSession) -> str | None:
@@ -8435,6 +8469,8 @@ class ChatManager:
                 live, frame, self._done_completion(frame, live)
             ):
                 continue
+            if live.reaction_turns and _hide_no_reply(live, frame):
+                continue
             # Arrival mark for the chat.tool_call duration fallback — taken
             # before the fan-out below, so a slow sink on THIS frame never
             # reads as tool time (the producers' own ``emitted_at`` stamps
@@ -10059,6 +10095,7 @@ class ChatManager:
         continuation_note: str = "",
         pending_admission: dict[str, Any] | None = None,
         approval_resume: dict[str, str] | None = None,
+        reaction_keys: frozenset[tuple[str, str, str]] | None = None,
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
@@ -10143,6 +10180,7 @@ class ChatManager:
         states_to_tell: dict = {}
         notes_to_tell: dict = {}
         reactions_to_tell: list[dict[str, Any]] = []
+        reactions_fresh: list[dict[str, Any]] = []
         posts_consumed_upto: Any = None
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
@@ -10150,6 +10188,8 @@ class ChatManager:
         write_started = False
         try:
             async with live._stdin_lock:
+                if reaction_keys is not None and (live.turn_in_flight or live.turns_undone):
+                    raise ReactionTurnMoot(live.chat_id)
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
                 if pending_admission is not None:
                     reason = await self._pending_refusal_reason(live.chat_id, pending_admission)
@@ -10170,7 +10210,15 @@ class ChatManager:
                     if app_edits:
                         text = data_app_edit_notes.note_for(app_edits) + text
                     reactions_to_tell = await asyncio.to_thread(chat_reactions.untold, live.chat_id)
-                    if reactions_to_tell:
+                    if reaction_keys is not None:
+                        reactions_fresh = await asyncio.to_thread(chat_reactions.untold, live.chat_id, reaction_keys)
+                        if chat_reactions.last_emoji(reactions_fresh) is None:
+                            raise ReactionTurnMoot(live.chat_id)
+                        fresh_ids = {row["id"] for row in reactions_fresh}
+                        earlier = [row for row in reactions_to_tell if row["id"] not in fresh_ids]
+                        reactions_to_tell = reactions_fresh + earlier
+                        text = chat_reactions.turn_note_for(reactions_fresh, earlier) + text
+                    elif reactions_to_tell:
                         text = chat_reactions.note_for(reactions_to_tell) + text
                     text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                     text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
@@ -10276,6 +10324,8 @@ class ChatManager:
                     raise TimeoutError
                 stdin = live.handle.stdin
                 write_started = True
+                if reaction_keys is not None:
+                    live.reaction_turns[queued_turn_id] = ""
                 stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
                 if standing_version is not None:
@@ -10409,6 +10459,10 @@ class ChatManager:
         # call here is what tells a rail row anywhere that this conversation
         # started working, no matter which surface sent the message.
         self._publish_status(live)
+        if reaction_keys is not None and live.turn_in_flight and live.turn_id == new_turn_id:
+            cue = {"type": "activity", "kind": "reaction", "emoji": chat_reactions.last_emoji(reactions_fresh)}
+            await self._broadcast(live, cue, offload_stamp=True)
+            live.live_activity = cue
         # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
         # path that delivers one funnels through here with the row already
         # persisted — send_user_message and produce_inbound_user_message both
@@ -12715,6 +12769,15 @@ class ChatManager:
                                 await self._deliver_outside_content(live)
                             except Exception:
                                 logger.exception("inbound consumer: outside content delivery failed for %s", chat_id)
+                        elif command == "reaction":
+                            self.queue_reaction_turn(
+                                chat_id,
+                                (
+                                    str(entry.get("turn_id") or ""),
+                                    str(entry.get("anchor") or ""),
+                                    str(entry.get("emoji") or ""),
+                                ),
+                            )
                         elif command == "question":
                             # Question answer forwarded from a non-owning
                             # gateway — same posture as "approval" above. The
@@ -13577,6 +13640,77 @@ class ChatManager:
             finally:
                 if claim is not None:
                     await critical_thread(claim.release)
+
+    def queue_reaction_turn(self, chat_id: str, key: tuple[str, str, str]) -> None:
+        live = self._live.get(chat_id)
+        if live is None or self._shutting_down:
+            return
+        live.reaction_batch.add(key)
+        live.reaction_turn_due = time.monotonic() + _REACTION_TURN_SETTLE_SEC
+        name = "reaction-turn:" + chat_id
+        for finished in [task for task in live.tasks if task.get_name() == name and task.done()]:
+            live.tasks.remove(finished)
+        if not any(task.get_name() == name for task in live.tasks):
+            live.tasks.append(asyncio.create_task(self._reaction_turn_when_settled(live), name=name))
+
+    async def _reaction_turn_when_settled(self, live: LiveSession) -> None:
+        while live.reaction_turn_due is not None:
+            wait = live.reaction_turn_due - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+                continue
+            live.reaction_turn_due = None
+            batch = frozenset(live.reaction_batch)
+            live.reaction_batch.clear()
+            if self._live.get(live.chat_id) is not live:
+                return
+            try:
+                await self._start_reaction_turn(live.chat_id, batch)
+            except ReactionTurnMoot:
+                continue
+            except Exception as exc:
+                logger.info("chat %s: reaction turn not started (%s)", live.chat_id, exc)
+
+    async def _start_reaction_turn(self, chat_id: str, batch: frozenset[tuple[str, str, str]]) -> None:
+        from app.switches import switch_value
+
+        if not await asyncio.to_thread(switch_value, "chat_reaction_turns"):
+            return
+        live = self._live.get(chat_id)
+        if (
+            live is None
+            or self._shutting_down
+            or live.surface != Surface.WEB.value
+            or live.handle is None
+            or live.state != SessionState.ACTIVE
+            or live.fenced
+            or live.quiescing
+            or live.turn_in_flight
+            or live.turns_undone
+            or live.pending_approvals
+            or live.pending_questions
+            or live.pending_confirmation is not None
+            or getattr(live, "channel_seat", False)
+        ):
+            return
+        if chat_reactions.last_emoji(await asyncio.to_thread(chat_reactions.untold, chat_id, batch)) is None:
+            return
+        sender = live.user_email
+        await self._refuse_if_job_session_busy(chat_id, None)
+        await self._refuse_revoked_main_conversation(chat_id)
+        await self._refuse_if_computers_off(chat_id, live)
+        await self._durable.verify_dispatchable(live)
+        await enforce_sender_limits(self._repo, self._config, sender, chat_id)
+        reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
+        try:
+            if _turn_gated(live):
+                await self._companion_gate(chat_id, sender, live, stage="turn")
+            await self._deliver_local_user_message(
+                live, "", turn_id=str(uuid4()), sender_email=sender, reaction_keys=batch
+            )
+        finally:
+            if reserved:
+                self._release_resume_reservation(chat_id)
 
     async def _background_deadline(self, binding: dict) -> None:
         from app.chat.agent_run_cancel import request_cancel
@@ -15573,9 +15707,9 @@ async def enforce_sender_limits(
     # say "budget", never read as a context overflow the engine should have
     # compacted away (TCRD-291). ``0`` disables the cap.
     if config.max_session_tokens > 0:
-        session_tokens = repo.session_total_tokens(chat_id)
+        session_tokens = await asyncio.to_thread(repo.session_total_tokens, chat_id)
         if session_tokens >= config.max_session_tokens:
-            segment = repo.get_session(chat_id)
+            segment = await asyncio.to_thread(repo.get_session, chat_id)
             if segment is not None and (
                 segment.agent_thread in ("main", "topic") or segment.profile == WORKFLOW_DESIGNER_SLUG
             ):
@@ -15598,7 +15732,9 @@ async def enforce_sender_limits(
     # the window rather than being a free retry) and only rejected if
     # the count including it exceeds the configured cap.
     try:
-        attempt_count = coordination().incr(ChatManager._msg_window_key(sender), ttl_s=_MSG_WINDOW_TTL_SEC)
+        attempt_count = await asyncio.to_thread(
+            coordination().incr, ChatManager._msg_window_key(sender), ttl_s=_MSG_WINDOW_TTL_SEC
+        )
     except CoordinationUnavailable:
         logger.warning("message-rate check: coordination backend unavailable; allowing message for %s", sender)
         attempt_count = 0

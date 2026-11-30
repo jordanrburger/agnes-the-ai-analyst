@@ -40,10 +40,12 @@ export function useChatApprovalLevel({
   api,
   agentId,
   isDefault,
+  known = true,
 }: {
   api: ApiClient
   agentId: string | null
   isDefault: boolean
+  known?: boolean
 }): {
   level: ChatApprovalLevel | null
   failed: boolean
@@ -55,6 +57,7 @@ export function useChatApprovalLevel({
   const queryKey = [...APPROVAL_LEVEL_QUERY_KEY, agent ?? 'default']
   const read = useQuery({
     queryKey,
+    enabled: known,
     staleTime: 30_000,
     retry: false,
     queryFn: async () => {

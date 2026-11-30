@@ -98,6 +98,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
+            "src/search/collection_copy.py",
+            "src/search/collection_mirror.py",
             "src/knowledge_packaging.py",
             "connectors/sharepoint/",
             "app/api/admin_extraction.py",

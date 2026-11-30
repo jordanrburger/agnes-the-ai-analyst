@@ -42,7 +42,6 @@ STOPPED = "stopped"
 CLOSED = "closed"
 ANSWERED = "answered"
 ASK_EXPIRES = timedelta(days=14)
-PARTY = "party"
 
 
 @dataclass(frozen=True)
@@ -236,8 +235,6 @@ def offer_after_turn(
         return waiting
     candidates = eligible(user, now=now)
     found = match(text, candidates, embed=_embedder()) if candidates else None
-    if found is None and candidates and autopilot():
-        found = (candidates[0], PARTY)
     if found is None:
         return None
     item, how = found

@@ -29808,6 +29808,7 @@ export interface components {
             to: string;
         };
         AgentMessageOut: {
+            agent_id: string;
             conversation_id: string;
             note: string;
             status: string;
@@ -37401,6 +37402,7 @@ export interface components {
             closed_at: string | null;
             closed_by: string | null;
             confirmed_at: string | null;
+            conflict?: components["schemas"]["MemoryConflictOut"] | null;
             context: string | null;
             decided_at: string | null;
             decider_ids: string[];
@@ -43291,6 +43293,22 @@ export interface components {
             budget_too_small: boolean;
             position: number;
             runs_at: string | null;
+        };
+        MemoryConflictOut: {
+            current: components["schemas"]["MemoryConflictSideOut"];
+            new: components["schemas"]["MemoryConflictSideOut"];
+            question: string;
+            subject: string;
+        };
+        MemoryConflictSideOut: {
+            also?: string[];
+            choice: "new" | "current";
+            item_id?: string | null;
+            label: string;
+            said_at: string | null;
+            said_by: string[];
+            statement: string;
+            url?: string | null;
         };
         MemoryCosignIn: {
             domain_id: string;
