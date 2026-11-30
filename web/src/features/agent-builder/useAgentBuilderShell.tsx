@@ -65,6 +65,7 @@ import { useIngredientSections } from './useIngredientSections'
 import { useScheduleTemplate } from './useScheduleTemplate'
 
 const BACK = { href: '/agents', label: 'All agents' }
+const AUTOSAVE_MS = 1200
 
 function leaveCopy(isNew: boolean, name: string): LeaveCopy {
   return isNew
@@ -131,7 +132,9 @@ export function useAgentBuilderShell(
   api: ApiClient,
   search: BuilderSearch,
   isAdmin: boolean,
+  mode: 'builder' | 'settings' = 'builder',
 ): AgentBuilderView {
+  const settingsMode = mode === 'settings'
   const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
   const moreOpenNow = useRef(false)
   const dropFiles = useRef<((files: File[]) => void) | null>(null)
@@ -280,13 +283,14 @@ export function useAgentBuilderShell(
       open: change(was.id === agentId ? was.open : initialOpen),
     }))
   const moreOpen =
-    moreChoice?.id === agentId
+    settingsMode ||
+    (moreChoice?.id === agentId
       ? moreChoice.open
       : (isAdmin && !builder.isNew) ||
         (!!ready && plannedSurfaces(ready.agent.surfaces) > 0) ||
         autonomy.customized ||
         !!search.tool ||
-        (!!linked && !isCoreSection(linked))
+        (!!linked && !isCoreSection(linked)))
   const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
   const [seenLink, setSeenLink] = useState(linked)
   if (seenLink !== linked) {
@@ -318,6 +322,14 @@ export function useAgentBuilderShell(
     instructionsHidden,
   )
   const sectionWork = [...autonomy.pending, ...more.pending]
+  const autosaveAgent = builder.load.kind === 'ready' ? builder.load.agent : null
+  const autosaveWork = builder.dirty || sectionWork.length > 0
+  const saveAllRef = useRef<() => Promise<unknown>>(async () => undefined)
+  useEffect(() => {
+    if (!settingsMode || builder.isNew || !autosaveWork || builder.saving) return
+    const timer = window.setTimeout(() => void saveAllRef.current(), AUTOSAVE_MS)
+    return () => window.clearTimeout(timer)
+  }, [settingsMode, builder.isNew, autosaveWork, builder.saving, autosaveAgent, sectionWork.length])
   const saveAll = async () => {
     if (builder.isNew) return builder.save()
     const agentChanged = builder.dirty
@@ -345,6 +357,7 @@ export function useAgentBuilderShell(
       setCommitting(false)
     }
   }
+  saveAllRef.current = saveAll
   const saveTemplate = useMutation({
     mutationFn: async (draft: { name: string; description: string }) => {
       if (builder.load.kind !== 'ready') throw new Error('not loaded')
@@ -741,5 +754,38 @@ export function useAgentBuilderShell(
       />
     ),
   }
-  return { shell, about }
+  if (!settingsMode) return { shell, about }
+  const settingsHeader: BuilderShellProps['header'] = {
+    title: name,
+    subtitle: 'Advanced settings',
+    back: {
+      href: `/agents?open=${encodeURIComponent(agent.id)}`,
+      label: `Back to ${name}’s chat`,
+    },
+    mark: <AgentAvatar seed={agent.id} size={32} kind="named" />,
+    status: headerStatus(row, agent),
+    ...(editable && !sharedEditor
+      ? {
+          secondaryAction: canShare ? (
+            <ShareButton row={row} onClick={() => setSharing(true)} />
+          ) : undefined,
+          primaryAction: agent.status === 'draft' ? markReady : undefined,
+          menu,
+          menuLabel: `More actions for ${name}`,
+        }
+      : {}),
+  }
+  return {
+    shell: {
+      header: settingsHeader,
+      config: shell.config,
+      configLabel: 'Advanced settings',
+      configHint: editable ? 'changes save as you make them' : undefined,
+      dirty: shell.dirty,
+      leave: shell.leave,
+      tabParam: shell.tabParam,
+      settingsOnly: true,
+    },
+    about,
+  }
 }

@@ -94,7 +94,24 @@ export interface BuilderChatLead {
   approvals?: never
 }
 
-type BuilderLead = BuilderConversationLead | BuilderPreviewLead | BuilderChatLead
+export interface BuilderSettingsLead {
+  settingsOnly: true
+  chat?: never
+  chatLabel?: never
+  chatDrop?: never
+  conversation?: never
+  preview?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
+
+type BuilderLead =
+  | BuilderConversationLead
+  | BuilderPreviewLead
+  | BuilderChatLead
+  | BuilderSettingsLead
 
 export type BuilderShellProps = BuilderShellBase & BuilderLead
 
@@ -479,6 +496,18 @@ export function BuilderShell(props: BuilderShellProps) {
         <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
       </div>
     )
+  if ('settingsOnly' in props && props.settingsOnly)
+    return (
+      <div className="builder-shell builder-shell--settings">
+        <PageHeader {...header} />
+        <div className="builder-shell__settings">
+          <Pane label={configLabel} hint={configHint} progress={configAside}>
+            {config}
+          </Pane>
+        </div>
+        <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
+      </div>
+    )
   const lead =
     props.chatLabel !== undefined ? (
       <ChatPane label={props.chatLabel} drop={props.chatDrop}>
@@ -488,7 +517,7 @@ export function BuilderShell(props: BuilderShellProps) {
       <Pane label={props.preview.label} hint={props.preview.hint}>
         {props.preview.children}
       </Pane>
-    ) : (
+    ) : props.conversation ? (
       <Conversation
         conversation={props.conversation}
         intro={props.intro}
@@ -496,7 +525,7 @@ export function BuilderShell(props: BuilderShellProps) {
         notes={props.notes}
         approvals={props.approvals}
       />
-    )
+    ) : null
   const pane = (
     <Pane
       label={configLabel}

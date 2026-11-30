@@ -190,3 +190,30 @@ describe('BuilderShell chatDrop', () => {
     expect(onFiles).not.toHaveBeenCalled()
   })
 })
+
+describe('BuilderShell settingsOnly', () => {
+  it('shows the configuration alone, with no conversation or preview pane', async () => {
+    const rootRoute = createRootRoute()
+    const page = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/',
+      component: () => (
+        <BuilderShell
+          header={{ title: 'Brain', subtitle: 'Advanced settings' }}
+          settingsOnly
+          configLabel="Advanced settings"
+          configHint="changes save as you make them"
+          config={<p>Triggers</p>}
+        />
+      ),
+    })
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([page]),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    render(<RouterProvider router={router} />)
+    expect(await screen.findByText('Triggers')).toBeInTheDocument()
+    expect(screen.getByText('changes save as you make them')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Conversation' })).toBeNull()
+  })
+})

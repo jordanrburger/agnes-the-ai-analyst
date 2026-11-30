@@ -1,0 +1,14 @@
+{
+  "path": "/agents/settings",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Agent settings",
+    "chrome": "app",
+    "guard": "agent_profiles",
+    "admin": false
+  },
+  "gate": {}
+}
