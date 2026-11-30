@@ -392,6 +392,29 @@ def test_a_fresh_respawn_of_a_cancelled_session_is_refused(tmp_path, evidence, m
     assert asyncio.run(run()) == (1, False)
 
 
+def test_a_kill_run_by_the_inbound_consumer_finishes_so_it_can_acknowledge(tmp_path):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+
+    async def run():
+        session, _ws, live = await _live_session(mgr)
+        if live.inbound_task is not None:
+            live.inbound_task.cancel()
+
+        async def consumer():
+            await mgr.kill(session.id, reason="remote_kill")
+            await asyncio.sleep(0)
+            return "acknowledged"
+
+        live.inbound_task = asyncio.create_task(consumer())
+        result = await live.inbound_task
+        for handle in provider.spawned:
+            handle.emit_eof()
+        return result, session.id in mgr._live
+
+    assert asyncio.run(run()) == ("acknowledged", False)
+
+
 def test_a_failed_teardown_keeps_the_identity_and_a_retry_on_the_same_sandbox_confirms(tmp_path, evidence):
     _, sessions = evidence
     provider = VerifyingProvider()

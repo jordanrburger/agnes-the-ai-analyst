@@ -12834,9 +12834,6 @@ class ChatManager:
                                 )
                                 return
                             inbound.publish_kill_ack(chat_id, op_id, ok=True)
-                            # kill() just cancelled this very task (see
-                            # LiveSession.inbound_task) — stop consuming
-                            # instead of racing the pending cancellation.
                             return
                         if command == "cancel" and entry.get("signal_only") and entry.get("turn_id"):
                             try:
@@ -14607,7 +14604,7 @@ class ChatManager:
         # LiveSession.inbound_task's docstring) precisely so it survives
         # every pause/respawn in between — teardown is the one place that
         # must stop it explicitly.
-        if live.inbound_task is not None:
+        if live.inbound_task is not None and live.inbound_task is not asyncio.current_task():
             live.inbound_task.cancel()
         if fixed_retired:
             pass
