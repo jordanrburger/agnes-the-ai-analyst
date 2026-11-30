@@ -10,6 +10,7 @@ const computer = (over: Partial<Computer> = {}): Computer =>
     name: 'My computer',
     status: 'running',
     ready: true,
+    browser: true,
     held: false,
     view_path: '/computers/c1/view/vnc.html',
     screens: [
@@ -48,9 +49,16 @@ const shownScreen = (node: Computer, follow?: { sessionId?: string; agentId?: st
 }
 
 describe('a computer screen beside a conversation', () => {
-  it('shows the screen of the conversation that is watching it', () => {
+  it('shows only the screen of the conversation that is watching it', () => {
     expect(shownScreen(computer(), { sessionId: 'chat_two', agentId: 'a1' })).toBe(
       'Screen of Writer',
+    )
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+  })
+
+  it('shows the shared desktop while agents have no browsers of their own', () => {
+    expect(shownScreen(computer({ browser: false, screens: [] }), { sessionId: 'chat_two' })).toBe(
+      'Screen of My computer',
     )
   })
 

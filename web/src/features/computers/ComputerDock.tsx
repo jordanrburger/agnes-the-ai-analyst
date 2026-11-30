@@ -48,7 +48,7 @@ function DockBody({
   hand: ReturnType<typeof useHand>
 }) {
   const pick = useScreenPick(computer, follow, true)
-  const noScreen = pick.shown ? undefined : NO_AGENT_SCREEN_TO_TAKE
+  const noScreen = pick.followOnly && !pick.shown ? NO_AGENT_SCREEN_TO_TAKE : undefined
   const askedBy = computer.hand_request?.session_id
   const askedHere = !askedBy || askedBy === follow?.sessionId
   const status = computerStatus(computer, true)
@@ -89,7 +89,7 @@ function DockBody({
       {askedHere ? (
         <HandRequestCard
           computer={computer}
-          blockedReason={control.disabledReason}
+          blockedReason={control.disabledReason ?? noScreen}
           onTake={() => hand.take.mutate(computer)}
         />
       ) : null}

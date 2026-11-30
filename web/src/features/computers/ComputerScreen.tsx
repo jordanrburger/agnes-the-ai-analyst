@@ -60,9 +60,10 @@ type ComputerScreenItem = NonNullable<Computer['screens']>[number]
 export function useScreenPick(
   computer: Computer | undefined,
   follow?: ScreenFollow,
-  followOnly = false,
+  pinned = false,
 ): ScreenPick {
   const screens = computer?.screens ?? []
+  const followOnly = pinned && Boolean(computer?.browser)
   const [choice, setChoice] = useState<string | null>(null)
   const followed =
     screens.find((screen) => follow?.sessionId && screen.session_id === follow.sessionId) ??
