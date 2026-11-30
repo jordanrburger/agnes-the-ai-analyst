@@ -16,7 +16,7 @@ from src.corporate_memory.candidates import candidate_item_id
 from src.corporate_memory.check_budget import CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_judge import ClaimJudge, Judge
-from src.corporate_memory.check_recovery import FAILING_CHECK_KEY, NEEDS_RECHECK
+from src.corporate_memory.check_recovery import CHECKED_REVISION_KEY, FAILING_CHECK_KEY, NEEDS_RECHECK
 from src.corporate_memory.check_runner import (
     _BUDGET,
     _DEADLINE,
@@ -236,6 +236,7 @@ def _propose_update(
             "reason": UPDATE_REASON.format(question=first["question"]),
         }
         payload[NEEDS_PERSON_KEY] = NEEDS_RECHECK
+        payload[CHECKED_REVISION_KEY] = current["revision"]
         payload[FAILING_CHECK_KEY] = {
             "question": first["question"],
             "result": _evidence(evaluation, first, failed[0])["evidence_quote"],

@@ -13105,8 +13105,10 @@ owner is an admin, so an agent never decides what goes into its own memory.
 evidence rows of the proposals behind those revisions, newest first, at most 50;
 both carry `disputed`, true while an open proposal contradicts the item, and
 `retired_at`; the single item also carries `open_proposals`, `[{id, action, title,
-statement, role}]`, the open proposals the reader may see whose `role` is
-`target` (it changes or retires the item) or `conflict` (it names the item as conflicting)),
+statement, role, closes_on_retire}]`, the open proposals the reader may see whose `role` is
+`target` (it changes or retires the item) or `conflict` (it names the item as conflicting),
+and whose `closes_on_retire` says how retiring the item closes it: `approve`, `reject` or
+`null` when it stays in Review),
 `GET /api/memory/items/{item_id}/usage` (`limit`, 1-200, default 50: the chat
 conversations that were delivered or retrieved the item, newest first, as
 `{usage: [{source, thread_id, revision, kind, user_id, first_seen_at,
@@ -13118,9 +13120,10 @@ counts distinct conversations) and
 `422`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
-all curate. Retiring an item also closes its open `retire` proposals as applied, decided by
+all curate. Retiring an item also closes its open `retire` proposals as applied and an
+unchanged proposal filed because the item's check stopped passing as rejected, both decided by
 the person who retired it. A retired
-item answers `409 target_not_active` on a second retire (which still closes a retire proposal left open), and an unknown one
+item answers `409 target_not_active` on a second retire (which still closes those proposals if left open), and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
