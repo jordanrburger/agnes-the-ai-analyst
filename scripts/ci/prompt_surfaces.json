@@ -685,7 +685,8 @@
         "memory"
       ],
       "symbols": [
-        "system_prompt"
+        "system_prompt",
+        "repair_instruction"
       ]
     },
     {
@@ -734,7 +735,8 @@
       "kind": "feature_prompt",
       "flows": [
         "agent_run",
-        "tool_calling"
+        "tool_calling",
+        "chat_answer"
       ],
       "symbols": [
         "PROMPT"
@@ -747,7 +749,11 @@
         "chat_answer"
       ],
       "symbols": [
-        "compose_voice_instruction"
+        "compose_voice_instruction",
+        "opening_turn",
+        "warning_turn",
+        "goodbye_turn",
+        "apology_text"
       ]
     },
     {
@@ -757,7 +763,11 @@
         "agent_run"
       ],
       "symbols": [
-        "compose_instruction"
+        "compose_instruction",
+        "opening_turn",
+        "opening_facts_turn",
+        "silence_repeat_turn",
+        "silence_goodbye_turn"
       ]
     },
     {
