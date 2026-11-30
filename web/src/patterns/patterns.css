@@ -12655,10 +12655,24 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   scrollbar-width: thin;
 }
 
+.chat-stage__probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100px;
+  height: 0;
+  overflow-y: scroll;
+  visibility: hidden;
+  pointer-events: none;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+}
+
 .chat-stage__foot {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  margin-inline: var(--chat-gutter-start, 0px) var(--chat-gutter-end, 0px);
 }
 
 .chat-stage[data-overlay] > .chat-stage__foot {
@@ -12667,13 +12681,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   bottom: 0;
   left: var(--chat-gutter-start, 0px);
   z-index: 2;
+  margin-inline: 0;
   max-height: calc(100% - 8rem);
   padding-top: var(--space-4);
   background: linear-gradient(to bottom, transparent, var(--ds-surface) var(--space-4));
   pointer-events: none;
 }
 
-.chat-layout__main:has(> .chat-stage[data-overlay]) > .chat-gutter.chat-gutter {
+.chat-layout__main.chat-layout__main:has(> .chat-stage) > .chat-gutter.chat-gutter {
   width: calc(100% - var(--chat-gutter-start, 0px) - var(--chat-gutter-end, 0px));
   margin-inline: auto;
   box-sizing: border-box;

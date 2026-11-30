@@ -18,42 +18,33 @@ export const ChatStage = ({
 }) => {
   const stage = useRef<HTMLDivElement>(null)
   const foot = useRef<HTMLDivElement>(null)
+  const probe = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
     const root = stage.current
     const bottom = foot.current
-    if (!overlay || !root || !bottom || typeof ResizeObserver === 'undefined') return
+    const ruler = probe.current
+    if (!root || !bottom || !ruler) return
     const host = root.parentElement ?? root
-    const scroller = () => root.querySelector<HTMLElement>('.chat-transcript')
     const both = bothEdges()
     const measure = () => {
-      const el = scroller()
-      const gutters = el ? el.offsetWidth - el.clientWidth : 0
+      const gutters = ruler.offsetWidth - ruler.clientWidth
       host.style.setProperty(FOOT, `${bottom.offsetHeight}px`)
       host.style.setProperty(GUTTER_START, `${both ? gutters / 2 : 0}px`)
       host.style.setProperty(GUTTER_END, `${both ? gutters / 2 : gutters}px`)
     }
     measure()
+    if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
-    const watch = () => {
-      observer.disconnect()
-      observer.observe(bottom)
-      observer.observe(root)
-      const el = scroller()
-      if (el) observer.observe(el)
-      measure()
-    }
-    watch()
-    const swaps = new MutationObserver(watch)
-    swaps.observe(root, { childList: true })
+    observer.observe(bottom)
+    observer.observe(root)
     return () => {
       observer.disconnect()
-      swaps.disconnect()
       host.style.removeProperty(FOOT)
       host.style.removeProperty(GUTTER_START)
       host.style.removeProperty(GUTTER_END)
     }
-  }, [overlay])
+  }, [])
 
   return (
     <div
@@ -61,6 +52,7 @@ export const ChatStage = ({
       className="chat-stage tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col"
       data-overlay={overlay ? '' : undefined}
     >
+      <div ref={probe} className="chat-stage__probe" aria-hidden="true" />
       {body}
       <div ref={foot} className="chat-stage__foot">
         {children}
