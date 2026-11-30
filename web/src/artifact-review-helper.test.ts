@@ -568,7 +568,9 @@ describe('artifact review helper bilingual documents', () => {
     )
     const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
     expect(twins.map((m) => m.textContent).join('')).toBe('PeopleAgents')
-    expect(document.querySelector('[lang="en"]')!.textContent).toBe('Lanes People Agents are a colour.')
+    expect(document.querySelector('[lang="en"]')!.textContent).toBe(
+      'Lanes People Agents are a colour.',
+    )
   })
 
   it('keeps the whole translation highlighted when the quote is only part of a word there', () => {
