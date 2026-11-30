@@ -162,6 +162,17 @@ class ArtifactSearchSectionsPgRepository:
             ).all()
         return [r[0] for r in rows]
 
+    def template_signature(self, fingerprint: str) -> tuple[int, int]:
+        with self._engine.connect() as conn:
+            count, newest = conn.execute(
+                sa.text(
+                    "SELECT count(*), COALESCE(max(generation), 0) FROM artifact_search_sections "
+                    "WHERE model_fingerprint = :fp AND embedding IS NOT NULL"
+                ),
+                {"fp": fingerprint},
+            ).one()
+        return int(count), int(newest)
+
     @contextmanager
     def template_lock(self) -> Iterator[bool]:
         with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:

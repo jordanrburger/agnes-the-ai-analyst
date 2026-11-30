@@ -1450,3 +1450,35 @@ def test_template_sections_do_not_crowd_out_a_target_on_the_one_index(state_back
         )
     monkeypatch.setattr(nearby, "ANN_WIDE", 2)
     assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [target]
+
+
+def test_template_detection_runs_again_only_after_the_sections_changed(
+    state_backend, seeded_app_both, memory_index, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links, templates
+    from src.repositories import artifacts_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 3)
+    links._templates_seen.clear()
+    copies = [_create(c, me, f"Component {n}", f"Done|omega{FILLER}", f"Other|plain{FILLER}") for n in "ABCD"]
+    _indexed(*copies)
+
+    def flagged() -> int:
+        with artifacts_repo().engine.connect() as conn:
+            return conn.execute(sa.text("SELECT count(*) FROM artifact_search_sections WHERE template")).scalar_one()
+
+    links._detect_templates(_config())
+    assert flagged() == 8
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_sections SET template = false"))
+
+    links._detect_templates(_config())
+    assert flagged() == 0
+
+    _indexed(_create(c, me, "Component E", f"Done|omega{FILLER}", f"Other|plain{FILLER}"))
+    links._detect_templates(_config())
+    assert flagged() == 10
