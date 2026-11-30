@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC
 from typing import Any
 
@@ -14,6 +15,7 @@ from src.access_policy_schema import reader_masked_columns
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
 from src.repositories import sync_state_repo, table_registry_repo, users_repo
+from src.sql_ident import quote_ident
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
@@ -33,10 +35,14 @@ ENGAGEMENT_METRICS = (
     "claude_code_sessions",
     "claude_code_commits",
     "claude_code_pull_requests",
+    "claude_code_lines_added",
+    "claude_code_lines_removed",
 )
 SCOPE_COLUMNS = ("date", "user_id", "email")
 USAGE_COLUMNS = (*SCOPE_COLUMNS, "actor_type", "product", "total_tokens", "requests")
-ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *ENGAGEMENT_METRICS)
+LINE_METRICS = ("claude_code_lines_added", "claude_code_lines_removed")
+ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *(metric for metric in ENGAGEMENT_METRICS if metric not in LINE_METRICS))
+NUMERIC_TYPE = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL")
 
 
 LEADERS_TOP_N = 10
@@ -73,7 +79,7 @@ def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckD
 
 def _governed_source(
     analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, columns: tuple[str, ...]
-) -> tuple[str, dict, frozenset[str]] | None:
+) -> tuple[str, dict, frozenset[str], frozenset[str]] | None:
     relation = policied_relation(row["id"], user)
     synced = analytics.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_name = ?", [relation.view_name]
@@ -98,7 +104,8 @@ def _governed_source(
     masked = (
         reader_masked_columns(row.get("access_policy_sql") or "", relation.params) if relation.policied else frozenset()
     )
-    return source, relation.params, masked
+    numbers = frozenset(column[0] for column in described if NUMERIC_TYPE.match(str(column[1])))
+    return source, relation.params, masked, numbers
 
 
 def _synced_at(row: dict) -> str | None:
@@ -122,8 +129,8 @@ def _scope(
         'min("date")',
         'max("date")',
         'count(DISTINCT user_id) FILTER (WHERE "date" >= $since)',
-        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND email IS DISTINCT FROM $me)',
-        *(f'sum({column}) FILTER (WHERE "date" >= $since)' for column in sums),
+        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND lower(email) IS DISTINCT FROM $me)',
+        *(f'sum({quote_ident(column)}) FILTER (WHERE "date" >= $since)' for column in sums),
     )
     first_day, last_day, people, others, *totals = analytics.execute(
         f"SELECT {', '.join(selects)} FROM {source} WHERE {where}", {**bound, **params}
@@ -142,9 +149,12 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
     governed = _governed_source(analytics, row, user, USAGE_COLUMNS)
     if governed is None:
         return None
-    source, bound, _ = governed
+    source, bound, masked, numbers = governed
+    tokens_sum, requests_sum = (
+        f"sum({quote_ident(column)})" if column in numbers else "NULL" for column in ("total_tokens", "requests")
+    )
     products = analytics.execute(
-        "SELECT product, sum(total_tokens), sum(requests) "
+        f"SELECT product, {tokens_sum}, {requests_sum} "
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since GROUP BY product ORDER BY 2 DESC NULLS LAST, product',
         {**bound, "since": params["since"]},
     ).fetchall()
@@ -157,11 +167,18 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
             {"product": product, "tokens": tokens, "requests": requests, "counted_by_otel": product == OTEL_PRODUCT}
             for product, tokens, requests in products
         ],
-        "leaderboard": None if scope["only_you"] else _leaderboard(analytics, source, bound, params),
+        "leaderboard": None if scope["only_you"] else _leaderboard(analytics, source, bound, params, masked, numbers),
     }
 
 
-def _leaderboard(analytics: duckdb.DuckDBPyConnection, source: str, bound: dict, params: dict) -> dict | None:
+def _leaderboard(
+    analytics: duckdb.DuckDBPyConnection,
+    source: str,
+    bound: dict,
+    params: dict,
+    masked: frozenset[str],
+    numbers: frozenset[str],
+) -> dict | None:
     from app.services.activity_summary import (
         leaderboard_teams,
         pooled_small_teams,
@@ -173,22 +190,31 @@ def _leaderboard(analytics: duckdb.DuckDBPyConnection, source: str, bound: dict,
 
     if not switch_value("activity_leaderboard"):
         return None
-    people = analytics.execute(
+    if "email" in masked or not {"total_tokens", "requests"} <= numbers:
+        return None
+    measured = analytics.execute(
         "SELECT lower(email), "
-        f"sum(total_tokens) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), "
-        f"sum(requests) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), "
-        f"sum(total_tokens) FILTER (WHERE NOT ({OUTSIDE_CLAUDE_CODE})), "
-        'count(DISTINCT "date") '
+        f"coalesce(sum(total_tokens) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
+        f"coalesce(sum(requests) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
+        f"coalesce(sum(total_tokens) FILTER (WHERE NOT ({OUTSIDE_CLAUDE_CODE})), 0), "
+        'count(DISTINCT "date"), sum(total_tokens), sum(requests) '
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
         {**bound, "since": params["since"]},
     ).fetchall()
+    if any(tokens is None or requests is None for *_, tokens, requests in measured):
+        return None
+    people = [row[:5] for row in measured]
+    if people and all(email == params["me"] for email, *_ in people):
+        return None
     if not people:
         return {"rows": [], "top_count": 0, "teams": []}
-    if any(tokens is None or requests is None for _, tokens, requests, _, _ in people):
+    try:
+        all_users = users_repo().list_all()
+        teams, no_team = leaderboard_teams(all_users)
+    except Exception:
+        logger.warning("could not read the teams for the claude enterprise leaderboard", exc_info=True)
         return None
-    all_users = users_repo().list_all()
     user_by_email = {str(u.get("email") or "").lower(): u for u in all_users if u.get("email")}
-    teams, no_team = leaderboard_teams(all_users)
     teams_for_user = team_names_by_user(teams)
     rows = [
         {
@@ -253,10 +279,12 @@ def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, par
     governed = _governed_source(analytics, row, user, ENGAGEMENT_COLUMNS)
     if governed is None:
         return None
-    source, bound, masked = governed
-    scope, totals = _scope(analytics, row, source, bound, params, "TRUE", ENGAGEMENT_METRICS)
-    measured = list(zip(ENGAGEMENT_METRICS, totals, strict=True))
-    hidden = set(masked)
+    source, bound, masked, numbers = governed
+    summed = tuple(metric for metric in ENGAGEMENT_METRICS if metric in numbers)
+    scope, totals = _scope(analytics, row, source, bound, params, "TRUE", summed)
+    found = dict(zip(summed, totals, strict=True))
+    measured = [(metric, found.get(metric)) for metric in ENGAGEMENT_METRICS]
+    hidden = set(masked) | (set(ENGAGEMENT_METRICS) - numbers)
     if all(value is None for value in totals):
         hidden.update(ENGAGEMENT_METRICS)
     counts = [

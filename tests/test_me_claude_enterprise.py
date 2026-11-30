@@ -14,7 +14,11 @@ class FakeAnalytics:
 
     def usage_rows(self, start, end):
         yesterday = datetime.now(UTC).date() - timedelta(days=1)
-        person = {"analyst": ("analyst@test.com", "u1"), "other": ("other@test.com", "u2")}
+        person = {
+            "analyst": ("analyst@test.com", "u1"),
+            "other": ("other@test.com", "u2"),
+            "coder": ("coder@test.com", "u3"),
+        }
         actors = {
             name: {"type": "user_actor", "email_address": email, "user_id": uid}
             for name, (email, uid) in person.items()
@@ -23,6 +27,7 @@ class FakeAnalytics:
             (yesterday, actors["analyst"], "chat", 10),
             (yesterday, actors["analyst"], "claude_code", 500),
             (yesterday, actors["other"], "cowork", 7),
+            (yesterday, actors["coder"], "claude_code", 40),
             (yesterday, {"type": "service_account_actor"}, "chat", 9000),
             (yesterday - timedelta(days=60), actors["analyst"], "chat", 4000),
         ]
@@ -39,8 +44,15 @@ class FakeAnalytics:
         if day != datetime.now(UTC).date() - timedelta(days=2):
             return []
         return [
-            {"user": {"id": uid, "email_address": email}, "chat_metrics": {"message_count": messages}}
-            for uid, email, messages in (("u1", "analyst@test.com", 3), ("u2", "other@test.com", 40))
+            {
+                "user": {"id": uid, "email_address": email},
+                "chat_metrics": {"message_count": messages},
+                "claude_code_metrics": {"core_metrics": {"lines_of_code": {"added_count": added}}},
+            }
+            for uid, email, messages, added in (
+                ("u1", "analyst@test.com", 3, 120),
+                ("u2", "other@test.com", 40, 0),
+            )
         ]
 
 
@@ -111,27 +123,50 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
 
     grant_table_via_package(conn, ENGAGEMENT, "analyst1", group_name="engagement-readers")
     engagement = read()["engagement"]
-    assert (engagement["people"], engagement["counts"]) == (1, [{"metric": "chat_messages", "value": 3}])
+    assert engagement["people"] == 1
+    assert [(c["metric"], c["value"]) for c in engagement["counts"]] == [
+        ("chat_messages", 3),
+        ("claude_code_lines_added", 120),
+    ]
 
     policy(USAGE, None)
     policy(ENGAGEMENT, f"SELECT * EXCLUDE (email) FROM {ENGAGEMENT}")
     open_usage = read()
     everyone = open_usage["usage"]
     assert open_usage["engagement"] is None
-    assert (everyone["people"], everyone["only_you"], everyone["tokens_outside_claude_code"]) == (2, False, 17)
+    assert (everyone["people"], everyone["only_you"], everyone["tokens_outside_claude_code"]) == (3, False, 17)
     assert everyone["last_day"] == (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
     board = everyone["leaderboard"]
     assert [
         (r["rank"], r["display_name"], r["tokens"], r["claude_code_tokens"], r["is_me"]) for r in board["rows"]
-    ] == [(1, "Analyst", 10, 500, True), (2, "other", 7, 0, False)]
-    assert board["top_count"] == 2
+    ] == [(1, "Analyst", 10, 500, True), (2, "other", 7, 0, False), (3, "coder", 0, 40, False)]
+    assert board["top_count"] == 3
 
     listed = ", ".join(
         f"CAST(NULL AS BIGINT) AS {metric}" if metric == "cowork_sessions" else metric for metric in ENGAGEMENT_METRICS
     )
     policy(ENGAGEMENT, f'SELECT "date", user_id, email, {listed} FROM {ENGAGEMENT}')
     partly = {count["metric"]: count["value"] for count in read()["engagement"]["counts"]}
-    assert partly == {"chat_messages": 43, "cowork_sessions": None}
+    assert partly == {"chat_messages": 43, "cowork_sessions": None, "claude_code_lines_added": 120}
+
+    redacted = ", ".join(
+        "'Redacted' AS claude_code_lines_added" if metric == "claude_code_lines_added" else metric
+        for metric in ENGAGEMENT_METRICS
+        if metric != "claude_code_lines_removed"
+    )
+    policy(ENGAGEMENT, f'SELECT "date", user_id, email, {redacted} FROM {ENGAGEMENT}')
+    policy(
+        USAGE,
+        f"SELECT \"date\", user_id, email, actor_type, product, 'Redacted' AS total_tokens, requests FROM {USAGE}",
+    )
+    text = read()
+    assert {count["metric"]: count["value"] for count in text["engagement"]["counts"]} == {
+        "chat_messages": 43,
+        "claude_code_lines_added": None,
+        "claude_code_lines_removed": None,
+    }
+    assert {(p["tokens"], p["requests"]) for p in text["usage"]["products"]} == {(None, 1), (None, 2)}
+    assert text["usage"]["leaderboard"] is None
 
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS BIGINT) AS total_tokens) FROM {USAGE}")
     masks = ", ".join(f"CAST(NULL AS BIGINT) AS {metric}" for metric in ENGAGEMENT_METRICS)
@@ -139,5 +174,5 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     masked = read()
     assert masked["usage"]["tokens_outside_claude_code"] is None
     assert masked["usage"]["leaderboard"] is None
-    assert {(p["tokens"], p["requests"]) for p in masked["usage"]["products"]} == {(None, 1)}
+    assert {(p["tokens"], p["requests"]) for p in masked["usage"]["products"]} == {(None, 1), (None, 2)}
     assert {count["value"] for count in masked["engagement"]["counts"]} == {None}

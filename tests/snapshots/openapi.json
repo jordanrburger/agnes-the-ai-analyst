@@ -5352,7 +5352,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -45607,7 +45607,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -100915,6 +100915,22 @@
           "action": {
             "title": "Action",
             "type": "string"
+          },
+          "closes_on_retire": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "reject"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an unedited proposal filed because the item's check stopped passing; null when it stays in Review, including when the reader may not decide it.",
+            "title": "Closes On Retire"
           },
           "id": {
             "title": "Id",
@@ -163504,6 +163520,25 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TakeControlBody": {
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The screen to take, by its `display`: an agent's screen from `screens`, or any other value (the owner's own screen is `:99`) for the owner's own screen. It wins over a pending hand request. Without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen.",
+            "title": "Display"
+          }
+        },
+        "title": "TakeControlBody",
         "type": "object"
       },
       "TaskContact": {
@@ -288978,7 +289013,7 @@
     },
     "/api/memory/items/{item_id}/retire": {
       "post": {
-        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that\nis already retired answers `409 target_not_active` and still closes any retire proposal left open.",
+        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done, and an unchanged proposal opened because the item's re-check\nfailed closes as rejected, since retiring is one of the two answers it asks for; other open proposals stay in\nReview. Each item's `open_proposals` says which way retiring closes each one (`closes_on_retire`).\nRetiring an item that is already retired answers `409 target_not_active` and still closes any of those proposals\nleft open.",
         "operationId": "retire_memory_item_api_memory_items__item_id__retire_post",
         "parameters": [
           {
@@ -318466,7 +318501,7 @@
     },
     "/api/v1/computers/{computer_id}/hand-back": {
       "post": {
-        "description": "Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
+        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
         "operationId": "hand_back_api_v1_computers__computer_id__hand_back_post",
         "parameters": [
           {
@@ -320170,7 +320205,7 @@
     },
     "/api/v1/computers/{computer_id}/take-control": {
       "post": {
-        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
+        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. `display` names the screen to take (the one the owner is looking at): an agent's screen, or the owner's own for any display no live agent screen has; without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
         "operationId": "take_control_api_v1_computers__computer_id__take_control_post",
         "parameters": [
           {
@@ -320199,6 +320234,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TakeControlBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
