@@ -29,6 +29,10 @@ class AppMenuItem(BaseModel):
     label: str
     path: str = Field(description="The page's path inside the app, as the app declares it.")
     href: str = Field(description="`/apps/view/<slug>?tab=<tab id>`.")
+    aliases: list[str] = Field(
+        default_factory=list,
+        description="Other declared pages that open the same screen; visiting one marks this item.",
+    )
 
 
 class AppMenuSection(BaseModel):
@@ -42,7 +46,7 @@ class AppMenuSection(BaseModel):
     )
     more: list[AppMenuItem] = Field(
         default_factory=list,
-        description="The app's other declared pages, covered ones included, in declared order.",
+        description="The app's other declared pages, neither listed nor covered, in declared order.",
     )
 
 
@@ -95,7 +99,10 @@ def _present(
         if tab_id in tabs
     ]
     covers = _covered(items, tabs)
-    shown = {item.tab_id for item in items}
+    for tab_id in covers:
+        owner = next(item for item in items if _pathname(item.path) == _pathname(tabs[tab_id][1]))
+        owner.aliases.append(tab_id)
+    shown = {item.tab_id for item in items} | set(covers)
     more = [
         AppMenuItem(tab_id=tab_id, label=label, path=path, href=_href(section["app_slug"], tab_id))
         for tab_id, (label, path) in tabs.items()

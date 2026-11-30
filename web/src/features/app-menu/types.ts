@@ -3,6 +3,7 @@ export interface AppMenuItem {
   label: string
   path: string
   href: string
+  aliases?: string[]
 }
 
 export interface AppMenuSection {

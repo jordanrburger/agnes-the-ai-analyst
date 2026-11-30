@@ -12744,6 +12744,14 @@
       },
       "AppMenuItem": {
         "properties": {
+          "aliases": {
+            "description": "Other declared pages that open the same screen; visiting one marks this item.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "href": {
             "description": "`/apps/view/<slug>?tab=<tab id>`.",
             "title": "Href",
@@ -12818,7 +12826,7 @@
             "type": "string"
           },
           "more": {
-            "description": "The app's other declared pages, covered ones included, in declared order.",
+            "description": "The app's other declared pages, neither listed nor covered, in declared order.",
             "items": {
               "$ref": "#/components/schemas/AppMenuItem"
             },

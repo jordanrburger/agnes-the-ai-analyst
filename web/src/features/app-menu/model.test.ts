@@ -36,6 +36,14 @@ describe('itemIsActive', () => {
   })
 })
 
+describe('itemIsActive with a duplicate page', () => {
+  it('marks the item whose screen the duplicate opens', () => {
+    const withAlias = { ...income, aliases: ['financials'] }
+    expect(itemIsActive(financial, withAlias, '/apps/view/finance', '?tab=financials')).toBe(true)
+    expect(itemIsActive(financial, cash, '/apps/view/finance', '?tab=financials')).toBe(false)
+  })
+})
+
 describe('sectionOf', () => {
   it('finds the section of one app', () => {
     expect(sectionOf([financial], 'finance')?.label).toBe('Financial')

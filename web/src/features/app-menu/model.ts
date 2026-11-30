@@ -16,7 +16,8 @@ export function itemIsActive(
   searchStr: string,
 ): boolean {
   if (pathname !== appViewPath(section.app_slug)) return false
-  return new URLSearchParams(searchStr).get('tab') === item.tab_id
+  const tab = new URLSearchParams(searchStr).get('tab')
+  return tab === item.tab_id || (tab !== null && (item.aliases ?? []).includes(tab))
 }
 
 export function sectionOf(

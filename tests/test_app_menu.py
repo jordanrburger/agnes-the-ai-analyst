@@ -100,39 +100,31 @@ class TestAppMenu:
                         "label": "Cash flow",
                         "path": "/app/cash",
                         "href": "/apps/view/finance?tab=cash-flow",
+                        "aliases": [],
                     },
                     {
                         "tab_id": "income-statement",
                         "label": "Income statement",
                         "path": "/app/financials?lens=income",
                         "href": "/apps/view/finance?tab=income-statement",
+                        "aliases": ["balance-sheet", "financials"],
                     },
                 ],
                 "covers": ["balance-sheet", "financials"],
                 "more": [
                     {
-                        "tab_id": "balance-sheet",
-                        "label": "Balance sheet",
-                        "path": "/app/financials?lens=balance",
-                        "href": "/apps/view/finance?tab=balance-sheet",
-                    },
-                    {
                         "tab_id": "entities",
                         "label": "Entities",
                         "path": "/app/settings/entities",
                         "href": "/apps/view/finance?tab=entities",
-                    },
-                    {
-                        "tab_id": "financials",
-                        "label": "Financials",
-                        "path": "/app/financials",
-                        "href": "/apps/view/finance?tab=financials",
+                        "aliases": [],
                     },
                     {
                         "tab_id": "home",
                         "label": "Home",
                         "path": "/app/",
                         "href": "/apps/view/finance?tab=home",
+                        "aliases": [],
                     },
                 ],
             }

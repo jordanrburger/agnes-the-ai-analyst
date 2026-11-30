@@ -30419,6 +30419,7 @@ export interface components {
             status: "accepted" | "late" | "ignored";
         };
         AppMenuItem: {
+            aliases?: string[];
             href: string;
             label: string;
             path: string;

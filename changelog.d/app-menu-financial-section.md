@@ -18,7 +18,9 @@
   is a dead end; folding the section keeps the current page visible under its name. With the
   sidebar collapsed, the section is one icon that opens its pages (click or keyboard), marked
   current on any of them. On a phone the section flows with the menu, which opens at the
-  current page. `GET /api/app-menu` returns the other pages as `more`.
+  current page. A page that only repeats a listed one (same screen, another view of it) marks
+  that page instead of showing separately. `GET /api/app-menu` returns the other pages as
+  `more` and the repeats as each item's `aliases`.
 - **Search (⌘K) finds an app's pages** from its left-menu section, including the ones under
   More pages.
 - **"Skip to Ask Agnes"** jumps from the page header straight to the Ask box under an app.

@@ -17,7 +17,10 @@ import { APP_MENU_KEY, APP_MENU_LABEL_MAX, APP_MENU_MAX_ITEMS, moveItem, section
 interface Page {
   id: string
   label: string
+  path: string
 }
+
+const pathOnly = (path: string) => path.split('?', 1)[0]?.replace(/\/+$/, '') || '/'
 
 function readIds(value: string): string[] {
   try {
@@ -45,6 +48,10 @@ function PagePicker({
   const byId = new Map(pages.map((page) => [page.id, page]))
   const set = (ids: string[]) => onChange(JSON.stringify(ids))
   const rest = pages.filter((page) => !chosen.includes(page.id))
+  const chosenPaths = new Set(
+    pages.filter((page) => chosen.includes(page.id)).map((page) => pathOnly(page.path)),
+  )
+  const leftOut = rest.filter((page) => !chosenPaths.has(pathOnly(page.path)))
   const full = chosen.length >= APP_MENU_MAX_ITEMS
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
@@ -67,11 +74,11 @@ function PagePicker({
         onMove={(from, to) => set(moveItem(chosen, from, to))}
         empty="No pages yet. Add the pages people should reach from the menu."
       />
-      {rest.length > 0 && (
+      {leftOut.length > 0 && (
         <p className="tw:text-xs tw:text-muted-foreground">
-          {rest.length === 1
+          {leftOut.length === 1
             ? 'The one page left out stays reachable under More pages… at the end of the section and in search.'
-            : `The ${rest.length} pages left out stay reachable under More pages… at the end of the section and in search.`}
+            : `The ${leftOut.length} pages left out stay reachable under More pages… at the end of the section and in search.`}
         </p>
       )}
       {rest.length > 0 && (
@@ -158,7 +165,7 @@ export function AppMenuSettings({
     return <StateView size="inline" state="loading" message="Loading the app's pages…" />
   const pages: Page[] = (access.data?.tabs ?? [])
     .filter((tab) => tab.id !== ROOT_TAB)
-    .map((tab) => ({ id: tab.id, label: tab.label }))
+    .map((tab) => ({ id: tab.id, label: tab.label, path: tab.path }))
   if (pages.length === 0)
     return (
       <p className="tw:text-muted-foreground">
