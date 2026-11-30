@@ -374,7 +374,6 @@
   let libraryPages = [];
   let libraryPromise = null;
   let appPages = [];
-  let appPagesPromise = null;
   let agents = [];
   let topics = [];
   let topicsPromise = null;
@@ -477,16 +476,13 @@
   }
 
   function loadAppPages() {
-    if (!appPagesPromise) {
-      appPagesPromise = getJSON("/api/app-menu")
-        .then((data) => {
-          appPages = appMenuPages(data);
-        })
-        .catch(() => {
-          appPages = [];
-        });
-    }
-    return appPagesPromise;
+    return getJSON("/api/app-menu")
+      .then((data) => {
+        appPages = appMenuPages(data);
+      })
+      .catch(() => {
+        appPages = [];
+      });
   }
 
   function runServerSearch(query) {

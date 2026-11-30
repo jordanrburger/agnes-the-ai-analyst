@@ -189,11 +189,13 @@ function DataAppViewRoute() {
   const menu = useAppMenu(pinsOn && running, false)
   const menuSection = sectionOf(menu.data?.sections, slug)
   const menuShown = menuSection !== null && menuSection.items.length > 0
-  const menuTabs = menuSection?.items.map((item) => ({
-    id: item.tab_id,
-    label: item.label,
-    path: item.path,
-  }))
+  const menuTabs = menuSection
+    ? [...menuSection.items, ...(menuSection.more ?? [])].map((item) => ({
+        id: item.tab_id,
+        label: item.label,
+        path: item.path,
+      }))
+    : undefined
   const declared = tabsOf(
     access.data?.tabs && access.data.tabs.length > 0 ? access.data.tabs : menuTabs,
     app?.name ?? 'App',
@@ -265,6 +267,16 @@ function DataAppViewRoute() {
     reload(activeTabId)
   }, [activeTabId])
   useEffect(() => () => window.clearTimeout(arrivalTimer.current), [])
+  const opsOpen = search.ops !== undefined
+  useEffect(() => {
+    if (!opsOpen) return
+    window.clearTimeout(arrivalTimer.current)
+    arriving.current = null
+    navigatesInPlace.current = false
+    frameTabRef.current = activeTabId
+    frameShows.current = activeTabId
+    setFrameTabId(activeTabId)
+  }, [opsOpen, activeTabId])
   const frameTab = declared.find((tab) => tab.id === frameTabId && tab.id !== ROOT_TAB) ?? activeTab
   const knownTabs = useRef<ReadonlySet<string>>(new Set())
   knownTabs.current = new Set(declared.filter((tab) => tab.id !== ROOT_TAB).map((tab) => tab.id))
@@ -927,7 +939,7 @@ function DataAppViewRoute() {
             onLoadStart={setFrameLoadStart}
           />
         )
-        const skipToAsk = canAsk ? (
+        const skipToAsk = canAsk && availability.enabled ? (
           <AppLink
             href="#ask-agnes"
             className="skip-link skip-link--ask"

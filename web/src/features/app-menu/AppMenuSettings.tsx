@@ -1,9 +1,9 @@
 import { useMemo, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button } from '@keboola/design'
-import { PlusIcon } from '@keboola/design/icons'
+import { Button, Combobox } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
-import { OverflowMenu } from '../../patterns/OverflowMenu'
+import { ApiError } from '../../api/errors'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { ReorderList } from '../../patterns/ReorderList'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
@@ -11,6 +11,7 @@ import type { FormSections } from '../../patterns/FormPage'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY } from '../data-app-detail/keys'
 import { ROOT_TAB } from '../data-app-view/model'
+import { quickSearchKeys } from '../quick-search/api'
 import { appMenuApi } from './api'
 import { APP_MENU_KEY, APP_MENU_LABEL_MAX, APP_MENU_MAX_ITEMS, moveItem, sectionOf } from './model'
 
@@ -37,12 +38,14 @@ function PagePicker({
   pages,
   value,
   onChange,
+  errors,
 }: {
   label: string
   help: ReactNode
   pages: Page[]
   value: string
   onChange: (value: string) => void
+  errors: string[]
 }) {
   const chosen = readIds(value)
   const byId = new Map(pages.map((page) => [page.id, page]))
@@ -74,6 +77,11 @@ function PagePicker({
         onMove={(from, to) => set(moveItem(chosen, from, to))}
         empty="No pages yet. Add the pages people should reach from the menu."
       />
+      {errors.length > 0 && (
+        <p role="alert" className="tw:text-sm tw:text-destructive">
+          {errors[0]}
+        </p>
+      )}
       {leftOut.length > 0 && (
         <p className="tw:text-xs tw:text-muted-foreground">
           {leftOut.length === 1
@@ -81,28 +89,23 @@ function PagePicker({
             : `The ${leftOut.length} pages you leave out stay off the menu; people still reach them from links inside the app.`}
         </p>
       )}
-      {rest.length > 0 && (
-        <div>
-          <OverflowMenu
-            label="Add a page"
-            align="start"
-            items={rest.map((page) => ({
-              label: page.label,
-              disabled: full,
-              disabledReason: full
-                ? `A section holds up to ${APP_MENU_MAX_ITEMS} pages.`
-                : undefined,
-              onSelect: () => set([...chosen, page.id]),
-            }))}
-            trigger={
-              <Button type="button" variant="secondary" size="small">
-                <PlusIcon aria-hidden size={16} />
-                Add a page
-              </Button>
-            }
+      {rest.length > 0 &&
+        (full ? (
+          <p className="tw:text-xs tw:text-muted-foreground">
+            {`A section holds up to ${APP_MENU_MAX_ITEMS} pages. Take one out to add another.`}
+          </p>
+        ) : (
+          <Combobox<Page>
+            aria-label="Add a page"
+            placeholder="Add a page…"
+            items={rest}
+            value={null}
+            filter={(page, query) => matchesAllTerms(page.label, query)}
+            itemToStringLabel={(page) => page.label}
+            isItemEqualToValue={(a, b) => a.id === b.id}
+            onValueChange={(page) => page && set([...chosen, page.id])}
           />
-        </div>
-      )}
+        ))}
     </div>
   )
 }
@@ -211,6 +214,7 @@ export function AppMenuSettings({
               pages={pages}
               value={field.value}
               onChange={field.onChange}
+              errors={field.errors}
             />
           ),
         },
@@ -237,12 +241,18 @@ export function AppMenuSettings({
         } else {
           const label = typeof values.label === 'string' ? values.label.trim() : ''
           const ids = readIds(typeof values.pages === 'string' ? values.pages : '[]')
-          if (label === '') throw new Error('Name the section.')
-          if (ids.length === 0) throw new Error('Add at least one page.')
+          const missing = [
+            ...(label === '' ? [{ field: 'label', message: 'Name the section.' }] : []),
+            ...(ids.length === 0 ? [{ field: 'pages', message: 'Add at least one page.' }] : []),
+          ]
+          if (missing.length > 0) throw new ApiError('Check the highlighted fields.', 422, missing)
           await client.save(slug, { label, tab_ids: ids, position: 0 })
           toast('Saved to the left menu', 'success')
         }
-        await queryClient.invalidateQueries({ queryKey: APP_MENU_KEY })
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: APP_MENU_KEY }),
+          queryClient.invalidateQueries({ queryKey: quickSearchKeys.sources }),
+        ])
       },
     },
     `${slug}:${current ? current.label : ''}:${current?.items.map((i) => i.tab_id).join(',') ?? ''}`,

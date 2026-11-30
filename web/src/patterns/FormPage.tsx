@@ -149,6 +149,7 @@ export interface CustomFieldProps {
   help?: ReactNode
   value: string
   onChange: (value: string) => void
+  errors: string[]
 }
 
 export interface FieldAction {
@@ -952,6 +953,7 @@ function FieldControl({
               help,
               value: String(field.state.value ?? ''),
               onChange: (value) => field.handleChange(value),
+              errors: field.state.meta.errors.filter(Boolean).map(String),
             })
           case 'toggle':
             return <field.SwitchField description={help}>{spec.label}</field.SwitchField>

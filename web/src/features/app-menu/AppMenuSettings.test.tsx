@@ -90,4 +90,16 @@ describe('AppMenuSettings', () => {
     expect(await screen.findByText('Remove “Financial” from the left menu?')).toBeInTheDocument()
     expect(fake.DELETE).not.toHaveBeenCalled()
   })
+
+  it('shows a missing section name at the name field', async () => {
+    const user = userEvent.setup()
+    const fake = fakeApi(true)
+    renderSettings(fake.api)
+    const name = await screen.findByDisplayValue('Financial')
+    await user.clear(name)
+    await user.type(name, '   ')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Name the section.')).toBeInTheDocument()
+    expect(screen.queryByText('Check the highlighted fields.')).toBeNull()
+  })
 })
