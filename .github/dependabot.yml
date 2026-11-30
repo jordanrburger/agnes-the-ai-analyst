@@ -42,6 +42,8 @@ updates:
     groups:
       web-minor-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "@keboola/design"
 
   - package-ecosystem: "github-actions"
     directory: "/"
