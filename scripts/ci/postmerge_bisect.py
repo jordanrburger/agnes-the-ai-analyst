@@ -668,6 +668,11 @@ def cmd_triage(args: argparse.Namespace) -> int:
     result["unattributed_jobs"] = unattributed
     result["unreadable_jobs"] = unreadable
     candidates = [t for t in failed if not is_quarantined(t, quarantine)]
+    if not failed and (unattributed or unreadable):
+        result["note"] = (
+            f"no test to re-run: {', '.join(unattributed + unreadable)} failed without a readable failing test; "
+            "read the run"
+        )
     result["quarantined"] = [t for t in failed if t not in candidates]
     run_at = pytest_runner(
         ["-n", "logical"] if len(candidates) > 8 else [], installed_hash, lane_install(job["name"] for job in lane)

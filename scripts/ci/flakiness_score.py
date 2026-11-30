@@ -467,8 +467,10 @@ def build_report(
                 "run_ids": sorted({evidence.run_id for evidence in item.evidence if evidence.kind == RERUN_PASS}),
                 "entry": suggested_entry(item, today),
             }
-            for item in fresh
-            if any(evidence.kind == RERUN_PASS for evidence in item.evidence)
+            for item in scores
+            if exists(item.test_id)
+            and not is_quarantined(item.test_id, quarantine)
+            and any(evidence.kind == RERUN_PASS for evidence in item.evidence)
         ],
     }
 
