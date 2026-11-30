@@ -1564,7 +1564,8 @@ function pinnedViewport(layout: FlowLayout, width: number): { x: number; y: numb
 }
 
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '])
-const INTENT_MS = 800
+const TYPED_MS = 600
+const PAGE_TOP = 96
 
 function editable(target: EventTarget | null): boolean {
   return (
@@ -1653,17 +1654,28 @@ function SelectedCardView({
     ref.current?.focus({ preventScroll: true })
   }, [nodeId])
   useEffect(() => {
+    if (!still) return
+    const frame = requestAnimationFrame(() => {
+      const box = ref.current?.getBoundingClientRect()
+      if (!box) return
+      const below = box.bottom + REVEAL_GAP - window.innerHeight
+      if (below <= 0) return
+      const room = Math.max(0, box.top - PAGE_TOP)
+      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+      window.scrollBy({ top: Math.min(below, room), behavior: calm ? 'auto' : 'smooth' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [nodeId, still])
+  useEffect(() => {
     const el = ref.current
     if (!el) return
-    let intent = -Infinity
-    const mark = () => {
-      intent = performance.now()
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(event.key) && !editable(event.target)) mark()
+    let typed = -Infinity
+    const onType = (event: Event) => {
+      if (editable(event.target) && !SCROLL_KEYS.has((event as KeyboardEvent).key ?? ''))
+        typed = performance.now()
     }
     const onScroll = () => {
-      if (performance.now() - intent < INTENT_MS) return
+      if (performance.now() - typed > TYPED_MS) return
       const focused = document.activeElement
       if (!(focused instanceof HTMLElement) || focused === el || !el.contains(focused)) return
       if (!editable(focused)) return
@@ -1673,32 +1685,37 @@ function SelectedCardView({
       const shift = box.top < area.top ? box.top - area.top : box.bottom - area.bottom
       el.scrollTo({ top: el.scrollTop + shift, behavior: 'instant' })
     }
-    el.addEventListener('wheel', mark, { passive: true })
-    el.addEventListener('touchmove', mark, { passive: true })
-    const onPress = (event: PointerEvent) => {
-      if (event.target === el) mark()
-    }
-    el.addEventListener('pointerdown', onPress)
-    el.addEventListener('keydown', onKey)
+    el.addEventListener('keydown', onType)
+    el.addEventListener('input', onType)
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => {
-      el.removeEventListener('wheel', mark)
-      el.removeEventListener('touchmove', mark)
-      el.removeEventListener('pointerdown', onPress)
-      el.removeEventListener('keydown', onKey)
+      el.removeEventListener('keydown', onType)
+      el.removeEventListener('input', onType)
       el.removeEventListener('scroll', onScroll)
     }
   }, [nodeId])
   useEffect(() => {
     if (!still) return
-    const onOutside = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null
-      if (!target || !target.isConnected || ref.current?.contains(target)) return
-      if (target.closest('.react-flow') || target.closest(OTHER_LAYER)) return
-      closeRef.current()
+    const outside = (node: EventTarget | null): boolean => {
+      const target = node instanceof Element ? node : null
+      if (!target || !target.isConnected || ref.current?.contains(target)) return false
+      return !target.closest('.react-flow') && !target.closest(OTHER_LAYER)
     }
+    let pressedOutside = false
+    const onPress = (event: PointerEvent) => {
+      pressedOutside = outside(event.target)
+    }
+    const onOutside = (event: MouseEvent) => {
+      const close = pressedOutside && outside(event.target)
+      pressedOutside = false
+      if (close) closeRef.current()
+    }
+    document.addEventListener('pointerdown', onPress, true)
     document.addEventListener('click', onOutside)
-    return () => document.removeEventListener('click', onOutside)
+    return () => {
+      document.removeEventListener('pointerdown', onPress, true)
+      document.removeEventListener('click', onOutside)
+    }
   }, [still])
   useEffect(() => {
     const el = ref.current
