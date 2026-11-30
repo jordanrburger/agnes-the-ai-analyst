@@ -994,9 +994,9 @@ def _progressive(client, stack, monkeypatch, *, warm: bool = False) -> dict:
     monkeypatch.setattr(stack["runner"], "run", run)
     token = _page_token(stack, number)
     if warm:
-        monkeypatch.setattr(stack["live"], "_interval", lambda artifact: 0)
         blocks["at"] = 6
         assert client.post(f"/p/{share}/data/refresh", headers=token).status_code == 200
+        monkeypatch.setattr(stack["live"], "next_allowed_at", lambda artifact, viewer=None: None)
     first = len(called) + 1
     started = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
     assert started.status_code == 202, started.text
