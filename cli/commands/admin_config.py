@@ -197,10 +197,7 @@ def export_config(
     ):
         paths = body.get(category, [])
         if paths:
-            display_paths = [
-                terminal_plain(path).replace("\n", r"\n").replace("\u2028", r"\u2028").replace("\u2029", r"\u2029")
-                for path in paths
-            ]
+            display_paths = [terminal_plain(path if path.isprintable() else ascii(path)[1:-1]) for path in paths]
             typer.echo(f"Note: {category} ({reason}): {', '.join(display_paths)}", err=True)
             header_lines.append(f"# {category}: {reason}.")
             header_lines.extend(f"#   - {path}" for path in display_paths)
