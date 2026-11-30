@@ -137,6 +137,10 @@ def _schema_store(namespace: Hashable) -> RefreshAuthCache | None:
     return store
 
 
+def tool_schemas_cached(namespace: Hashable) -> bool:
+    return _schema_store(namespace) is not None
+
+
 def cached_tool_schema(namespace: Hashable, name: str) -> Any:
     store = _schema_store(namespace)
     return UNLISTED if store is None else store.tool_schema(namespace, name)

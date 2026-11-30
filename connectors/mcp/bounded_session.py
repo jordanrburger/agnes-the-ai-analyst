@@ -37,6 +37,7 @@ The override stays necessary after an SDK upgrade: mcp 1.30 passes an explicit e
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Hashable, Iterator
 from contextlib import contextmanager
@@ -88,12 +89,15 @@ class BoundedClientSession(ClientSession):
         if name in self._tool_output_schemas:
             return self._tool_output_schemas[name]
         namespace = _schema_namespace.get()
-        found = refresh_auth_cache.cached_tool_schema(namespace, name)
-        if found is not refresh_auth_cache.UNLISTED:
-            return found
+        cached = refresh_auth_cache.tool_schemas_cached(namespace)
+        if cached:
+            found = await asyncio.to_thread(refresh_auth_cache.cached_tool_schema, namespace, name)
+            if found is not refresh_auth_cache.UNLISTED:
+                return found
         with mcp_call_timings.step("list_tools_ms"):
             await self.list_tools()
-        refresh_auth_cache.publish_tool_schemas(namespace, dict(self._tool_output_schemas))
+        if cached:
+            await asyncio.to_thread(refresh_auth_cache.publish_tool_schemas, namespace, dict(self._tool_output_schemas))
         return self._tool_output_schemas.get(name, refresh_auth_cache.UNLISTED)
 
     async def validate_tool_result(self, name: str, result: types.CallToolResult) -> None:
