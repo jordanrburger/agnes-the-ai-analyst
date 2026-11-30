@@ -1,7 +1,7 @@
 import type { OverflowMenuItem } from '../../patterns'
 import type { AgentMenuActions } from '../agent-conversation/host'
 import { canChangeLook } from '../agents-list/AgentLookDialog'
-import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import { builderRetired, isRecipient, settingsHref, type AgentIndexRow } from '../agents-list/model'
 
 export const openAgentRunDetails = (
   inHost: ((runId: string, inChat: boolean) => void) | null,
@@ -29,7 +29,12 @@ export function agentPageMenu(agent: AgentIndexRow, actions: AgentMenuActions): 
       ? [{ label: 'Share…', onSelect: actions.share }]
       : []),
     ...(owner && named && agent.editable
-      ? [{ label: 'Edit agent', href: builderHref(agent) }]
+      ? [
+          {
+            label: builderRetired() ? 'Advanced settings' : 'Edit agent',
+            href: settingsHref(agent),
+          },
+        ]
       : []),
     ...(owner && canChangeLook(agent)
       ? [{ label: 'Change look…', onSelect: actions.changeLook }]

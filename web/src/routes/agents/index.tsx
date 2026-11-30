@@ -90,7 +90,7 @@ import {
   GROUPINGS,
   ORDERINGS,
   agentDisplayName,
-  builderHref,
+  settingsHref,
   copyMadeWords,
   agentStatus,
   arrangeAgents,
@@ -491,8 +491,16 @@ function AgentsRoute() {
     const q = new URLSearchParams({ open: search.open, section: search.section })
     if (search.schedule) q.set('schedule', search.schedule)
     if (search.focus) q.set('focus', search.focus)
-    window.location.replace(`/agents/build?${q.toString()}`)
-  }, [search.open, search.section, search.schedule, search.focus])
+    window.location.replace(
+      `${bootstrap.switches?.agent_builder_retired ? '/agents/settings' : '/agents/build'}?${q.toString()}`,
+    )
+  }, [
+    search.open,
+    search.section,
+    search.schedule,
+    search.focus,
+    bootstrap.switches?.agent_builder_retired,
+  ])
 
   useEffect(() => {
     if (!openable || agnesPending) return
@@ -706,7 +714,7 @@ function AgentsRoute() {
           ? {
               action: {
                 label: 'Edit agent',
-                onClick: () => window.location.assign(builderHref(copy)),
+                onClick: () => window.location.assign(settingsHref(copy)),
               },
             }
           : {},
@@ -733,8 +741,8 @@ function AgentsRoute() {
 
   const [naming, setNaming] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const builderRetired = bootstrap.switches?.agent_builder_retired ?? false
-  const oneClick = builderRetired && (bootstrap.switches?.agent_chat_setup ?? false)
+  const retiredBuilder = bootstrap.switches?.agent_builder_retired ?? false
+  const oneClick = retiredBuilder && (bootstrap.switches?.agent_chat_setup ?? false)
   const startNew = () =>
     oneClick ? createNow.mutate() : simpleList ? setNaming(true) : openGallery()
   const openAgentById = (id: string) => {
@@ -1770,9 +1778,7 @@ function AgentsRoute() {
         agentName={templating?.name ?? ''}
         takenNames={templateList.map((t) => t.name)}
         agentRole={templating?.role ?? ''}
-        editHref={
-          templating ? `/agents/build?open=${encodeURIComponent(templating.id)}` : '/agents'
-        }
+        editHref={templating ? settingsHref(templating) : '/agents'}
         busy={saveTemplate.isPending}
         problem={saveTemplate.error ? saveTemplateProblem(saveTemplate.error) : null}
         onCancel={() => {
@@ -1898,7 +1904,7 @@ function AgentsRoute() {
         onRetry={() => void templateQuery.refetch()}
         value={picked}
         onChange={setPicked}
-        onUseTemplate={builderRetired ? (t) => fromTemplate.mutate(t) : undefined}
+        onUseTemplate={retiredBuilder ? (t) => fromTemplate.mutate(t) : undefined}
         using={fromTemplate.isPending}
         onCancel={() => setPicking(false)}
         onBrowse={() => {

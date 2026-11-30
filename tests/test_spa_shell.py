@@ -1725,3 +1725,26 @@ def test_page_skeleton_matches_the_home_layout_in_use(
     monkeypatch.setattr(spa, "PAGE_SKELETON_PATH", skeletons)
     monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: focus)
     assert str(spa.page_skeleton("/dashboard")) == expected
+
+
+def test_builder_links_lead_to_advanced_settings_once_retired(seeded_app_fresh, monkeypatch) -> None:
+    from app import switches
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="retired-agent", owner_user_id="analyst1", name="Named", slug="retired-agent")
+    token = seeded_app_fresh["analyst_token"]
+
+    def location(path: str) -> str | None:
+        r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+        return r.headers.get("location") if r.status_code in (302, 303, 307) else None
+
+    old = "/agents/build?open=retired-agent&section=schedules&schedule=s1"
+    assert location(old) is None
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_builder_retired" else real(name))
+    assert location(old) == "/agents/settings?open=retired-agent&section=schedules&schedule=s1"
+    assert location("/agents/build?template=builtin%3Aweekly-kpi-digest") == "/agents?from_template=1"
+    assert location("/agents/build?new=1") == "/agents"
+    assert location("/agents?open=retired-agent&section=triggers") == (
+        "/agents/settings?open=retired-agent&section=triggers"
+    )

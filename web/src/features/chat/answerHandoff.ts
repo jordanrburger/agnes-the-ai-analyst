@@ -1,4 +1,5 @@
 import { writeBuilderPrefill } from '../agents-list/builderBrief'
+import { builderRetired } from '../agents-list/model'
 import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import type { TranscriptItem } from './model'
 import { splitViews } from './genui/fence'
@@ -65,6 +66,10 @@ export const handAnswerToArtifact = (markdown: string, question: string) => {
 }
 
 export const handQuestionToAgentBuilder = (question: string) => {
+  if (builderRetired()) {
+    window.location.assign(`/agents?ask=${encodeURIComponent(agentBrief(question))}`)
+    return true
+  }
   if (!writeBuilderPrefill(agentBrief(question))) return false
   window.location.assign('/agents/build?new=1')
   return true

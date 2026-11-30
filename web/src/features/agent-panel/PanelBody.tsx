@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { builderRetired } from '../agents-list/model'
 import { Button } from '@keboola/design'
 import { AppLink, SidePanel, StateView } from '../../patterns'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
@@ -39,7 +40,7 @@ export function PanelBody({
   const settings = loaded?.personal_settings_path
     ? { href: loaded.personal_settings_path, label: 'Agent settings' }
     : loaded?.builder_path
-      ? { href: loaded.builder_path, label: 'Settings' }
+      ? { href: loaded.builder_path, label: builderRetired() ? 'Advanced settings' : 'Settings' }
       : null
   const builder = loaded?.personal_settings_path && loaded.builder_path ? loaded.builder_path : null
   const panel = (

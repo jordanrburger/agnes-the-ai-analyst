@@ -1,4 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
+import { settingsHref } from '../agents-list/model'
 import { Calendar, Link as LinkIcon, Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -1067,9 +1068,7 @@ export function ShareDialog({
                       type="button"
                       variant="secondary"
                       size="small"
-                      onClick={() =>
-                        window.location.assign(`/agents/build?open=${encodeURIComponent(id)}`)
-                      }
+                      onClick={() => window.location.assign(settingsHref({ id }))}
                     >
                       Open builder
                     </Button>

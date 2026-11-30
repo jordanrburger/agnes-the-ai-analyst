@@ -420,18 +420,36 @@ export function offFor(
   return named ? { ...off, ...named[1] } : off
 }
 
+export function retiredBuilderTarget(search: URLSearchParams): string {
+  if (search.get('open')) {
+    const kept = new URLSearchParams()
+    for (const key of ['open', 'section', 'schedule', 'new_schedule', 'focus', 'tool'])
+      if (search.get(key)) kept.set(key, search.get(key) ?? '')
+    return `/agents/settings?${kept.toString()}`
+  }
+  return search.get('template') ? '/agents?from_template=1' : '/agents'
+}
+
 export function clientRedirect(
   bootstrap: Bootstrap,
   entry: RouteEntry,
   search: URLSearchParams,
   pathname: string,
 ): string | null {
+  const retired = bootstrap.switches?.agent_builder_retired ?? false
   if (entry.redirect === 'agents_builder') {
+    if (retired) {
+      if (search.get('open') && search.get('section'))
+        return `/agents/settings?${search.toString()}`
+      if (search.get('template')) return '/agents?from_template=1'
+      return search.get('new') ? '/agents' : null
+    }
     const opens =
       (search.get('open') && search.get('section')) ||
       AGENTS_BUILDER_KEYS.some((key) => search.get(key))
     return opens ? `/agents/build?${search.toString()}` : null
   }
+  if (entry.redirect === 'agent_builder' && retired) return retiredBuilderTarget(search)
   if (entry.redirect === 'library_named') {
     return libraryMoves(bootstrap, search) ? `${pathname}?${search.toString()}` : null
   }
