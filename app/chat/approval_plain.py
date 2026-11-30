@@ -334,7 +334,7 @@ def _web(args: dict, _source: str | None) -> Described:
     return "Read a web page", s
 
 
-_DESTRUCTIVE_WORDS = frozenset({"delete", "remove", "purge", "drop", "trash"})
+_DESTRUCTIVE_WORDS = frozenset({"delete", "remove", "purge", "drop", "trash", "unset", "revoke"})
 _DANGLING = re.compile(r" (?:for|to|from|of|with|in|on|about|as|by)$")
 _PLACEHOLDER = re.compile(r"( ?)\{(\w+)(?:\|([^}]*))?\}")
 

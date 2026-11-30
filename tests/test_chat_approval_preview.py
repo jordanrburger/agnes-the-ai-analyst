@@ -2083,6 +2083,8 @@ def test_the_sentence_names_the_agent_and_never_shows_an_opaque_id(seeded_app):
     assert destructive({"delete": True}) and not destructive({}), "the flag follows the call's mode"
     trashed = build_plain_preview("mcp__agnes-foundation__data_app_trash", {"slug": "sales"})
     assert trashed["destructive"], "the operation decides, not the first word of its sentence"
+    unset = build_plain_preview("mcp__agnes-foundation__data_app_secret_unset", {"slug": "sales", "name": "TOKEN"})
+    assert unset["destructive"]
 
 
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
