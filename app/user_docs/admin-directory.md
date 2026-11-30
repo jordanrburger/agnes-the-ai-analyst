@@ -543,6 +543,12 @@ source's absences, and nothing else:
 agnes directory import-absences absences.json --source hr
 ```
 
+It calls `PUT /api/directory/sources/hr/absences` with the same body, range
+included, at most 8 MiB. The answer has counts only, never emails. A person, including an admin,
+gets `403 token_scope_required` on that route and imports with
+`agnes admin directory absences import`; a token limited to another source gets
+`401`.
+
 ### Reading every absence in one query
 
 The absences are also a read-only table, `agnes_absences`, in the seeded data
@@ -551,9 +557,12 @@ is at that moment, so nothing is copied and nothing needs a refresh. A row is
 one absence: `email`, `name`, `start_date`, `end_date`, `start_half_day` and
 `end_half_day`, the same fields the People page shows. People hidden from
 People or departed are left out, and the table is empty while the People
-section is switched off. Grant the package to the groups that may see People,
-usually Everyone; then an analyst or a workflow step reads a whole range at
-once:
+section is switched off. Agnes grants the package to Everyone when it creates
+it, because everyone who signs in already sees these absences on People; narrow
+it on the Access page if you need to. A grant to Everyone never reaches a
+service account, so a service workflow reads the table only once you grant the
+package to its service account's group. Then an analyst or a workflow step
+reads a whole range at once:
 
 ```bash
 agnes query "SELECT name, start_date, end_date FROM agnes_absences WHERE end_date >= DATE '2026-12-01' AND start_date <= DATE '2026-12-31' ORDER BY start_date"
@@ -561,12 +570,6 @@ agnes query "SELECT name, start_date, end_date FROM agnes_absences WHERE end_dat
 
 A workflow agent step names the table under `data: {tables: [agnes_absences]}`
 and reads it with `query_tables`.
-
-It calls `PUT /api/directory/sources/hr/absences` with the same body, range
-included, at most 8 MiB. The answer has counts only, never emails. A person, including an admin,
-gets `403 token_scope_required` on that route and imports with
-`agnes admin directory absences import`; a token limited to another source gets
-`401`.
 
 ## Unit groups
 

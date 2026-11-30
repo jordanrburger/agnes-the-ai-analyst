@@ -164,6 +164,7 @@ class _PackageSpec:
     when_not_to_use: list[str]
     example_questions: list[str]
     tags: list[str]
+    grant_everyone: bool = False
 
 
 USAGE_PACKAGE = _PackageSpec(
@@ -185,8 +186,8 @@ PEOPLE_PACKAGE = _PackageSpec(
         "Live, read-only tables over Agnes's own directory. `agnes_absences` lists each approved absence with "
         "the person's email and name, the first and last day and the half-day flags. Rows are read from the "
         "directory on every query, so there is nothing to refresh. People hidden from the People page or "
-        "departed are left out, and the table is empty while the People section is switched off. Grant this "
-        "package to the groups that may see the People page, usually Everyone."
+        "departed are left out, and the table is empty while the People section is switched off. Agnes "
+        "grants this package to Everyone when it creates it; narrow it on the Access page if you need to."
     ),
     when_to_use=[
         "Listing everyone who is away in a date range, for example to fill a shared calendar.",
@@ -201,6 +202,7 @@ PEOPLE_PACKAGE = _PackageSpec(
         "List every absence in December with names and dates.",
     ],
     tags=["people", "absences", "directory"],
+    grant_everyone=True,
 )
 
 
@@ -395,9 +397,11 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
             if pkg_id is None:
                 return None
             member_ids = [t.registry_id for t in tables]
+            created = True
         else:
             pkg_id = pkg["id"]
             member_ids = [t.registry_id for t in tables if t.registry_id in fresh]
+            created = False
         for table_id in member_ids:
             try:
                 repo.add_table(pkg_id, table_id, added_by="system_seed")
@@ -408,6 +412,8 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
                     table_id,
                     spec.slug,
                 )
+        if created and spec.grant_everyone:
+            _grant_everyone(pkg_id, spec.slug)
         return pkg_id
     except Exception:
         logger.exception(
@@ -415,6 +421,32 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
             spec.slug,
         )
         return None
+
+
+def _grant_everyone(pkg_id: str, slug: str) -> None:
+    from app.resource_types import ResourceType
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.grant_sources import SYSTEM_PACKAGE_SEED
+    from src.repositories import resource_grants_repo
+
+    group_id = carrier_group_id()
+    if group_id is None:
+        logger.warning("ensure_internal_package_seeded: no Everyone group; '%s' is not granted to anyone", slug)
+        return
+    try:
+        resource_grants_repo().ensure_grant(
+            group_id=group_id,
+            resource_type=ResourceType.DATA_PACKAGE.value,
+            resource_id=pkg_id,
+            assigned_by="system_seed",
+            source=SYSTEM_PACKAGE_SEED,
+            scope=EVERYONE,
+        )
+    except Exception:
+        logger.exception(
+            "ensure_internal_package_seeded: could not grant '%s' to Everyone; grant it from /admin/access",
+            slug,
+        )
 
 
 def _create_package(repo, spec: _PackageSpec) -> str | None:

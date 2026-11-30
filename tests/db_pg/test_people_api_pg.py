@@ -2325,11 +2325,11 @@ class TestAbsences:
     def test_the_agnes_absences_table_reads_the_live_rows_and_follows_the_people_switch(
         self, tmp_path, monkeypatch, pg_engine
     ):
-        from connectors.internal.registry import ensure_internal_tables_registered
+        from connectors.internal.registry import ensure_internal_package_seeded, ensure_internal_tables_registered
 
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         _seed_directory(client, admin_token)
-        ensure_internal_tables_registered()
+        ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
         day = self._day
         stored = client.put(
             self.URL,
@@ -2347,6 +2347,10 @@ class TestAbsences:
             return resp.json()["rows"]
 
         assert rows() == [["petra@test.com", "Petra", day(3), day(4), False, True]]
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        as_analyst = client.post("/api/query", json={"sql": sql}, headers=_auth(analyst))
+        assert as_analyst.status_code == 200, as_analyst.text
+        assert as_analyst.json()["rows"] == [["petra@test.com", "Petra", day(3), day(4), False, True]]
         from src.repositories import users_repo
         from src.workflows.data_sources import identities_in_scope, run_named_query
 
