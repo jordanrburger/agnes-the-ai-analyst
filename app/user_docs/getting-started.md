@@ -142,8 +142,8 @@ type anything, it suggests a few questions to ask {{ brand }} about the page you
 are on, such as how agents work when you are on Agents. Choosing one starts a
 new chat with the question filled in, ready to send.
 
-When your instance has Home turned on, **Ask or search** at the top of the
-navigation replaces both **New chat** and **Search**, and opens the same box
+When your instance has Home turned on, **Ask or search** replaces both
+**New chat** and **Search**, and opens the same box
 with **Ctrl+K** or **Ctrl+Shift+O** (**Cmd+K** or **Shift+Cmd+O** on a Mac). It
 looks like the chat composer: type a question and press **Enter**, or choose
 the send button, and {{ brand }} starts a new chat and sends it straight away.
