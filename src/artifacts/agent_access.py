@@ -557,23 +557,14 @@ def read_query(
         from src.artifacts import certified_entries
 
         own_sign_in = getattr(fetched, "over_fetches", False) or certified_entries.reads_inputs(fetched)
-        if compute and not own_sign_in and (snapshot is None or live.viewer_catalog_due(artifact, viewer)):
-            kept = snapshot
-            try:
-                if getattr(parsed, "fetches", None) or certified_entries.manifest_reads_inputs(parsed):
-                    refreshed = live.refresh_viewer(
-                        artifact, viewer=viewer, http_request=http_request, include_fetches=False, join_running=False
-                    )
-                else:
-                    refreshed = live.refresh_viewer(
-                        artifact, viewer=viewer, http_request=http_request, join_running=False
-                    )
-            except ArtifactError as exc:
-                if kept is None:
-                    raise
-                snapshot = {**kept, "last_error": kept.get("last_error") or exc.message}
+        if snapshot is None and compute and not own_sign_in:
+            if getattr(parsed, "fetches", None) or certified_entries.manifest_reads_inputs(parsed):
+                refreshed = live.refresh_viewer(
+                    artifact, viewer=viewer, http_request=http_request, include_fetches=False, join_running=False
+                )
             else:
-                snapshot = (refreshed.get("results") or {}).get(name) or kept
+                refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request, join_running=False)
+            snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")
 
@@ -621,6 +612,11 @@ def read_query(
         for key in ("complete", "completeness", "stale", "run_date", "refusal", "as_of", "attempt"):
             if key in snapshot:
                 result[key] = snapshot[key]
+    if mode == "viewer" and snapshot.get("refreshed_at"):
+        result.setdefault("as_of", snapshot.get("as_of") or snapshot["refreshed_at"])
+        if snapshot.get("run_date"):
+            result.setdefault("run_date", snapshot["run_date"])
+        result["due"] = live.result_due(artifact, snapshot)
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)

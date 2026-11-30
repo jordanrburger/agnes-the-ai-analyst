@@ -420,9 +420,6 @@ class _NoRefresh:
     def verification_detail(self, artifact: dict, name: str, user: dict | None, result_id: str | None) -> Any:
         return self._live.verification_detail(artifact, name, user, result_id)
 
-    def viewer_catalog_due(self, artifact: dict, viewer: dict) -> bool:
-        return False
-
     def refresh_viewer(
         self,
         artifact: dict,

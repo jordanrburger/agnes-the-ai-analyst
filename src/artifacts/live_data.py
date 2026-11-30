@@ -726,9 +726,13 @@ class LiveDataService:
             groups["inputs"] = inputs
         return groups
 
-    def viewer_catalog_due(self, artifact: dict, viewer: dict) -> bool:
-        due = self._viewer_group_due(artifact, viewer).get("catalog")
-        return due is not None and due <= datetime.now(UTC)
+    def result_due(self, artifact: dict, snapshot: dict) -> bool:
+        refreshed = _aware_iso(snapshot.get("refreshed_at"))
+        if refreshed is None:
+            return False
+        if _earlier_day(snapshot):
+            return True
+        return datetime.now(UTC) - refreshed > timedelta(seconds=self._interval(artifact))
 
     def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
         if (artifact.get("data_mode") or "none") == "none":

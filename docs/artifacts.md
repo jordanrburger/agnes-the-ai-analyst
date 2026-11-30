@@ -964,7 +964,11 @@ off, while the (immutable) bundle keeps saying what it said.
   with its day, and with the setting at 0 it is not shown. The per-reader
   entry, its result records and the ledger live as long as the longest-lived
   result they hold. Opening the report or a failed refresh never moves that
-  deadline. No route serves a retained result to anyone but the
+  deadline. A read through REST, the CLI (`agnes artifact query`) or MCP
+  (`artifact_query`) runs the queries only on a miss; otherwise it answers
+  from the kept result with `as_of` and `due` (older than one cadence or
+  from an earlier UTC day), and opening the report in the browser refreshes
+  it. No route serves a retained result to anyone but the
   reader it was computed for: there is no owner, admin or view-as override
   and no export of it. A new artifact version, share generation, data mode or
   manifest is a different key, so the old entry is never served and is

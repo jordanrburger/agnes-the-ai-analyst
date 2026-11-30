@@ -2404,7 +2404,7 @@ def _viewer_run_on(cache, key: str, day: str) -> None:
     cache.values[key] = json.dumps(payload)
 
 
-def test_an_agent_read_of_a_due_kept_result_refreshes_once_and_returns_fresh_rows(
+def test_an_agent_read_of_a_due_kept_result_answers_it_with_as_of_and_due_without_refreshing(
     svc, repos, live, runner, cache, monkeypatch
 ):
     from src.artifacts.agent_access import read_query
@@ -2412,21 +2412,15 @@ def test_an_agent_read_of_a_due_kept_result_refreshes_once_and_returns_fresh_row
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)
+    fresh = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
+    assert fresh["due"] is False and fresh["as_of"] == fresh["refreshed_at"]
+
     _age_viewer_cache(cache, seconds=3 * 3600)
     runs_before = len(runner.calls)
-    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[5]])
-
     out = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
-    assert out["rows"] == [[5]] and not out["error"]
-    assert len(runner.calls) == runs_before + 2
-    again = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
-    assert again["rows"] == [[5]] and len(runner.calls) == runs_before + 2
-
-    _age_viewer_cache(cache, seconds=3 * 3600)
-    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
-    kept = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
-    assert kept["rows"] == [[5]] and kept["error"]
-    assert datetime.fromisoformat(kept["refreshed_at"]) < datetime.now(UTC) - timedelta(hours=2)
+    assert out["rows"] == [[1]] and out["due"] is True
+    assert out["as_of"] == out["refreshed_at"] and out["run_date"] == datetime.now(UTC).date().isoformat()
+    assert len(runner.calls) == runs_before
 
 
 def test_with_retention_off_a_failed_refresh_over_an_earlier_day_reports_its_error(

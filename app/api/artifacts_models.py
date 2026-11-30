@@ -1400,10 +1400,22 @@ class ArtifactQueryResult(_Out):
         default=None, description="Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}."
     )
     stale: bool | None = Field(default=None, description="Queries over fetches: an earlier result after a failed run.")
-    run_date: str | None = Field(default=None, description="Queries over fetches: the UTC date the run resolved.")
+    run_date: str | None = Field(
+        default=None, description="Queries over fetches and per-reader catalog queries: the UTC date the run resolved."
+    )
     as_of: str | None = Field(
         default=None,
-        description="Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+        description=(
+            "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP "
+            "inputs, else the refresh time)."
+        ),
+    )
+    due: bool | None = Field(
+        default=None,
+        description=(
+            "Per-reader results: true when the kept result is older than one refresh period or from an earlier "
+            "UTC day; reads answer from the kept result and never refresh it."
+        ),
     )
     attempt: dict[str, Any] | None = Field(
         default=None,
