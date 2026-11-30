@@ -3,14 +3,18 @@ import { Note, StatusMark, TagChip } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { useComputer, useHand } from './api'
 import { computerPageHref, currentPath } from './dock'
-import { ComputerScreen, useScreenPick, type ScreenFollow } from './ComputerScreen'
+import {
+  ComputerScreen,
+  NO_AGENT_SCREEN_TO_TAKE,
+  useScreenPick,
+  type ScreenFollow,
+} from './ComputerScreen'
 import { HandRequestCard } from './HandRequestCard'
 import {
   BROWSER_UNKNOWN_HEADING,
   BROWSER_UNKNOWN_NOTE,
   NO_BROWSER_HEADING,
   NO_BROWSER_NOTE,
-  OWNER_DISPLAY,
   computerOrigin,
   computerStatus,
   handControl,
@@ -43,7 +47,10 @@ function DockBody({
   follow?: ScreenFollow
   hand: ReturnType<typeof useHand>
 }) {
-  const pick = useScreenPick(computer, follow)
+  const pick = useScreenPick(computer, follow, true)
+  const noScreen = pick.shown ? undefined : NO_AGENT_SCREEN_TO_TAKE
+  const askedBy = computer.hand_request?.session_id
+  const askedHere = !askedBy || askedBy === follow?.sessionId
   const status = computerStatus(computer, true)
   const control = handControl(computer)
   const sites = computer.allowed_sites ?? []
@@ -67,13 +74,8 @@ function DockBody({
               <Button
                 size="small"
                 disabled={hand.take.isPending}
-                disabledReason={control.disabledReason}
-                onClick={() =>
-                  hand.take.mutate({
-                    id: computer.id,
-                    display: pick.shown?.display ?? OWNER_DISPLAY,
-                  })
-                }
+                disabledReason={control.disabledReason ?? noScreen}
+                onClick={() => hand.take.mutate({ id: computer.id, display: pick.shown?.display })}
               >
                 {hand.take.isPending ? 'Taking control…' : 'Take control'}
               </Button>
@@ -84,11 +86,13 @@ function DockBody({
           </ButtonInline>
         </span>
       </div>
-      <HandRequestCard
-        computer={computer}
-        blockedReason={control.disabledReason}
-        onTake={() => hand.take.mutate(computer)}
-      />
+      {askedHere ? (
+        <HandRequestCard
+          computer={computer}
+          blockedReason={control.disabledReason}
+          onTake={() => hand.take.mutate(computer)}
+        />
+      ) : null}
       {hasNoBrowser(computer) ? (
         <Note tone="warn" heading={NO_BROWSER_HEADING}>
           {NO_BROWSER_NOTE}

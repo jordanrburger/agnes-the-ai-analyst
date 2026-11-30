@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
-import { ComputerScreen } from './ComputerScreen'
+import { ComputerScreen, NO_AGENT_SCREEN } from './ComputerScreen'
 import { screenSrc, type Computer } from './model'
 
 const computer = (over: Partial<Computer> = {}): Computer =>
@@ -54,19 +54,23 @@ describe('a computer screen beside a conversation', () => {
     )
   })
 
-  it('falls back to the agent’s screen, then to the owner’s', () => {
+  it('falls back to the agent’s screen and shows no other screen', () => {
     expect(shownScreen(computer(), { sessionId: 'chat_gone', agentId: 'a1' })).toBe(
       'Screen of Analyst',
     )
+    cleanup()
+    expect(shownScreen(computer(), { sessionId: 'chat_gone', agentId: 'a9' })).toBeUndefined()
+    expect(screen.getByText(NO_AGENT_SCREEN)).toBeTruthy()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
   })
 
-  it('shows the owner’s screen while the owner has control', () => {
+  it('keeps the agent’s screen while the owner holds their own', () => {
     expect(shownScreen(computer({ held: true }), { sessionId: 'chat_two' })).toBe(
-      'Screen of My computer',
+      'Screen of Writer',
     )
   })
 
-  it('hands the owner the screen of the agent that asked, and only that one', () => {
+  it('gives the owner input only on the agent’s screen they hold', () => {
     const node = computer({
       held: true,
       held_screen: {
@@ -83,13 +87,18 @@ describe('a computer screen beside a conversation', () => {
       screenSrc({ id: 'c1', view_path: '/s/101' }, false),
     ])
       client.setQueryData(['computers', 'c1', 'screen-probe', src], true)
+    const view = render(
+      <QueryClientProvider client={client}>
+        <ComputerScreen computer={node} follow={{ sessionId: 'chat_two' }} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByTitle('Screen of Writer').getAttribute('src')).toContain('view_only=0')
+    view.unmount()
     render(
       <QueryClientProvider client={client}>
         <ComputerScreen computer={node} follow={{ sessionId: 'chat_one' }} />
       </QueryClientProvider>,
     )
-    const frame = screen.getByTitle('Screen of Writer')
-    expect(frame.getAttribute('src')).toContain('view_only=0')
-    expect(screenSrc({ id: 'c1', view_path: '/s/100' }, false)).toContain('view_only=1')
+    expect(screen.getByTitle('Screen of Analyst').getAttribute('src')).toContain('view_only=1')
   })
 })
