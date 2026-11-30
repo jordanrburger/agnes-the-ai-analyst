@@ -790,7 +790,7 @@
     if (seed && pass) { pass.delivered[name] = seed; }
     if (seed) { return seedRead(seed, name); }
     if (pass && pass.progressive) {
-      var kept = cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
+      var kept = Object.prototype.hasOwnProperty.call(cache, name) && cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
       if (kept && !(kept.body.verification && seedLapsed(kept))) {
         return { promise: Promise.resolve(copyBody(kept.body)), at: kept.at };
       }
@@ -886,7 +886,7 @@
   }
 
   function startRefresh(retries) {
-    var path = manifest && manifest.mode === "viewer" ? "/refresh?progressive=1" : "/refresh";
+    var path = !manifest || manifest.mode === "viewer" ? "/refresh?progressive=1" : "/refresh";
     return call(path, { method: "POST" }).then(function (body) {
       if (body && body.run_id) {
         pass.progressive = true;
