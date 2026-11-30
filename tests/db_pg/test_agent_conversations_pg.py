@@ -1402,3 +1402,18 @@ def test_concurrent_claims_never_hand_one_notification_to_two_senders(world, aut
     keys = [row["key"] for batch in batches for row in batch]
     assert len(keys) == 12 and len(set(keys)) == 12
     assert len({row["claim_token"] for batch in batches for row in batch}) == 12
+
+
+def test_topic_created_without_title(world, topics_on):
+    created = world.client.post(
+        f"/api/v1/agents/{world.agent_id}/topics", json={}, headers=_auth(world.grantee_token)
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["title"] is None
+
+
+def test_topic_blank_title_still_refused(world, topics_on):
+    created = world.client.post(
+        f"/api/v1/agents/{world.agent_id}/topics", json={"title": "   "}, headers=_auth(world.grantee_token)
+    )
+    assert created.status_code == 422

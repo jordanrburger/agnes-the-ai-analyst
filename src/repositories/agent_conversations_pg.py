@@ -577,7 +577,7 @@ class AgentConversationPgRepository:
         main_session_id: str,
         user_email: str,
         agent_id: str,
-        title: str,
+        title: str | None,
         created_by: str,
         limit: int,
     ) -> ChatSession:
@@ -598,7 +598,7 @@ class AgentConversationPgRepository:
                 "surface": Surface.WEB.value,
                 "now": now,
                 "agent_id": agent_id,
-                "title": title[:TITLE_MAX_CHARS],
+                "title": title[:TITLE_MAX_CHARS] if title else None,
                 "created_by": created_by,
             },
         )
@@ -613,7 +613,7 @@ class AgentConversationPgRepository:
         main_session_id: str,
         user_email: str,
         agent_id: str,
-        title: str,
+        title: str | None,
         created_by: str,
         limit: int,
     ) -> ChatSession:

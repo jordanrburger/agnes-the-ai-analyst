@@ -2699,7 +2699,7 @@ def _thread_line(row: dict) -> str:
     kind = "main" if row.get("kind") == "main" else "topic"
     mark = "*" if row.get("unread") else " "
     state = " (closed)" if row.get("closed_at") else ""
-    title = row.get("title") or ("Main conversation" if kind == "main" else "Untitled topic")
+    title = row.get("title") or ("Main conversation" if kind == "main" else "New topic")
     return f"{mark} {row.get('session_id', '')}  {kind:<5}  {title}{state}"
 
 
@@ -2740,16 +2740,19 @@ def chat_topics(
 @topic_app.command("new")
 def chat_topic_new(
     slug: str = typer.Argument(..., help="Agent slug"),
-    title: str = typer.Argument(..., help="Topic title"),
+    title: str | None = typer.Argument(None, help="Topic title; without one the topic is named from its first question"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
     _mutate(
         as_json,
         lambda: _for_agent(
-            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title})
+            slug,
+            lambda ref: api_post_json(
+                f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title} if title else {}
+            ),
         ),
-        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
+        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title') or 'New topic'}",
     )
 
 
@@ -2992,7 +2995,7 @@ def chat_conversations(
             typer.echo(f"    {link}")
         for topic in row["topics"]:
             topic_mark = "*" if topic.get("unread") else " "
-            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'Untitled topic'}")
+            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'New topic'}")
             topic_link = conversation_link(topic.get("url"), topic.get("session_id"))
             if topic_link:
                 typer.echo(f"        {topic_link}")

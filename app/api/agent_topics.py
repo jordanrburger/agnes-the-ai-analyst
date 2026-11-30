@@ -76,11 +76,13 @@ def _validated_topic_title(value: str) -> str:
 
 
 class CreateTopicBody(BaseModel):
-    title: str = Field(min_length=1, max_length=400)
+    title: str | None = Field(default=None, max_length=400)
 
     @field_validator("title")
     @classmethod
-    def _title(cls, value: str) -> str:
+    def _title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return _validated_topic_title(value)
 
 

@@ -3081,3 +3081,17 @@ class TestAgentConversations:
         assert result.exit_code == 1
         body = json.loads(result.stdout)
         assert body["error"] == "thread_not_found" and "agnes chat conversations" in body["message"]
+
+    def test_topic_new_without_title_posts_an_empty_body(self):
+        opened = {"session_id": "chat_topic", "kind": "topic", "title": None}
+        with patch("cli.commands.chat.api_post_json", return_value=opened) as mock_post:
+            result = runner.invoke(app, ["chat", "topic", "new", "research-bot", "--json"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.args == ("/api/v1/agents/research-bot/topics", {})
+
+    def test_untitled_topic_reads_new_topic(self):
+        rows = {"data": [{"session_id": "chat_topic", "kind": "topic", "title": None}]}
+        with patch("cli.commands.chat.api_get_json", return_value=rows):
+            result = runner.invoke(app, ["chat", "topics", "research-bot"])
+        assert result.exit_code == 0, result.output
+        assert "New topic" in result.output and "Untitled" not in result.output
