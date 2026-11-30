@@ -45,7 +45,7 @@ def test_rows_file_marks_unrecorded_rows_not_reached(tmp_path: Path) -> None:
     _run(tmp_path, "--rows-file", str(rows))
     final = _final(tmp_path)
     assert final["D1-1"] == ("pass", "D1")
-    assert final["D1-2"][0] == "blocked: flag-off"
+    assert final["D1-2"][0] == "blocked: flag-off: off"
     assert final["D1-3"][0] == "deferred: time"
     assert "Each" not in final
     assert final["D1-4"][0] == "not-reached"
