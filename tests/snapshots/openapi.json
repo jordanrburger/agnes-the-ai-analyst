@@ -4146,6 +4146,17 @@
             "title": "Request Id",
             "type": "string"
           },
+          "requested_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Deleted"
+          },
           "requested_by_email": {
             "anyOf": [
               {
@@ -86638,6 +86649,18 @@
         "additionalProperties": true,
         "description": "One comment in a report's thread, with the files uploaded onto it.\n\nThe three attachment lists name files support attached that the thread\ncannot show, by the tracker id in their URL. ``removed_attachments``:\nsupport removed the file. ``unavailable_attachments``: the instance\nstopped trying to fetch it. ``pending_attachments``: it has not been\nfetched yet. A file is in at most one list, removed first.",
         "properties": {
+          "author_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The comment points to an author account that no longer exists.",
+            "title": "Author Deleted"
+          },
           "author_display_name": {
             "anyOf": [
               {
@@ -87310,6 +87333,18 @@
           "created_by": {
             "title": "Created By",
             "type": "string"
+          },
+          "created_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report points to a reporter account that no longer exists.",
+            "title": "Created By Deleted"
           },
           "created_by_email": {
             "anyOf": [
@@ -88942,6 +88977,18 @@
           "created_by": {
             "title": "Created By",
             "type": "string"
+          },
+          "created_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report points to a reporter account that no longer exists.",
+            "title": "Created By Deleted"
           },
           "created_by_email": {
             "anyOf": [
@@ -153591,6 +153638,17 @@
           "requested_by": {
             "title": "Requested By",
             "type": "string"
+          },
+          "requested_by_deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Deleted"
           },
           "requested_by_email": {
             "title": "Requested By Email",

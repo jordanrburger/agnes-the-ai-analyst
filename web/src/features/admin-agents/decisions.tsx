@@ -5,10 +5,15 @@ import { ApiError } from '../../api/errors'
 import { humanError, placeErrors } from '../../api/errorMessages'
 import type { ToastKind } from '../../patterns/toast'
 import { ConfirmAction } from '../../patterns'
-import { DELETED_USER_LABEL } from '../../patterns/personLabel'
 import { ApprovalLines, ApprovalScope } from '../agent-sharing/ApprovalLines'
 import { confirmWord, summaryLines } from '../agent-sharing/reviewModel'
-import { groupLabel, ownerLabel, ownerShortName, type PendingActions } from './PendingBlock'
+import {
+  groupLabel,
+  ownerShortName,
+  pendingRequesterName,
+  requesterDeleted,
+  type PendingActions,
+} from './PendingBlock'
 import type { adminAgentsApi } from './api'
 import type { AdminAgentPendingShare, AdminAgentRow, ShareDecision, SharePreview } from './types'
 
@@ -38,12 +43,6 @@ interface Vars {
   request: AdminAgentPendingShare
   decision: ShareDecision
   note: string
-}
-
-function requesterDeleted(row: AdminAgentRow, request: AdminAgentPendingShare): boolean {
-  return request.requested_by_owner
-    ? row.owner_state === 'missing'
-    : request.requested_by_email === DELETED_USER_LABEL
 }
 
 /** What approving means: the title, and the same “If you approve” lines the review panel shows
@@ -222,7 +221,7 @@ export function useShareDecisions({
             <Label htmlFor={reasonId}>
               Reason (optional)
               {!requesterDeleted(step.row, step.request) &&
-                ` — ${ownerLabel(step.row)} sees it next to the group`}
+                ` — ${pendingRequesterName(step.row, step.request)} sees it next to the group`}
             </Label>
             <Textarea
               id={reasonId}

@@ -12,13 +12,27 @@ export function firstName(name: string | null | undefined): string {
 
 export function ownerLabel(row: AdminAgentRow): string {
   if (row.owner_state === 'missing') return DELETED_USER_LABEL
-  if (row.owner_state === 'unknown') return 'The owner'
+  if (row.owner_state === 'unknown') return 'Owner unknown'
   return row.owner_name || row.owner_email || 'The owner'
 }
 
 export function ownerShortName(row: AdminAgentRow): string {
   if (row.owner_state === 'missing' || row.owner_state === 'unknown') return 'the owner'
   return firstName(row.owner_name)
+}
+
+export function requesterDeleted(row: AdminAgentRow, request: AdminAgentPendingShare): boolean {
+  return (
+    request.requested_by_deleted === true ||
+    (request.requested_by_owner === true && row.owner_state === 'missing')
+  )
+}
+
+export function pendingRequesterName(row: AdminAgentRow, request: AdminAgentPendingShare): string {
+  if (requesterDeleted(row, request)) return DELETED_USER_LABEL
+  return request.requested_by_owner
+    ? ownerLabel(row)
+    : request.requested_by_email || ownerLabel(row)
 }
 
 export function groupLabel(request: Pick<AdminAgentPendingShare, 'group' | 'is_everyone'>): string {
@@ -42,9 +56,7 @@ export function PendingBlock({
   request: AdminAgentPendingShare
 }) {
   const target = groupLabel(request)
-  const asker = request.requested_by_owner
-    ? ownerLabel(row)
-    : request.requested_by_email || ownerLabel(row)
+  const asker = pendingRequesterName(row, request)
   return (
     <div
       className="tw:flex tw:min-w-52 tw:flex-col tw:gap-2 tw:rounded-md tw:border tw:border-border tw:bg-warning/10 tw:p-2"

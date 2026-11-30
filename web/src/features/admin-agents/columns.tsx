@@ -83,7 +83,7 @@ export function agentSearchText(row: AdminAgentRow, brand = ''): string[] {
     row.is_default ? brand : '',
     row.name,
     row.role,
-    ownerLabel(row),
+    row.owner_state === 'missing' ? DELETED_USER_LABEL : (row.owner_name ?? ''),
     row.owner_id ?? '',
     row.owner_email ?? '',
     row.slug ?? '',
@@ -205,14 +205,13 @@ function AgentCell({
 function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'unknown') {
     return (
-      <>
-        <span title="The users table could not be read, so nothing can be said about this owner right now — reload to try again">
-          <StatusMark tone="unavailable" label="Owner unknown" />
-        </span>
-        <div>
-          <small>{row.owner_id}</small>
-        </div>
-      </>
+      <span
+        title={['The owner could not be read. Reload to try again.', row.owner_id]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        <StatusMark tone="unavailable" label={ownerLabel(row)} />
+      </span>
     )
   }
   if (row.owner_state === 'missing') {

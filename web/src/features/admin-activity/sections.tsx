@@ -13,6 +13,7 @@ import {
   LoadFailed,
   LoadMore,
   SidePanel,
+  StatusMark,
   TimeRange,
   Timestamp,
   useFacetMenu,
@@ -120,16 +121,17 @@ function resourceOf(row: ActivityRow): string {
   return (row.resource && row.group_labels?.[row.resource]) || row.resource || '—'
 }
 
-function systemActor(id: string | null | undefined): string | undefined {
+function nonAccountActor(id: string | null | undefined): string | undefined {
   if (id === 'system:session-analysis') return 'Session analysis'
   if (id === 'system' || id?.startsWith('system:')) return 'System'
   if (id === 'anonymous') return 'Anonymous'
+  if (id?.startsWith('slack:') || id?.includes('@')) return id
 }
 
 function userOf(row: ActivityRow): string {
   return personLabel({
     id: row.user_id,
-    name: row.user_name || systemActor(row.user_id),
+    name: row.user_name || nonAccountActor(row.user_id),
     email: row.user_email,
   })
 }
@@ -199,12 +201,17 @@ const COLUMNS: Column<ActivityRow>[] = [
   {
     id: 'user',
     header: 'User',
-    cell: (row) => (
-      <span title={row.user_id ?? undefined}>
-        {userOf(row)}
-        {row.user_id && (row.user_name || row.user_email) && ` · ${row.user_id.slice(0, 8)}`}
-      </span>
-    ),
+    cell: (row) => {
+      const label = userOf(row)
+      const deleted =
+        row.user_id && !row.user_name && !row.user_email && !nonAccountActor(row.user_id)
+      return (
+        <span title={row.user_id ?? undefined}>
+          {deleted ? <StatusMark tone="unavailable" label={label} /> : label}
+          {row.user_id && (row.user_name || row.user_email) && ` · ${row.user_id.slice(0, 8)}`}
+        </span>
+      )
+    },
   },
   { id: 'source', header: 'Source', cell: (row) => row.source || '—' },
   { id: 'action', header: 'Action', cell: (row) => row.action || '—' },
@@ -367,10 +374,12 @@ function facetsFor(facets: ActivityFacets | undefined): Facet<never>[] {
       ...(key === 'user_id'
         ? {
             valueInTitle: true,
-            display: (id: string) =>
-              users[id] === id
-                ? personLabel({ id, name: systemActor(id) })
-                : (users[id] ?? 'Unknown user'),
+            display: (id: string) => {
+              const label = Object.hasOwn(users, id) ? users[id] : undefined
+              return label === id
+                ? personLabel({ id, name: nonAccountActor(id) })
+                : (label ?? nonAccountActor(id) ?? 'Unknown user')
+            },
           }
         : {}),
       ...(key === 'result_class'

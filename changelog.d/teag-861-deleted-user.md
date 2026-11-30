@@ -1,2 +1,4 @@
 ### Fixed
-- **Deleted users have one name.** Wallet, activity, administration and ownership views show **Deleted user** wherever a missing account would otherwise appear as a user ID or a different label.
+- Wallet, Tokens, Agents, Activity, Adoption, Issue reports, Certified Queries
+  and Metrics show **Deleted user** for removed accounts and keep IDs out of
+  visible names.

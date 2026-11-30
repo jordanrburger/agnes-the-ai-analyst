@@ -3,6 +3,7 @@ import { personLabel } from '../../patterns/personLabel'
 import { TOKEN_STATUS, computeStatus, fmtAbs, initialsFor, relTime, statusTooltip } from './status'
 import {
   AVATAR,
+  AVATAR_DELETED,
   CARD_BODY,
   CARD_STATUS,
   CHIP_MONO,
@@ -34,9 +35,12 @@ function StatusPill({ status }: { status: TokenStatus }) {
 
 function Owner({ t }: { t: AdminToken }) {
   const email = ownerEmailOf(t)
+  const deleted = !t.user_email
   return (
     <span className="token-main" style={TOKEN_MAIN}>
-      {initialsAvatarsOn() ? (
+      {deleted ? (
+        <span className="avatar-sm" style={AVATAR_DELETED} aria-hidden="true" />
+      ) : initialsAvatarsOn() ? (
         <PersonAvatar aria-hidden user={{ email: t.user_email }} size={32} />
       ) : (
         <span className="avatar-sm" style={AVATAR} aria-hidden="true">
@@ -48,7 +52,7 @@ function Owner({ t }: { t: AdminToken }) {
         style={t.revoked_at ? { ...OWNER_EMAIL, ...STRUCK } : OWNER_EMAIL}
         title={t.user_email ? undefined : t.user_id}
       >
-        {email}
+        {deleted ? <StatusMark tone="unavailable" label={email} /> : email}
       </span>
     </span>
   )

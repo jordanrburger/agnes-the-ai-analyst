@@ -5,7 +5,7 @@ import { certificationStatus } from './state'
 import type { CertifiedQuery } from './types'
 import { certifiedQueryPath } from './url'
 import { StatusMark } from '../../patterns/StatusMark'
-import { personLabel } from '../../patterns/personLabel'
+import { DELETED_USER_LABEL } from '../../patterns/personLabel'
 
 export function StateBadge({ state }: { state: string }) {
   const { label, tone } = certificationStatus(state)
@@ -51,7 +51,7 @@ export function queryColumns(onOpen: (row: CertifiedQuery) => void): Column<Cert
       cell: ({ owner }) =>
         owner ? (
           <span title={owner.email ? undefined : owner.user_id}>
-            {personLabel({ id: owner.user_id, email: owner.email })}
+            {owner.email || <StatusMark tone="unavailable" label={DELETED_USER_LABEL} />}
           </span>
         ) : (
           'No owner'

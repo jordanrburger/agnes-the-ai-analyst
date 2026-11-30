@@ -90,6 +90,7 @@ class AdminAgentPendingShare(BaseModel):
     group: str
     requested_by_email: str | None = None
     requested_by_owner: bool = False
+    requested_by_deleted: bool | None = None
     is_everyone: bool = False
     #: People the approval would reach: the group's members, or every person
     #: on the instance for Everyone. ``None`` when it could not be counted.
@@ -551,21 +552,13 @@ def build_inventory() -> Dict[str, Any]:
                 gid = req.get("requested_group_id")
                 requester_id = req.get("requested_by")
                 requester = users_by_id.get(str(requester_id or ""))
-                requester_label = (
-                    requester.get("email")
-                    if requester is not None
-                    else DELETED_USER
-                    if users_known and requester_id
-                    else "Unknown user"
-                    if requester_id
-                    else None
-                )
                 pending_by_agent.setdefault(str(req.get("resource_id")), []).append(
                     {
                         "request_id": req["id"],
                         "group_id": gid,
                         "group": EVERYONE_TARGET_LABEL if gid == carrier else groups.get(str(gid)) or gid or "",
-                        "requested_by_email": requester_label,
+                        "requested_by_email": requester.get("email") if requester is not None else None,
+                        "requested_by_deleted": requester is None if users_known and requester_id else None,
                         "requested_by_owner": req.get("requested_by")
                         == owner_by_agent.get(str(req.get("resource_id"))),
                         "is_everyone": gid == carrier,

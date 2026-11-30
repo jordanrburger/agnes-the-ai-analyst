@@ -360,7 +360,12 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
       title={row ? agentName(row, brand) : ''}
       subtitle={
         row
-          ? [`Owned by ${owner}`, adminAgentStatus(row)?.label].filter(Boolean).join(' · ')
+          ? [
+              row.owner_state === 'unknown' ? owner : `Owned by ${owner}`,
+              adminAgentStatus(row)?.label,
+            ]
+              .filter(Boolean)
+              .join(' · ')
           : undefined
       }
       footer={

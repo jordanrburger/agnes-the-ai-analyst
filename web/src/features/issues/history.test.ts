@@ -72,12 +72,26 @@ describe('reporterName', () => {
     expect(reporterEmail(row)).toBeUndefined()
   })
 
-  it('labels a missing user and keeps the automated reporter distinct', () => {
-    const missing = { ...row, created_by_email: null }
-    expect(reporterName(missing)).toBe('Deleted user')
-    expect(reporterName({ ...missing, created_by: 'system:session-analysis' })).toBe(
+  it('gives the deleted account flag precedence over the saved email', () => {
+    const deleted = { ...row, created_by_deleted: true }
+    expect(reporterName(deleted)).toBe('Deleted user')
+    expect(reporterEmail({ ...deleted, created_by_name: 'Dana Novak' })).toBeUndefined()
+  })
+
+  it('keeps synthetic and unnamed connector reporters distinct', () => {
+    const unnamed = { ...row, created_by_email: null }
+    expect(reporterName({ ...unnamed, created_by: 'system:session-analysis' })).toBe(
       'Session analysis',
     )
+    expect(
+      reporterName({
+        ...unnamed,
+        source_surface: 'connector',
+        via: { connector_id: 'c1', name: 'Helpdesk' },
+      }),
+    ).toBe('External reporter via Helpdesk')
+    expect(reporterName({ ...unnamed, source_surface: 'connector' })).toBe('External reporter')
+    expect(reporterName(unnamed)).toBe('—')
   })
 
   it('keeps the connector poster over the account name', () => {

@@ -6796,7 +6796,10 @@ admin issue triage-history`; MCP `admin_issue_triage_history`.
 assigned to the caller's responder groups, as `/api/issues/mine` does the
 caller's own; `403 not_a_responder` for anyone in none. Its rows, those of
 `GET /api/admin/issues` and a report a responder or admin opens carry
-`created_by_name`, the reporter's account name when it has one. `POST
+`created_by_name`, the reporter's account name when it has one. A report
+whose reporter account has been removed carries `created_by_deleted: true`.
+An issue comment carries `author_deleted: true` when its author account has
+been removed. The recorded email fields retain their original values. `POST
 /api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
 rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
 `version`), `POST /api/issues/{issue_id}/awaiting-reporter` marks it waiting on its
@@ -9685,7 +9688,8 @@ Every route requires admin. `GET` lists queued requests, optionally filtered by
 (`pending`/`approved`/`rejected`/`withdrawn`; omitted returns every
 decision, newest first — the queue doubles as its own audit trail). Each row
 carries resolved display fields (`resource_name`, `requested_group_name`,
-`requested_by_email`) alongside the raw ids. `PATCH /api/admin/share-requests/{id}`
+`requested_by_email`) alongside the raw ids. A deleted requester has an empty
+email and `requested_by_deleted: true`. `PATCH /api/admin/share-requests/{id}`
 takes `{"decision": "approve" | "reject", "note"?: string}` (`note`, at most
 500 characters, is the reason the requester is shown) — the decision rides in the body
 rather than a verb path segment, the same shape as
