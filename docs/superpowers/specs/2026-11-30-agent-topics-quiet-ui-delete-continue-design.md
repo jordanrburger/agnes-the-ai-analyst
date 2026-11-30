@@ -144,11 +144,22 @@ it can open), so a cut adds a rule without saving anything.
 ### 1. Quiet entry point (G1, G2)
 
 The design targets what production runs: the simple Agents list and the
-conversation header. Nothing is added to the list or the rail.
+conversation header. Until a person starts a topic, nothing changes in the
+list or the rail.
 
 - **Create:** the conversation header ⋯, in the main conversation and in every
   topic, gets **New topic…** as its first item, which opens the existing title
   dialog (`startTopic`) and then opens the new topic.
+- **The same ⋯ on the agent's row:** in the Agents list, the agent's row
+  shows ⋯ on hover and while it is open, with the same items as the
+  conversation header's ⋯ (New topic…, Copy transcript, Share…, Edit agent,
+  Save as template…, Duplicate, Delete…).
+- **A topic shows in the list:** each open topic appears indented under its
+  agent's row, selected while it is open, marked **New** right after it is
+  created until the person leaves it, and bold with an unread dot when the
+  agent posts into it. Each topic row has its own ⋯ (New topic…, Rename
+  topic…, Mark done, Copy transcript, Delete topic…). A done topic leaves the
+  list and stays in Conversation history.
 - **Find and switch:** the **Conversation history** menu lists, under
   Current, the person's open topics with that agent (title, unread dot), then
   a **Done topics** entry when there is at least one, then the earlier
@@ -204,7 +215,7 @@ conversation header. Nothing is added to the list or the rail.
 
 ### 3. Continue from here (G4)
 
-- Entry: **Continue from here** in a finished answer's ⋯ menu
+- Entry: **Continue from here (new topic)** in a finished answer's ⋯ menu
   (`AnswerFooter` `extras`, ordered after the existing items), only in an
   agent conversation (main or topic, open or done) with `agent_topics` on.
   Not on an answer still streaming, a failed turn, or an agent post the
@@ -306,9 +317,10 @@ conversation header. Nothing is added to the list or the rail.
 - The Brain reads copies as context but never captures from them.
 - Continue allowed from a done topic too (it reads like reopening history
   without reopening the topic).
-- Topics are listed in the existing **Conversation history** menu, not in the
-  Agents list or the rail; that menu is the Agents page owner's component, so
-  the change is agreed with them before it is built.
+- Open topics are listed both indented under their agent in the Agents list
+  and in the existing **Conversation history** menu; done topics only in the
+  menu. Both are the Agents page owner's components, so the change is agreed
+  with them before it is built.
 - **Continue from here** over the hackathon's "Open in topic": the action is
   about where the conversation goes on from, not about a topic.
 
