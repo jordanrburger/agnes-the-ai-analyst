@@ -67,7 +67,8 @@ export const computersApi = {
   services: (id: string): Promise<ComputerService[]> => call('GET', `${base(id)}/services`),
   stopService: (id: string, container: string): Promise<void> =>
     call('POST', `${base(id)}/services/${encodeURIComponent(container)}/stop`),
-  takeControl: (id: string): Promise<Computer> => call('POST', `${base(id)}/take-control`),
+  takeControl: (id: string, display?: string | null): Promise<Computer> =>
+    call('POST', `${base(id)}/take-control`, display ? { display } : undefined),
   handBack: (id: string): Promise<Computer> => call('POST', `${base(id)}/hand-back`, { note: '' }),
   snapshots: (id: string): Promise<ComputerSnapshot[]> => call('GET', `${base(id)}/snapshots`),
   takeSnapshot: (id: string): Promise<ComputerSnapshot> => call('POST', `${base(id)}/snapshots`),
@@ -112,7 +113,8 @@ export function useHand() {
     void client.invalidateQueries({ queryKey: COMPUTERS_KEY })
   }
   const take = useMutation({
-    mutationFn: (computer: Pick<Computer, 'id'>) => computersApi.takeControl(computer.id),
+    mutationFn: (target: Pick<Computer, 'id'> & { display?: string | null }) =>
+      computersApi.takeControl(target.id, target.display),
     meta: {
       success: 'You have the screen',
     },

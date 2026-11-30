@@ -31,7 +31,7 @@ import {
   screenProbeKey,
   useTeach,
 } from './api'
-import { ComputerScreen } from './ComputerScreen'
+import { ComputerScreen, useScreenPick } from './ComputerScreen'
 import { FilesSection } from './FilesSection'
 import { HandRequestCard } from './HandRequestCard'
 import { LoginsSection } from './LoginsSection'
@@ -82,6 +82,7 @@ export function ComputerDetail({
   const hibernate = useHibernateComputer()
   const hand = useHand()
   const teach = useTeach()
+  const pick = useScreenPick(query.data)
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState<Confirming>(null)
   const [picking, setPicking] = useState(false)
@@ -229,7 +230,9 @@ export function ComputerDetail({
                       <Button
                         disabled={hand.take.isPending}
                         disabledReason={control.disabledReason}
-                        onClick={() => hand.take.mutate(computer)}
+                        onClick={() =>
+                          hand.take.mutate({ id: computer.id, display: pick.shown?.display })
+                        }
                       >
                         {hand.take.isPending ? 'Taking control…' : 'Take control'}
                       </Button>
@@ -285,7 +288,7 @@ export function ComputerDetail({
                     )
                   }
                 />
-                <ComputerScreen computer={computer} />
+                <ComputerScreen computer={computer} pick={pick} />
               </>
             ),
           },

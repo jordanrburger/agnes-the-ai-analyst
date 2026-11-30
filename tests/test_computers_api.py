@@ -322,7 +322,7 @@ def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_ca
     assert world.repo.get(row["id"])["held_profile"] is None
 
 
-def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(world, monkeypatch):
+def test_a_manual_hold_keeps_the_owners_browser_until_the_owner_takes_an_agents_screen(world, monkeypatch):
     row = _screens_world(world, monkeypatch, None)
     monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
     monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
@@ -335,8 +335,13 @@ def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(
     one = world.http.get(base, headers=world.owner).json()
     assert (one["held"], one["held_screen"]) == (True, None)
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    moved = world.http.post(f"{base}/take-control", json={"display": ":101"}, headers=world.owner).json()
+    assert moved["held_screen"]["agent_id"] == "a-b"
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] == "agent-a-b"
     assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
-    assert capture_pending()
+    assert capture_pending() is None
+    taken = world.http.post(f"{base}/take-control", json={"display": ":100"}, headers=world.owner).json()
+    assert taken["held_screen"]["agent_id"] == "a-a"
 
 
 def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):

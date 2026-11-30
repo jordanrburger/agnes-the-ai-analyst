@@ -31,19 +31,29 @@ def state(row: dict[str, Any]) -> dict[str, Any]:
     return {"held": bool(row.get("held_by_user_id")), "held_at": _iso(row.get("held_at")), "hand_request": request}
 
 
-def hold(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+def hold(row: dict[str, Any], user: dict[str, Any], display: str | None = None) -> dict[str, Any]:
+    chosen = _screen_on(row, display) if display else None
     if row.get("held_by_user_id"):
-        return row
+        if chosen is None or _profile_of(chosen) == row.get("held_profile"):
+            return row
+        updated = computers_repo().update(row["id"], held_profile=_profile_of(chosen))
+        _audit_hold(row, user, chosen)
+        return updated
     profile = _asking_profile(row)
-    target = _screen_of(row, profile) if profile else None
+    target = chosen or (_screen_of(row, profile) if profile else None)
     updated = computers_repo().update(
         row["id"],
         held_by_user_id=str(user["id"]),
         held_at=datetime.now(UTC),
-        held_profile=profile if target else None,
+        held_profile=_profile_of(target) if target else None,
     )
     if target is None:
         _start_owner_browser(updated)
+    _audit_hold(row, user, target)
+    return updated
+
+
+def _audit_hold(row: dict[str, Any], user: dict[str, Any], target: dict[str, Any] | None) -> None:
     write_audit(
         user_email=user["email"],
         action="computer.hold",
@@ -54,7 +64,21 @@ def hold(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
         },
         user_id=user["id"],
     )
-    return updated
+
+
+def _profile_of(screen: dict[str, Any]) -> str:
+    from src.computers import screens
+
+    return screens.profile_key(screen.get("agent_id"))
+
+
+def _screen_on(row: dict[str, Any], display: str) -> dict[str, Any] | None:
+    from src.computers import screens
+    from src.computers.config import browser_enabled
+
+    if not browser_enabled():
+        return None
+    return next((item for item in screens.screens_for(row) if item.get("display") == display), None)
 
 
 def _asking_profile(row: dict[str, Any]) -> str | None:
