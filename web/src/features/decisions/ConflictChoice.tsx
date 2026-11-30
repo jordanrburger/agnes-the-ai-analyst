@@ -50,11 +50,13 @@ export function conflictOptions(sides: ConflictSides): ChoiceOption[] {
     value: side.choice,
     label: label(side),
     body:
-      side.choice === 'current' && side.also && side.also.length > 0 ? (
+      side.also && side.also.length > 0 ? (
         <>
           <span>{side.statement}</span>
           {side.also.map((statement, index) => (
-            <span key={index}>Also in the Brain: {statement}</span>
+            <span key={index}>
+              {side.choice === 'current' ? 'Also in the Brain' : 'Also said'}: {statement}
+            </span>
           ))}
         </>
       ) : (

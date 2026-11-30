@@ -12,9 +12,16 @@ interface PinMenuInput {
   slug: string
   appName: string
   tabs: { id: string; label: string }[]
+  listed?: { label: string; tabs: { id: string; label: string }[] } | null
 }
 
-export function usePinMenu({ enabled, slug, appName, tabs }: PinMenuInput): OverflowMenuItem[] {
+export function usePinMenu({
+  enabled,
+  slug,
+  appName,
+  tabs,
+  listed = null,
+}: PinMenuInput): OverflowMenuItem[] {
   const { api } = useRouteContext({ from: '__root__' })
   const client = navPinsApi(api)
   const refresh = useRefreshNavPins()
@@ -68,9 +75,11 @@ export function usePinMenu({ enabled, slug, appName, tabs }: PinMenuInput): Over
     }
   }
 
-  const items: OverflowMenuItem[] = [
-    entry({ kind: 'app', app_slug: slug }, appName, ['Pin app to menu', 'Unpin app']),
-  ]
+  const appTarget: NavPinTarget = { kind: 'app', app_slug: slug }
+  const items: OverflowMenuItem[] =
+    listed && !findPin(pins, appTarget)
+      ? []
+      : [entry(appTarget, appName, ['Pin app to menu', 'Unpin app'])]
   for (const tab of tabs) {
     items.push(
       entry({ kind: 'app_tab', app_slug: slug, tab_id: tab.id }, `${appName} · ${tab.label}`, [
@@ -78,6 +87,20 @@ export function usePinMenu({ enabled, slug, appName, tabs }: PinMenuInput): Over
         `Unpin "${tab.label}"`,
       ]),
     )
+  }
+  if (listed && listed.tabs.length > 0) {
+    for (const tab of listed.tabs) {
+      const target: NavPinTarget = { kind: 'app_tab', app_slug: slug, tab_id: tab.id }
+      if (findPin(pins, target))
+        items.push(
+          entry(target, `${appName} · ${tab.label}`, ['', `Remove old pin "${tab.label}"`]),
+        )
+    }
+    items.push({
+      label: `Pages in ${listed.label} are already in the menu`,
+      disabled: true,
+      separator: true,
+    })
   }
   return items
 }

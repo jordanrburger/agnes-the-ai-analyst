@@ -443,6 +443,7 @@ const withOpenAssistant = (
       role: 'assistant',
       parts: [],
       streaming: true,
+      arrivedLive: true,
       turnId: seed.turnId,
       createdAt: seed.createdAt,
     }

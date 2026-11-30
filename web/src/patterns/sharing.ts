@@ -46,11 +46,15 @@ export function sharingLabel(level: SharingLevel, groups?: SharingGroups): strin
 
 export function sharingTooltip(
   level: SharingLevel,
-  { instanceName, groups }: { instanceName: string; groups?: SharingGroups },
+  {
+    instanceName,
+    groups,
+    ownerName,
+  }: { instanceName: string; groups?: SharingGroups; ownerName?: string },
 ): string {
   switch (level) {
     case 'private':
-      return 'Only the owner can open it.'
+      return `Only ${ownerName || 'the owner'} can open it.`
     case 'groups': {
       const names = groups?.names ?? []
       return names.length > 0

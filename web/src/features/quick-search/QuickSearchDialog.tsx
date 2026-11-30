@@ -9,6 +9,7 @@ import { leavesShell } from '../../routePattern'
 import { messageSearchRefusal, quickSearchApi, quickSearchKeys } from './api'
 import {
   agentItems,
+  pageItems,
   askItem,
   conversationItems,
   flatItems,
@@ -70,8 +71,9 @@ export const QuickSearchDialog = ({ open, onClose }: { open: boolean; onClose: (
         ? {
             agents: agentItems(sources.data),
             conversations: conversationItems(sources.data, now),
+            pages: pageItems(sources.data),
           }
-        : { agents: [], conversations: [] },
+        : { agents: [], conversations: [], pages: [] },
     [sources.data, now],
   )
   const showMessages = searchesMessages(query)

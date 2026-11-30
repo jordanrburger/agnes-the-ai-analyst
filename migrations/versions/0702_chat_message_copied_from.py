@@ -1,7 +1,7 @@
 """A message copied into a topic by Continue from here names the message it was copied from.
 
-Revision ID: 0701_chat_message_copied_from
-Revises: 0700_clear_false_outside_marks
+Revision ID: 0702_chat_message_copied_from
+Revises: 0701_app_menu_sections
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0701_chat_message_copied_from"
-down_revision: str | None = "0700_clear_false_outside_marks"
+revision: str = "0702_chat_message_copied_from"
+down_revision: str | None = "0701_app_menu_sections"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

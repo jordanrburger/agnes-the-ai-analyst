@@ -68,13 +68,32 @@ function ago(at: string | null | undefined): string {
   return at ? `${relativeAgo(at)} (${dayAndClock(at)})` : 'a while ago'
 }
 
+function joinNames(names: string[]): string {
+  return names.length < 2
+    ? names.join('')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+function datedAt(state: LiveDataState): string | null {
+  const s = state.status
+  if (!s || s.mode !== 'viewer' || s.held || !s.oldest_as_of) return null
+  return s.as_of_due || (s.failed_updates ?? []).length ? s.oldest_as_of : null
+}
+
 export function freshnessText(state: LiveDataState): string | null {
   const s = state.status
   if (!s || s.mode === 'none' || s.held) return null
-  const at = s.oldest_refreshed_at || s.refreshed_at
+  const dated = datedAt(state)
+  if (dated) {
+    const failed = (s.failed_updates ?? []).length ? ' The last update failed.' : ''
+    return `Numbers as of ${ago(dated)}.${failed}`
+  }
+  const at = (s.mode === 'viewer' && s.oldest_as_of) || s.oldest_refreshed_at || s.refreshed_at
   if (!at) return null
   return `Data updated ${ago(at)}${s.mode === 'viewer' && s.reader === 'self' ? ' — computed for you' : ''}`
 }
+
+const BUSY = ['checking', 'waiting', 'running', 'confirming']
 
 function cadence(until: string | null): string {
   return until
@@ -89,6 +108,10 @@ function facts(state: LiveDataState): string[] {
     if (s.incomplete) out.push('Numbers may be incomplete.')
     if (s.stale) out.push('Some numbers are from an earlier refresh.')
     if (s.truncated) out.push('A result hit its row limit and is truncated.')
+    if (s.mode === 'viewer' && (s.withheld ?? []).length)
+      out.push(`Numbers not shown for ${joinNames(s.withheld ?? [])}.`)
+    if (s.mode === 'viewer' && (s.not_computed ?? []).length && !BUSY.includes(state.refresh))
+      out.push(`No numbers yet for ${joinNames(s.not_computed ?? [])}.`)
   }
   const progress = state.progress ? progressText(state.progress) : null
   if (progress) out.push(progress)
@@ -132,15 +155,18 @@ export function DataMark({
   }
   if (s.mode === 'none') return null
   const fresh = freshnessText(state)
-  const busy = ['checking', 'waiting', 'running', 'confirming'].includes(state.refresh)
+  const busy = BUSY.includes(state.refresh)
+  const dated = datedAt(state)
   const self = s.mode !== 'viewer' || s.reader === 'self'
   const label = s.held
     ? 'Live data is not shown yet'
     : busy
       ? 'Refreshing data…'
-      : s.refreshed_at || s.oldest_refreshed_at
-        ? `Updated ${relativeAgo(s.oldest_refreshed_at || s.refreshed_at)}`
-        : 'Live data'
+      : dated
+        ? `Numbers as of ${relativeAgo(dated)}`
+        : s.refreshed_at || s.oldest_refreshed_at
+          ? `Updated ${relativeAgo((s.mode === 'viewer' && s.oldest_as_of) || s.oldest_refreshed_at || s.refreshed_at)}`
+          : 'Live data'
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>

@@ -462,6 +462,7 @@ __all__ = [
     "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
+    "app_menu_sections_repo",
     "data_app_signals_repo",
     "agent_flags_repo",
     "user_agent_listings_repo",
@@ -1733,6 +1734,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "nav_pins": {
         PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
+    },
+    "app_menu_sections": {
+        PG: ("src.repositories.app_menu_sections_pg", "AppMenuSectionsPgRepository"),
     },
     "data_app_signals": {
         PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
@@ -3209,6 +3213,10 @@ def home_pins_repo() -> Any:
 
 def nav_pins_repo() -> Any:
     return _build("nav_pins")
+
+
+def app_menu_sections_repo() -> Any:
+    return _build("app_menu_sections")
 
 
 def data_app_signals_repo() -> Any:
