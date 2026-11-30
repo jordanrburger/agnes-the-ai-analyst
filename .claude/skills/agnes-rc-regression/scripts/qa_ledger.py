@@ -22,8 +22,17 @@ def append_jsonl(path: Path, rows: list[dict]) -> None:
             handle.write(json.dumps(row) + "\n")
 
 
-def last_head(ledger_dir: Path) -> str | None:
-    for row in reversed(read_jsonl(ledger_dir / "runs.jsonl")):
+def published_runs(ledger_dir: Path) -> list[dict]:
+    done = subprocess.run(
+        ["git", "-C", str(ledger_dir), "show", "origin/qa-ledger:runs.jsonl"], capture_output=True, text=True
+    )
+    if done.returncode != 0:
+        sys.exit(f"cannot read runs.jsonl at origin/qa-ledger in {ledger_dir}: fetch origin qa-ledger first")
+    return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+
+
+def last_head(rows: list[dict]) -> str | None:
+    for row in reversed(rows):
         if row.get("status") == "ok" and row.get("head"):
             return row["head"]
     return None
@@ -58,7 +67,12 @@ def agents_end(run: Path, summary: dict) -> str | None:
             end = json.loads(path.read_text()).get("end")
             if end:
                 ends.append(end)
-    return max(ends, key=lambda e: datetime.fromisoformat(e)) if ends else None
+    return max(ends, key=as_utc) if ends else None
+
+
+def as_utc(stamp: str) -> datetime:
+    moment = datetime.fromisoformat(stamp)
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 def ledger_rows(run: Path, args: argparse.Namespace, date: str, issues: dict) -> list[dict]:
@@ -99,7 +113,7 @@ def git_head(ledger_dir: Path, ref: str) -> str:
 def cmd_base(args: argparse.Namespace) -> None:
     if git_head(args.ledger_dir, "HEAD") != git_head(args.ledger_dir, "origin/qa-ledger"):
         sys.exit("the ledger worktree is not at origin/qa-ledger: publish or discard its unpublished rows, then fast-forward")
-    head = last_head(args.ledger_dir)
+    head = last_head(published_runs(args.ledger_dir))
     if head is None:
         sys.exit("runs.jsonl holds no finished run: take the last stable-* tag before the previous :daily promotion")
     print(head)
