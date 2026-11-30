@@ -342,11 +342,11 @@ def library_show(
             typer.echo(f"Sign in at {connection['connect_path']} in the web app before your agents can use this.")
 
 
-_BUILTIN_MARKETPLACE_PREFIX = "agnes-builtin/"
+_BUILTIN_PLUGIN_ID_RE = re.compile(r"agnes-builtin/[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def _switched_off_plugin_hint(item_id: str) -> str:
-    target = item_id if item_id.startswith(_BUILTIN_MARKETPLACE_PREFIX) else f"{_BUILTIN_MARKETPLACE_PREFIX}<plugin>"
+    target = item_id if _BUILTIN_PLUGIN_ID_RE.fullmatch(item_id) else "agnes-builtin/<plugin>"
     return (
         "If this is a built-in plugin whose feature is switched off, "
         f"take it out of your stack with: agnes marketplace remove {target}"
