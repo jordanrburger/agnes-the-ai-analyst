@@ -236,6 +236,18 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
         {"body": BUG_BODY.replace("`scripts/backlog/`", "`app/web/templates/index.html`").replace("- A regression test covers it.", "")},
         "fail",
     ),
+    (
+        "C14-ui-acceptance",
+        "bug",
+        {"body": BUG_BODY.replace("`scripts/backlog/`", "`./web/a.tsx`").replace("- A regression test covers it.", "```\n- x\n```")},
+        "fail",
+    ),
+    (
+        "C14-ui-acceptance",
+        "bug",
+        {"body": BUG_BODY.replace("**In short:** Lint", "**In short:** Fix `web/a.tsx`").replace("- A regression test covers it.", "")},
+        "n/a",
+    ),
     ("required-sections", "feature", {}, "pass"),
     ("required-sections", "feature", {"body": _body("feature", "## Out of scope", "## Not doing")}, "fail"),
     ("B2-cause", "bug", {}, "pass"),

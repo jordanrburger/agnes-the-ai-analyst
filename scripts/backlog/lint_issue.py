@@ -64,6 +64,8 @@ UI_ACCEPTANCE_MESSAGE = (
     "web UI issue (Where line names a web/ or app/web/ path) has no acceptance criteria: "
     "add at least one list item under '## Acceptance criteria' (or '## Done when')"
 )
+HTML_COMMENT_PATTERN = re.compile(r"<!--.*?-->", re.DOTALL)
+IN_SHORT_MARKER = "**In short:**"
 NO_OPEN_QUESTION_TEXTS = ("none",)
 ISSUE_REFERENCE_PATTERN = re.compile(r"#\d+")
 COMMIT_PATTERN = re.compile(r"\b[0-9a-f]{7,40}\b")
@@ -411,13 +413,28 @@ def check_section_min_matches(rule: Rule, ctx: Context, normalize: Callable[[str
     return PASS, f"'## {name}' has {found} match(es)"
 
 
+def _visible_markdown(content: str) -> str:
+    content = HTML_COMMENT_PATTERN.sub("", content)
+    kept: list[str] = []
+    fenced = False
+    for line in content.splitlines():
+        if line.lstrip().startswith(FENCE_PREFIXES):
+            fenced = not fenced
+            continue
+        if not fenced:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def check_ui_acceptance(rule: Rule, ctx: Context) -> Verdict:
     where = next((line for line in ctx.issue.body.splitlines() if line.strip()), "")
-    if not _search(rule.params["ui_pattern"], where):
+    if not _search(rule.params["ui_pattern"], where.partition(IN_SHORT_MARKER)[0]):
         return NOT_APPLICABLE, "does not apply: the Where line names no web UI path"
-    for name in rule.params["sections"]:
+    names = [str(name) for name in rule.params["sections"]]
+    candidates = [name for name in names if name.casefold() in ctx.own_sections] or names[:1]
+    for name in candidates:
         content = _section(ctx, name)
-        if content is not None and _count_matches(rule.params["pattern"], content) >= 1:
+        if content is not None and _count_matches(rule.params["pattern"], _visible_markdown(content)) >= 1:
             return PASS, f"web UI issue with at least one criterion in '## {name}'"
     return FAIL, UI_ACCEPTANCE_MESSAGE
 
