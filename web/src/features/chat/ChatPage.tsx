@@ -861,6 +861,7 @@ export const ChatPage = ({
   const runCards = useRunCards({
     client,
     agentRef: runsAgent,
+    scheduleAgent: runsAgent ? (pickerAgent?.slug ?? null) : null,
     sessionId: chatId,
     live: !earlier,
     admin,
@@ -1191,6 +1192,11 @@ export const ChatPage = ({
     api,
     agentId: agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null,
     isDefault: chatId || !landingAgent ? isDefault : landingAgent.is_default === true,
+    known:
+      embeddedAgent === null ||
+      agentId !== undefined ||
+      embeddedIdentity !== undefined ||
+      threadKnown,
   })
   const inFlight = session.state.turnInFlight
   useEffect(() => {
