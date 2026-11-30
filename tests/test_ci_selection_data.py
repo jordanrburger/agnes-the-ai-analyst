@@ -372,10 +372,9 @@ def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evide
 
 
 def test_a_failure_another_run_of_the_same_pull_request_code_passed_is_not_counted() -> None:
-    def attempt(run_id: str, shard: str, event: str = "merge_group", empty: bool = False) -> flakiness_score.Attempt:
-        jobs = {("test-pg", shard)}
+    def attempt(run_id: str, shard: str, event: str = "merge_group") -> flakiness_score.Attempt:
         return flakiness_score.Attempt(
-            run_id, "1", event, run_id * 40, "b" * 40, "01", jobs, pr_number="7143", empty_jobs=jobs if empty else set()
+            run_id, "1", event, run_id * 40, "b" * 40, "01", {("test-pg", shard)}, pr_number="7143"
         )
 
     index = flakiness_score.RunIndex(
@@ -385,14 +384,14 @@ def test_a_failure_another_run_of_the_same_pull_request_code_passed_is_not_count
             attempt("3", "3"),
             attempt("4", "3"),
             attempt("5", "3", event="workflow_dispatch"),
-            attempt("6", "3", empty=True),
+            attempt("6", "9"),
         ],
         {
             ("2", "1", "test-pg", "3"): {"t/test_m.py", "t/test_n.py"},
             ("3", "1", "test-pg", "3"): {"t/test_m.py", "t/test_p.py"},
             ("4", "1", "test-pg", "3"): {"t/test_o.py"},
             ("5", "1", "test-pg", "3"): {"t/test_q.py"},
-            ("6", "1", "test-pg", "3"): {"t/test_q.py"},
+            ("6", "1", "test-pg", "9"): {"t/test_q.py"},
         },
     )
     broken = flakiness_score.Result("4", "1", "merge_group", "4" * 40, "b" * 40, "test-pg", "3", "failed", False, "01")
