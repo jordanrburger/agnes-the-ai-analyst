@@ -61,7 +61,9 @@ const cardRef = (card: ConnectionCard) => card.source_id ?? `service:${card.name
 const rememberedCard = (card: ConnectionCard): ConnectionCard | null => {
   if (!card.source_id) return null
   const hint = cardHintFor(card.session_id, card.source_id)
-  return hint ? ({ ...card, ...hint } as ConnectionCard) : null
+  if (!hint || (hint.paused ?? false) !== adminModePaused()) return null
+  const { paused: _paused, ...shown } = hint
+  return { ...card, ...shown } as ConnectionCard
 }
 
 const rememberLive = (card: ConnectionCard, live: ConnectionCard) => {
@@ -75,6 +77,7 @@ const rememberLive = (card: ConnectionCard, live: ConnectionCard) => {
     attach: live.attach ?? null,
     owner: live.owner ?? null,
     redirect: live.redirect ?? null,
+    paused: adminModePaused(),
   })
 }
 

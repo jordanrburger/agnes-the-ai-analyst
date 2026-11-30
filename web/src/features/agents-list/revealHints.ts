@@ -22,6 +22,7 @@ export interface CardHint {
   attach?: boolean | null
   owner?: boolean | null
   redirect?: boolean | null
+  paused?: boolean
 }
 
 interface Hints {
