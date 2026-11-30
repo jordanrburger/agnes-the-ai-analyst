@@ -41997,6 +41997,39 @@
         "title": "CitationTerm",
         "type": "object"
       },
+      "ClaudeEnterpriseActivityResponse": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "engagement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseEngagement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "ClaudeEnterpriseActivityResponse",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -69217,6 +69250,209 @@
           "created"
         ],
         "title": "EnsuredConversationOut",
+        "type": "object"
+      },
+      "EnterpriseCount": {
+        "properties": {
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "metric",
+          "value"
+        ],
+        "title": "EnterpriseCount",
+        "type": "object"
+      },
+      "EnterpriseEngagement": {
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "counts"
+        ],
+        "title": "EnterpriseEngagement",
+        "type": "object"
+      },
+      "EnterpriseProduct": {
+        "properties": {
+          "counted_by_otel": {
+            "title": "Counted By Otel",
+            "type": "boolean"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
+          }
+        },
+        "required": [
+          "tokens",
+          "requests",
+          "counted_by_otel"
+        ],
+        "title": "EnterpriseProduct",
+        "type": "object"
+      },
+      "EnterpriseUsage": {
+        "properties": {
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "tokens_outside_claude_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Outside Claude Code"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "tokens_outside_claude_code",
+          "products"
+        ],
+        "title": "EnterpriseUsage",
         "type": "object"
       },
       "EntityDraft": {
@@ -286800,6 +287036,80 @@
           }
         },
         "summary": "Refresh My Sharepoint Access",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/stats/claude-enterprise": {
+      "get": {
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage`` and ``engagement`` are ``null`` when the caller cannot\nread that table or it has not synced yet. A read that returns either is\naudited as ``usage.claude_enterprise_view``.",
+        "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
+        "parameters": [
+          {
+            "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaudeEnterpriseActivityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Claude Enterprise Activity",
         "tags": [
           "me"
         ]
