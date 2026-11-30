@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.resource_types import ResourceType
+from src.mcp_tool_shape import numbered_name, passthrough_name
 from src.repositories import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -270,19 +271,28 @@ def _free(name: str, taken: set[str]) -> bool:
 def _assign_exposed_names(source_name: str, names: list[str], taken: set[str]) -> dict[str, str]:
     assigned: dict[str, str] = {}
     for name in names:
-        if _free(name, taken):
-            assigned[name] = name
-            taken.add(name)
+        plain = passthrough_name(name)
+        if _free(plain, taken):
+            assigned[name] = plain
+            taken.add(plain)
     for name in names:
         if name in assigned:
             continue
-        prefixed = f"{source_name}_{name}"
-        if _free(prefixed, taken):
-            assigned[name] = prefixed
-            taken.add(prefixed)
-        else:
-            logger.warning("mcp member access: no free exposed name for tool %r of source %r; skipped", name, source_name)
+        prefixed = passthrough_name(source_name, name)
+        candidate, number = prefixed, 2
+        while not _free(candidate, taken):
+            candidate, number = numbered_name(prefixed, number), number + 1
+        assigned[name] = candidate
+        taken.add(candidate)
     return assigned
+
+
+def free_passthrough_name(source_name: str, original_name: str) -> str:
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    taken = {t["exposed_name"] for t in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)}
+    return _assign_exposed_names(source_name, [original_name], taken)[original_name]
 
 
 def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, source_name: str) -> list[str]:
@@ -300,8 +310,6 @@ def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, so
     exposed = _assign_exposed_names(source_name, list(by_name), taken)
     registered: list[str] = []
     for name, tool in by_name.items():
-        if name not in exposed:
-            continue
         tool_id = _tool_id(source_id, name)
         repo.upsert(
             tool_id=tool_id,

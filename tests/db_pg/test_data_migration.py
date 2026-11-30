@@ -285,6 +285,48 @@ def test_migrate_corpus_chunks_populates_the_stored_tsvector(tmp_path, pg_with_s
     duck_conn.close()
 
 
+def test_migrate_tool_registry_renames_passthrough_names_chat_cannot_call(tmp_path, pg_with_schema):
+    import sqlalchemy as sa
+
+    from scripts.migrate_duckdb_to_pg import TASKS, run_task, validate_task
+    from src.db import _ensure_schema
+    from src.repositories.tool_registry import ToolRegistryRepository
+
+    duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
+    _ensure_schema(duck_conn)
+    with pg_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO mcp_sources (id, name, transport, command) VALUES ('src_coa', 'coa', 'stdio', 'x')")
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode) "
+                "VALUES ('pg_only', 'src_coa', 'x', 'pg.only', 'passthrough')"
+            )
+        )
+    tools = ToolRegistryRepository(duck_conn)
+    tools.upsert(
+        tool_id="dotted", source_id="src_coa", original_name="chart", exposed_name="coa.chart", mode="passthrough"
+    )
+    tools.upsert(
+        tool_id="table",
+        source_id="src_coa",
+        original_name="t",
+        exposed_name="coa.t",
+        mode="materialize",
+        schedule="every 6h",
+    )
+    task = next(t for t in TASKS if t.target_table == "tool_registry")
+
+    run_task(task, duck_conn, pg_with_schema)
+
+    assert validate_task(task, duck_conn, pg_with_schema)["checksum_match"] is True
+    with pg_with_schema.connect() as conn:
+        names = dict(conn.execute(sa.text("SELECT tool_id, exposed_name FROM tool_registry")).all())
+    assert names == {"dotted": "coa_chart", "table": "coa.t", "pg_only": "pg.only"}
+    duck_conn.close()
+
+
 def test_non_id_pk_tables_are_in_pk_columns_map():
     """Tables whose primary key isn't a single column named 'id' must be
     registered in _PK_COLUMNS so the generic copy loop knows what to

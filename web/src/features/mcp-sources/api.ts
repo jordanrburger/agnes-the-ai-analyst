@@ -134,7 +134,6 @@ export function mcpSourcesApi(api: ApiClient) {
             tool_id: `${source_id}__${tool.name}`,
             source_id,
             original_name: tool.name,
-            exposed_name: tool.name,
             mode: 'passthrough',
             description: tool.description,
             input_schema: tool.inputSchema,
