@@ -70,9 +70,10 @@ def test_a_mid_stream_failure_leaves_the_existing_file_intact(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["report.csv"], "no partial file may be left behind"
 
 
-def test_a_successful_stream_replaces_the_destination(tmp_path):
+def test_a_successful_stream_replaces_the_destination_even_where_os_has_no_fchmod(tmp_path, monkeypatch):
     dest = tmp_path / "report.csv"
     dest.write_bytes(b"old")
+    monkeypatch.delattr("os.fchmod", raising=False)
     resp = _response(200, chunks=[b"new ", b"content"], content_type="text/csv")
     with _stream(resp):
         written = v2.api_get_stream("/api/x", str(dest))
@@ -97,8 +98,9 @@ def test_no_clobber_mode_refuses_a_destination_that_appeared_mid_stream(tmp_path
     assert sorted(p.name for p in tmp_path.iterdir()) == ["report.csv"]
 
 
-def test_no_clobber_mode_writes_a_destination_nobody_else_created(tmp_path):
+def test_no_clobber_mode_writes_a_destination_nobody_else_created_even_where_os_has_no_fchmod(tmp_path, monkeypatch):
     dest = tmp_path / "report.csv"
+    monkeypatch.delattr("os.fchmod", raising=False)
     resp = _response(200, chunks=[b"new ", b"content"], content_type="text/csv")
     with _stream(resp):
         written = v2.api_get_stream("/api/x", str(dest), overwrite=False)
@@ -230,17 +232,3 @@ def test_a_gzip_encoded_error_body_is_not_decoded_twice():
             v2.api_get_stream("/x", io.BytesIO())
     assert exc.value.status_code == 404
     assert "file_not_found" in str(exc.value.body)
-
-
-@pytest.mark.parametrize("overwrite", [True, False])
-def test_a_download_lands_where_os_has_no_fchmod(tmp_path, monkeypatch, overwrite):
-    dest = tmp_path / "report.csv"
-    if overwrite:
-        dest.write_bytes(b"old")
-    monkeypatch.delattr("os.fchmod")
-    resp = _response(200, chunks=[b"new ", b"content"], content_type="text/csv")
-    with _stream(resp):
-        written = v2.api_get_stream("/api/x", str(dest), overwrite=overwrite)
-    assert written == 11
-    assert dest.read_bytes() == b"new content"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["report.csv"]
