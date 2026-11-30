@@ -34,6 +34,37 @@ describe('RunSwitch', () => {
   })
 })
 
+describe('RunSwitch with a run', () => {
+  it('names the run, its version and the way to another run', () => {
+    const run = {
+      id: 'r1',
+      mode: 'test',
+      state: 'succeeded',
+      created_at: '2026-11-29T20:57:00Z',
+      definition_version: 1,
+    } as never
+    render(
+      <RunSwitch
+        mode="run"
+        run={run}
+        runs={[run]}
+        runHref={(id) => `/w?run=${id}`}
+        runsHref="/w?tab=runs"
+        designVersion={2}
+        textHref="/w?tab=runs&run=r1"
+        heldId="held"
+        held={false}
+        onPick={() => {}}
+      />,
+    )
+    expect(screen.getByText('Test run')).toBeTruthy()
+    expect(screen.getByText(/version 1$/)).toBeTruthy()
+    expect(screen.getByText(/This run used version 1/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'All runs' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Change run' })).toBeTruthy()
+  })
+})
+
 describe('hrefWithRun', () => {
   it('sets and clears ?run and keeps the other parameters', () => {
     expect(hrefWithRun('/workflows/w', 'tab=diagram', 'r1')).toBe('/workflows/w?tab=diagram&run=r1')

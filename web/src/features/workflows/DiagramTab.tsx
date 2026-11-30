@@ -18,7 +18,7 @@ import { NO_RUN, RunOverlayDiagram } from './RunOverlay'
 import { CollectionName } from './StepFacts'
 import { RunSwitch, type RunMode } from './RunSwitch'
 import { hrefWithRun, newestRun, rememberedRun, rememberRun } from './runPick'
-import { workflowRunHref } from './paths'
+import { workflowPage, workflowRunDiagramHref, workflowRunHref } from './paths'
 import { summarizeSteps, workflowState, type StepSummary } from './present'
 import type { Definition, WorkflowRun, WorkflowShow } from './types'
 import { useDiagramEditor } from './editor/DiagramEditor'
@@ -379,6 +379,11 @@ export function DiagramTab({
               heldId={switchHeldId}
               held={dirty && !runPicked}
               onPick={pickMode}
+              runs={runs}
+              runHref={(runId) => workflowRunDiagramHref(id, runId, show.instance)}
+              runsHref={`${workflowPage(id, show.instance)}?tab=runs`}
+              designVersion={wanted ?? undefined}
+              onShowVersion={(next) => choose(next, true)}
             />
           </div>
         )}
@@ -414,6 +419,11 @@ export function DiagramTab({
                 onPlainOpen={open}
                 onShowVersion={(next) => choose(next, false)}
                 chosen={chosenRun}
+                versionNote={
+                  show.deputy_view === true ||
+                  switchRunId === null ||
+                  switchRun?.definition_version == null
+                }
                 idle={surface.body}
                 actions={actions}
                 changeStep={changeStep}

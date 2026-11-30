@@ -117,6 +117,7 @@ export function RunOverlayDiagram({
   changeStep,
   stepEdit,
   editReason,
+  versionNote = true,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -131,6 +132,7 @@ export function RunOverlayDiagram({
   changeStep?: { has: (stepKey: string) => boolean; open: (stepKey: string) => void }
   stepEdit?: StepEdit
   editReason?: string | null
+  versionNote?: boolean
 }) {
   const beside = useDesignerBeside()
   const client = useMemo(() => workflowsApi(api), [api])
@@ -340,17 +342,19 @@ export function RunOverlayDiagram({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {pinned?.definition_version != null && pinned.definition_version !== version && (
-        <Note
-          tone="warn"
-          action={{
-            label: `Show version ${pinned.definition_version}`,
-            onClick: () => onShowVersion(pinned.definition_version as number),
-          }}
-        >
-          {`This run used version ${pinned.definition_version}, so the diagram is drawn from it.`}
-        </Note>
-      )}
+      {versionNote &&
+        pinned?.definition_version != null &&
+        pinned.definition_version !== version && (
+          <Note
+            tone="warn"
+            action={{
+              label: `Show version ${pinned.definition_version}`,
+              onClick: () => onShowVersion(pinned.definition_version as number),
+            }}
+          >
+            {`This run used version ${pinned.definition_version}, so the diagram is drawn from it.`}
+          </Note>
+        )}
       {runId === null && idle !== undefined ? (
         idle
       ) : (
