@@ -33,7 +33,7 @@ from cli.lib.terminal_text import terminal_row
 from cli.lib.user_input import decode_user_text
 from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
-from src.mcp_tool_shape import input_schema_problem
+from src.mcp_tool_shape import input_schema_problem, passthrough_name
 
 _SECTION_SOURCES = "Sources"
 _SECTION_ACCESS = "Access"
@@ -1042,6 +1042,10 @@ def source_register_suggested(
     doesn't silently swallow follow-on errors.
     """
     src_id = _resolve_source_id(name_or_id)
+    src_resp = api_get(f"/api/admin/mcp-sources/{src_id}")
+    if src_resp.status_code != 200:
+        _fail(src_resp)
+    source_name = (src_resp.json() or {}).get("name") or name_or_id
 
     cls_resp = api_post(f"/api/admin/mcp-sources/{src_id}/classify")
     if cls_resp.status_code != 200:
@@ -1156,6 +1160,9 @@ def source_register_suggested(
         # explicit nulls where it expects omission.
         body = {k: v for k, v in c.items() if v is not None}
         resp = api_post("/api/admin/mcp-tools", json=body)
+        if resp.status_code == 422 and "exposed_name" not in body and c["mode"] == "passthrough":
+            body["exposed_name"] = passthrough_name(source_name, c["original_name"])
+            resp = api_post("/api/admin/mcp-tools", json=body)
         if resp.status_code not in (200, 201):
             typer.echo(
                 f"  ! failed to register {c['original_name']}: HTTP {resp.status_code} {resp.text}",

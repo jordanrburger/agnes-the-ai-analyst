@@ -1791,8 +1791,8 @@ digits, `_` and `-`, because chat models call a tool by a name in that alphabet 
 matches the tool's read-only mark or grants. `POST` with another name answers `400`, and so does a `PUT` that
 sets one; a `PUT` that leaves an older name alone still applies. A passthrough `POST` may omit `exposed_name`:
 the server then names the tool the way member access does (the upstream name, or `<source>_<name>` when that
-is taken, with other characters as `_`), answers `409 tool_name_taken` when both are taken, and returns the
-name it chose in `exposed_name`.
+is taken, then `<source>_<name>_2` and up, with other characters as `_`) and returns the name it chose in
+`exposed_name`.
 `agnes admin mcp tool
 update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--read-only/--no-read-only`,
 `--enabled/--disabled`, `--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row

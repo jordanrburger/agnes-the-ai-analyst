@@ -55,7 +55,7 @@ _PROPOSALS = [
 ]
 
 
-def _run(args, existing=None, proposals=None):
+def _run(args, existing=None, proposals=None, server_requires_name=False):
     posted: list[dict] = []
 
     def fake_get(path, **kwargs):
@@ -72,6 +72,8 @@ def _run(args, existing=None, proposals=None):
     def fake_post(path, json=None, **kwargs):
         if path.endswith("/classify"):
             return _resp(200, {"proposals": proposals or _PROPOSALS})
+        if server_requires_name and "exposed_name" not in json:
+            return _resp(422)
         posted.append(json)
         return _resp(201, {"tool_id": json["tool_id"]})
 
@@ -100,6 +102,12 @@ def test_include_mutating_registers_write_named_tools_as_mutating_passthrough():
     pr = posted["create_pull_request"]
     assert pr["mode"] == "passthrough" and pr["mutating"] is True
     assert "exposed_name" not in pr and pr["tool_id"] == "src_1__create_pull_request"
+
+
+def test_an_older_server_that_requires_a_name_gets_one_chat_can_call():
+    result, posted = _run([], server_requires_name=True)
+    assert result.exit_code == 0, result.output
+    assert posted["get_issue"]["exposed_name"] == "lin_get_issue"
 
 
 def test_already_registered_tools_are_left_alone():

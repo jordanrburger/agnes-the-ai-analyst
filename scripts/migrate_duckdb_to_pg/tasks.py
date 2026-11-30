@@ -640,11 +640,12 @@ class ToolRegistryCopyTask(GenericCopyTask):
         dry_run: bool = False,
     ) -> int:
         considered = super().run(duck_conn, pg_engine, dry_run=dry_run)
-        if dry_run:
+        if dry_run or not considered:
             return considered
         from app.api.mcp.foundation_tools import is_reserved_tool_name
         from src.mcp_tool_shape import passthrough_renames
 
+        copied = {row[0] for row in duck_conn.execute(f"SELECT tool_id FROM {self.source_table}").fetchall()}
         with pg_engine.begin() as conn:
             rows = conn.execute(
                 sa.text(
@@ -655,6 +656,7 @@ class ToolRegistryCopyTask(GenericCopyTask):
             renames = passthrough_renames(
                 ((row.tool_id, row.exposed_name or "") for row in rows), is_reserved_tool_name
             )
+            renames = {tool_id: name for tool_id, name in renames.items() if tool_id in copied}
             for tool_id, name in renames.items():
                 conn.execute(
                     sa.text("UPDATE tool_registry SET exposed_name = :name WHERE tool_id = :tool_id"),

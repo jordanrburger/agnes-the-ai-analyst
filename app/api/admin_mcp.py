@@ -2926,10 +2926,7 @@ def _exposed_name_for_new_tool(payload: CreateToolRequest, source: dict) -> str:
         raise HTTPException(status_code=400, detail="exposed_name is required for a materialize tool")
     from app.services.mcp_member_access import free_passthrough_name
 
-    assigned = free_passthrough_name(str(source.get("name") or payload.source_id), payload.original_name)
-    if assigned is None:
-        raise HTTPException(status_code=409, detail="tool_name_taken")
-    return assigned
+    return free_passthrough_name(str(source.get("name") or payload.source_id), payload.original_name)
 
 
 @router.post("/mcp-tools", status_code=201, response_model=MCPToolCreated)
@@ -2950,7 +2947,7 @@ async def create_mcp_tool(
     src = src_repo.get(payload.source_id)
     if not src:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
-    exposed_name = _exposed_name_for_new_tool(payload, src)
+    exposed_name = await asyncio.to_thread(_exposed_name_for_new_tool, payload, src)
     _refuse_reserved_tool_name(exposed_name)
     _refuse_materialize_on_oauth_source(src, payload.mode)
     tool_id = payload.tool_id or str(uuid.uuid4())
