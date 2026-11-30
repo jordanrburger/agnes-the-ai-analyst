@@ -363,12 +363,30 @@ describe('saved audience for Copy link', () => {
     const app = open('data_app', {})
     const withEditors = savedAudience(app, {
       ...reach,
-      collaborators: { people: 0, groups: ['Ops'] },
+      collaborators: { people: 0, groups: [{ id: 'g_ops', name: 'Ops' }] },
     })
     expect(withEditors).toContain('Ops')
     expect(savedAudience(app, { ...reach, collaborators: null })).not.toBe(
       savedAudience(app, { ...reach, collaborators: { people: 0, groups: [] } }),
     )
+  })
+
+  it('counts groups by id, so a namesake counts and a group with two levels does not', () => {
+    const app = open('data_app', { group_ids: ['g_fin', 'g_legal'] })
+    const namesakes = (groups: { id: string; name: string }[]) =>
+      savedAudience(app, { ...reach, collaborators: { people: 0, groups } })
+    const sales = { id: 'g_sales', name: 'Sales' }
+    expect(namesakes([sales, { id: 'g_fin', name: 'Finance' }])).toBe(namesakes([sales]))
+    expect(namesakes([sales, { id: 'g_fin_synced', name: 'Finance' }])).not.toBe(namesakes([sales]))
+  })
+
+  it('names the owner unless the viewer is the owner', () => {
+    const m = open('artifact', { group_ids: ['g_fin'] })
+    const asOwner = savedAudience(m, { ...reach, owner: { name: 'Alice', you: true } })
+    const asEditor = savedAudience(m, { ...reach, owner: { name: 'Alice', you: false } })
+    expect(asOwner).not.toContain('Alice')
+    expect(asEditor).toContain('Alice')
+    expect(asEditor).not.toContain('You')
   })
 
   it('names what a public link really needs on this instance', () => {

@@ -28,6 +28,7 @@ export interface AccessSectionProps {
   people: SharedPerson[]
   peopleCount: number
   ownerLabel: string
+  isOwner: boolean
   brand: string
   publicLinks: boolean
   canShare: boolean
@@ -48,6 +49,7 @@ export function AccessSection({
   people,
   peopleCount,
   ownerLabel,
+  isOwner,
   brand,
   publicLinks,
   canShare,
@@ -223,6 +225,7 @@ export function AccessSection({
             linkUrl: artifact.share_url ?? artifact.url ?? null,
             linkPassword: Boolean(artifact.has_password),
             publicLinks,
+            linkOwner: { name: ownerLabel, you: isOwner },
             linkTitle: artifact.title || 'Untitled artifact',
           }}
           extraDirty={extraDirty}

@@ -6,6 +6,7 @@ import { AccessExtras } from '../artifact-detail/AccessExtras'
 import { ShareRequests } from '../artifact-detail/ShareRequests'
 import { KEYS, artifactDetailApi } from '../artifact-detail/api'
 import { SettingsSheet } from '../artifact-viewer/settings/SettingsSheet'
+import { VIEWER_KEYS, viewerApi } from '../artifact-viewer/api'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 
 export type ArtifactPanel = { kind: 'share' } | { kind: 'settings'; target: string } | null
@@ -36,6 +37,11 @@ export function ArtifactPanels({
   const detail = useQuery({
     queryKey: KEYS.detail(artifactId),
     queryFn: () => detailClient.detail(artifactId),
+    enabled: open?.kind === 'share',
+  })
+  const ownerView = useQuery({
+    queryKey: VIEWER_KEYS.artifact(artifactId),
+    queryFn: () => viewerApi(client, artifactId).artifact(),
     enabled: open?.kind === 'share',
   })
   const refresh = () =>
@@ -73,6 +79,10 @@ export function ArtifactPanels({
           linkUrl: artifact.share_url ?? artifact.url ?? null,
           linkPassword: Boolean(artifact.has_password),
           publicLinks: bootstrap.artifacts?.public_links !== false,
+          linkOwner: {
+            name: ownerView.data?.viewer?.owner_name ?? '',
+            you: !!bootstrap.user.id && artifact.owner_user_id === bootstrap.user.id,
+          },
           linkTitle: title || artifact.title || 'Untitled artifact',
         }}
         extraDirty={extraDirty}

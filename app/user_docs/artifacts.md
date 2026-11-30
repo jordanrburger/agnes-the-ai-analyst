@@ -739,13 +739,13 @@ same dialog:
   people and groups listed), **Everyone** signed in to {{ brand }}, or a
   **Public link** that opens without signing in.
 - **Copy link** copies the saved link and confirms who can open it today, from
-  the saved sharing: access whose end date has passed is left out, a public
-  link with a password says the password is needed, and when your admin has
-  turned public links off it names only the people and groups listed. While you
-  have unsaved changes it adds that they are not saved yet. **Save** keeps your
-  changes; **Done**
-  closes the dialog when nothing changed. **More options** opens the full
-  sharing section for passwords and access end dates.
+  the saved sharing, naming the owner unless that is you: access whose end date
+  has passed is left out, a public link with a password says the password is
+  needed, and when your admin has turned public links off it names only the
+  people and groups listed. While you have unsaved changes it adds that they are
+  not saved yet. **Save** keeps your changes; **Done** closes the dialog when
+  nothing changed. **More options** opens the full sharing section for passwords
+  and access end dates.
 
 When the artifact's live data runs under a service account, the **Share** dialog
 and the inline **Sharing** section also say who will get the numbers:

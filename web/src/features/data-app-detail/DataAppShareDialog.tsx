@@ -1,19 +1,25 @@
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ShareDialog } from '../share-dialog/ShareDialog'
-import type { LinkCollaborators } from '../share-dialog/model'
+import type { LinkCollaborators, ShareOwner } from '../share-dialog/model'
 import { CollaboratorsEditor, useCollaborators } from './collaborators'
-import type { DataAppCollaborator } from './types'
+import type { DataAppCollaborator, DataAppDetail } from './types'
 
-export interface DataAppShareTarget {
-  slug: string
-  name: string
-  is_draft?: boolean | null
-}
+export type DataAppShareTarget = Pick<
+  DataAppDetail,
+  'slug' | 'name' | 'is_draft' | 'my_role' | 'owner_name' | 'owner_email'
+>
 
 const savedCollaborators = (rows: DataAppCollaborator[]): LinkCollaborators => ({
   people: rows.filter((r) => r.type === 'user').length,
-  groups: rows.filter((r) => r.type === 'group').map((r) => r.label ?? r.name ?? r.id),
+  groups: rows
+    .filter((r) => r.type === 'group')
+    .map((r) => ({ id: r.id, name: r.label ?? r.name ?? r.id })),
+})
+
+const appOwner = (app: DataAppShareTarget): ShareOwner => ({
+  name: app.owner_name || app.owner_email,
+  you: app.my_role === 'owner',
 })
 
 export function DataAppShareDialog({
@@ -44,6 +50,7 @@ export function DataAppShareDialog({
         title: app.name,
         linkUrl,
         linkCollaborators,
+        linkOwner: appOwner(app),
       }}
       onClose={onClose}
       onDeclinesSeen={() => undefined}

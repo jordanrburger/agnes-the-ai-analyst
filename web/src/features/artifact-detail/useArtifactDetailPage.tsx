@@ -1188,6 +1188,7 @@ export function useArtifactDetailPage(
                   people={context.shared_people ?? []}
                   peopleCount={context.shared_people_count}
                   ownerLabel={context.owner_label}
+                  isOwner={context.is_owner}
                   brand={instanceName}
                   publicLinks={context.public_links}
                   canShare={can.owner && !can.trashed}

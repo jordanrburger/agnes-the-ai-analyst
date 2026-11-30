@@ -80,6 +80,7 @@ export interface OpenRequest {
   instanceName?: string | null
   linkPassword?: boolean
   linkCollaborators?: LinkCollaborators | null
+  linkOwner?: ShareOwner | null
   editPeople?: boolean
 }
 
@@ -321,17 +322,31 @@ export function isEveryoneId(m: Model, id: string): boolean {
 
 const MAX_NAMED_GROUPS = 3
 
+export interface ShareOwner {
+  name: string
+  you: boolean
+}
+
+export interface LinkGroup {
+  id: string
+  name: string
+}
+
 export interface LinkCollaborators {
   people: number
-  groups: string[]
+  groups: LinkGroup[]
 }
 
 export interface LinkReach {
   instanceName: string
   publicLinks: boolean
   password: boolean
+  owner?: ShareOwner | null
   collaborators?: LinkCollaborators | null
 }
+
+export const ownerWord = (owner?: ShareOwner | null): string =>
+  owner?.you ? 'You' : owner?.name || 'the owner'
 
 export function savedAudience(m: Model, reach: LinkReach, now = Date.now()): string {
   const words = (level: SharingLevel) =>
@@ -346,22 +361,26 @@ export function savedAudience(m: Model, reach: LinkReach, now = Date.now()): str
     granted.some((id) => isEveryoneId(m, id)) ||
     locked.some((g) => isEveryoneId(m, g.id))
   if (everyone) return words('everyone')
+  const byId = new Map<string, string | null>([
+    ...granted.map((id): [string, string | null] => [id, groupName(m, id)]),
+    ...locked.map((g): [string, string | null] => [g.id, g.name]),
+    ...(reach.collaborators?.groups ?? []).map((g): [string, string | null] => [g.id, g.name]),
+  ])
+  const named = [...byId.values()].filter((name): name is string => Boolean(name))
+  const unnamed = byId.size - named.length
   const names = [
-    ...new Set([
-      ...granted.map((id) => groupName(m, id) ?? 'a group'),
-      ...locked.map((g) => g.name),
-      ...(reach.collaborators?.groups ?? []),
-    ]),
+    ...named,
+    ...(unnamed ? [unnamed === 1 ? 'a group' : `${unnamed} other groups`] : []),
   ]
   const people =
     m.peopleAtOpen.filter((p) => !hasEnded(p.endsAt, now)).length +
     (reach.collaborators?.people ?? 0)
   const parts = [
-    ...(names.length > MAX_NAMED_GROUPS ? [pluralize(names.length, 'group', 'groups')] : names),
+    ...(byId.size > MAX_NAMED_GROUPS ? [pluralize(byId.size, 'group', 'groups')] : names),
     ...(people ? [pluralize(people, 'person', 'people')] : []),
     ...(reach.collaborators === null ? ['the people who can edit it'] : []),
   ]
-  return parts.length ? joinNames(['You', ...parts]) : words('private')
+  return parts.length ? joinNames([ownerWord(reach.owner), ...parts]) : words('private')
 }
 
 export type Tone = 'neutral' | 'info' | 'warn' | 'danger'

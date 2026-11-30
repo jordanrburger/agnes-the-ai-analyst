@@ -23,6 +23,7 @@ import {
   applyAct,
   audienceCount,
   savedAudience,
+  type ShareOwner,
   availableGroups,
   sharedGroupNames,
   buildRows,
@@ -170,11 +171,6 @@ type SharePick =
 interface PickGroup {
   label: string
   items: SharePick[]
-}
-
-export interface ShareOwner {
-  name: string
-  you: boolean
 }
 
 export interface ShareOwnership {
@@ -326,9 +322,16 @@ export function ShareDialog({
       instanceName: request.instanceName || currentInstanceName(),
       publicLinks: request.publicLinks ?? false,
       password: Boolean(request.linkPassword),
+      owner: request.linkOwner,
       collaborators: request.linkCollaborators,
     }),
-    [request.instanceName, request.publicLinks, request.linkPassword, request.linkCollaborators],
+    [
+      request.instanceName,
+      request.publicLinks,
+      request.linkPassword,
+      request.linkCollaborators,
+      request.linkOwner,
+    ],
   )
   const hasExtra = Boolean(extra)
   const rows = useMemo(

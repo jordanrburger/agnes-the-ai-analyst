@@ -1,7 +1,7 @@
 import type { ArtifactDetail, ArtifactDetailApi, PageContext, ShareState, ShareTarget } from './api'
 import { reachOf, serverMessage, type Reach } from './access'
 import { sharingTooltip } from '../../patterns/sharing'
-import { approvalSaveError, SHARE_CHANGED } from '../share-dialog/model'
+import { approvalSaveError, ownerWord, SHARE_CHANGED, type ShareOwner } from '../share-dialog/model'
 import type { DataApprovalWrite } from '../data-approvals/AllowData'
 import type { CheckBody, PersonOutcome } from '../share-dialog/outcome'
 import {
@@ -186,7 +186,11 @@ export function audienceEndChanges(
 }
 const inEffect = (draft: SharingDraft, grant: SharingGrant): boolean =>
   !grant.removed && !hasEnded(grantEnd(draft, grant))
-export function sharingSummary(draft: SharingDraft, brand = 'this instance'): string {
+export function sharingSummary(
+  draft: SharingDraft,
+  brand = 'this instance',
+  owner?: ShareOwner | null,
+): string {
   const live = draft.grants.filter((g) => inEffect(draft, g))
   const broad = live.some((g) => g.isEveryone)
   const publicLive = draft.audience === 'public' && !hasEnded(draft.publicEndsAt)
@@ -196,7 +200,7 @@ export function sharingSummary(draft: SharingDraft, brand = 'this instance'): st
     : everyoneLive || broad
       ? sharingTooltip('everyone', { instanceName: brand }).replace(/\.$/, '')
       : live.length > 0
-        ? 'You and the listed people and groups'
+        ? `${ownerWord(owner)} and the listed people and groups`
         : sharingTooltip('private', { instanceName: brand }).replace(/\.$/, '')
   const ends = publicLive
     ? endSummary(draft.publicEndsAt)

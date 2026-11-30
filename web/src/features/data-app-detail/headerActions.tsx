@@ -36,6 +36,8 @@ export type DataAppActionTarget = Pick<
   | 'can_author'
   | 'my_role'
   | 'name'
+  | 'owner_email'
+  | 'owner_name'
   | 'parent_slug'
   | 'reachable'
   | 'slug'
