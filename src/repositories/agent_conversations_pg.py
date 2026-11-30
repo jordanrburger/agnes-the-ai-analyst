@@ -294,6 +294,35 @@ class AgentConversationPgRepository:
             raise LookupError(f"not an agent thread: {session_id}")
         return int(row[0])
 
+    def append_opening(self, *, session_id: str, content: str, client_msg_id: str) -> None:
+        try:
+            with self._engine.begin() as conn:
+                insert_message_on(
+                    conn,
+                    msg_id=f"msg_{secrets.token_hex(6)}",
+                    now=datetime.now(UTC),
+                    session_id=session_id,
+                    role="assistant",
+                    content=content,
+                    tool_calls=None,
+                    parts=None,
+                    tokens_in=None,
+                    tokens_out=None,
+                    cache_read_tokens=None,
+                    cache_creation_tokens=None,
+                    llm_calls=None,
+                    llm_duration_ms=None,
+                    llm_ttfb_ms=None,
+                    model=None,
+                    sender_email=None,
+                    turn_id=None,
+                    client_msg_id=client_msg_id,
+                )
+                self.advance_agent_post_seq(conn, session_id)
+        except sa.exc.IntegrityError as exc:
+            if "uq_chat_messages_session_client_msg_id" not in str(exc.orig):
+                raise
+
     def ensure_main_on(self, conn: Connection, *, session_id: str, user_email: str, agent_id: str) -> ChatSession:
         return self._ensure_main_on(conn, session_id, user_email, agent_id)
 
@@ -416,7 +445,7 @@ class AgentConversationPgRepository:
                 {"id": session_id, "at": upto_at, "mid": upto_id},
             )
 
-    def count_unread_post(self, session_id: str) -> None:
+    def note_away_reply(self, session_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
