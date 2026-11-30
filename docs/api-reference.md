@@ -13618,6 +13618,11 @@ for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
 `null`). The shared-session and agent row filters continue to return no
 internal rows; audit attribution does not grant the owner's access.
 
+For a built-in table query refused during statement preparation, the audit
+record includes `sql_hash`, `internal_tables` and `refusal: "prelude"`.
+The action is `query.internal` for execution and `query.dry_run` for a dry
+run. Only the hash of the statement is stored.
+
 On Postgres at most `query.internal_max_concurrent` statements over built-in
 tables hold a copy of their rows at once. Others wait up to
 `query.internal_queue_timeout_s`, and beyond that, or beyond
