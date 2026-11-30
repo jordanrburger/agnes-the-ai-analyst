@@ -33,7 +33,7 @@ from cli.lib.terminal_text import terminal_row
 from cli.lib.user_input import decode_user_text
 from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
-from src.mcp_tool_shape import input_schema_problem
+from src.mcp_tool_shape import input_schema_problem, passthrough_name
 
 _SECTION_SOURCES = "Sources"
 _SECTION_ACCESS = "Access"
@@ -1022,7 +1022,8 @@ def source_register_suggested(
         ``--include-mutating``, which registers them as ``passthrough``
       - ``materialize`` → exposed_name = lowercase ``original_name``,
         schedule = ``every 6h`` (unless the proposal already carries one)
-      - ``passthrough`` → exposed_name = ``{source_name}.{original_name}``
+      - ``passthrough`` → exposed_name = ``{source_name}_{original_name}``,
+        with characters other than letters, digits, ``_`` and ``-`` as ``_``
 
     ``mutating`` follows the upstream's ``readOnlyHint`` exactly as the web
     builder does: only a tool the server declares read-only is registered
@@ -1085,7 +1086,9 @@ def source_register_suggested(
             schedule = prop.get("schedule") or "every 6h"
         elif mode == "passthrough":
             exposed_name = (
-                prop.get("suggested_exposed_name") or prop.get("exposed_name") or f"{source_name}.{original_name}"
+                prop.get("suggested_exposed_name")
+                or prop.get("exposed_name")
+                or passthrough_name(source_name, original_name)
             )
             schedule = prop.get("schedule")  # passthrough has no schedule
         else:

@@ -1786,7 +1786,10 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
 change, so grants and the stored `input_schema` survive. An explicit `null`
 for `original_name`, `exposed_name`, `mode`, `mutating`, `admin_read_only` or `enabled` answers `422`;
-leave a field out to keep its value. `agnes admin mcp tool
+leave a field out to keep its value. The `exposed_name` of a passthrough tool takes only letters,
+digits, `_` and `-`, on `POST` and `PUT` alike; any other name answers `400`, because chat models call a
+tool by a name in that alphabet and a name outside it never matches the tool's read-only mark or grants.
+`agnes admin mcp tool
 update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--read-only/--no-read-only`,
 `--enabled/--disabled`, `--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
 records the changed field names (`changed_fields`) and the before/after of

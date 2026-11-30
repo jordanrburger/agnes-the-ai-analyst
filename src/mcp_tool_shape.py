@@ -95,6 +95,23 @@ def input_schema_problem(schema: Any) -> Optional[str]:
     return None
 
 
+_PASSTHROUGH_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_NOT_IN_PASSTHROUGH_NAME = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def passthrough_name_problem(name: Any) -> Optional[str]:
+    if isinstance(name, str) and _PASSTHROUGH_NAME.fullmatch(name):
+        return None
+    return (
+        f"exposed_name {name!r} of a passthrough tool may only contain letters, digits, '_' and '-', "
+        "because chat models do not accept other characters in a tool name"
+    )
+
+
+def passthrough_name(*parts: str) -> str:
+    return "_".join(_NOT_IN_PASSTHROUGH_NAME.sub("_", part) for part in parts if part)
+
+
 OPEN_ARGUMENTS_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": True}
 
 

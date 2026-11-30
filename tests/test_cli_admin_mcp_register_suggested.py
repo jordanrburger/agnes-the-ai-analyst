@@ -99,11 +99,11 @@ def test_include_mutating_registers_write_named_tools_as_mutating_passthrough():
     assert result.exit_code == 0, result.output
     pr = posted["create_pull_request"]
     assert pr["mode"] == "passthrough" and pr["mutating"] is True
-    assert pr["exposed_name"] == "lin.create_pull_request"
+    assert pr["exposed_name"] == "lin_create_pull_request"
 
 
 def test_already_registered_tools_are_left_alone():
-    result, posted = _run([], existing=[{"tool_id": "src_1.lin.get_issue"}])
+    result, posted = _run([], existing=[{"tool_id": "src_1.lin_get_issue"}])
     assert result.exit_code == 0, result.output
     assert "get_issue" not in posted and "save_comment" in posted
     assert "already registered get_issue" in result.output

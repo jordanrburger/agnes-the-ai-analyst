@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.resource_types import ResourceType
+from src.mcp_tool_shape import passthrough_name
 from src.repositories import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -270,13 +271,14 @@ def _free(name: str, taken: set[str]) -> bool:
 def _assign_exposed_names(source_name: str, names: list[str], taken: set[str]) -> dict[str, str]:
     assigned: dict[str, str] = {}
     for name in names:
-        if _free(name, taken):
-            assigned[name] = name
-            taken.add(name)
+        plain = passthrough_name(name)
+        if _free(plain, taken):
+            assigned[name] = plain
+            taken.add(plain)
     for name in names:
         if name in assigned:
             continue
-        prefixed = f"{source_name}_{name}"
+        prefixed = passthrough_name(source_name, name)
         if _free(prefixed, taken):
             assigned[name] = prefixed
             taken.add(prefixed)

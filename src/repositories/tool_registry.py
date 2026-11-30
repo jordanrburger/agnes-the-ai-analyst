@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import duckdb
+from src.mcp_tool_shape import passthrough_name_problem
 
 
 MATERIALIZE = "materialize"
@@ -58,6 +59,8 @@ class ToolRegistryRepository:
             raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
         if mode == MATERIALIZE and not schedule:
             raise ValueError("materialize mode requires a schedule")
+        if mode == PASSTHROUGH and (problem := passthrough_name_problem(exposed_name)):
+            raise ValueError(problem)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO tool_registry
