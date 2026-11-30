@@ -3657,14 +3657,16 @@ def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
-    for gr in grants_rows:
-        if gr["resource_type"] == ResourceType.CORPUS_FILE.value:
-            try:
-                granted_file = corpus_files_repo().get(gr["resource_id"])
-            except Exception:
-                granted_file = None
-            if granted_file:
-                scope = scope.widened_by_file_grant(granted_file["corpus_id"])
+    granted_file_ids = {
+        gr["resource_id"] for gr in grants_rows if gr["resource_type"] == ResourceType.CORPUS_FILE.value
+    }
+    try:
+        granted_files = corpus_files_repo().get_many(list(granted_file_ids)) if granted_file_ids else {}
+    except Exception:
+        logger.exception("effective-access: corpus-file grant scope lookup failed")
+        granted_files = {}
+    for granted_file in granted_files.values():
+        scope = scope.widened_by_file_grant(granted_file["corpus_id"])
     display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
