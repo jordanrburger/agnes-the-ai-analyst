@@ -1120,7 +1120,7 @@ What Agnes keeps between conversations, in one store. Every memory item has a Me
 
 **Company Memory**:
 The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
-Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory.
+Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory. Once settled, the page shows the statement that was chosen as **Picked** when it is no longer what the Brain says, what the Brain says as **In the Brain now**, and a new statement that was turned down as **Not kept**.
 _Avoid_: Corporate memory, Learned, knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:

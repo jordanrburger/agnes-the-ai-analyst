@@ -395,8 +395,7 @@ function ProposalRoute() {
           {conflict && (
             <ConflictNotes
               state={conflict}
-              requestFailed={conflictRequest.isError}
-              onRetry={() => void conflictRequest.refetch()}
+              failed={conflictRequest.isError ? conflictRequest : null}
             />
           )}
           {proposalNotes(p, domains.data ?? [], handlers, conflict)}
