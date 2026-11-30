@@ -58,6 +58,7 @@ describe('approvalView destructive tools with a server sentence', () => {
     const verb = view.question.split(' ')[0] ?? ''
     expect(view.allowLabel).toBe(verb)
     expect(view.denyLabel.toLowerCase()).toContain(verb.toLowerCase())
+    expect(view.denyLabel).not.toBe(view.allowLabel)
   })
 
   it('leaves a check that changes nothing as a plain Allow', () => {
