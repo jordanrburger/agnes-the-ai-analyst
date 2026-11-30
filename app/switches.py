@@ -676,26 +676,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="plain_approval_cards",
-        purpose="rollout",
-        issue=6777,
-        introduced="2026-11-06",
-        config_keys=("features", "plain_approval_cards"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'Every chat approval card says in one plain sentence what the agent wants to do ("Send a Slack '
-            'message to #sales: …", "Run a command in your workspace: …"), for Agnes tools, connected MCP tools '
-            "and sandbox commands alike. A tool without its own wording gets a sentence built from its name and "
-            "up to three main arguments, each cut to 120 characters; secret-looking arguments are never quoted. "
-            "The raw call stays under Details. Off: only artifact tools get a plain sentence."
-        ),
-    ),
-    Switch(
         name="settings_card_outcomes",
         purpose="rollout",
         issue=8056,
