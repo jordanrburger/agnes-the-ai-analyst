@@ -329,7 +329,10 @@ def _own_agent_for_admin_tools(agent_id: str, user: dict, conn: duckdb.DuckDBPyC
     if agent_admin_tools.availability(agent, str(user["id"])) == "not_owner":
         raise HTTPException(
             status_code=404,
-            detail={"error": "admin_tools_not_your_agent", "message": agent_admin_tools.UNAVAILABLE_REASON["not_owner"]},
+            detail={
+                "error": "admin_tools_not_your_agent",
+                "message": agent_admin_tools.UNAVAILABLE_REASON["not_owner"],
+            },
         )
     return agent
 
@@ -340,7 +343,10 @@ def _admin_tools_out(agent: dict, user_id: str) -> AgentAdminTools:
     availability = agent_admin_tools.availability(agent, user_id)
     if availability != "available":
         return AgentAdminTools(
-            agent_id=agent["id"], enabled=False, available=False, reason=agent_admin_tools.UNAVAILABLE_REASON[availability]
+            agent_id=agent["id"],
+            enabled=False,
+            available=False,
+            reason=agent_admin_tools.UNAVAILABLE_REASON[availability],
         )
     return AgentAdminTools(agent_id=agent["id"], enabled=agent_admin_tools.chosen(user_id, agent), available=True)
 
@@ -351,7 +357,8 @@ def get_agent_admin_tools(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentAdminTools:
-    """Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own."""
+    """Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance."""
+    user_preferences_repo()
     return _admin_tools_out(_own_agent_for_admin_tools(agent_id, user, conn), str(user["id"]))
 
 
@@ -368,13 +375,8 @@ def set_agent_admin_tools(
 ) -> AgentAdminTools:
     """Admins only: turn admin tools on or off in your own conversations with one of your agents. Nobody else who talks to the agent is affected. Browser session only: a chat, agent or personal token is refused, so an agent can never give itself admin tools. `400 admin_tools_unavailable` for a narrowed agent, `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance. An open conversation gets the change with its next message."""
     from src import agent_admin_tools
-    from src.repositories import use_pg
 
-    if not use_pg():
-        raise HTTPException(
-            status_code=501,
-            detail={"error": "admin_tools_unavailable", "message": "Admin tools for agents need a Postgres-backed instance"},
-        )
+    repo = user_preferences_repo()
     agent = _own_agent_for_admin_tools(agent_id, user, conn)
     availability = agent_admin_tools.availability(agent, str(user["id"]))
     if availability != "available":
@@ -382,7 +384,7 @@ def set_agent_admin_tools(
             status_code=400,
             detail={"error": "admin_tools_unavailable", "message": agent_admin_tools.UNAVAILABLE_REASON[availability]},
         )
-    enabled = user_preferences_repo().set_agent_admin_tools(str(user["id"]), agent["id"], body.enabled)
+    enabled = repo.set_agent_admin_tools(str(user["id"]), agent["id"], body.enabled)
     log_safe(
         user_id=user["id"],
         action="agent.admin_tools.update",

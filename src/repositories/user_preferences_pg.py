@@ -236,6 +236,17 @@ class UserPreferencesPgRepository:
             ).scalar()
         return None if value is None else bool(value)
 
+    def get_default_agent_admin_tools(self, user_id: str) -> bool | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text(
+                    "SELECT t.enabled FROM user_agent_admin_tools t JOIN agents a ON a.id = t.agent_id "
+                    "WHERE t.user_id = :u AND a.owner_user_id = :u AND a.is_default AND a.deleted_at IS NULL"
+                ),
+                {"u": user_id},
+            ).scalar()
+        return None if value is None else bool(value)
+
     def set_agent_admin_tools(self, user_id: str, agent_id: str, enabled: bool) -> bool:
         with self._engine.begin() as conn:
             conn.execute(

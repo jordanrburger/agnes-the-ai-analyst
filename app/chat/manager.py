@@ -5620,7 +5620,7 @@ class ChatManager:
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
             live.own_settings_version = await self._own_settings_version_of(agent_row, channel_seat)
-            live.admin_tools_told = await asyncio.to_thread(_session_admin_tools, chat_id)
+            live.admin_tools_told = None
             recorded = tool_fingerprint
             if (
                 getattr(self._runtime_for_session(session).provider, "sandbox_outlives_handle", False) is True
@@ -11475,8 +11475,7 @@ class ChatManager:
         from src.agent_admin_tools import admin_tools_turn_note
 
         state = await asyncio.to_thread(_session_admin_tools, live.chat_id)
-        told = live.admin_tools_told
-        if state == told or (told is None and state == "none"):
+        if state == live.admin_tools_told:
             return None, ""
         return state, admin_tools_turn_note(state)
 

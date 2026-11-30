@@ -12372,8 +12372,9 @@ agent off. `PUT` with `{"enabled": bool}` turns them on or off and answers the
 same shape; browser session only, so a chat, agent or personal token gets
 `403` and an agent can never give itself admin tools. `404
 admin_tools_not_your_agent` for an agent the caller does not own (or cannot
-see), `400 admin_tools_unavailable` for a narrowed agent, `501
-admin_tools_unavailable` on a DuckDB-backed instance. It applies to the caller
+see), `400 admin_tools_unavailable` for a narrowed agent; both methods answer
+the typed `501` of a Postgres-only feature on a DuckDB-backed instance, where
+the card is not shown and a person's default agent keeps admin tools. It applies to the caller
 only: other people who talk to the agent keep their own choice. An open
 conversation gets the change with its next message: the tool list is refreshed
 and the agent is told. Stored per person and agent in `user_agent_admin_tools`

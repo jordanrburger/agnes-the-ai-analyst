@@ -138,6 +138,16 @@ def _broker_admin_reads_enabled() -> bool:
     return feature_enabled("chat", "broker_admin_reads", env_var="AGNES_CHAT_BROKER_ADMIN_READS", default=True)
 
 
+def _admin_tools_allow(session_id: Any, session_row: Any) -> bool:
+    user_id = _replay_actor_user_id(session_id, session_row)
+    if not session_id or not user_id:
+        return False
+    from src.agent_admin_tools import session_agent_allows
+
+    session = session_row if session_row is not None else chat_session_repo().get_session(str(session_id))
+    return session is not None and session_agent_allows(session, str(user_id))
+
+
 def _admin_write_session_eligible(session_id: Any, session_row: Any) -> bool:
     user_id = _replay_actor_user_id(session_id, session_row)
     if not session_id or not user_id:
@@ -814,7 +824,12 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         raise HTTPException(status_code=403, detail="interactive_session_required")
 
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
-    admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
+    admin_read_allowed = (
+        method in _ADMIN_READ_METHODS
+        and row.get("scope") == "main"
+        and _broker_admin_reads_enabled()
+        and await asyncio.to_thread(_admin_tools_allow, row.get("session_id"), session_row)
+    )
     admin_write_replayable = (
         is_admin_route
         and not admin_read_allowed

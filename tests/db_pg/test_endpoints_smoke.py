@@ -7431,6 +7431,9 @@ class TestAgentAdminToolsSmoke:
         path = "/api/me/preferences/admin-tools/agents/{}"
 
         got = env["client"].get(path.format(own_id), headers=admin)
+        if env["backend"] == "duckdb":
+            assert got.status_code == 501, got.text
+            return
         assert got.status_code == 200, got.text
         assert got.json() == {"agent_id": own_id, "enabled": False, "available": True, "reason": None}
         narrowed = env["client"].get(path.format(narrowed_id), headers=admin).json()
@@ -7438,9 +7441,6 @@ class TestAgentAdminToolsSmoke:
         assert env["client"].get(path.format(own_id), headers=_analyst_headers(env)).status_code == 403
 
         on = env["client"].put(path.format(own_id), json={"enabled": True}, headers=admin)
-        if env["backend"] == "duckdb":
-            assert on.status_code == 501, on.text
-            return
         assert on.status_code == 200 and on.json()["enabled"] is True
         assert agent_admin_tools.enabled_for("admin1", agents_repo().get_by_id(own_id)) is True
         refused = env["client"].put(path.format(narrowed_id), json={"enabled": True}, headers=admin)

@@ -133,11 +133,9 @@ def is_own_web_chat(session_id: str, user_id: str) -> bool:
     own, agent = own_web_chat(session_id, user_id)
     if not own:
         return False
-    if agent is None:
-        return True
-    from src.agent_admin_tools import enabled_for
+    from src.agent_admin_tools import session_allows
 
-    return enabled_for(user_id, agent)
+    return session_allows(user_id, agent)
 
 
 def own_web_chat(session_id: str, user_id: str) -> tuple[bool, Optional[dict]]:
@@ -202,13 +200,21 @@ def _session_is_live(session_id: str) -> bool:
     return session is not None and not bool(getattr(session, "archived", False))
 
 
-def chat_admin_writes_session_eligible(session_id: str, user_id: str) -> bool:
+def chat_admin_writes_session_eligible(session_id: str, user_id: str, *, ignore_admin_tools: bool = False) -> bool:
     if not session_id or not user_id or not _chat_admin_writes_configured():
         return False
     from src.request_memo import memoized
 
     session_id, user_id = str(session_id), str(user_id)
-    if not memoized(("chat_admin_writes_own_chat", session_id, user_id), lambda: is_own_web_chat(session_id, user_id)):
+    if ignore_admin_tools:
+        own = memoized(
+            ("chat_admin_writes_own_shape", session_id, user_id), lambda: own_web_chat(session_id, user_id)[0]
+        )
+    else:
+        own = memoized(
+            ("chat_admin_writes_own_chat", session_id, user_id), lambda: is_own_web_chat(session_id, user_id)
+        )
+    if not own:
         return False
     if not memoized(("chat_admin_writes_live", session_id), lambda: _session_is_live(session_id)):
         return False

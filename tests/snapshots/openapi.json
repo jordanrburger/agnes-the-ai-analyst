@@ -285816,7 +285816,7 @@
     },
     "/api/me/preferences/admin-tools/agents/{agent_id}": {
       "get": {
-        "description": "Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own.",
+        "description": "Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance.",
         "operationId": "get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get",
         "parameters": [
           {
