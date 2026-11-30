@@ -26,6 +26,15 @@
     box-shadow 0.2s ease;
 }
 
+.composer__box:not([data-disabled]):hover {
+  border-color: var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-lg);
+}
+
+:root:not([data-look='next']) .composer__box:not([data-disabled]):focus-within {
+  border-color: var(--ds-accent);
+}
+
 .composer__box[data-dragging] {
   border-color: var(--ds-accent);
 }
@@ -303,6 +312,13 @@
   transition:
     border-color 0.2s ease,
     box-shadow 0.2s ease;
+}
+
+.composer-shell > form:hover {
+  box-shadow:
+    0 0 0 1px var(--ds-border-strong),
+    var(--ds-shadow-lg),
+    var(--tw-ring-shadow, 0 0 #0000);
 }
 
 .composer-shell > form textarea {

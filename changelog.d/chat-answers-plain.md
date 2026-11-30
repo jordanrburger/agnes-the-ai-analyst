@@ -1,0 +1,2 @@
+### Changed
+- **Chat answers sit on the page instead of in grey bubbles, and the composer reacts to the pointer.** Agnes's answer text no longer sits in a grey pill per paragraph, so cards, tables and charts stand out and your own messages are the only bubbles in the conversation, the way work assistants set a reply. This applies wherever an answer is drawn: the chat page, Ask under an app and agent conversations. The composer now shows a stronger edge and shadow on hover; focus keeps its beam, and in the classic look, which has no beam, focus shows the accent edge.
