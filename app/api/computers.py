@@ -549,9 +549,9 @@ async def hand_back(
 ) -> ComputerOut:
     """Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
     deny_non_human(user, request, what="Handing a computer back")
-    row = owned_computer(computer_id, user)
-    updated, session_id = hand.hand_back(row, user)
-    if session_id and _session_of(session_id, user):
+    row = await asyncio.to_thread(owned_computer, computer_id, user)
+    updated, session_id = await asyncio.to_thread(hand.hand_back, row, user)
+    if session_id and await asyncio.to_thread(_session_of, session_id, user):
         await _resume(request, session_id, hand.resume_text(body.note if body is not None else ""), user)
     return _out(updated)
 
