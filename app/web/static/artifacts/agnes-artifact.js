@@ -888,6 +888,8 @@
         pass.progressive = true;
         return followViewerRun(body).then(function (run) { return { body: body, run: run }; }, function (error) {
           if (retries > 0 && error && error.status === 404 && error.code === "refresh_run_unknown") {
+            pass.done = Object.create(null);
+            pass.delivered = Object.create(null);
             return startRefresh(retries - 1);
           }
           throw error;
