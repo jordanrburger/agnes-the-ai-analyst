@@ -442,16 +442,6 @@ person to click anything for it.
   reads as its owner shows its usage under the owner. It names the people behind
   the queries, so tell users it is recorded.
 
-## 15. Signals: what needs a person
-
-When the app watches something (a check, an approval queue, a KPI with a
-target), make it tell people: declare kinds of signal under `signals` in
-`agnes-config/views.json` and report what is open from a scheduled job, so it
-works while the app sleeps. Each open signal is an item in the person's Inbox
-and under Needs you on Home, and it resolves when the app stops reporting it.
-Ask the person which findings need someone to act, publish only those, and
-read `references/signals.md` before writing any of it.
-
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
@@ -470,6 +460,3 @@ read `references/signals.md` before writing any of it.
   container gets, and how its runs are recorded.
 - `references/agent-views.md` — the `agnes-config/views.json` template and rules
   (views, metrics, charts, tabs, actions, UI targets).
-- `references/signals.md` — telling people what needs them: kinds in
-  `agnes-config/views.json`, reporting open signals from a scheduled job,
-  the optional read-only source action, and how people choose what they see.

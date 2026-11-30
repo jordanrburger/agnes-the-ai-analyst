@@ -856,15 +856,6 @@ def _purge_app_nav_pins(slug: str) -> None:
         logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
 
 
-def _purge_app_signals(app_id: str) -> None:
-    from src.data_apps import signals_service
-
-    try:
-        signals_service.purge_app(app_id)
-    except Exception as exc:
-        logger.warning("_purge_app_signals: cleanup failed for app %s: %s", app_id, exc)
-
-
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
     from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
 
@@ -4762,7 +4753,6 @@ async def _delete_data_app_row(
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
             await run_in_threadpool(_purge_app_nav_pins, slug)
-            await run_in_threadpool(_purge_app_signals, row["id"])
             _audit(
                 conn,
                 user["id"],
@@ -4808,7 +4798,6 @@ async def _delete_data_app_row(
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
         await run_in_threadpool(_purge_app_nav_pins, slug)
-        await run_in_threadpool(_purge_app_signals, row["id"])
 
         _audit(
             conn,
