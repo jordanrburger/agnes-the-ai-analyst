@@ -20,8 +20,9 @@ Two tables, refreshed on the sync schedule:
   the total and the number of requests. Products include chat, Cowork,
   Claude Code, Office and Claude in Chrome.
 - `claude_enterprise_engagement_daily`: one row per UTC day and user, with
-  counts of chat messages, Claude Code sessions, commits and pull requests,
-  Cowork sessions and messages, and Office and Design messages.
+  counts of chat messages, Claude Code sessions, commits, pull requests and
+  lines of code added and removed, Cowork sessions and messages, and Office
+  and Design messages.
 
 Usage and cost figures are revised by Anthropic until about 7 days after the
 end of the month, so each run re-pulls the last 2 days (the whole previous
