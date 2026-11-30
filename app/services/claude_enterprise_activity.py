@@ -13,7 +13,7 @@ from src.access_policy import PolicyError, assert_unique_output_columns, catalog
 from src.access_policy_schema import reader_masked_columns
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
-from src.repositories import sync_state_repo, table_registry_repo
+from src.repositories import sync_state_repo, table_registry_repo, users_repo
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,10 @@ ENGAGEMENT_METRICS = (
 SCOPE_COLUMNS = ("date", "user_id", "email")
 USAGE_COLUMNS = (*SCOPE_COLUMNS, "actor_type", "product", "total_tokens", "requests")
 ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *ENGAGEMENT_METRICS)
+
+
+LEADERS_TOP_N = 10
+OUTSIDE_CLAUDE_CODE = f"product IS DISTINCT FROM '{OTEL_PRODUCT}'"
 
 
 def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.DuckDBPyConnection) -> dict:
@@ -153,7 +157,96 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
             {"product": product, "tokens": tokens, "requests": requests, "counted_by_otel": product == OTEL_PRODUCT}
             for product, tokens, requests in products
         ],
+        "leaderboard": None if scope["only_you"] else _leaderboard(analytics, source, bound, params),
     }
+
+
+def _leaderboard(analytics: duckdb.DuckDBPyConnection, source: str, bound: dict, params: dict) -> dict | None:
+    from app.services.activity_summary import (
+        leaderboard_teams,
+        pooled_small_teams,
+        ranked,
+        team_display,
+        team_names_by_user,
+    )
+    from app.switches import switch_value
+
+    if not switch_value("activity_leaderboard"):
+        return None
+    people = analytics.execute(
+        "SELECT lower(email), "
+        f"sum(total_tokens) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), "
+        f"sum(requests) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), "
+        f"sum(total_tokens) FILTER (WHERE NOT ({OUTSIDE_CLAUDE_CODE})), "
+        'count(DISTINCT "date") '
+        f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
+        {**bound, "since": params["since"]},
+    ).fetchall()
+    if not people:
+        return {"rows": [], "top_count": 0, "teams": []}
+    if any(tokens is None or requests is None for _, tokens, requests, _, _ in people):
+        return None
+    all_users = users_repo().list_all()
+    user_by_email = {str(u.get("email") or "").lower(): u for u in all_users if u.get("email")}
+    teams, no_team = leaderboard_teams(all_users)
+    teams_for_user = team_names_by_user(teams)
+    rows = [
+        {
+            "email": email,
+            "user": user_by_email.get(email),
+            "tokens": int(tokens),
+            "requests": int(requests),
+            "claude_code_tokens": int(claude_code or 0),
+            "active_days": int(days),
+        }
+        for email, tokens, requests, claude_code, days in people
+    ]
+    ordered = ranked(rows, key=lambda row: (row["tokens"], row["requests"], row["active_days"]))
+    top = [row for row in ordered if row["rank"] <= LEADERS_TOP_N]
+    mine = next((row for row in ordered if row["email"] == params["me"] and row["rank"] > LEADERS_TOP_N), None)
+
+    def payload(row: dict) -> dict:
+        person = row["user"]
+        names = teams_for_user.get(person["id"], []) if person else []
+        return {
+            "rank": row["rank"],
+            "display_name": _person_name(person, row["email"]),
+            "team_label": ", ".join(team_display(name)[0] for name in names) or no_team,
+            "tokens": row["tokens"],
+            "requests": row["requests"],
+            "claude_code_tokens": row["claude_code_tokens"],
+            "active_days": row["active_days"],
+            "is_me": row["email"] == params["me"],
+        }
+
+    by_user_id = {row["user"]["id"]: row for row in rows if row["user"]}
+    seat_teams = []
+    for name, member_ids in pooled_small_teams(teams):
+        members = [by_user_id[uid] for uid in member_ids if uid in by_user_id]
+        if not members:
+            continue
+        display_name, initials = team_display(name)
+        seat_teams.append(
+            {
+                "name": name,
+                "display_name": display_name,
+                "initials": initials,
+                "seat_users": len(members),
+                "tokens": sum(row["tokens"] for row in members),
+                "requests": sum(row["requests"] for row in members),
+            }
+        )
+    seat_teams.sort(key=lambda team: (-team["tokens"], team["display_name"]))
+    return {
+        "rows": [payload(row) for row in top] + ([payload(mine)] if mine else []),
+        "top_count": len(top),
+        "teams": seat_teams,
+    }
+
+
+def _person_name(person: dict | None, email: str) -> str:
+    name = str((person or {}).get("name") or "").strip()
+    return name or email.split("@")[0]
 
 
 def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: dict) -> dict | None:

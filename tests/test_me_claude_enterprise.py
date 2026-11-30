@@ -51,6 +51,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     from tests.conftest import grant_table_via_package
 
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
     env = seeded_app["env"]
     for source_table, table in (("usage_daily", USAGE), ("engagement_daily", ENGAGEMENT)):
         extractor.materialize_query(
@@ -99,6 +100,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert audited() == 1
     assert first["engagement"] is None
     assert (own["people"], own["only_you"], own["tokens_outside_claude_code"]) == (1, True, 10)
+    assert own["leaderboard"] is None
     assert own["synced_at"] is None
     sync_state_repo().update_sync(table_id=USAGE, rows=5, file_size_bytes=1, hash="h")
     assert read()["usage"]["synced_at"] is not None
@@ -118,6 +120,11 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert open_usage["engagement"] is None
     assert (everyone["people"], everyone["only_you"], everyone["tokens_outside_claude_code"]) == (2, False, 17)
     assert everyone["last_day"] == (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    board = everyone["leaderboard"]
+    assert [
+        (r["rank"], r["display_name"], r["tokens"], r["claude_code_tokens"], r["is_me"]) for r in board["rows"]
+    ] == [(1, "Analyst", 10, 500, True), (2, "other", 7, 0, False)]
+    assert board["top_count"] == 2
 
     listed = ", ".join(
         f"CAST(NULL AS BIGINT) AS {metric}" if metric == "cowork_sessions" else metric for metric in ENGAGEMENT_METRICS
@@ -131,5 +138,6 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     policy(ENGAGEMENT, f"SELECT * REPLACE ({masks}) FROM {ENGAGEMENT}")
     masked = read()
     assert masked["usage"]["tokens_outside_claude_code"] is None
+    assert masked["usage"]["leaderboard"] is None
     assert {(p["tokens"], p["requests"]) for p in masked["usage"]["products"]} == {(None, 1)}
     assert {count["value"] for count in masked["engagement"]["counts"]} == {None}
