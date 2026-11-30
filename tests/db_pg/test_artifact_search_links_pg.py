@@ -1109,7 +1109,8 @@ def test_a_sweep_with_nothing_to_index_runs_template_detection_and_survives_its_
     from src.artifacts import links, templates
 
     calls: list[object] = []
-    monkeypatch.setattr(templates, "detect", lambda config: calls.append(config))
+    monkeypatch.setattr(links, "_templates_seen", {})
+    monkeypatch.setattr(templates, "detect", lambda config: calls.append(config) or {"status": "busy"})
     assert links.run_index_job({})["status"] == "swept"
     assert len(calls) == 1
 
