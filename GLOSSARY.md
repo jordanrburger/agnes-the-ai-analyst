@@ -2284,6 +2284,14 @@ _Avoid_: Steering (the internal transport name), replacement run, follow-up
 The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
 _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
 
+**Advanced Settings**:
+The page with every setting of one agent its owner can change that the Agent Panel does not hold: tone and greeting, data and capabilities, schedules, triggers, approvals, allowed actions, run limits, credentials, team channels, voice, spending and boundaries. Each change saves as it is made. It replaces the agent builder where the builder is retired, and its old links open it.
+_Avoid_: Agent builder (retired there), agent editor, configuration page
+
+**New Agent**:
+The name an agent made with + carries until its owner tells it its job; the agent then names itself after the job. A New Agent nobody wrote to is removed after a day.
+_Avoid_: Untitled agent, draft agent
+
 **Agent look**:
 The small bot that stands for one named agent wherever it appears: a body colour and shape that tell agents apart. Agnes chooses it from the agent's purpose and keeps it distinct from the owner's other agents; the owner can choose it by hand or let Agnes choose again. Not the agent's name or its Agent Panel.
 _Avoid_: Avatar on its own (a person has an avatar too), icon, mascot

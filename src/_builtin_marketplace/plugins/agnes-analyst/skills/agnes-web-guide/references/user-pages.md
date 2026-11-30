@@ -137,6 +137,11 @@ user sees there, and when to send them.
   the phone number that reaches it, this month's usage) and *Instructions
   from artifact* (follow an artifact's latest version instead of the typed
   prompt; lists the artifact's Editors).
+- `/agents/settings?open=<agent id>` — Advanced settings, where the instance
+  retired the agent builder: the builder's sections without its chat,
+  Preview or Save, each change saved as it is made. There **+** on
+  `/agents` creates a *New agent* at once that asks for its job and names
+  itself after it, and `/agents/build` links redirect here.
 - `/agents/schedules` — an old address that now opens `/agents`; there is
   no separate schedules page. Editing and deleting schedules stays in the
   builder.

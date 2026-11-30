@@ -58,9 +58,28 @@ When your administrator has enabled this feature, you can ask {{ brand }} in you
 
 The new agent uses only the resources both you and the agent helping you can already access, narrowed to what you explicitly attach. Creation does not add a schedule or approve unattended actions. A shared conversation, delegated agent or scheduled run cannot create agents for you.
 
+## Creating and setting up an agent
+
+Where your admin retired the agent builder, you make and change agents without it:
+
+- **+** on [Agents](/agents) creates an agent at once and opens its conversation. It is called
+  **New agent** and asks what it should do for you and what it should check with you before acting.
+  When you answer, it names itself after the job, and the answer shows **Rename** and **Undo**.
+  A New agent you never wrote to is removed after a day, so a stray click leaves nothing behind.
+- Its first message also offers three templates, with a link to all of them. A template gives the
+  agent its role, instructions, tone and greeting; the data and schedule it suggests arrive as a
+  card you apply or decline. **Use template** in the template gallery does the same for a new agent.
+- The [agent panel](#the-agent-panel) beside the conversation edits the name, what it does, its
+  instructions and what it checks with you, adds or edits a schedule, and adds data or files.
+- **Advanced settings**, in the panel and in the conversation's ⋯ menu, holds everything else:
+  tone and greeting, data and capabilities, schedules, triggers, approvals, allowed actions, run
+  limits, credentials, team channels, voice, spending and boundaries. Each change saves as you make
+  it. Links to the old builder open this page.
+- Asking {{ brand }} in a chat to create or change an agent works as before.
+
 ## Building an agent
 
-Open [Agents](/agents) and choose **+** (New agent). One window opens:
+Where the agent builder is still in use, open [Agents](/agents) and choose **+** (New agent). One window opens:
 describe the job in a sentence and **Build it** hands it to the builder,
 or pick a template. Templates are grouped as **From your team**, **Yours** and
 **From {{ brand }}**, each with what it does, who made it and how many agents
