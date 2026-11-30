@@ -259,6 +259,10 @@ def _at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:
     ]
 
 
+def messages_at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:
+    return sorted(_at_or_before(cursor_id, recent_messages), key=lambda m: (m.created_at, m.id))
+
+
 def artifact_read_uses_at_or_before(cursor_id: str, recent_messages: list[Any]) -> list[Any]:
     from app.chat.artifact_sources import artifact_uses, read_uses
 

@@ -107,6 +107,7 @@ from app.chat.manager import (
 from app.chat.message_parts import (
     artifact_read_uses_at_or_before,
     extend_tool_history,
+    messages_at_or_before,
     parts_to_tool_results,
     tool_history_at_or_before,
 )
@@ -4135,6 +4136,7 @@ def _message_rows(
     stamp_artifacts: bool = True,
     stamp_any_row: bool = False,
     files_by_turn: dict[str, list[dict]] | None = None,
+    seed_messages: list[Any] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
@@ -4172,6 +4174,8 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     brain_resolver = BrainSourceResolver(user)
+    for earlier in seed_messages or []:
+        brain_resolver.note(earlier)
     out: list[dict] = []
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
@@ -4272,6 +4276,7 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
     seed_tool_calls: list[Any] = []
     seed_tool_results: list[Any] = []
     seed_artifact_uses: list[Any] = []
+    seed_messages: list[Any] = []
     if rows and more:
         from app.chat.artifact_sources import artifact_uses, read_uses
         from app.chat.message_parts import extend_tool_history
@@ -4281,6 +4286,7 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
             before_id=rows[0].id,
             limit=_BACKWARD_SEED_MESSAGES,
         )
+        seed_messages = list(preceding)
         for m in preceding:
             extend_tool_history(m, seed_tool_calls, seed_tool_results)
             if getattr(m, "role", None) == "assistant":
@@ -4302,6 +4308,7 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
         stamp_artifacts=newest,
         stamp_any_row=newest,
         files_by_turn=_files_by_turn(s.id) if s.user_email == user["email"] else {},
+        seed_messages=seed_messages,
     )
     body: dict[str, Any] = {
         "messages": page,
@@ -4396,6 +4403,7 @@ def list_messages(
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
                 files_by_turn=files_by_turn,
+                seed_messages=messages_at_or_before(after_id, recent),
             )
         rows = repo.list_messages(chat_id)
         return _message_rows(

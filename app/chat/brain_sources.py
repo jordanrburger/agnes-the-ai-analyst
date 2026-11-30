@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import logging
 import re
 from collections.abc import Callable, Iterable, Sequence
@@ -19,6 +20,7 @@ _SERVERS = frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER})
 _ID_LIKE = re.compile(r"(?<![\w-])[\w-]{24}(?![\w-])")
 _READER_LINK = re.compile(r"/p/([\w-]{8,64})")
 _HEADING = re.compile(r"^# (.+)$", re.MULTILINE)
+_MD_ESCAPE = re.compile(r"\\([^\w\s])")
 
 
 def brain_sources_on() -> bool:
@@ -71,12 +73,16 @@ def opened_pages(parts: Any) -> list[Opened]:
     return found
 
 
+def _unescaped(title: str) -> str:
+    return html.unescape(_MD_ESCAPE.sub(r"\1", title)).strip()
+
+
 def _opened_by_cli(text: str) -> list[Opened]:
     body = _result_json(text).get("page")
     if isinstance(body, dict) and isinstance(body.get("id"), str):
         return [Opened(body["id"], str(body.get("title") or ""))]
     keys = list(dict.fromkeys(_READER_LINK.findall(text)))
-    titles = _HEADING.findall(text)
+    titles = [_unescaped(t) for t in _HEADING.findall(text)]
     return [Opened(key, titles[index] if index < len(titles) else "") for index, key in enumerate(keys)]
 
 
