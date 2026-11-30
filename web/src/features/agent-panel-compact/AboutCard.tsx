@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ButtonInline } from '@keboola/design'
 import { AppLink, ReadMore, StateView } from '../../patterns'
-import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import { builderRetired, isRecipient, settingsHref, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
 import { AsksBeforeField } from './AsksBeforeField'
 import { BoundInstructions } from './BoundInstructions'
@@ -51,6 +51,18 @@ export function AboutCard({
       <div className="agent-panel-compact__fields" key={revision}>
         {canEdit ? (
           <>
+            {builderRetired() ? (
+              <EditableText
+                id="agent-panel-name"
+                label="Name"
+                value={current.name}
+                placeholder="Name this agent"
+                lines={{ min: 1, max: 2 }}
+                tone="body"
+                onEditingChange={onEditingChange}
+                onSave={(name) => save('name', { ...current, name })}
+              />
+            ) : null}
             <EditableText
               id="agent-panel-role"
               label="What I do"
@@ -105,7 +117,9 @@ export function AboutCard({
         {canEdit ? (
           <div>
             <ButtonInline color="link" asChild>
-              <AppLink href={builderHref(agent)}>Edit agent</AppLink>
+              <AppLink href={settingsHref(agent)}>
+                {builderRetired() ? 'Advanced settings' : 'Edit agent'}
+              </AppLink>
             </ButtonInline>
           </div>
         ) : null}

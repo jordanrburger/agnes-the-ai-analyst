@@ -1,0 +1,68 @@
+import { useEffect, useRef, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { StateView } from '../../patterns'
+import { ScheduleForm } from '../agent-builder/ScheduleForm'
+import { useBuilderSchedules } from '../agent-builder/useBuilderSchedules'
+
+export type ScheduleTarget = { kind: 'new' } | { kind: 'edit'; id: string }
+
+export function PanelScheduleEditor({
+  api,
+  agentId,
+  slug,
+  target,
+  onDone,
+}: {
+  api: ApiClient
+  agentId: string
+  slug: string
+  target: ScheduleTarget
+  onDone: (saved: boolean) => void
+}) {
+  const state = useBuilderSchedules({ api, agentId, slug, enabled: true, link: {} })
+  const [now] = useState(() => new Date())
+  const loaded = useRef<string | null>(null)
+  const wasBusy = useRef(false)
+  const editId = target.kind === 'edit' ? target.id : null
+  const row = editId ? state.rows?.find((r) => r.id === editId) : undefined
+
+  useEffect(() => {
+    if (!row || loaded.current === row.id) return
+    loaded.current = row.id
+    state.startEdit(row)
+  }, [row, state])
+
+  useEffect(() => {
+    if (wasBusy.current && !state.busy && !state.error) onDone(true)
+    wasBusy.current = state.busy
+  }, [state.busy, state.error, onDone])
+
+  if (state.rows === null) return <StateView state="loading" message="Loading schedules…" />
+  if (editId && !row) return null
+  return (
+    <div ref={state.formRef}>
+      <ScheduleForm
+        draft={state.draft}
+        editedName={state.editedName}
+        asked={state.asked}
+        count={state.rows.length}
+        skills={state.skills}
+        plugins={[]}
+        zone={state.zone}
+        now={now}
+        busy={state.busy}
+        error={state.error}
+        nameRef={state.nameRef}
+        promptRef={state.promptRef}
+        onChange={state.setDraft}
+        onCadence={state.setCadence}
+        onSkill={state.pickSkill}
+        onSave={state.save}
+        onCancel={() => {
+          state.reset()
+          onDone(false)
+        }}
+      />
+    </div>
+  )
+}

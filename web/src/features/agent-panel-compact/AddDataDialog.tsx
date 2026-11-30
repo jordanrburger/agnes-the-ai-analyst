@@ -1,0 +1,59 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { humanError } from '../../api/errorMessages'
+import { StateView } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { agentBuilderApi } from '../agent-builder/api'
+import { KnowledgePicker } from '../agent-builder/IngredientPicker'
+import { agentDetailKey, agentReachKey, fetchAgentDetail } from '../agents-list/agentQueries'
+import type { CompactPanelApi } from './api'
+
+const knowledgeOf = (row: unknown): string[] => {
+  const value = row && typeof row === 'object' ? Reflect.get(row, 'knowledge') : undefined
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+export function AddDataDialog({
+  api,
+  agentId,
+  onClose,
+}: {
+  api: CompactPanelApi
+  agentId: string
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const context = useQuery({
+    queryKey: ['agent-panel-knowledge-pool'],
+    queryFn: () => agentBuilderApi(api.client).context(),
+    retry: false,
+  })
+  const detail = useQuery({
+    queryKey: agentDetailKey(agentId),
+    queryFn: () => fetchAgentDetail(queryClient, api.client, agentId),
+    retry: false,
+  })
+  const [attached, setAttached] = useState<string[] | null>(null)
+  const current = attached ?? knowledgeOf(detail.data)
+  const save = useMutation({
+    mutationFn: (knowledge: string[]) => api.saveKnowledge(agentId, knowledge),
+    meta: { success: { inPlace: true } },
+    onSuccess: (_, knowledge) => {
+      setAttached(knowledge)
+      void queryClient.invalidateQueries({ queryKey: agentDetailKey(agentId) })
+      void queryClient.invalidateQueries({ queryKey: agentReachKey(agentId) })
+    },
+    onError: (error) => toast(humanError(error), 'error'),
+  })
+  if (context.isError || detail.isError)
+    return <StateView state="failed" message="What this agent can use could not be loaded." />
+  if (!context.data || !detail.data) return <StateView state="loading" message="Loading data…" />
+  return (
+    <KnowledgePicker
+      pool={context.data.knowledge}
+      attached={current}
+      onChange={(knowledge) => save.mutate(knowledge)}
+      onClose={onClose}
+    />
+  )
+}

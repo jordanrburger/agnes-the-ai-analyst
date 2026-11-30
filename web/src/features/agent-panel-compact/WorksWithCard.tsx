@@ -1,6 +1,6 @@
 import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { StateView } from '../../patterns'
+import { OverflowMenu, StateView } from '../../patterns'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
@@ -14,11 +14,13 @@ export function WorksWithCard({
   agent,
   client,
   onAdd,
+  onAddData,
   connectionMarks = false,
 }: {
   agent: AgentIndexRow
   client: AgentsListApi
   onAdd?: () => void
+  onAddData?: () => void
   connectionMarks?: boolean
 }) {
   const reach = useQuery<AgentReach>({
@@ -30,11 +32,25 @@ export function WorksWithCard({
   const areas = reach.data?.areas ?? []
   const groups = reachGroups(areas, areas.length > 0 && areas.every((a) => a.open_ended))
   const missing = reach.data?.missing ?? 0
-  const add = onAdd ? (
-    <ButtonInline color="link" onClick={onAdd}>
-      Add
-    </ButtonInline>
-  ) : undefined
+  const add =
+    onAdd && onAddData ? (
+      <OverflowMenu
+        label="Add to this agent"
+        trigger={
+          <ButtonInline color="link" type="button">
+            Add
+          </ButtonInline>
+        }
+        items={[
+          { label: 'Data or files…', onSelect: onAddData },
+          { label: 'Connection…', onSelect: onAdd },
+        ]}
+      />
+    ) : onAdd ? (
+      <ButtonInline color="link" onClick={onAdd}>
+        Add
+      </ButtonInline>
+    ) : undefined
   if (reach.isError)
     return (
       <PanelCard card="works" title="Works with" actions={add}>

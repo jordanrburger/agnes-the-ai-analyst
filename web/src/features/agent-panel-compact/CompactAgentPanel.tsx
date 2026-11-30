@@ -7,7 +7,8 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
 import {
   agentDisplayName,
-  builderHref,
+  builderRetired,
+  settingsHref,
   isRecipient,
   type AgentIndexRow,
 } from '../agents-list/model'
@@ -26,6 +27,7 @@ import { BudgetCard } from './BudgetCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
 import { WorksWithCard } from './WorksWithCard'
+import { AddDataDialog } from './AddDataDialog'
 
 const FIRST_PAINT_HOLD_MS = 10_000
 const UNITS_QUERY = JSON.stringify(unitsKey)
@@ -155,6 +157,7 @@ export function CompactAgentPanel({
   })
   const canManage = !recipient && agent.editable && !agent.is_default
   const [editing, setEditing] = useState(false)
+  const [addingData, setAddingData] = useState(false)
   const queryClient = useQueryClient()
   const runStop = useRunStopping(client)
   const [stopping, setStopping] = useState<string | null>(null)
@@ -225,8 +228,16 @@ export function CompactAgentPanel({
               agent={agent}
               client={client}
               onAdd={onAddConnection}
+              onAddData={canManage && builderRetired() ? () => setAddingData(true) : undefined}
               connectionMarks={connectionMarks}
             />
+            {addingData ? (
+              <AddDataDialog
+                api={panelApi}
+                agentId={agent.id}
+                onClose={() => setAddingData(false)}
+              />
+            ) : null}
             <ActivityCard
               agent={agent}
               client={client}
@@ -242,7 +253,12 @@ export function CompactAgentPanel({
                 onChanged={onSchedulesChanged}
                 manage={agent.editable}
                 runsAvailable={schedulesRunsAvailable}
-                editHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
+                editHref={canManage ? settingsHref(agent, 'schedules') : undefined}
+                editor={
+                  canManage && builderRetired()
+                    ? { api: panelApi.client, agentId: agent.id }
+                    : undefined
+                }
               />
             )}
             <BudgetCard api={panelApi} agentId={agent.id} />

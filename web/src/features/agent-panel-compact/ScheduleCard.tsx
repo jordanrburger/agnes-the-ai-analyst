@@ -1,6 +1,7 @@
 import { ButtonInline } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   matchesAllTerms,
@@ -15,6 +16,7 @@ import { useScheduleActions } from '../agent-schedules/useScheduleActions'
 import { SchedulesList } from '../agent-conversation/SchedulesList'
 import { sortSchedules } from '../agents-list/agentParts'
 import { PanelCard } from './PanelCard'
+import { PanelScheduleEditor, type ScheduleTarget } from './PanelScheduleEditor'
 
 const cadenceOf = (s: ScheduleRow) =>
   cadenceWords(s.schedule_label, s.schedule, s.next_run_at, s.timezone)
@@ -27,6 +29,7 @@ export function ScheduleCard({
   manage,
   runsAvailable,
   editHref,
+  editor,
 }: {
   slug: string
   schedules: ScheduleRow[]
@@ -35,9 +38,11 @@ export function ScheduleCard({
   manage: boolean
   runsAvailable: boolean
   editHref?: string
+  editor?: { api: ApiClient; agentId: string }
 }) {
   const queryClient = useQueryClient()
   const [query, setQuery] = useState('')
+  const [target, setTarget] = useState<ScheduleTarget | null>(null)
   const actions = useScheduleActions({
     slug,
     client,
@@ -45,7 +50,8 @@ export function ScheduleCard({
     onStarted: () =>
       void queryClient.invalidateQueries({ queryKey: ['agent-panel-activity', slug] }),
   })
-  if (schedules.length === 0) return null
+  const inPanel = Boolean(editor && manage)
+  if (schedules.length === 0 && !inPanel) return null
   const sorted = sortSchedules(schedules)
   const shown = query
     ? sorted.filter((s) => matchesAllTerms([s.name, cadenceOf(s)], query))
@@ -57,15 +63,17 @@ export function ScheduleCard({
       card="schedule"
       title="Schedule"
       summary={
-        only
-          ? `${cadenceOf(only)}${only.enabled ? '' : ' · Paused'}`
-          : `${sorted.length} schedules${paused > 0 ? ` · ${paused} paused` : ''}`
+        sorted.length === 0
+          ? 'None yet'
+          : only
+            ? `${cadenceOf(only)}${only.enabled ? '' : ' · Paused'}`
+            : `${sorted.length} schedules${paused > 0 ? ` · ${paused} paused` : ''}`
       }
     >
       {sorted.length > QUICK_FILTER_THRESHOLD || query ? (
         <PanelFilter search={{ label: 'Find a schedule', value: query, onChange: setQuery }} />
       ) : null}
-      {shown.length === 0 ? (
+      {sorted.length === 0 ? null : shown.length === 0 ? (
         <NothingFound term={query} filtered={false} onClear={() => setQuery('')} />
       ) : (
         <SchedulesList
@@ -76,16 +84,42 @@ export function ScheduleCard({
           menuFor={(s) =>
             manage
               ? [
-                  ...(editHref
-                    ? [{ label: 'Edit…', href: `${editHref}&schedule=${encodeURIComponent(s.id)}` }]
-                    : []),
+                  ...(inPanel
+                    ? [{ label: 'Edit…', onSelect: () => setTarget({ kind: 'edit', id: s.id }) }]
+                    : editHref
+                      ? [
+                          {
+                            label: 'Edit…',
+                            href: `${editHref}&schedule=${encodeURIComponent(s.id)}`,
+                          },
+                        ]
+                      : []),
                   ...actions.menu(s),
                 ]
               : []
           }
         />
       )}
-      {editHref ? (
+      {editor && target ? (
+        <PanelScheduleEditor
+          api={editor.api}
+          agentId={editor.agentId}
+          slug={slug}
+          target={target}
+          onDone={(saved) => {
+            setTarget(null)
+            if (saved) onChanged()
+          }}
+        />
+      ) : null}
+      {inPanel && !target ? (
+        <div className="sched-list__more">
+          <ButtonInline color="link" onClick={() => setTarget({ kind: 'new' })}>
+            Add schedule
+          </ButtonInline>
+        </div>
+      ) : null}
+      {editHref && !inPanel ? (
         <div className="sched-list__more">
           <ButtonInline color="link" asChild>
             <AppLink href={editHref}>Manage schedules</AppLink>
