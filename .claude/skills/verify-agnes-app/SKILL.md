@@ -185,11 +185,13 @@ Settings) at 1440, 768 and 375 px, three loads per cell, in headless system
 Chrome through Playwright (`--browser-channel chromium` for the bundled one):
 
 ```bash
-.venv/bin/python scripts/dev/ui_probe.py --base-url http://127.0.0.1:9100 \
-  --out-dir "$TMPDIR/agnes-verify-9100/evidence/ui-probe"
+PORT=$(.claude/skills/verify-agnes-app/scripts/port.sh)
+.venv/bin/python scripts/dev/ui_probe.py --base-url "http://127.0.0.1:$PORT" \
+  --out-dir "${TMPDIR:-/tmp}/agnes-verify-$PORT/evidence/ui-probe"
 ```
 
-Use the port of your run (`9900` under `AGNES_VERIFY_PORT=auto`). It takes
+`port.sh` prints the port of the run (set `AGNES_VERIFY_PORT` the same way as
+for the launch; `9100` by default). It takes
 about 2.5 minutes for the 30 cells; `--pages home,library --widths 768
 --runs 1` is the quick check for one fix. It is report only: the exit code is
 0 whenever it ran, and 2 only when the instance or the browser is unavailable.

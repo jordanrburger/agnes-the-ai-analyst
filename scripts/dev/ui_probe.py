@@ -17,6 +17,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -81,6 +82,7 @@ INIT_SCRIPT = """
     skeletonEpisodes: [],
     commits: 0,
     lastMutation: 0,
+    inflight: 0,
   };
   window.__uiProbe = state;
 
@@ -127,6 +129,26 @@ INIT_SCRIPT = """
   };
   if (!window.__REACT_DEVTOOLS_GLOBAL_HOOK__) window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = hook;
 
+  const nativeFetch = window.fetch;
+  if (nativeFetch) {
+    window.fetch = function (...args) {
+      state.inflight += 1;
+      const done = () => { state.inflight -= 1; state.lastMutation = Math.max(state.lastMutation, performance.now()); };
+      const promise = nativeFetch.apply(this, args);
+      promise.then(done, done);
+      return promise;
+    };
+  }
+  const nativeSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...args) {
+    state.inflight += 1;
+    this.addEventListener('loadend', () => {
+      state.inflight -= 1;
+      state.lastMutation = Math.max(state.lastMutation, performance.now());
+    }, {once: true});
+    return nativeSend.apply(this, args);
+  };
+
   let open = null;
   let previous = new Set();
   const sample = () => {
@@ -164,7 +186,7 @@ QUIET_JS = """async (args) => {
   const deadline = performance.now() + args.timeoutMs;
   while (performance.now() < deadline) {
     const last = Math.max(state.lastMutation, ...performance.getEntriesByType('resource').map((e) => e.responseEnd));
-    if (performance.now() - last >= args.quietMs) return {settled: true, last};
+    if (state.inflight === 0 && performance.now() - last >= args.quietMs) return {settled: true, last};
     await new Promise((resolve) => requestAnimationFrame(() => resolve()));
   }
   const last = Math.max(state.lastMutation, ...performance.getEntriesByType('resource').map((e) => e.responseEnd));
@@ -332,6 +354,11 @@ def load_page(
                 page.wait_for_load_state("networkidle", timeout=IDLE_TIMEOUT_MS)
             except PlaywrightTimeout:
                 pass
+            landed = urlsplit(page.url).path
+            if landed.startswith("/login"):
+                return {"error": f"redirected to {landed}: the session is not signed in"}
+            if status is not None and status >= 400:
+                return {"error": f"HTTP {status} on {landed}"}
             quiet = page.evaluate(QUIET_JS, {"quietMs": QUIET_MS, "timeoutMs": QUIET_TIMEOUT_MS})
             page.evaluate(
                 "async (n) => { for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(() => r())); }",
@@ -454,19 +481,19 @@ def check_reachable(base_url: str) -> None:
         raise ProbeError(f"{base_url} is not reachable: {exc}") from exc
 
 
-def launch_browser(playwright: Any, channel: str) -> Any:
+def launch_browser(playwright: Any, channel: str) -> tuple[Any, str]:
     from playwright.sync_api import Error as PlaywrightError
 
     if channel != "chromium":
         try:
-            return playwright.chromium.launch(channel=channel)
+            return playwright.chromium.launch(channel=channel), channel
         except PlaywrightError as exc:
             print(
                 f"ui_probe: Chrome channel {channel!r} unavailable ({str(exc).splitlines()[0]}); using bundled Chromium",
                 file=sys.stderr,
             )
     try:
-        return playwright.chromium.launch()
+        return playwright.chromium.launch(), "chromium"
     except PlaywrightError as exc:
         raise ProbeError(f"no browser could be started: {str(exc).splitlines()[0]}") from exc
 
@@ -475,6 +502,8 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
     base_url = args.base_url.rstrip("/")
+    if args.storage_state and not Path(args.storage_state).is_file():
+        raise ProbeError(f"storage state file {args.storage_state} does not exist")
     check_reachable(base_url)
     pages = select_pages(args.pages)
     widths = [int(w) for w in args.widths.split(",")]
@@ -482,7 +511,7 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
     clock = time.monotonic()
     cells: list[dict[str, Any]] = []
     with sync_playwright() as pw:
-        browser = launch_browser(pw, args.browser_channel)
+        browser, browser_channel = launch_browser(pw, args.browser_channel)
         try:
             browser_version = browser.version
             for page_def in pages:
@@ -507,7 +536,7 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         "duration_s": round(time.monotonic() - clock, 1),
         "commit": git_commit(),
         "instance": {"base_url": base_url, "version": instance_version(base_url)},
-        "browser": {"channel": args.browser_channel, "version": browser_version},
+        "browser": {"channel": browser_channel, "requested_channel": args.browser_channel, "version": browser_version},
         "config": {
             "widths": widths,
             "viewport_height": VIEWPORT_HEIGHT,
