@@ -50,6 +50,7 @@ DEFAULT_COVERAGE_GREEN_SAMPLE = 60
 DEFAULT_SHARED_BREAKAGE_HOURS = 24
 RESULTS_LOOKBACK = timedelta(days=1)
 PLACEHOLDER_SHA = "0" * 40
+QUEUE_EVENT = "merge_group"
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
 CLASS_FLAKY = "flaky"
@@ -230,6 +231,66 @@ def classify_miss(
                 ),
             }
     return {"class": CLASS_UNKNOWN, "evidence": "the failing shard left no run record"}
+
+
+def pr_code_by_attempt(index: RunIndex, pr_numbers: set[str]) -> dict[tuple[str, str], str]:
+    attempts = [attempt for attempt in index.attempts.values() if attempt.pr_number in pr_numbers and attempt.head_sha]
+    queued = {attempt.head_sha for attempt in attempts if attempt.event == QUEUE_EVENT}
+    fetch_missing_commits(queued)
+    present = sorted(sha for sha in queued if has_commit(sha))
+    pr_heads: dict[str, str] = {}
+    if present:
+        listing = impacted_tests.run_git("rev-list", "--no-walk=unsorted", "--parents", *present, cwd=REPO)
+        for line in listing.splitlines():
+            sha, *parents = line.split()
+            if len(parents) == 2:
+                pr_heads[sha] = parents[1]
+    codes: dict[tuple[str, str], str] = {}
+    for attempt in attempts:
+        code = pr_heads.get(attempt.head_sha, "") if attempt.event == QUEUE_EVENT else attempt.head_sha
+        if code:
+            codes[attempt.key] = code
+    return codes
+
+
+def passed_on_same_code(
+    runs: list[Run],
+    counted: dict[str, set[str]],
+    index: RunIndex,
+    by_test: dict[str, list[Result]],
+    codes: dict[tuple[str, str], str],
+) -> dict[str, set[str]]:
+    failed_in: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for test, rows in by_test.items():
+        for row in rows:
+            if row.failed:
+                failed_in[row.attempt].add(test)
+    by_pr: dict[str, list[Attempt]] = defaultdict(list)
+    for attempt in index.complete:
+        if attempt.event == QUEUE_EVENT and attempt.pr_number and attempt.key in codes:
+            by_pr[attempt.pr_number].append(attempt)
+    found: dict[str, set[str]] = {}
+    for run in runs:
+        key = (run.run_id, run.run_attempt)
+        tests = counted.get(run.run_id, set())
+        code = codes.get(key)
+        found[run.run_id] = set()
+        if not tests or not code:
+            continue
+        for other in by_pr[run.pr_number]:
+            if other.key == key or codes[other.key] != code:
+                continue
+            ran = set().union(
+                *(
+                    index.files_run.get((other.run_id, other.run_attempt, job, shard), set())
+                    for job, shard in other.jobs - other.empty_jobs
+                )
+            )
+            broken_files = {source_file(test) for test in failed_in[other.key]}
+            found[run.run_id] |= {
+                test for test in tests if source_file(test) in ran and source_file(test) not in broken_files
+            }
+    return found
 
 
 def fill_bases(runs: list[Run]) -> None:
@@ -456,9 +517,10 @@ def pr_groups(replayed: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if not missed:
             continue
         group = groups.setdefault(
-            pr_key(row, position), {"pr": row.get("pr_number") or None, "run_ids": [], "tests": {}}
+            pr_key(row, position), {"pr": row.get("pr_number") or None, "run_ids": [], "tests": {}, "last": 0}
         )
         group["run_ids"].append(row.get("run_id", ""))
+        group["last"] = position
         for test in missed:
             found = row.get("classification", {}).get(test, UNKNOWN_CLASSIFICATION)
             known = group["tests"].get(test)
@@ -483,9 +545,10 @@ def miss_prs(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]
                 "class": group_class(group),
                 "missed_count": len(tests),
                 "missed": [{"test": test, **group["tests"][test]} for test in tests[:5]],
+                "last": group["last"],
             }
         )
-    rows.sort(key=lambda row: (-CLASS_SEVERITY[row["class"]], row["key"]))
+    rows.sort(key=lambda row: (-CLASS_SEVERITY[row["class"]], -row.pop("last")))
     return rows[:shown]
 
 
@@ -504,7 +567,7 @@ def misses(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
                     "missed_count": len(missed),
                 }
             )
-    return rows[:shown]
+    return rows[::-1][:shown]
 
 
 def spread(items: list[Any], count: int) -> list[Any]:
@@ -608,7 +671,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"(skipped: {report['skipped']}). Failures of quarantined, flaky-scored and rerun-flaky tests, "
             f"failures already present in the previous run, and failures shared by at least "
             f"{report['shared_breakage_prs']} pull requests that did not change the test's file within "
-            f"{report['shared_breakage_hours']} hours are not counted "
+            f"{report['shared_breakage_hours']} hours, and failures of a test whose file ran without a failure "
+            f"in another run of the same pull request's code are not counted "
             f"({report['excluded_failures']})."
         ),
         "",
@@ -698,6 +762,7 @@ def build_report(
     shared_breakage_prs: int = DEFAULT_MULTI_CULPRITS,
     shared_breakage_hours: int = DEFAULT_SHARED_BREAKAGE_HOURS,
     since: datetime | None = None,
+    pr_codes: dict[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     started = time.monotonic()
     failures = new_failures(runs)
@@ -720,7 +785,13 @@ def build_report(
     started = log_phase("changed files", started, len(jobs))
     outputs = replay(jobs, workers)
     started = log_phase("impacted replay", started, len(jobs))
-    excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "shared_breakage": 0, "test_file_gone": 0}
+    excluded_counts = {
+        "quarantined_or_flaky": 0,
+        "carried_over": 0,
+        "shared_breakage": 0,
+        "test_file_gone": 0,
+        "passed_on_same_code": 0,
+    }
     counted_by_run: dict[str, set[str]] = {}
     failing_at: dict[str, set[str]] = defaultdict(set)
     for run in runs:
@@ -746,6 +817,12 @@ def build_report(
                 excluded_counts["test_file_gone"] += 1
             else:
                 counted.add(test)
+        counted_by_run[run.run_id] = counted
+    same_code = passed_on_same_code(kept, counted_by_run, index, by_test, pr_codes or {})
+    for run in kept:
+        cleared = counted_by_run[run.run_id] & same_code[run.run_id]
+        excluded_counts["passed_on_same_code"] += len(cleared)
+        counted = counted_by_run[run.run_id] - cleared
         counted_by_run[run.run_id] = counted
         classified[run.run_id] = {
             test: classify_miss(
@@ -925,7 +1002,9 @@ def main(argv: list[str] | None = None) -> int:
         flaky_ids = {item.test_id for item in candidates(scored, DEFAULT_MIN_EVENTS, DEFAULT_MIN_SCORE)}
     flaky_ids |= rerun_flaky(by_test, changed, index, DEFAULT_MIN_EVENTS)
     runs = collect_runs(by_test, index, frozenset(args.events.split(",")))
-    log_phase("flaky scoring and run collection", started, len(runs))
+    started = log_phase("flaky scoring and run collection", started, len(runs))
+    pr_codes = pr_code_by_attempt(index, {run.pr_number for run in runs if run.failing and run.pr_number})
+    log_phase("pull request code of each attempt", started, len(pr_codes))
     report = build_report(
         runs,
         changed,
@@ -944,6 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
         args.shared_breakage_prs,
         args.shared_breakage_hours,
         since,
+        pr_codes,
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.markdown.write_text(render_markdown(report), encoding="utf-8")

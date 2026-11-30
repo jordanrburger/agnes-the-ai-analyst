@@ -18,6 +18,7 @@ import type {
   UnbackedProposal,
 } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import { rateCounts, rateText } from '../admin-session-analysis/format'
 import { formatUsd } from '../../patterns/numberFormat'
 
@@ -73,8 +74,9 @@ export function counts(record: Record<string, number>): Count[] {
 
 const FINISHED_JOB_STATUS = 'done'
 
-function jobStatus(status: string) {
-  return runStatus(status === FINISHED_JOB_STATUS ? 'succeeded' : status, null)
+export function jobStatus(status: string): { tone: StatusTone; label: string } {
+  if (status === FINISHED_JOB_STATUS) return { tone: 'ready', label: FINISHED_WORD }
+  return runStatus(status, null)
 }
 
 function firstLine(text: string | null | undefined): string {
@@ -100,7 +102,7 @@ export const STAGE_COLUMNS: Column<Stage>[] = [
       const status = row.recent[0]?.status
       if (!status) return null
       const { tone, label: word } = jobStatus(status)
-      return <StatusMark tone={tone} label={word} />
+      return <StatusMark tone={tone} label={word} quiet />
     },
   },
   { id: 'queued', header: 'Queued now', cell: (row) => row.counts.queued ?? 0 },

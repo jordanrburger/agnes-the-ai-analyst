@@ -113,6 +113,7 @@ class PgIngestor:
         image_count=0,
         source_url=None,
         modified_at=None,
+        modified_by=None,
     ):
         file_id = f"f-{stable_id.removeprefix('graph:')}"
         _seed_corpus_file(corpus_id=collection_id, file_id=file_id, sha256=source_sha256, path=path)

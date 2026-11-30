@@ -43,27 +43,35 @@ export interface ScreenFollow {
   agentId?: string | null
 }
 
-export function ComputerScreen({
-  computer,
-  follow,
-}: {
-  computer: Computer
-  follow?: ScreenFollow
-}) {
-  const client = useQueryClient()
-  const start = useStartComputer()
-  const status = computerStatus(computer, true)
-  const live = computer.status === 'running' && status.label !== COMPUTER_WORDS.starting
-  const reachable = live && status.tone !== 'unavailable'
-  const screens = computer.screens ?? []
+export interface ScreenPick {
+  picked: string
+  shown: ComputerScreenItem | undefined
+  heldDisplay: string | null
+  choose: (display: string) => void
+  followOnly: boolean
+}
+
+export const NO_AGENT_SCREEN =
+  'The agent has not opened its browser on this computer yet. Its screen shows here once it does.'
+export const NO_AGENT_SCREEN_TO_TAKE = 'There is no agent screen to take control of yet.'
+
+type ComputerScreenItem = NonNullable<Computer['screens']>[number]
+
+export function useScreenPick(
+  computer: Computer | undefined,
+  follow?: ScreenFollow,
+  pinned = false,
+): ScreenPick {
+  const screens = computer?.screens ?? []
+  const followOnly = pinned && Boolean(computer?.browser)
   const [choice, setChoice] = useState<string | null>(null)
   const followed =
     screens.find((screen) => follow?.sessionId && screen.session_id === follow.sessionId) ??
     screens.find((screen) => follow?.agentId && screen.agent_id === follow.agentId)
-  const heldDisplay = computer.held ? (computer.held_screen?.display ?? null) : null
-  const ownDefault = computer.held ? OWNER_SCREEN : (followed?.display ?? OWNER_SCREEN)
-  const picked = choice ?? heldDisplay ?? ownDefault
-  const shown = screens.find((screen) => screen.display === picked)
+  const heldDisplay = computer?.held ? (computer.held_screen?.display ?? null) : null
+  const ownDefault = computer?.held ? OWNER_SCREEN : (followed?.display ?? OWNER_SCREEN)
+  const picked = followOnly ? (followed?.display ?? '') : (choice ?? heldDisplay ?? ownDefault)
+  const shown = followOnly ? followed : screens.find((screen) => screen.display === picked)
   const choiceGone = choice !== null && choice !== OWNER_SCREEN && !shown
   useEffect(() => {
     if (choiceGone) setChoice(null)
@@ -71,15 +79,40 @@ export function ComputerScreen({
   useEffect(() => {
     setChoice(null)
   }, [heldDisplay])
+  return { picked, shown, heldDisplay, choose: setChoice, followOnly }
+}
+
+export function ComputerScreen({
+  computer,
+  follow,
+  pick,
+}: {
+  computer: Computer
+  follow?: ScreenFollow
+  pick?: ScreenPick
+}) {
+  const client = useQueryClient()
+  const start = useStartComputer()
+  const status = computerStatus(computer, true)
+  const live = computer.status === 'running' && status.label !== COMPUTER_WORDS.starting
+  const reachable = live && status.tone !== 'unavailable'
+  const screens = computer.screens ?? []
+  const ownPick = useScreenPick(computer, follow, Boolean(follow))
+  const { picked, shown, heldDisplay, choose, followOnly } = pick ?? ownPick
   const screenName = (display: string) => {
     const index = screens.findIndex((screen) => screen.display === display)
     const screen = screens[index]
     return screen?.agent_name ?? `Agent screen ${index + 1}`
   }
+  const viewPath = shown?.view_path ?? computer.view_path
   const src = shown
     ? screenSrc({ id: computer.id, view_path: shown.view_path }, heldDisplay === shown.display)
     : screenSrc(computer, Boolean(computer.held) && heldDisplay === null)
-  const serving = useScreenServing(computer, src, reachable)
+  const serving = useScreenServing(
+    computer,
+    screenSrc({ id: computer.id, view_path: viewPath }, false),
+    reachable,
+  )
   useEffect(() => {
     if (!reachable) client.removeQueries({ queryKey: screenProbeKey(computer.id) })
   }, [reachable, client, computer.id])
@@ -152,6 +185,8 @@ export function ComputerScreen({
         }
       />
     )
+  if (followOnly && !shown && status.label !== COMPUTER_WORDS.starting)
+    return <StateView state="empty" size="page" title="No screen yet" message={NO_AGENT_SCREEN} />
   const waiting = status.label === COMPUTER_WORDS.starting || serving.isPending
   return (
     <div
@@ -167,14 +202,14 @@ export function ComputerScreen({
       }
     >
       <div className="tw:flex tw:items-center tw:gap-2">
-        {screens.length > 0 ? (
+        {screens.length > 0 && !followOnly ? (
           <Segmented
             type="single"
             size="small"
             aria-label="Screen to watch"
             value={shown ? picked : OWNER_SCREEN}
             onValueChange={(value) => {
-              if (value) setChoice(value)
+              if (value) choose(value)
             }}
           >
             <Segmented.Item value={OWNER_SCREEN}>Your screen</Segmented.Item>

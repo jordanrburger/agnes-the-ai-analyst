@@ -56,6 +56,7 @@ import { useRecordOpen } from '../artifact-detail/recentlyOpened'
 import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { NoticeSlot, bannerItems } from './banners'
+import { useVersionBannerShut } from './versionBannerShut'
 import { CommentComposer, CommentsBody, commentsQuery, useComments } from './CommentsPanel'
 import { CompareView } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
@@ -102,6 +103,14 @@ import { Contents, pagesQuery, useSpaceTrail, type SpaceSearch } from './content
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
+import {
+  holdRestore,
+  keepsRestore,
+  readScroll,
+  writeScroll,
+  type RestoreHold,
+  type ScrollPlace,
+} from './scrollMemory'
 import {
   arrivalVersion,
   documentHash,
@@ -286,6 +295,16 @@ function sheetTarget(hash: string): string | null {
 function shareTarget(hash: string): boolean {
   const key = hashKey(hash)
   return key === 'access-requests' || key === 'pd-share'
+}
+
+function opensAtPlace(location: { search: string; hash: string }): boolean {
+  const arrival = readArrival(location)
+  if (arrival.thread !== null || arrival.present) return true
+  return (
+    !shellHash(hashKey(location.hash)) &&
+    !shareTarget(location.hash) &&
+    documentHash(location.hash) !== ''
+  )
 }
 
 export interface ArtifactViewerState {
@@ -517,6 +536,7 @@ export function useArtifactViewer(
   const mayComment = useRef<boolean | undefined>(undefined)
   const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
   const showing = picked ?? current
+  const versionBanner = useVersionBannerShut(id, showing)
   const [panel, setPanel] = useState<string | null>(
     () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
   )
@@ -556,6 +576,18 @@ export function useArtifactViewer(
   )
   const askedPage = search.page
   const onPage = !!askedPage && askedPage !== 'home'
+  const scrollPlace: ScrollPlace = { artifactId: id, page: onPage ? askedPage : 'home' }
+  const scrollPlaceRef = useRef(scrollPlace)
+  scrollPlaceRef.current = scrollPlace
+  const restoreFor = useRef<string | null>(null)
+  const restoreTo = useRef<number | null>(null)
+  const restoring = useRef<RestoreHold | null>(null)
+  const restoreKey = `${scrollPlace.artifactId}:${scrollPlace.page}`
+  if (restoreFor.current !== restoreKey) {
+    restoreFor.current = restoreKey
+    restoring.current = null
+    restoreTo.current = opensAtPlace(window.location) ? null : readScroll(scrollPlace)
+  }
   useEffect(() => {
     anchored.current = new Set()
     setTranslated({})
@@ -1259,6 +1291,9 @@ export function useArtifactViewer(
     onOffset: (y) => {
       scrolled.current = y
       scrollFeed.set(0)
+      if (keepsRestore(restoring.current, y, Date.now())) return
+      restoring.current = null
+      writeScroll(scrollPlaceRef.current, y)
     },
   })
   const pageScrollOn = useRef(pageScroll.active)
@@ -1472,9 +1507,14 @@ export function useArtifactViewer(
       ask: askLabelRef.current,
       ...frameExtraRef.current,
     })
+    const restore = restoreTo.current
+    restoreTo.current = null
     if (scrollTo.current !== null) {
       pageScroll.restore(scrollTo.current, frameRef.current)
       scrollTo.current = null
+    } else if (restore !== null && !pendingReveal.current) {
+      restoring.current = holdRestore(restore, Date.now())
+      pageScroll.restore(restore, frameRef.current, true)
     }
     if (pendingReveal.current) {
       const tid = pendingReveal.current
@@ -1556,6 +1596,12 @@ export function useArtifactViewer(
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
+        const reported = typeof msg.page === 'string' ? msg.page : 'home'
+        if (reported !== scrollPlaceRef.current.page) return
+        if (msg.settled !== true && keepsRestore(restoring.current, scrolled.current, Date.now()))
+          return
+        restoring.current = null
+        writeScroll(scrollPlaceRef.current, scrolled.current)
       } else if (msg.type === 'pub-bp-marks') {
         if (msg.page != null) return
         const marks = parseBpMarks(msg)
@@ -2573,6 +2619,8 @@ export function useArtifactViewer(
                 head: head,
                 showingNote: onPage ? undefined : showingRow?.note,
                 onBackToCurrent: () => pick(null),
+                versionShut: versionBanner.shut,
+                onDismissVersion: versionBanner.dismiss,
                 published:
                   onPage || published === null || copyShown
                     ? null

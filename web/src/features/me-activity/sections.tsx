@@ -32,6 +32,7 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
+import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
 
 import {
   meActivityApi,
@@ -66,6 +67,7 @@ export interface ActivityContext {
   onDaysChange: (days: number) => void
   onRhythmChange: (metric: RhythmMetric) => void
   onViewChange: (view: RecordView) => void
+  enterprise: EnterpriseState
 }
 
 const RECORD_LABELS: Record<RecordView, string> = {
@@ -342,6 +344,32 @@ export function overviewMeta(rangeLabel: string, updatingToDays: number | null):
     : `Updating to the last ${updatingToDays} days — still showing ${rangeLabel}. ${ACTIVE_DAY_METHOD}`
 }
 
+function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
+  const accounts = strip.claude_accounts
+  if (!accounts) return []
+  if (accounts.enterprise_org + accounts.other_account + accounts.no_account === 0) return []
+  return [
+    {
+      id: 'claude-account',
+      title: 'Claude account',
+      meta: 'How many of your Claude Code sessions ran under each kind of Claude account.',
+      body: (
+        <FactList
+          layout="grid"
+          facts={[
+            { label: 'Company Claude Enterprise', value: formatNumber(accounts.enterprise_org) },
+            { label: 'Another account', value: formatNumber(accounts.other_account) },
+            { label: 'No account', value: formatNumber(accounts.no_account) },
+            { label: 'Not labelled', value: formatNumber(accounts.unknown) },
+          ]}
+        />
+      ),
+      footer:
+        'Sessions active in this period, as in Sessions above. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.',
+    },
+  ]
+}
+
 function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const { strip, days } = summary
   const sections: DetailSection[] = [
@@ -415,6 +443,7 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
         </div>
       ),
     },
+    ...claudeAccountSections(strip),
     {
       id: 'prompts',
       title: 'Your prompts',
@@ -1225,6 +1254,7 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
   const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,
+    ...enterpriseSections(ctx.enterprise),
     ...board,
     ...skills,
     {

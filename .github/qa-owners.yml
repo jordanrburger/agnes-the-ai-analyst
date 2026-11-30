@@ -1,0 +1,20 @@
+workflows:
+  branch-sweep.yml: {owner: janhavlik, critical: false}
+  ci-cost-report.yml: {owner: janhavlik, critical: false}
+  ci.yml: {owner: janhavlik, critical: false}
+  coverage-map.yml: {owner: janhavlik, critical: false}
+  devin-clean-approves.yml: {owner: janhavlik, critical: false}
+  e2e-nightly.yml: {owner: janhavlik, critical: false}
+  formal-models.yml: {owner: janhavlik, critical: false}
+  ghcr-retention.yml: {owner: janhavlik, critical: false}
+  macos-desktop.yml: {owner: janhavlik, critical: false}
+  postmerge.yml: {owner: janhavlik, critical: false}
+  promote-daily.yml: {owner: janhavlik, critical: false}
+  release-cut-approve.yml: {owner: janhavlik, critical: false}
+  release-digest.yml: {owner: janhavlik, critical: false}
+  selection-recall-weekly.yml: {owner: janhavlik, critical: false}
+  stale-prs.yml: {owner: janhavlik, critical: false}
+  switch-lifecycle.yml: {owner: janhavlik, critical: false}
+  test-health.yml: {owner: janhavlik, critical: false}
+  test-maintenance-inputs.yml: {owner: janhavlik, critical: false}
+  update-test-durations.yml: {owner: janhavlik, critical: false}

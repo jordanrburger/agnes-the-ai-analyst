@@ -251,7 +251,10 @@ def search_collections(
     lines = []
     for r in results:
         loc = r.get("filename") or r.get("file_id")
-        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}: {(r.get('text') or '')[:120]}")
+        page = f" p.{r['page']}" if r.get("page") else ""
+        changed = " · ".join(str(v) for v in (str(r.get("modified_at") or "")[:10], r.get("modified_by")) if v)
+        changed = f" ({changed})" if changed else ""
+        lines.append(f"[{r.get('score')}] {loc} #{r.get('ordinal')}{page}{changed}: {(r.get('text') or '')[:120]}")
     typer.echo(fence_knowledge_text("\n".join(lines)))
 
 

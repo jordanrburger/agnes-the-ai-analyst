@@ -747,17 +747,16 @@ works while the connection's crawl is running, queued or hung.
   retried. A request deduplicated onto a running job does not add its
   caller: the notice goes to whoever started the job.
 
-## 6. Optional LLM stages (each a cost switch, default off)
+## 6. Optional LLM stages (cost switches; scan OCR is on where a model credential exists)
 
 | Stage | Switch | What it buys | Cost order |
 |---|---|---|---|
 | LLM name detection | `extraction.anonymization.detector: "llm"` | recall on names regex can't pattern-match | ~$5 / 1 000 docs (Haiku) |
-| Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
+| Scan OCR | `extraction.scan_ocr.enabled` (default on with a model credential) | text from image-only PDFs | about $0.001 / page at Haiku 5.5 list price (about 2.2k image tokens in, 1.5k out; triaged — see below) |
 | Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
 
-Scan OCR also reads an image-only PDF uploaded to a collection when the
-rollout switch `library_upload_scan_ocr` is on as well, with the same
-settings, triage and cost. For an upload the path patterns below match the
+Scan OCR also reads an image-only PDF uploaded to a collection, with the
+same settings, triage and cost. For an upload the path patterns below match the
 file name, as an upload has no folder path.
 
 **Scan OCR triages a document before paying to transcribe all of it**

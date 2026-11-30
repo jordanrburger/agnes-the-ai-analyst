@@ -2022,6 +2022,17 @@ FIELDS: dict[str, _Field] = {
         "device management.",
         "control": "checks",
     },
+    "session_telemetry.enterprise_organization_ids": {
+        "label": "Claude Enterprise organization ids",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Claude organization ids that count as this company's Claude Enterprise organization. "
+        "A Claude Code session whose telemetry names one of them is labelled as run under the Enterprise "
+        "organization; one naming another id as another account; one naming none as no account. "
+        "Empty labels no session either way. Sessions already projected keep their label until projected again.",
+        "control": "chips",
+    },
     "session_telemetry.quiet_after_hours": {
         "label": "Quiet telemetry window (hours)",
         "area": "privacy",
@@ -3327,13 +3338,13 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
-    "features.library_upload_scan_ocr": {
-        "label": "Read scanned PDFs uploaded to collections",
+    "extraction.scan_ocr.enabled": {
+        "label": "Read scanned PDFs with AI",
         "area": "knowledge",
         "group": "SharePoint & extraction",
-        "tier": "advanced",
-        "help": "Reads an uploaded PDF that has only page images with scan OCR, the same way a SharePoint crawl "
-        "reads it. Needs scan OCR turned on in instance.yaml, which costs money per page. Off, such a PDF is rejected.",
+        "tier": "basic",
+        "help": "Sends the pages of a PDF without a text layer to the configured AI provider, which costs money "
+        "per page. On by default where a model credential exists. Turning it off takes effect on the next file.",
         "control": "toggle",
     },
     "extraction.facts.enabled": {
@@ -5354,25 +5365,6 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
-    "features.inline_agent_output": {
-        "label": "Agent work in the main chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "The Agents page side panel opens closed and has no Runs tab, and run details show in the chat; "
-        "run history stays on the agent's schedules and in admin. Off by default.",
-        "control": "toggle",
-    },
-    "features.compact_agent_panel": {
-        "label": "Compact agent panel",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
-        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
-        "fields save as you leave them, with Undo. Off by default.",
-        "control": "toggle",
-    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",
@@ -6765,6 +6757,24 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.search_index_mirror": {
+        "label": "Copy writes into the one search index",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Keeps the one search index up to date with notes, artifact sections and Collection chunks. Turn it on "
+        "before the switches that read the index. Off by default; rows already copied stay when it is turned off.",
+        "control": "toggle",
+    },
+    "features.artifact_search_index": {
+        "label": "Artifact search from the one index",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Searches artifacts by meaning and finds nearby ones in the one search index. Who may find which "
+        "artifact does not change. Needs better search and pgvector. Off by default.",
+        "control": "toggle",
+    },
     "features.bge_m3_default": {
         "label": "BGE-M3 as the default search model",
         "area": "integrations",
@@ -7469,7 +7479,7 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "From 0 to 1. A passage that has every query word once scores 0.5, so keep it below 0.5. "
         "Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "A passage without a stored vector is kept when it has any content word of the query instead.",
     },
     "knowledge.retrieval.min_cosine": {
         "label": "Search: meaning a result must match",
@@ -7477,8 +7487,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "control": "number",
-        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
@@ -7556,6 +7565,16 @@ FIELDS: dict[str, _Field] = {
         "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
         "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
         "own answer.",
+        "control": "toggle",
+    },
+    "features.chat_reaction_turns": {
+        "label": "Let a reaction start a turn",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An emoji reaction on the agent's message, while the agent is not busy, lets it act at once: a 👍 "
+        "on its question or offer is a yes, and other reactions get no reply. Each such turn is billed like a "
+        "message. Off: the agent sees reactions only at the start of its next turn.",
         "control": "toggle",
     },
     "chat.durable_turn_lease_seconds": {
@@ -8813,6 +8832,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("features.artifact_search_index",), {"key": "features.better_search", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (
         ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),

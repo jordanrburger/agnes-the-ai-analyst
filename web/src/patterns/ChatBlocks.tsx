@@ -159,8 +159,13 @@ export function ChatThingList({
                   {item.name}
                   {item.hint && <span className="chat-things__hint">{item.hint}</span>}
                 </span>
-                {item.meta && <span className="chat-things__meta">{item.meta}</span>}
+                {variant !== 'documents' && item.meta && (
+                  <span className="chat-things__meta">{item.meta}</span>
+                )}
                 {item.snippet && <span className="chat-things__snippet">{item.snippet}</span>}
+                {variant === 'documents' && item.meta && (
+                  <span className="chat-things__meta">{item.meta}</span>
+                )}
               </span>
               {(item.actions || item.hoverActions) && (
                 <span className="chat-things__actions">

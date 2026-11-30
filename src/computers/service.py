@@ -287,6 +287,11 @@ def start_failure_message(code: str) -> str:
         )
     if code == "computer_limit_per_owner":
         return f"Your computer could not start: {_limit_error().message}"
+    if code == "computer_disk_full":
+        return (
+            "Your computer could not start: its disk is full. Delete files you no longer need on it, or tell an admin "
+            "so they can make room on the host; your messages and its home folder are kept."
+        )
     return (
         "Your computer could not start. Open it on the Computers page to check it, then try again; "
         "tell an admin if it keeps failing."
@@ -579,6 +584,14 @@ def _pool_free_gb() -> float | None:
         logger.debug("computers runner probe failed: %s", exc)
         return None
     return float(free) if isinstance(free, int | float) and not isinstance(free, bool) else None
+
+
+POOL_FULL_GB = 2.0
+
+
+def pool_out_of_room() -> bool:
+    free = _pool_free_gb()
+    return free is not None and free < POOL_FULL_GB
 
 
 def _make_own(agent: dict, owner_user_id: str) -> dict:

@@ -210,10 +210,11 @@ def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
     )
     from src.artifacts.mcp_fetch import passthrough_tool
     from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
+    from src import refresh_auth_cache
     from src.repositories import mcp_sources_repo
 
     ref = fetch.tool_ref
-    source = mcp_sources_repo().get_by_name(fetch.source)
+    source = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), fetch.source)
     tool = passthrough_tool(source, fetch.tool)
     if source is None or not source.get("enabled", True) or tool is None or not tool.get("enabled", True):
         raise _refused("input_unavailable", fetch, f"{ref} is not an enabled passthrough tool of an enabled MCP source")
@@ -255,6 +256,7 @@ class FetchedInputs:
     detail: dict[str, dict[str, Any]]
     fetched_at: datetime
     fingerprints: dict[str, dict[str, Any]]
+    reused: bool = False
 
 
 def _canonical(value: Any) -> str:
@@ -420,12 +422,15 @@ def _bound_fetches(declared: list[Fetch], values: dict[str, Any]) -> list[dict[s
     return [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
 
 
+def bound_inputs(query: dict[str, Any], values: dict[str, Any]) -> list[dict[str, Any]]:
+    return _bound_fetches(normalize_inputs(query.get("inputs")), values)
+
+
 def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> tuple[frozenset[str], bool]:
     from app.instance_config import artifacts_limits
     from src.artifacts.mcp_fetch import walk_keys as keys_of
 
-    fetches = _bound_fetches(normalize_inputs(query.get("inputs")), values)
-    return keys_of(fetches, datetime.now(UTC).date(), artifacts_limits())
+    return keys_of(bound_inputs(query, values), datetime.now(UTC).date(), artifacts_limits())
 
 
 def fetch(
@@ -472,4 +477,4 @@ def fetch(
         if missing:
             detail[spec.name]["missing_columns"] = missing
     fingerprints = {name: _fingerprint(relation, fetched_at) for name, relation in relations.items()}
-    return FetchedInputs(relations, detail, fetched_at, fingerprints)
+    return FetchedInputs(relations, detail, fetched_at, fingerprints, bool(reused))
