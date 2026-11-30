@@ -102,8 +102,10 @@ export const ConnectionOfferCard = ({
 
   const liveHref = useRef(card.href ?? '')
   liveHref.current = current.href ?? liveHref.current
+  const liveSourceId = useRef(card.source_id)
+  liveSourceId.current = current.source_id ?? liveSourceId.current
   const startSignIn = () => {
-    markSignInStarted(card.session_id, current.source_id)
+    markSignInStarted(card.session_id, liveSourceId.current)
     openConnect(liveHref.current)
   }
   const retry = useRef<() => void>(startSignIn)

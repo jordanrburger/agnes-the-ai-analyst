@@ -1336,11 +1336,12 @@ export const ChatPage = ({
     connectionCardsLive &&
     computersSettled
   useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
-  const signedInSource = historyPainted && !busy ? returnedSignIn(chatId) : null
+  const signInBlocked = readOnly || paused || session.state.turnInFlight
+  const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
   signInLive.current = {
     items: session.state.items,
-    blocked: readOnly || paused || session.state.turnInFlight,
+    blocked: signInBlocked,
     send: session.send,
   }
   useEffect(() => {
@@ -1348,9 +1349,9 @@ export const ChatPage = ({
     let cancelSecond = () => {}
     const cancelFirst = afterNextPaint(() => {
       cancelSecond = afterNextPaint(() => {
-        if (!takeSignIn(chatId, signedInSource)) return
         const live = signInLive.current
-        const text = live.blocked ? null : signInMessage(live.items, chatId, signedInSource)
+        if (live.blocked || !takeSignIn(chatId, signedInSource)) return
+        const text = signInMessage(live.items, chatId, signedInSource)
         if (text) live.send(text)
       })
     })
