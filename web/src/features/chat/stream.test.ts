@@ -1013,6 +1013,18 @@ describe('chat stream: close codes', () => {
     expect(t.phase()).not.toBe('failed')
   })
 
+  it('keeps waiting for the server when a turn-cleanup close takes over an upgrade quiesce', async () => {
+    const waitForServer = vi.fn(() => new Promise<void>(() => {}))
+    const t = await connected({ waitForServer })
+    t.drop(CLOSE.tryAgainLater, 'server_upgrading')
+    await vi.advanceTimersByTimeAsync(2_000)
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('500', 500, [], {}))
+    t.drop(CLOSE.tryAgainLater, 'chat_turn_quiescing')
+    await vi.advanceTimersByTimeAsync(QUIESCE_DEADLINE_MS + 15_000)
+    expect(waitForServer).toHaveBeenCalledTimes(1)
+    expect(t.phase()).not.toBe('failed')
+  })
+
   it('waits out a quiescing turn (1013) and reopens with its own backoff', async () => {
     const t = await connected()
     t.drop(CLOSE.tryAgainLater, 'chat_turn_quiescing')
