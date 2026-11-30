@@ -1,8 +1,9 @@
 import { ArrowLeftIcon } from '@keboola/design/icons'
-import { RunDiagram } from './RunDiagram'
 import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { RUN_STEPS_ANCHOR } from './RunStrip'
 import { useNow } from './useNow'
 import type { ApiClient } from '../../api/client'
 import {
@@ -100,6 +101,9 @@ import type {
 import { formatBytes } from '../../patterns/numberFormat'
 
 const POLL_MS = 4000
+
+export const STOP_RUN_BODY =
+  'Steps that have not started will not start. A step already sending may end up as not sure it was sent, and is never sent again.'
 
 export function SettleUnknown({
   invocation,
@@ -614,6 +618,8 @@ export function RunDetail({
   onBack,
   onOpen,
   onForeign,
+  embedded = false,
+  renderDiagram,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -623,11 +629,25 @@ export function RunDetail({
   onBack: () => void
   onOpen: (id: string) => void
   onForeign: () => void
+  embedded?: boolean
+  renderDiagram?: (definition: Definition, version: number) => ReactNode
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const now = useNow()
   const id = show.artifact_id
+  const hash = useRouterState({ select: (state) => state.location.hash })
+  const [stepsOpen, setStepsOpen] = useState(false)
+  const stepsRef = useRef<HTMLDivElement>(null)
+  const [youWaitSeen, setYouWaitSeen] = useState(false)
+  useEffect(() => {
+    if (hash !== RUN_STEPS_ANCHOR) return
+    setStepsOpen(true)
+    const frame = window.requestAnimationFrame(() =>
+      stepsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
+    )
+    return () => window.cancelAnimationFrame(frame)
+  }, [hash])
   const [cancelling, setCancelling] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [confirmRerun, setConfirmRerun] = useState(false)
@@ -655,6 +675,13 @@ export function RunDetail({
     query.data?.run.id,
     (query.data?.steps ?? []) as unknown as RunStep[],
   )
+  const youWait = ((query.data?.steps ?? []) as unknown as RunStep[]).some(
+    (step) => step.waits_for?.you === true,
+  )
+  if (youWait && !youWaitSeen) {
+    setYouWaitSeen(true)
+    setStepsOpen(true)
+  }
   const answers = useAnswerTask(api, [RUN_KEY(id, runId)])
   const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set())
   const decision = useApprovalDecision(api, [RUN_KEY(id, runId)], (choice) =>
@@ -745,7 +772,7 @@ export function RunDetail({
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
 
-  const back = (
+  const back = embedded ? null : (
     <div>
       <Button type="button" variant="invisible" size="small" onClick={onBack}>
         <ArrowLeftIcon size={14} aria-hidden />
@@ -977,6 +1004,51 @@ export function RunDetail({
     going ? runNote(run) : null,
   ].filter((part): part is NonNullable<typeof part> => Boolean(part))
 
+  const runNotes = (
+    <>
+      {cause !== null && (
+        <Note
+          tone={run.state === 'cancelled' ? 'neutral' : 'danger'}
+          heading={
+            budgetStop
+              ? 'A step stopped at its budget'
+              : (runIssue?.heading ?? 'This run did not finish')
+          }
+          details={budgetStop ? undefined : supportCode(runIssue?.code ?? null)}
+          actions={[...raiseAction, ...rerunAction, ...replayAction]}
+        >
+          <div className="tw:flex tw:flex-col tw:gap-2">
+            <span>{cause}</span>
+            {blockedChecks.map((check) => (
+              <CheckFix
+                key={`${check.code}:${check.subject ?? ''}`}
+                check={check}
+                withMessage={false}
+              />
+            ))}
+            {isOpen(run) && (
+              <AppLink href={readinessHref(run.artifact_id, usedVersion ?? null, show.instance)}>
+                {usedVersion != null
+                  ? `Check readiness of version ${usedVersion}`
+                  : 'Check readiness'}
+              </AppLink>
+            )}
+          </div>
+        </Note>
+      )}
+      {embedded && !showNote && rerunAction.length > 0 && (
+        <Note tone="neutral" heading="A step failed" actions={rerunAction}>
+          Run it again from that step.
+        </Note>
+      )}
+      {rerunState?.problem && rerunState.run_id == null && (
+        <Note tone="neutral" heading="Run again from the failed step is not offered">
+          {rerunState.problem.message}
+        </Note>
+      )}
+    </>
+  )
+
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       {back}
@@ -985,101 +1057,64 @@ export function RunDetail({
         steps={steps}
         refresh={[RUN_KEY(id, runId), RUNS_KEY(id), APPROVALS_KEY(id)]}
       />
-      <SectionCard
-        id="workflow-run"
-        title={modeLabel(run)}
-        actions={
-          <>
-            {!showNote && rerunAction.length > 0 && (
-              <Button
-                type="button"
-                variant="primary"
-                size="small"
-                onClick={rerunAction[0]!.onClick}
-              >
-                {rerunAction[0]!.label}
-              </Button>
-            )}
-            {!showNote && replayAction.length > 0 && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={replay.isPending}
-                title={replayNote}
-                onClick={replayAction[0]!.onClick}
-              >
-                {replayAction[0]!.label}
-              </Button>
-            )}
-            {canCancel(run) && !deputyOnly && (
-              <Button
-                type="button"
-                variant="danger"
-                size="small"
-                onClick={() => setCancelling(true)}
-              >
-                Cancel run
-              </Button>
-            )}
-          </>
-        }
-      >
-        <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-sm">
-          {status.map((part, index) => (
-            <span key={index} className="tw:inline-flex tw:items-center tw:gap-x-2">
-              {index > 0 && <span aria-hidden>·</span>}
-              {part}
-            </span>
-          ))}
-        </p>
-        {cause !== null && (
-          <Note
-            tone={run.state === 'cancelled' ? 'neutral' : 'danger'}
-            heading={
-              budgetStop
-                ? 'A step stopped at its budget'
-                : (runIssue?.heading ?? 'This run did not finish')
-            }
-            details={budgetStop ? undefined : supportCode(runIssue?.code ?? null)}
-            actions={[...raiseAction, ...rerunAction, ...replayAction]}
-          >
-            <div className="tw:flex tw:flex-col tw:gap-2">
-              <span>{cause}</span>
-              {blockedChecks.map((check) => (
-                <CheckFix
-                  key={`${check.code}:${check.subject ?? ''}`}
-                  check={check}
-                  withMessage={false}
-                />
-              ))}
-              {isOpen(run) && (
-                <AppLink href={readinessHref(run.artifact_id, usedVersion ?? null, show.instance)}>
-                  {usedVersion != null
-                    ? `Check readiness of version ${usedVersion}`
-                    : 'Check readiness'}
-                </AppLink>
+      {embedded ? (
+        runNotes
+      ) : (
+        <SectionCard
+          id="workflow-run"
+          title={modeLabel(run)}
+          actions={
+            <>
+              {!showNote && rerunAction.length > 0 && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={rerunAction[0]!.onClick}
+                >
+                  {rerunAction[0]!.label}
+                </Button>
               )}
-            </div>
-          </Note>
-        )}
-        {rerunState?.problem && rerunState.run_id == null && (
-          <Note tone="neutral" heading="Run again from the failed step is not offered">
-            {rerunState.problem.message}
-          </Note>
-        )}
-      </SectionCard>
-      {!show.deputy_view && detail.console?.definition != null && (
-        <RunDiagram
-          api={api}
-          show={show}
-          runId={runId}
-          definition={detail.console.definition as Definition}
-          version={usedVersion ?? 0}
-          canEdit={isOwner}
-        />
+              {!showNote && replayAction.length > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  disabled={replay.isPending}
+                  title={replayNote}
+                  onClick={replayAction[0]!.onClick}
+                >
+                  {replayAction[0]!.label}
+                </Button>
+              )}
+              {canCancel(run) && !deputyOnly && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="small"
+                  onClick={() => setCancelling(true)}
+                >
+                  Stop run
+                </Button>
+              )}
+            </>
+          }
+        >
+          <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-sm">
+            {status.map((part, index) => (
+              <span key={index} className="tw:inline-flex tw:items-center tw:gap-x-2">
+                {index > 0 && <span aria-hidden>·</span>}
+                {part}
+              </span>
+            ))}
+          </p>
+          {runNotes}
+        </SectionCard>
       )}
-      {detail.console && going && <RunProgressView data={detail.console} run={run} />}
+      {!show.deputy_view &&
+        detail.console?.definition != null &&
+        renderDiagram?.(detail.console.definition as Definition, usedVersion ?? 0)}
+      {!embedded && detail.console && going && <RunProgressView data={detail.console} run={run} />}
       {versionTest && notAcknowledged.length > 0 && (
         <SectionCard
           id="workflow-run-disclosure"
@@ -1102,20 +1137,28 @@ export function RunDetail({
           <PathsFacts paths={paths} />
         </SectionCard>
       )}
-      <SectionCard id="workflow-run-steps" title="Steps">
-        {mayRunFromStep && !sameActivation && (
-          <Note tone="neutral" heading="Running from a step is not offered here">
-            {versionTest
-              ? 'This test ran a version that was not active. Start a new test of that version to run it again.'
-              : 'This run was made before the workflow was activated again. Open a newer run to start from one of its steps.'}
-          </Note>
-        )}
-        {items.length === 0 ? (
-          <StateView state="empty" message="No step has started yet." />
-        ) : (
-          <CollapsibleList label="Steps of this run" items={items} initialCount={50} wrap />
-        )}
-      </SectionCard>
+      <div ref={stepsRef} className="tw:scroll-mt-24">
+        <SectionCard
+          id={RUN_STEPS_ANCHOR}
+          title={embedded ? 'Steps as a list' : 'Steps'}
+          collapsible={embedded ? 'closed' : undefined}
+          open={embedded ? stepsOpen : undefined}
+          onOpenChange={embedded ? setStepsOpen : undefined}
+        >
+          {mayRunFromStep && !sameActivation && (
+            <Note tone="neutral" heading="Running from a step is not offered here">
+              {versionTest
+                ? 'This test ran a version that was not active. Start a new test of that version to run it again.'
+                : 'This run was made before the workflow was activated again. Open a newer run to start from one of its steps.'}
+            </Note>
+          )}
+          {items.length === 0 ? (
+            <StateView state="empty" message="No step has started yet." />
+          ) : (
+            <CollapsibleList label="Steps of this run" items={items} initialCount={50} wrap />
+          )}
+        </SectionCard>
+      </div>
       <Collapsible>
         <Collapsible.Trigger asChild>
           <ButtonInline>Details</ButtonInline>
@@ -1163,10 +1206,10 @@ export function RunDetail({
       />
       <ConfirmAction
         open={cancelling}
-        title="Cancel this run?"
-        body="Steps that have not started will not start. A step already sending may end up as not sure it was sent, and is never sent again."
-        confirmLabel="Yes, cancel the run"
-        busyLabel="Cancelling…"
+        title="Stop this run?"
+        body={STOP_RUN_BODY}
+        confirmLabel="Yes, stop the run"
+        busyLabel="Stopping…"
         busy={cancel.isPending}
         error={problem}
         onCancel={() => {

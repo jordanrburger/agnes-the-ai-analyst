@@ -603,7 +603,6 @@ export function useDiagramEditor({
             definition,
             viewer: viewerOf(),
             design: true,
-            anyShape: true,
           })
     const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
     return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
@@ -791,19 +790,11 @@ export function useDiagramEditor({
         <FlowDiagram
           label="Workflow diagram"
           nodes={laned?.nodes ?? model.nodes}
-          edges={model.edges}
+          edges={laned?.rows ? laned.edges : model.edges}
           lanes={instance ? undefined : laned?.rows ? laned.lanes : WORKFLOW_LANES}
           laneRows={laned?.rows === true}
           compact
-          legendSlot={
-            instance ? undefined : (
-              <LaneSwitch
-                mode={laneMode}
-                onPick={pickLaneMode}
-                unsupported={laneMode !== 'none' && laned?.rows === false && !beside}
-              />
-            )
-          }
+          legendSlot={instance ? undefined : <LaneSwitch mode={laneMode} onPick={pickLaneMode} />}
           wrap
           stack={beside}
           selectedId={selectedNode}

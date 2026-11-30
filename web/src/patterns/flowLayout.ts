@@ -408,8 +408,10 @@ export async function layoutFlow(
 ): Promise<FlowLayout> {
   const elk = await engine()
   if (rows && rows.length > 0 && supportsLaneRows(nodes)) {
-    const flat = await elk.layout(buildElkGraph(nodes, edges, false, narrow, compact))
-    return laneRows(readElkResult(flat, nodes, edges, false, narrow), nodes, edges, rows, compact)
+    const flow = edges.filter((edge) => !edge.reference)
+    const flat = await elk.layout(buildElkGraph(nodes, flow, false, narrow, compact))
+    const placed = readElkResult(flat, nodes, flow, false, narrow)
+    return laneRows({ ...placed, edges: unrouted(edges, narrow) }, nodes, edges, rows, compact)
   }
   const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow, compact))
   const row = readElkResult(result, nodes, edges, vertical, narrow)
@@ -426,6 +428,31 @@ export function supportsLaneRows(nodes: readonly FlowNodeSpec[]): boolean {
   return nodes.every((node) => node.shape !== 'group' && node.parent === undefined)
 }
 
+function unrouted(edges: readonly FlowEdgeSpec[], narrow: boolean): PlacedEdge[] {
+  return edges.map((edge, index) => ({
+    id: `e${index}`,
+    from: edge.from,
+    to: edge.to,
+    label: edge.label ? shortLabel(edge.label, narrow) : undefined,
+    title: edge.title || edge.label,
+    points: [],
+    labelAt: null,
+  }))
+}
+
+interface Seat {
+  lane: number
+  track: number
+}
+
+function freeTrack(rights: readonly number[], reach: number, preferred: readonly number[]): number {
+  const fits = (track: number) => (rights[track] ?? -Infinity) <= reach
+  const own = preferred.find(fits)
+  if (own !== undefined) return own
+  const first = rights.findIndex((_, index) => fits(index))
+  return first < 0 ? rights.length : first
+}
+
 export function laneRows(
   row: FlowLayout,
   nodes: readonly FlowNodeSpec[],
@@ -439,46 +466,73 @@ export function laneRows(
   const gap = compact ? COMPACT_LANE.gap : LANE_GAP
   const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
   const rowOf = (id: string) => Math.max(0, order.indexOf(laneOf.get(id) ?? ''))
-  const rowHeight = Math.max(0, ...row.nodes.map((node) => node.height)) + 2 * pad
+  const cell = Math.max(0, ...row.nodes.map((node) => node.height))
   const before = new Map<string, string[]>()
   for (const edge of edges) {
     if (!edge.reference) before.set(edge.to, [...(before.get(edge.to) ?? []), edge.from])
   }
-  const placed = new Map<string, PlacedNode>()
-  const laneRight = new Map<number, number>()
+  const widths = new Map(row.nodes.map((node) => [node.id, node.width]))
+  const xs = new Map<string, number>()
+  const seats = new Map<string, Seat>()
+  const tracks: number[][] = order.map(() => [])
   for (const node of [...row.nodes].sort((a, b) => a.x - b.x || a.y - b.y)) {
-    const index = rowOf(node.id)
+    const lane = rowOf(node.id)
     let x = node.x + labelWidth
-    const last = laneRight.get(index)
-    if (last !== undefined) x = Math.max(x, last + gap)
-    for (const from of before.get(node.id) ?? []) {
-      const source = placed.get(from)
-      if (source) x = Math.max(x, source.x + source.width + gap)
+    const sources = before.get(node.id) ?? []
+    for (const from of sources) {
+      const start = xs.get(from)
+      if (start !== undefined) x = Math.max(x, start + (widths.get(from) ?? 0) + gap)
     }
-    placed.set(node.id, {
-      ...node,
-      x,
-      y: index * rowHeight + (rowHeight - node.height) / 2,
-    })
-    laneRight.set(index, x + node.width)
+    const rights = tracks[lane] as number[]
+    const track = freeTrack(
+      rights,
+      x - gap,
+      sources.flatMap((from) => {
+        const seat = seats.get(from)
+        return seat && seat.lane === lane ? [seat.track] : []
+      }),
+    )
+    rights[track] = x + node.width
+    xs.set(node.id, x)
+    seats.set(node.id, { lane, track })
   }
-  const top = (node: PlacedNode) => Math.floor((node.y + node.height / 2) / rowHeight) * rowHeight
+  const heights = tracks.map((rights) => {
+    const count = Math.max(1, rights.length)
+    return count * cell + (count + 1) * pad
+  })
+  const tops = heights.map((_, index) => heights.slice(0, index).reduce((sum, h) => sum + h, 0))
+  const trackTop = (seat: Seat) => (tops[seat.lane] as number) + pad + seat.track * (cell + pad)
+  const placed = new Map<string, PlacedNode>()
+  for (const node of row.nodes) {
+    const seat = seats.get(node.id)
+    const x = xs.get(node.id)
+    if (!seat || x === undefined) continue
+    placed.set(node.id, { ...node, x, y: trackTop(seat) + (cell - node.height) / 2 })
+  }
+  const sameRow = (a: string, b: string) => {
+    const one = seats.get(a)
+    const two = seats.get(b)
+    return (
+      one !== undefined && two !== undefined && one.lane === two.lane && one.track === two.track
+    )
+  }
   const route = (from: string, to: string): Point[] => {
     const a = placed.get(from)
     const b = placed.get(to)
-    if (!a || !b) return []
+    const seat = seats.get(from)
+    if (!a || !b || !seat) return []
     const s = { x: a.x + a.width, y: a.y + a.height / 2 }
     const t = { x: b.x, y: b.y + b.height / 2 }
     const between = [...placed.values()].some(
       (n) =>
-        n.id !== a.id && n.id !== b.id && top(n) === top(a) && n.x >= s.x && n.x + n.width <= t.x,
+        n.id !== a.id && n.id !== b.id && sameRow(n.id, a.id) && n.x >= s.x && n.x + n.width <= t.x,
     )
-    if (t.x - s.x >= gap && !(between && top(a) === top(b))) {
+    if (t.x - s.x >= gap && !(between && sameRow(a.id, b.id))) {
       if (s.y === t.y) return [s, t]
       const mid = s.x + gap / 2
       return [s, { x: mid, y: s.y }, { x: mid, y: t.y }, t]
     }
-    const gutter = top(a) + pad / 2
+    const gutter = trackTop(seat) - pad / 2
     return [
       s,
       { x: s.x + LANE_TURN, y: s.y },
@@ -496,15 +550,23 @@ export function laneRows(
       labelAt: edge.label && points.length >= 2 ? labelOnPath(points) : null,
     }
   })
-  const right = Math.max(0, ...[...placed.values()].map((node) => node.x + node.width))
+  const right = Math.max(
+    0,
+    ...[...placed.values()].map((node) => node.x + node.width),
+    ...routed.flatMap((edge) => edge.points.map((point) => point.x)),
+  )
   return {
     nodes: row.nodes.map((node) => placed.get(node.id) ?? node),
     edges: routed,
     width: right + gap / 2,
-    height: order.length * rowHeight,
+    height: heights.reduce((sum, h) => sum + h, 0),
     vertical: false,
     wrapped: false,
-    lanes: order.map((id, index) => ({ id, y: index * rowHeight, height: rowHeight })),
+    lanes: order.map((id, index) => ({
+      id,
+      y: tops[index] as number,
+      height: heights[index] as number,
+    })),
     labelWidth,
   }
 }

@@ -43,7 +43,7 @@ describe('Workflows list', () => {
     expect(screen.queryByText(/\*\*desk\*\*/)).toBeNull()
   })
 
-  it('puts a running workflow first and opens it on its live run in Runs', async () => {
+  it('puts a running workflow first and opens it on its live run on the Diagram tab', async () => {
     const rows = [
       { ...LIST[0]!, latest_run_activity_at: '2026-10-25T08:00:00Z' },
       {
@@ -57,7 +57,7 @@ describe('Workflows list', () => {
     expect(within(cards[0]!).getByText('Weekly digest')).toBeInTheDocument()
     expect(within(cards[0]!).getAllByRole('link')[0]).toHaveAttribute(
       'href',
-      expect.stringContaining('?tab=runs&run=r-9'),
+      expect.stringContaining('?tab=diagram&run=r-9'),
     )
     expect(within(cards[1]!).getAllByRole('link')[0]).not.toHaveAttribute(
       'href',

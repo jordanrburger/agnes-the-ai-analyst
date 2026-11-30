@@ -26,6 +26,7 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY, RUNS_PAGE } from './keys'
+import { workflowRunHref } from './paths'
 import { RunsFilterBar } from './RunsFilterBar'
 import { RunDetail } from './RunDetail'
 import { useNow } from './useNow'
@@ -96,8 +97,13 @@ export function RunsTab({
     string,
     unknown
   >
-  const selected = typeof raw.run === 'string' && raw.run !== '' ? raw.run : null
+  const onRunPage = show.deputy_view === true
+  const selected = onRunPage && typeof raw.run === 'string' && raw.run !== '' ? raw.run : null
   const setSelected = (runId: string | null) => {
+    if (runId && !onRunPage) {
+      void router.navigate({ href: workflowRunHref(id, runId, show.instance) })
+      return
+    }
     const { pathname, searchStr, hash } = router.state.location
     const params = new URLSearchParams(searchStr)
     if (runId) params.set('run', runId)

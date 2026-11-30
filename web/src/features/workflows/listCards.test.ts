@@ -48,8 +48,8 @@ describe('workflowHref', () => {
   const open_live_run = { id: 'run-9' } as NonNullable<typeof active.open_live_run>
   const running = { ...active, open_live_run, preview: null, steps: [] }
 
-  it('opens the Runs tab on the open live run', () => {
-    expect(workflowHref(running)).toContain('tab=runs&run=run-9')
-    expect(workflowHref({ ...running, viewer_is_deputy: true })).toContain('tab=runs&run=run-9')
+  it('opens the open live run on the Diagram tab', () => {
+    expect(workflowHref(running)).toContain('tab=diagram&run=run-9')
+    expect(workflowHref({ ...running, viewer_is_deputy: true })).toContain('tab=diagram&run=run-9')
   })
 })

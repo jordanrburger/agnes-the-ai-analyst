@@ -87,7 +87,7 @@ const proposal = (ops: unknown[], baseVersion = 2) => ({
 
 describe('Designer entry', () => {
   it('is offered to an editor in the header menu and as a bubble on the diagram', async () => {
-    renderAt(PAGE, EDITING)
+    renderAt(`${PAGE}?tab=diagram`, EDITING)
     const trigger = await screen.findByRole('button', { name: 'More actions for Support watch' })
     trigger.focus()
     fireEvent.keyDown(trigger, { key: 'Enter' })
@@ -167,7 +167,7 @@ describe('Designer conversations', () => {
 
   it('hands the first message of a new workflow to its frame, never in the address', async () => {
     handFirstAsk(WF_ID, 'Every Monday, tell finance')
-    renderAt(PAGE, EDITING)
+    renderAt(`${PAGE}?tab=diagram`, EDITING)
     const region = await screen.findByRole('dialog', { name: 'Designer' })
     expect(src(region)).toBe(FRAME)
     const frame = region.querySelector('iframe')!

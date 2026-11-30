@@ -1,7 +1,13 @@
 import { Button } from '@keboola/design'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext, useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { toast } from '../../patterns/toast'
+import { workflowError } from './errors'
+import { STOP_RUN_BODY } from './RunDetail'
+import { RUN_STEPS_ANCHOR, RunStrip, type RunMode } from './RunStrip'
+import { openRun, rememberRun, runToShow } from './runPick'
+import { canCancel, finishedCost, isOpen } from './runs'
 import {
   askAbout,
   askedStep,
@@ -11,10 +17,10 @@ import {
   withoutDesigner,
 } from './designer'
 import { SERVICE_WORKFLOW, ServiceIcon } from './ServiceWorkflows'
-import { SERVICE_WORKFLOWS_PAGE, workflowPage, workflowRunHref } from './paths'
+import { SERVICE_WORKFLOWS_PAGE, workflowPage, workflowRunHref, workflowRunsHref } from './paths'
 import { grantProblem } from './instanceJob'
 import { fixHref, positiveInteger, readinessHref } from './readiness'
-import { RUN_KEY, SHOW_KEY } from './keys'
+import { ALL_OF, RUN_KEY, RUNS_KEY, SHOW_KEY } from './keys'
 import { CheckActionsProvider, type CheckActions } from './ReadinessFix'
 import { runFailure } from './runs'
 import { useRuns, useShowFollowsRuns } from './useRuns'
@@ -49,10 +55,18 @@ import { useWorkingCopyChanged } from './workingCopy'
 import { useWaiting } from './useWaiting'
 import { RunsTab } from './RunsTab'
 import { SettingsTab } from './SettingsTab'
-import type { Definition, Viewer, WorkflowCheck, WorkflowShow } from './types'
+import type {
+  Definition,
+  RunStep,
+  Viewer,
+  WorkflowCheck,
+  WorkflowRunDetail,
+  WorkflowShow,
+} from './types'
 import { mayOperate, pausedNote, roleOf, useWorkflowControls } from './useControls'
 import {
   byUrgency,
+  ConfirmAction,
   type DetailPageProps,
   IconButton,
   Note,
@@ -61,6 +75,8 @@ import {
   StateView,
   UrlTabs,
 } from '../../patterns'
+
+const RUN_POLL_MS = 4000
 
 export interface WorkflowPage {
   props: Omit<DetailPageProps<WorkflowShow>, 'children'>
@@ -112,6 +128,111 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const pausedByRuns = pausedAfterFailures(show?.paused, streak)
   const instance = show?.instance === true
   const editedCopy = useWorkingCopyChanged(id)
+  const deputyView = show?.deputy_view === true
+  const runs = runsPage.data?.rows
+  const runParam = params.get('run') || null
+  const runMode = show !== undefined && !deputyView && runParam !== null
+  const stripRunId = runMode ? runParam : (runToShow(id, runs) ?? null)
+  const shownRun = useQuery({
+    queryKey: RUN_KEY(id, runParam ?? ''),
+    queryFn: () => client.run(runParam as string),
+    enabled: runMode,
+    retry: false,
+    refetchInterval: (current) => {
+      const data = current.state.data as WorkflowRunDetail | undefined
+      return data && !data.reduced && isOpen(data.run) ? RUN_POLL_MS : false
+    },
+  })
+  const shownDetail = runMode && shownRun.data && !shownRun.data.reduced ? shownRun.data : undefined
+  const stripRun = shownDetail?.run ?? runs?.find((run) => run.id === stripRunId)
+  const [designDirty, setDesignDirty] = useState(false)
+  const stripHeldId = useId()
+  useEffect(() => {
+    if (runMode && runParam) rememberRun(id, runParam)
+  }, [id, runMode, runParam])
+  const goSearch = useCallback(
+    (update: (next: URLSearchParams) => void, replace = false) => {
+      const { pathname: path, searchStr: current } = router.state.location
+      const next = new URLSearchParams(current)
+      update(next)
+      const text = next.toString()
+      void router.navigate({ href: text ? `${path}?${text}` : path, replace, resetScroll: false })
+    },
+    [router],
+  )
+  const pickMode = (mode: RunMode) => {
+    if (mode === 'design') {
+      goSearch((next) => {
+        next.set('tab', 'diagram')
+        next.delete('run')
+        next.delete('step')
+      })
+      return
+    }
+    const target = runToShow(id, runs) ?? stripRunId
+    if (!target) return
+    goSearch((next) => {
+      next.set('tab', 'diagram')
+      next.set('run', target)
+      next.delete('step')
+    })
+  }
+  const arrival = useRef(searchStr)
+  const [arrived, setArrived] = useState(false)
+  const runsSettled = runsPage.isSuccess || runsPage.isError || show?.can_manage !== true
+  useEffect(() => {
+    if (arrived || !show) return
+    const finish = () => setArrived(true)
+    if (searchStr !== arrival.current || show.deputy_view === true) return finish()
+    const landed = new URLSearchParams(arrival.current)
+    const tab = landed.get('tab')
+    if (landed.get('run')) {
+      if (tab === 'runs') goSearch((next) => next.set('tab', 'diagram'), true)
+      return finish()
+    }
+    if (tab !== null) return finish()
+    if (!runsSettled) return
+    const open = openRun(runsPage.data?.rows)
+    if (open) goSearch((next) => next.set('run', open.id), true)
+    finish()
+  }, [arrived, show, searchStr, runsSettled, runsPage.data?.rows, goSearch])
+  const deputyRunElsewhere = deputyView && runParam !== null && params.get('tab') !== 'runs'
+  useEffect(() => {
+    if (deputyRunElsewhere) goSearch((next) => next.set('tab', 'runs'), true)
+  }, [deputyRunElsewhere, goSearch])
+  const deputyOnly = show?.viewer_is_deputy === true && show?.can_manage !== true
+  const stoppable = shownDetail !== undefined && canCancel(shownDetail.run) && !deputyOnly
+  const replayable =
+    shownDetail !== undefined &&
+    shownDetail.run.id === runParam &&
+    role === 'owner' &&
+    show?.active_version != null &&
+    show?.active_activation_id != null &&
+    shownDetail.run.parent_run_id == null
+  const [stopping, setStopping] = useState(false)
+  const [stopProblem, setStopProblem] = useState<string | undefined>()
+  const stop = useMutation({
+    mutationFn: (runId: string) => client.cancelRun(runId),
+    onSuccess: async (result) => {
+      setStopping(false)
+      setStopProblem(undefined)
+      toast.success(result.already_finished ? 'That run had already finished' : 'Stopping the run')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) }),
+        queryClient.invalidateQueries({ queryKey: ALL_OF(id) }),
+      ])
+    },
+    onError: (error: unknown) => setStopProblem(workflowError(error)),
+  })
+  const replay = useMutation({
+    mutationFn: (runId: string) => client.startReplay(id, runId, show?.active_activation_id),
+    onSuccess: async (run) => {
+      toast.success('Replay started as a test run')
+      await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+      void router.navigate({ href: workflowRunHref(id, run.id, show?.instance) })
+    },
+    onError: (error: unknown) => toast.error(workflowError(error)),
+  })
   const fixFailedRun = useCallback(
     async (failed: FailedStreak) => {
       await router.navigate({ href: workflowRunHref(id, failed.runId, instance) })
@@ -312,7 +433,22 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
           : { href: '/workflows', label: 'All workflows' },
         status: { label: state.label, tone: state.tone },
         subtitle: headerLines(workflow),
-        secondaryAction: runNowAvailable && controls.canActivate ? runNowButton : undefined,
+        secondaryAction: stoppable ? (
+          <IconButton
+            variant="secondary"
+            label="Stop run"
+            tooltip="Stops the run shown on this page. Steps that have not started will not start."
+            disabled={stop.isPending}
+            onClick={() => {
+              setStopProblem(undefined)
+              setStopping(true)
+            }}
+          >
+            Stop run
+          </IconButton>
+        ) : runNowAvailable && controls.canActivate ? (
+          runNowButton
+        ) : undefined,
         primaryAction: controls.canActivate ? (
           <IconButton
             variant="primary"
@@ -327,6 +463,27 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
           runNowButton
         ) : undefined,
         menu: [
+          ...(stoppable && controls.canActivate && runNowAvailable && !startsFromForm
+            ? [
+                {
+                  label: 'Run now',
+                  disabled: runNow.busy || startForm.checking || startProblem !== null,
+                  disabledReason:
+                    startProblem ??
+                    (startForm.checking ? 'Checking how this workflow starts…' : undefined),
+                  onSelect: runNow.start,
+                },
+              ]
+            : []),
+          ...(replayable
+            ? [
+                {
+                  label: 'Replay as test run',
+                  disabled: replay.isPending,
+                  onSelect: () => shownDetail && replay.mutate(shownDetail.run.id),
+                },
+              ]
+            : []),
           ...(designable ? [{ label: 'Ask the designer', onSelect: openDesigner }] : []),
           ...(controls.canRecheck
             ? [{ label: 'Check readiness again', onSelect: controls.recheck }]
@@ -497,11 +654,42 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
               request={designerRequest}
               onRequestTaken={takeDesignerRequest}
             >
+              {!deputyView && (runMode || (runs?.length ?? 0) > 0) && stripRunId !== null && (
+                <div className="tw:pb-3">
+                  <RunStrip
+                    mode={runMode ? 'run' : 'design'}
+                    run={stripRun}
+                    steps={shownDetail?.steps as unknown as RunStep[] | undefined}
+                    runs={runs}
+                    cost={
+                      shownDetail
+                        ? finishedCost(shownDetail.console?.cost, isOpen(shownDetail.run))
+                        : null
+                    }
+                    heldId={stripHeldId}
+                    held={designDirty && !runMode}
+                    onPick={pickMode}
+                    runHref={(runId) => workflowRunHref(id, runId, show.instance)}
+                    runsHref={workflowRunsHref(id, show.instance)}
+                    textHref={`${workflowRunHref(id, stripRunId, show.instance)}#${RUN_STEPS_ANCHOR}`}
+                    designVersion={
+                      show.active_version ?? show.versions[0]?.version_number ?? undefined
+                    }
+                    onShowVersion={(version) =>
+                      goSearch((next) => {
+                        next.set('tab', 'diagram')
+                        next.delete('run')
+                        next.set('version', String(version))
+                      })
+                    }
+                  />
+                </div>
+              )}
               <UrlTabs
                 label="Workflow"
                 source={{ param: 'tab' }}
                 defaultTab="diagram"
-                resetParams={['run', 'version']}
+                resetParams={deputyView ? ['run', 'version'] : ['version']}
                 tabs={
                   show.deputy_view
                     ? [
@@ -535,7 +723,8 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                                 mayOperate(show, role, 'activate') ? controls.activate : undefined
                               }
                               blockedReason={controls.versionBlockedReason}
-                              runs={runsPage.data?.rows}
+                              canStartRuns={mayOperate(show, role, 'test_run')}
+                              onDirtyChange={setDesignDirty}
                             />
                           ),
                         },
@@ -608,6 +797,20 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
           </CheckActionsProvider>
         )}
         <CheckActionsProvider value={fixActions(true)}>{controls.dialogs}</CheckActionsProvider>
+        <ConfirmAction
+          open={stopping}
+          title="Stop this run?"
+          body={STOP_RUN_BODY}
+          confirmLabel="Yes, stop the run"
+          busyLabel="Stopping…"
+          busy={stop.isPending}
+          error={stopProblem}
+          onCancel={() => {
+            setStopping(false)
+            setStopProblem(undefined)
+          }}
+          onConfirm={() => shownDetail && stop.mutate(shownDetail.run.id)}
+        />
       </>
     ),
   }

@@ -32,6 +32,7 @@ import { stepTitles, summarizeSteps } from './present'
 import { LaneSwitch } from './LaneSwitch'
 import { runLanes, useLaneMode, viewerOf } from './runLanes'
 import { isOpen, sentBackSteps } from './runs'
+import { drawnEdges, unrollRun } from './runUnroll'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard, type StepParty } from './StepCard'
 import type {
@@ -175,11 +176,39 @@ export function RunOverlayDiagram({
     () => (detail.isError ? [] : ((detail.data?.invocations ?? []) as unknown as RunInvocation[])),
     [detail.isError, detail.data?.invocations],
   )
-  const statuses = useMemo(
-    () => (model ? overlayStatuses(model, rootSteps, finished, invocations) : undefined),
-    [model, rootSteps, finished, invocations],
+  const [laneMode, pickLaneMode] = useLaneMode()
+  const shownMode = show.instance === true ? 'none' : laneMode
+  const laned = useMemo(
+    () =>
+      model && definition
+        ? runLanes({
+            mode: shownMode,
+            model,
+            definition,
+            steps: rootSteps,
+            agentRuns: pinned?.agent_runs,
+            starter: pinned?.initiator_name,
+            viewer: viewerOf(),
+            loops: 'unroll',
+          })
+        : null,
+    [shownMode, model, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name],
   )
-  const nodes = useMemo(() => (model ? annotatedNodes(model, rootSteps) : []), [model, rootSteps])
+  const drawing = useMemo(
+    () => (model && laned?.rows ? unrollRun({ model, graph: laned, steps: rootSteps }) : null),
+    [model, laned, rootSteps],
+  )
+  const statuses = useMemo(() => {
+    if (!model) return undefined
+    return drawing
+      ? overlayStatuses(drawing.model, drawing.steps, finished, invocations)
+      : overlayStatuses(model, rootSteps, finished, invocations)
+  }, [model, drawing, rootSteps, finished, invocations])
+  const nodes = useMemo(() => {
+    if (drawing) return annotatedNodes(drawing.model, drawing.steps)
+    return model ? annotatedNodes(model, rootSteps) : []
+  }, [model, drawing, rootSteps])
+  const shownEdges = drawing?.edges ?? model?.edges ?? []
   const described = useMemo(
     () =>
       definition
@@ -217,59 +246,45 @@ export function RunOverlayDiagram({
     [model, definition, detail.data, rootSteps, pinned?.initiator_name, pinned?.agent_runs],
   )
   const passTitles = useMemo(() => stepTitles(definition), [definition])
-  const pickedEdges = useMemo(() => {
+  const openRow = useMemo(() => {
     const id = openPass(passes, picked)
-    const row = passes.find((pass) => pass.id === id)
-    return row ? new Set(row.edges) : undefined
+    return passes.find((pass) => pass.id === id)
   }, [passes, picked])
-  const showInDiagram = useCallback((nodeId: string) => {
-    setOpened(nodeId)
-    diagramRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [])
-  const [laneMode, pickLaneMode] = useLaneMode()
-  const laned = useMemo(
-    () =>
-      model && definition
-        ? runLanes({
-            mode: laneMode,
-            model: { ...model, nodes },
-            definition,
-            steps: rootSteps,
-            agentRuns: pinned?.agent_runs,
-            starter: pinned?.initiator_name,
-            viewer: viewerOf(),
-          })
-        : null,
-    [laneMode, model, nodes, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name],
+  const pickedEdges = useMemo(() => {
+    if (!openRow) return undefined
+    return drawing
+      ? drawnEdges(drawing, openRow.edges, openRow.from.step, openRow.to.step)
+      : new Set(openRow.edges)
+  }, [openRow, drawing])
+  const showInDiagram = useCallback(
+    (nodeId: string) => {
+      const step = openRow?.to.nodeId === nodeId ? openRow.to.step : null
+      setOpened((step && drawing?.drawnOf.get(step.id)) || nodeId)
+      diagramRef.current?.scrollIntoView?.({ block: 'nearest' })
+    },
+    [openRow, drawing],
   )
   const whoLanes = useMemo(() => {
     if (!model || !definition) return null
     const who =
-      laneMode === 'who' && laned?.rows
+      shownMode === 'who' && laned?.rows
         ? laned
         : runLanes({
             mode: 'who',
-            model: { ...model, nodes },
+            model,
             definition,
             steps: rootSteps,
             agentRuns: pinned?.agent_runs,
             starter: pinned?.initiator_name,
             viewer: viewerOf(),
-            anyShape: true,
           })
     const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
     return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
-  }, [
-    laneMode,
-    laned,
-    model,
-    nodes,
-    definition,
-    rootSteps,
-    pinned?.agent_runs,
-    pinned?.initiator_name,
-  ])
-  const laneOf = useCallback((nodeId: string) => whoLanes?.get(nodeId), [whoLanes])
+  }, [shownMode, laned, model, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name])
+  const laneOf = useCallback(
+    (nodeId: string) => whoLanes?.get(drawing?.baseOf.get(nodeId) ?? nodeId),
+    [whoLanes, drawing],
+  )
   const [closing, setClosing] = useState(false)
   const unsaved = stepEdit?.dirty === true
   const closeCard = useCallback(() => {
@@ -279,9 +294,15 @@ export function RunOverlayDiagram({
   }, [transcript, unsaved])
 
   const drawn = model && statuses
-  const info = opened ? model?.info.get(opened) : undefined
-  const mine = info?.stepKey ? rootSteps.filter((step) => step.step_path === info.stepKey) : []
-  const node = opened ? model?.nodes.find((n) => n.id === opened) : undefined
+  const base = opened ? (drawing?.baseOf.get(opened) ?? opened) : null
+  const info = base ? model?.info.get(base) : undefined
+  const mine =
+    drawing && opened
+      ? (drawing.stepsOf.get(opened) ?? [])
+      : info?.stepKey
+        ? rootSteps.filter((step) => step.step_path === info.stepKey)
+        : []
+  const node = opened ? nodes.find((n) => n.id === opened) : undefined
   const origins = info?.stepKey ? (pinned?.field_origins?.[info.stepKey] ?? []) : []
   const does = info ? described.find((entry) => entry.path === info.path) : undefined
   const sentBack = useMemo(() => sentBackSteps(rootSteps), [rootSteps])
@@ -289,9 +310,9 @@ export function RunOverlayDiagram({
     const other = side === 'from' ? 'to' : 'from'
     const seen = new Set<string>()
     const out: StepParty[] = []
-    for (const edge of model?.edges ?? []) {
+    for (const edge of shownEdges) {
       if (edge.reference || edge[other] !== nodeId) continue
-      const near = model?.nodes.find((n) => n.id === edge[side])
+      const near = nodes.find((n) => n.id === edge[side])
       if (!near?.title || seen.has(near.title)) continue
       seen.add(near.title)
       out.push({ title: near.title, lane: laneOf(near.id) })
@@ -360,8 +381,8 @@ export function RunOverlayDiagram({
           <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
             <FlowDiagram
               label="Workflow diagram"
-              nodes={drawn ? (laned?.nodes ?? nodes) : plain.nodes}
-              edges={drawn ? model.edges : plain.edges}
+              nodes={drawn ? nodes : plain.nodes}
+              edges={drawn ? shownEdges : plain.edges}
               lanes={
                 show.instance === true
                   ? undefined
@@ -372,11 +393,7 @@ export function RunOverlayDiagram({
               laneRows={drawn ? laned?.rows === true : false}
               legendSlot={
                 drawn && show.instance !== true ? (
-                  <LaneSwitch
-                    mode={laneMode}
-                    onPick={pickLaneMode}
-                    unsupported={laneMode !== 'none' && laned?.rows === false}
-                  />
+                  <LaneSwitch mode={laneMode} onPick={pickLaneMode} />
                 ) : undefined
               }
               wrap

@@ -570,6 +570,94 @@ describe('laneRows', () => {
     expect(out.labelWidth).toBe(160)
   })
 
+  const fork = (lanes: [string, string]) => {
+    const nodes = [
+      card('p', { lane: 'x' }),
+      card('a', { lane: lanes[0] }),
+      card('b', { lane: lanes[1] }),
+      card('j', { lane: 'x' }),
+    ]
+    const layout = base(nodes)
+    layout.nodes = [
+      { ...(layout.nodes[0] as FlowLayout['nodes'][number]), x: 0, y: 40 },
+      { ...(layout.nodes[1] as FlowLayout['nodes'][number]), x: 260, y: 0 },
+      { ...(layout.nodes[2] as FlowLayout['nodes'][number]), x: 260, y: 80 },
+      { ...(layout.nodes[3] as FlowLayout['nodes'][number]), x: 520, y: 40 },
+    ]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'p', to: 'a' },
+      { from: 'p', to: 'b' },
+      { from: 'a', to: 'j' },
+      { from: 'b', to: 'j' },
+    ]
+    const out = laneRows(
+      { ...layout, edges: edges.map((e, i) => ({ id: `e${i}`, ...e, points: [], labelAt: null })) },
+      nodes,
+      edges,
+      ['x', 'y'],
+      true,
+    )
+    return { out, at: (id: string) => out.nodes.find((node) => node.id === id)! }
+  }
+
+  it('keeps parallel steps of one lane in one column, each on its own track', () => {
+    const { out, at } = fork(['y', 'y'])
+    expect(at('a').x).toBe(at('b').x)
+    expect(at('b').y).toBeGreaterThanOrEqual(at('a').y + at('a').height)
+    const [x, y] = out.lanes ?? []
+    expect(y!.height).toBeGreaterThan(x!.height)
+    expect(y!.y).toBe(x!.height)
+    expect(at('a').y).toBeGreaterThanOrEqual(y!.y)
+    expect(at('b').y + at('b').height).toBeLessThanOrEqual(y!.y + y!.height)
+    expect(out.height).toBe(x!.height + y!.height)
+    expect(at('j').x).toBeGreaterThan(at('a').x + at('a').width)
+    expect(at('j').y).toBe(at('p').y)
+    expect(out.edges.every((edge) => edge.points.length >= 2)).toBe(true)
+  })
+
+  it('keeps parallel steps of different lanes in one column, one track each', () => {
+    const { out, at } = fork(['x', 'y'])
+    expect(at('a').x).toBe(at('b').x)
+    expect(at('a').y).toBe(at('p').y)
+    expect(out.lanes?.map((lane) => lane.height)).toEqual([72, 72])
+  })
+
+  it('routes a connector back to an earlier step through the gap above its track', () => {
+    const nodes = [card('p', { lane: 'x' }), card('a', { lane: 'x' })]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'p', to: 'a' },
+      { from: 'a', to: 'p', label: 'repeat', reference: true },
+    ]
+    const layout = base(nodes)
+    const out = laneRows(
+      { ...layout, edges: edges.map((e, i) => ({ id: `e${i}`, ...e, points: [], labelAt: null })) },
+      nodes,
+      edges,
+      ['x'],
+    )
+    const back = out.edges[1]!
+    const top = Math.min(...back.points.map((point) => point.y))
+    expect(top).toBeLessThan(Math.min(...out.nodes.map((node) => node.y)))
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(back.points[back.points.length - 1]!.x).toBe(out.nodes[0]!.x)
+    expect(out.width).toBeGreaterThanOrEqual(Math.max(...back.points.map((point) => point.x)))
+  })
+
+  it('lays out a flow with a connector back to its start in rows', async () => {
+    const nodes = [card('p', { lane: 'x' }), card('a', { lane: 'y' }), card('b', { lane: 'x' })]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'p', to: 'a' },
+      { from: 'a', to: 'b' },
+      { from: 'a', to: 'p', label: 'repeat', reference: true },
+    ]
+    const out = await layoutFlow(nodes, edges, false, false, undefined, ['x', 'y'], true)
+    const at = (id: string) => out.nodes.find((node) => node.id === id)!
+    expect(out.edges.map((edge) => edge.id)).toEqual(['e0', 'e1', 'e2'])
+    expect(out.edges[2]?.label).toBe('repeat')
+    expect(at('a').x).toBeGreaterThan(at('p').x)
+    expect(at('b').x).toBeGreaterThan(at('a').x)
+  })
+
   it('only draws rows for a flow without groups', () => {
     expect(supportsLaneRows([card('a')])).toBe(true)
     expect(supportsLaneRows([card('a', { shape: 'group' })])).toBe(false)

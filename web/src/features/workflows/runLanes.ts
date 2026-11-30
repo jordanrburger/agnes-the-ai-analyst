@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react'
 import { readBootstrap } from '../../bootstrap'
-import { supportsLaneRows, type FlowLane, type FlowNodeSpec } from '../../patterns/flowLayout'
+import type { FlowEdgeSpec, FlowLane, FlowNodeSpec } from '../../patterns/flowLayout'
 import { agentColorFor } from '../../patterns/identityColors'
 import { WORKFLOW_LANES, type DiagramModel } from './diagram'
+import { laneGraph, type LoopDrawing } from './laneGraph'
 import { findBody } from './passes'
 import { describeApproval } from './plain'
 import { clip, isObj, resolve, RUN_STARTER, stepKind, str } from './present'
@@ -51,6 +52,8 @@ export interface RunLanes {
   rows: boolean
   lanes: FlowLane[]
   nodes: FlowNodeSpec[]
+  edges: FlowEdgeSpec[]
+  origins: (number | null)[]
 }
 
 const AGNES: FlowLane = {
@@ -81,7 +84,7 @@ export function runLanes(input: {
   starter?: string | null
   viewer?: { name?: string | null; email?: string | null }
   design?: boolean
-  anyShape?: boolean
+  loops?: LoopDrawing
 }): RunLanes {
   const { mode, model, definition, steps = [], agentRuns, starter, viewer, design = false } = input
   const mine = new Set(
@@ -93,12 +96,30 @@ export function runLanes(input: {
     mine.has(name.toLowerCase())
       ? { id: 'person:you', label: 'You', color: 'violet', glyph: 'person' }
       : personLane(name, subtitle)
-  if (mode === 'none' || (!input.anyShape && !supportsLaneRows(model.nodes))) {
-    return { rows: false, lanes: [], nodes: model.nodes }
+  if (mode === 'none') {
+    return {
+      rows: false,
+      lanes: [],
+      nodes: model.nodes,
+      edges: model.edges,
+      origins: model.edges.map((_, index) => index),
+    }
   }
+  const flat = laneGraph(model.nodes, model.edges, { loops: input.loops })
+  const grouped = new Set(model.nodes.filter((node) => node.shape === 'group').map((n) => n.id))
+  const follows = (node: FlowNodeSpec) =>
+    node.shape === 'slot' || node.shape === 'end' || grouped.has(node.id) || joinsDecision(node)
   if (mode === 'kind') {
-    const nodes = model.nodes.map((node) => ({ ...node, lane: node.lane ?? 'actions' }))
-    return { rows: true, lanes: [...WORKFLOW_LANES], nodes: slotsFollow(nodes, model) }
+    const nodes = flat.nodes.map((node) =>
+      follows(node) ? node : { ...node, lane: node.lane ?? 'actions' },
+    )
+    return {
+      rows: true,
+      lanes: [...WORKFLOW_LANES],
+      nodes: following(nodes, flat.edges, follows, () => 'actions'),
+      edges: flat.edges,
+      origins: flat.origins,
+    }
   }
   const lanes = new Map<string, FlowLane>()
   const place = (lane: FlowLane): string => {
@@ -115,7 +136,7 @@ export function runLanes(input: {
         return place({ id: 'person:you', label: 'You', color: 'violet', glyph: 'person' })
       return place(AGNES)
     }
-    if (node.shape === 'slot') return ''
+    if (follows(node)) return ''
     const key = meta?.stepKey
     const body = key ? findBody(definition, key) : null
     if (!key || !body) return place(AGNES)
@@ -164,20 +185,45 @@ export function runLanes(input: {
     }
     return place(AGNES)
   }
-  const nodes = model.nodes.map((node, index) => ({ ...node, lane: laneFor(node, index) }))
+  const nodes = flat.nodes.map((node, index) => ({ ...node, lane: laneFor(node, index) }))
+  const placed = following(nodes, flat.edges, follows, () => place(AGNES))
   return {
-    rows: supportsLaneRows(model.nodes),
+    rows: true,
     lanes: [...lanes.values()],
-    nodes: slotsFollow(nodes, model),
+    nodes: placed,
+    edges: flat.edges,
+    origins: flat.origins,
   }
 }
 
-function slotsFollow(nodes: FlowNodeSpec[], model: DiagramModel): FlowNodeSpec[] {
-  const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
-  return nodes.map((node) => {
-    if (node.shape !== 'slot') return node
-    const from = model.edges.find((edge) => edge.to === node.id)?.from
-    const lane = from ? laneOf.get(from) : undefined
-    return lane ? { ...node, lane } : node
-  })
+const joinsDecision = (node: FlowNodeSpec): boolean =>
+  node.shape === 'pill' && node.unit !== undefined && node.unit !== node.id
+
+function following(
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+  follows: (node: FlowNodeSpec) => boolean,
+  fallback: () => string,
+): FlowNodeSpec[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const before = new Map<string, string>()
+  for (const edge of edges) {
+    if (!edge.reference && !before.has(edge.to)) before.set(edge.to, edge.from)
+  }
+  const found = new Map<string, string>()
+  const laneOf = (id: string, seen: ReadonlySet<string>): string | undefined => {
+    const node = byId.get(id)
+    if (!node) return undefined
+    if (!follows(node)) return node.lane || undefined
+    const known = found.get(id)
+    if (known !== undefined) return known
+    if (seen.has(id)) return undefined
+    const anchor = joinsDecision(node) ? node.unit : before.get(id)
+    const lane = anchor ? laneOf(anchor, new Set(seen).add(id)) : undefined
+    if (lane) found.set(id, lane)
+    return lane
+  }
+  return nodes.map((node) =>
+    follows(node) ? { ...node, lane: laneOf(node.id, new Set()) ?? fallback() } : node,
+  )
 }
