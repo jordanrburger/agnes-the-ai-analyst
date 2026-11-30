@@ -119,7 +119,7 @@ export function SettledConflictNote({ proposal }: { proposal: Proposal }) {
       }
     >
       {applied
-        ? 'They picked the new statement. The Brain now says it, and every agent uses it.'
+        ? 'They picked the new statement, and the Brain took it.'
         : 'They kept what the Brain said. The new statement was not added.'}
       {proposal.decided_at && (
         <>

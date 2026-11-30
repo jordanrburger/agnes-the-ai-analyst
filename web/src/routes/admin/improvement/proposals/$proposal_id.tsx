@@ -64,6 +64,7 @@ import {
   type ConflictChoiceValue,
   ConflictNotes,
   conflictState,
+  isSettledConflict,
   openConflictRequestId,
   settleSection,
 } from '../../../../features/improvement/conflict-sections'
@@ -122,7 +123,12 @@ function ProposalRoute() {
 
   const queryKey = ['improvement', 'proposal', proposal_id]
   const proposal = useQuery({ queryKey, queryFn: () => client.proposal(proposal_id) })
-  const targetId = proposal.data?.target_id ?? null
+  const targetId =
+    (proposal.data && isSettledConflict(proposal.data)
+      ? proposal.data.effects?.result?.item_id
+      : null) ??
+    proposal.data?.target_id ??
+    null
   const gap = proposal.data?.target_kind === 'source_gap'
   const current = useQuery({
     queryKey: ['improvement', 'item', targetId],
