@@ -38,7 +38,11 @@ describe('AskAppBar', () => {
         {...base}
         onSubmit={vi.fn()}
         availability={{ enabled: true }}
-        context={{ kind: 'data_app', id: 'cfo/control-room', label: 'Finance Overview — Control Room' }}
+        context={{
+          kind: 'data_app',
+          id: 'cfo/control-room',
+          label: 'Finance Overview — Control Room',
+        }}
       />,
     )
     expect(screen.getByRole('textbox')).toHaveAttribute(
