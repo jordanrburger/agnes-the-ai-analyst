@@ -9034,7 +9034,7 @@ class ChatManager:
 
         if live.surface != Surface.WEB.value:
             return
-        tool = canonical_tool_name(str(frame.get("tool") or ""), wire="openai")
+        tool = canonical_tool_name(str(frame.get("tool") or ""))
         if tool not in BASH_TOOLS and tool not in FETCH_TOOLS:
             return
         args = frame.get("args")
