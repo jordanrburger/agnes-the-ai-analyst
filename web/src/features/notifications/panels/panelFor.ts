@@ -22,6 +22,7 @@ export type PanelSpec =
   | { name: 'question_ask'; askId: string }
   | { name: 'owner_digest' }
   | { name: 'app_notice'; slug: string }
+  | { name: 'agent_flag'; flagId: string }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
   Partial<Pick<NotificationItem, 'target_type' | 'body'>>
@@ -107,6 +108,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   }
   if (item.kind === 'artifact_share') {
     return { name: 'share', artifactId, openUrl: item.url ?? null }
+  }
+  if (item.kind === 'agent_flag') {
+    return { name: 'agent_flag', flagId: artifactId }
   }
   if (item.kind === 'app_notice' || item.kind === 'app_notice_needs_you') {
     const slug = APP_VIEW_PATH.exec(item.url ?? '')?.[1]

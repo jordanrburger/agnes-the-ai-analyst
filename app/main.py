@@ -1016,6 +1016,7 @@ from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
 from app.api.nav_pins import router as nav_pins_router
+from app.api.agent_flags import router as agent_flags_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
@@ -4493,6 +4494,7 @@ def create_app() -> FastAPI:
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
     app.include_router(nav_pins_router)
+    app.include_router(agent_flags_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)

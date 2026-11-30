@@ -17,6 +17,7 @@ import shlex
 import typer
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put
+from cli.fixed_width import fixed_width_row
 
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
 
@@ -63,11 +64,17 @@ def usage(as_json: bool = typer.Option(False, "--json")):
         f"instance: {instance.get('artifacts', 0)} artifacts, "
         f"{instance.get('versions', 0)} versions, {instance.get('bytes', 0)} bytes"
     )
-    typer.echo(f"{'OWNER':<36} {'ARTIFACTS':<14}{'VERSIONS':<10}BYTES")
+    widths = (36, 13, 9)
+    typer.echo(fixed_width_row(widths, "OWNER", "ARTIFACTS", "VERSIONS", "BYTES"))
     for owner in body.get("owners") or []:
         typer.echo(
-            f"{owner.get('owner_user_id', ''):<36} {owner.get('artifacts', 0):<14}"
-            f"{owner.get('versions', 0):<10}{owner.get('bytes', 0)}"
+            fixed_width_row(
+                widths,
+                owner.get("owner_user_id"),
+                owner.get("artifacts", 0),
+                owner.get("versions", 0),
+                owner.get("bytes", 0),
+            )
         )
 
 

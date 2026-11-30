@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
+import { AgentFlagPanel } from './AgentFlagPanel'
 import { AgentSharedPanel } from './AgentSharedPanel'
 import { AppNoticePanel } from './AppNoticePanel'
 import { CapabilityEvidencePanel } from './CapabilityEvidencePanel'
@@ -100,6 +101,19 @@ export function KindPanel({
         api={api}
         item={item}
         slug={panel.slug}
+        now={now}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'agent_flag') {
+    return (
+      <AgentFlagPanel
+        key={item.id}
+        api={api}
+        item={item}
+        flagId={panel.flagId}
         now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}

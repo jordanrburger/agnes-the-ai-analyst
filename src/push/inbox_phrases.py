@@ -124,6 +124,7 @@ PHRASES: dict[str, Phrase] = {
     "data_app_alert": Phrase(DATA_APPS, "An app needs attention"),
     "app_notice": Phrase(DATA_APPS, "An app has news"),
     "app_notice_needs_you": Phrase(DATA_APPS, "An app needs you"),
+    "agent_flag": Phrase(AGENTS, "An agent flagged something for you"),
     "data_app_autoscaling": Phrase(DATA_APPS, "An app was scaled"),
     "decision_confirmation_requested": Phrase(DECISIONS, "Needs your confirmation"),
     "decision_rejected": Phrase(DECISIONS, "A decision was rejected"),

@@ -15,21 +15,6 @@ from __future__ import annotations
 from typing import Any
 
 
-def fit(value: Any, width: int) -> str:
-    """A column value, truncated so one long cell cannot shear the table.
-
-    `external_category` is the tracker's own label; `app/api/support.py`
-    bounds it on ingest, but to a length far past any terminal column.
-
-    Strictly `<`, not `<=`: the caller pads this into a fixed-width field, so
-    a value of exactly `width` leaves NO space before the next column and the
-    row reads `SUP-12345678Technical issues`. Truncating at `width` keeps one
-    space, which is what makes the columns columns.
-    """
-    text = str(value or "")
-    return text if len(text) < width else text[: width - 2] + "…"
-
-
 def header_line(row: dict[str, Any]) -> str:
     """The one-line header `show` prints, carrying only what is true.
 

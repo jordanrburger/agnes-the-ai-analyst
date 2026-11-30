@@ -306,6 +306,16 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 Convenience wrapper that calls `rebuild()` in full (partial rebuild is not possible because
 `analytics.duckdb` is written fresh from scratch each time). Used after Jira webhooks.
 
+A collection upload or reingest does not call it per file. The table file is written without a rebuild and
+stays `processing` with `awaiting_rebuild` in its detail; one rebuild of the collection then covers every file
+waiting on it and marks each `indexed` once its view answers (`src/ingest/collection_rebuild.py`). With a
+separate worker that rebuild is the `collections-rebuild` job, keyed per collection and queued 10 s ahead so a
+burst folds into one queued job; a request that lands while it runs queues one follow-up. In a single process it
+runs after the request's ingests, one at a time per collection. While the burst is ingesting or its rebuild is
+queued or running, a waiting file is not read as a crashed ingest however long it waits; once neither holds, the
+usual 15-minute rule lets a reingest or re-upload recover the file, and any later rebuild of the collection
+finishes it. A waiting file cannot be moved to another collection while its rebuild is live (409 `file_indexing`).
+
 On the `ducklake` backend the equivalent call is genuinely incremental instead —
 see below.
 

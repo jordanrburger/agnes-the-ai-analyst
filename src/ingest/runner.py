@@ -12,6 +12,7 @@ import logging
 from collections.abc import Sequence
 
 from src.ingest.chunking import chunk_text
+from src.ingest.collection_rebuild import AWAITING_REBUILD, is_awaiting_rebuild
 from src.ingest.collection_lock import (
     CollectionIngestBusy,
     CollectionLockLost,
@@ -23,7 +24,13 @@ from src.ingest.embeddings import embedding_dimension
 from src.ingest.formats import TABULAR_EXTS
 from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
-from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
+from src.ingest.tabular import (
+    EmptyExtraction,
+    TabularIngest,
+    UnsupportedTabular,
+    _invalidate_catalog,
+    ingest_tabular_detailed,
+)
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
@@ -63,6 +70,7 @@ def _image_pending_detail(result) -> dict:
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
+_CARRIED_ACROSS_REBUILD = ("previous_reason", "previous_view_errors")
 _STOPPED_DETAIL = {"tier": 1, "reason": "ingest stopped because the collection was deleted; reingest the file"}
 
 
@@ -265,7 +273,49 @@ def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
     return ExtractResult(full_text=text, page_starts=pdf_page_starts(text))
 
 
-def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
+def _awaiting_detail(detail: dict, started_row: dict) -> dict:
+    started = started_row.get("processing_detail") or {}
+    carried = {key: started[key] for key in _CARRIED_ACROSS_REBUILD if started.get(key)}
+    return {**detail, AWAITING_REBUILD: True, **carried}
+
+
+def is_tabular_file(row: dict) -> bool:
+    return _ext_of(row.get("filename") or "", row.get("file_type")) in TABULAR_EXTS
+
+
+def finish_awaiting_rows(corpus_id: str, rows: Sequence[dict]) -> None:
+    cf_repo = corpus_files_repo()
+    unchanged = []
+    for row in rows:
+        current = cf_repo.get(row["id"]) or {}
+        if is_awaiting_rebuild(current) and current.get("sha256") == row.get("sha256"):
+            if current.get("processing_detail") == row.get("processing_detail"):
+                unchanged.append(row)
+    ids_by_row = {
+        row["id"]: [str(t) for t in row["processing_detail"].get("derived_table_ids") or []] for row in unchanged
+    }
+    table_ids = [t for ids in ids_by_row.values() for t in ids]
+    missing = ensure_master_views(corpus_id, table_ids)
+    for row in unchanged:
+        ids = ids_by_row[row["id"]]
+        view_errors = {t: missing[t] for t in ids if t in missing}
+        if view_errors:
+            _set_unsearchable_status(
+                cf_repo, row, status="needs_review", detail=_view_unavailable_detail(ids, view_errors, row)
+            )
+            continue
+        detail = {
+            key: value
+            for key, value in row["processing_detail"].items()
+            if key not in (AWAITING_REBUILD, *_CARRIED_ACROSS_REBUILD)
+        }
+        cf_repo.set_status(row["id"], status="indexed", detail=detail)
+    _invalidate_catalog(table_ids)
+
+
+def ingest_file(
+    file_id: str, *, preloaded_text: str | None = None, image_count: int = 0, defer_rebuild: bool = False
+) -> str:
     """Ingest one uploaded file. Returns the final ``processing_status``.
 
     ``preloaded_text`` lets a caller that already holds the document's TEXT
@@ -343,11 +393,17 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 _owner = "ingest"
             with collection_ingest_lock(corpus_id) as lock:
                 loaded = ingest_tabular_detailed(
-                    corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
+                    corpus_id,
+                    file_id,
+                    storage_path,
+                    file_type,
+                    filename=filename,
+                    registered_by=_owner,
+                    rebuild=not defer_rebuild,
                 )
                 lock.ensure_held()
                 table_ids = [str(t) for t in loaded.table_ids]
-                missing_views = ensure_master_views(corpus_id, table_ids)
+                missing_views = {} if defer_rebuild else ensure_master_views(corpus_id, table_ids)
                 lock.ensure_held()
             if missing_views:
                 return _set_unsearchable_status(
@@ -366,6 +422,9 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True
                 detail["note"] = f"{detail['note']} {_text_columns_note(loaded)}"
+            if defer_rebuild:
+                cf_repo.set_status(file_id, status="processing", detail=_awaiting_detail(detail, row))
+                return "processing"
             cf_repo.set_status(file_id, status="indexed", detail=detail)
             return "indexed"
 

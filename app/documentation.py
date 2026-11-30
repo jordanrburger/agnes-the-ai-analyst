@@ -207,6 +207,12 @@ def _gate_autonomous_agent() -> bool:
     return autonomous_agent_enabled() and _gate_agent_profiles()
 
 
+def _gate_agent_flags() -> bool:
+    from src.agent_flags import enabled
+
+    return enabled() and _gate_agent_profiles()
+
+
 def _gate_chat_channels() -> bool:
     from src.chat_channels.config import channels_enabled
 
@@ -508,6 +514,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_topics": _gate_agent_topics,
     "chat_clear_command": _gate_chat_clear_command,
     "autonomous_agent": _gate_autonomous_agent,
+    "agent_flags": _gate_agent_flags,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
     "computers": _gate_computers,

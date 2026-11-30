@@ -600,6 +600,9 @@ chat with your default agent works with your admin rights: its tools and the
 `agnes` command in the chat read admin lists and settings the way your own
 `agnes` login does, `whoami` reports the chat as admin, and it can make admin
 changes, some of which wait for you to approve them on a card in the chat.
+Its admin tools that only read run without asking you. The two source previews
+and the sensitivity backfill estimate count as changes, so they follow the
+same rules as an admin change.
 Your other agents have no admin tools until you turn on **Admin tools** in the
 agent's panel, which applies to your own conversations with that agent only.
 Only an agent with access to all your data, connections, memory and plugins

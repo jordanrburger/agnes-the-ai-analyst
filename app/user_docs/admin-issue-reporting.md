@@ -175,6 +175,9 @@ Admins work any report with `agnes admin issue list`, `show`, `reply`,
 and `triage-history` show what [Issue triage](/admin/issues/triage) shows. A team's commands are under
 `agnes issue --help`.
 
+Use `agnes admin issue list --json` to see reporter addresses and other
+values shortened with an ellipsis in the table.
+
 Chat and MCP clients have the same actions as tools, such as
 `issue_queue_list`, `issue_reply`, `issue_reassign` and
 `issue_mark_duplicate`.
