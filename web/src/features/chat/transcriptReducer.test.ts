@@ -667,6 +667,9 @@ describe('transcript reducer', () => {
       frame({ type: 'activity', kind: 'thinking' }),
     ])
     expect(deciding.activity).toEqual({ kind: 'reaction', tool: null, emoji: '👎' })
+    const dropped = run([frame({ type: 'activity', kind: 'reaction', emoji: null })], deciding)
+    expect(dropped.activity).toBeNull()
+    expect(dropped.turnInFlight).toBe(false)
     const state = run(
       [
         frame({ type: 'assistant_message', content: '', parts: [], turn_id: 'b' }),
