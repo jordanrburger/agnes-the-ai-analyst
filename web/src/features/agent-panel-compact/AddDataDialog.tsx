@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { humanError } from '../../api/errorMessages'
@@ -38,21 +39,42 @@ export function AddDataDialog({
   const save = useMutation({
     mutationFn: (knowledge: string[]) => api.saveKnowledge(agentId, knowledge),
     meta: { success: { inPlace: true } },
-    onSuccess: (_, knowledge) => {
-      setAttached(knowledge)
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: agentDetailKey(agentId) })
       void queryClient.invalidateQueries({ queryKey: agentReachKey(agentId) })
     },
-    onError: (error) => toast(humanError(error), 'error'),
+    onError: (error) => {
+      setAttached(null)
+      toast(humanError(error), 'error')
+    },
   })
   if (context.isError || detail.isError)
-    return <StateView state="failed" message="What this agent can use could not be loaded." />
+    return (
+      <StateView
+        state="failed"
+        message="What this agent can use could not be loaded."
+        action={
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void context.refetch()
+              void detail.refetch()
+            }}
+          >
+            Try again
+          </Button>
+        }
+      />
+    )
   if (!context.data || !detail.data) return <StateView state="loading" message="Loading data…" />
   return (
     <KnowledgePicker
       pool={context.data.knowledge}
       attached={current}
-      onChange={(knowledge) => save.mutate(knowledge)}
+      onChange={(knowledge) => {
+        setAttached(knowledge)
+        save.mutate(knowledge)
+      }}
       onClose={onClose}
     />
   )

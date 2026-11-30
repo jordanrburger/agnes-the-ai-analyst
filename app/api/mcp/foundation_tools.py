@@ -6117,7 +6117,7 @@ def register_foundation_tools(
             agent_id: The agent to give the template; empty means the agent of this chat.
 
         Returns ``{agent_id, applied, proposals}``: the fields set and the proposals (``id``, ``fields``) waiting for the person. Tell the person what was set and that the card holds the rest.
-        Mirrors ``POST /api/v1/agents/{agent_id}/apply-template`` and ``agnes agent template apply``.
+        Mirrors ``POST /api/v1/agents/{agent_id}/apply-template`` and ``agnes agent apply-template``.
         """
         target = _path_segment(agent_id) if agent_id.strip() else "self"
         status, data = await _wallet_call(

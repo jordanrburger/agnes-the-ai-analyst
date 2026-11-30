@@ -21,16 +21,19 @@ def _apply(world, agent_id, credential):
 
 
 def test_template_gives_content_and_proposes_the_rest(settings_world):
-    from src.repositories import agent_schedules_repo, agent_settings_changes_repo, agents_repo
+    from src.agent_chat_setup.check_before import check_before_of, with_check_before
+    from src.repositories import agent_schedules_repo, agent_settings_changes_repo, agents_repo, audit_repo
 
     world = _asking(settings_world)
     created = _plus(world)
+    agents_repo().update(created["id"], system_prompt=with_check_before("Help me.", "writes"))
     applied = _apply(world, created["id"], world.owner)
     assert applied.status_code == 200, applied.text
     body = applied.json()
     assert set(body["applied"]) == {"role", "instructions", "tone", "greeting", "name"}
     agent = agents_repo().get_by_id(created["id"])
     assert agent["name"] == "Weekly KPI digest" and agent["tone"] == "concise"
+    assert check_before_of(agent["system_prompt"]) == "writes"
     assert agent_schedules_repo().list_for_agent(created["id"]) == []
     [proposal] = body["proposals"]
     assert "schedules" in proposal["fields"]
@@ -40,8 +43,13 @@ def test_template_gives_content_and_proposes_the_rest(settings_world):
     world.client.put(f"/api/v1/agents/{named['id']}", headers=_auth(world.owner), json={"name": "Loads"})
     kept = _apply(world, named["id"], world.owner)
     assert kept.status_code == 200, kept.text
-    assert "name" not in kept.json()["applied"]
+    assert kept.json()["applied"] == []
+    assert {"role", "instructions", "greeting"} <= set(kept.json()["proposals"][0]["fields"])
     assert agents_repo().get_by_id(named["id"])["name"] == "Loads"
+    assert agents_repo().get_by_id(named["id"])["greeting"] != agent["greeting"]
+    rows, _ = audit_repo().query(resource=f"agent:{created['id']}", limit=50)
+    actions = [row["action"] for row in rows]
+    assert "agent.template_applied" in actions
 
     assert _apply(world, created["id"], world.grantee).status_code == 404
 

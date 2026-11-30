@@ -325,11 +325,25 @@ export function useAgentBuilderShell(
   const autosaveAgent = builder.load.kind === 'ready' ? builder.load.agent : null
   const autosaveWork = builder.dirty || sectionWork.length > 0
   const saveAllRef = useRef<() => Promise<unknown>>(async () => undefined)
+  const failedSave = useRef<unknown>(null)
   useEffect(() => {
-    if (!settingsMode || builder.isNew || !autosaveWork || builder.saving) return
-    const timer = window.setTimeout(() => void saveAllRef.current(), AUTOSAVE_MS)
+    if (!settingsMode || builder.isNew || !autosaveWork || builder.saving || committing) return
+    if (failedSave.current === autosaveAgent) return
+    const timer = window.setTimeout(() => {
+      void saveAllRef.current().then((saved) => {
+        failedSave.current = saved === null ? autosaveAgent : null
+      })
+    }, AUTOSAVE_MS)
     return () => window.clearTimeout(timer)
-  }, [settingsMode, builder.isNew, autosaveWork, builder.saving, autosaveAgent, sectionWork.length])
+  }, [
+    settingsMode,
+    builder.isNew,
+    autosaveWork,
+    builder.saving,
+    committing,
+    autosaveAgent,
+    sectionWork.length,
+  ])
   const saveAll = async () => {
     if (builder.isNew) return builder.save()
     const agentChanged = builder.dirty

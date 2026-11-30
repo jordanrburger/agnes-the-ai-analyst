@@ -8,6 +8,6 @@
   Advanced settings page holds every other setting the builder had, without the builder's chat, Preview
   or Save, and old builder links open it. See [Agents](/documentation/agents).
 - **Apply a template to an agent you own.** `POST /api/v1/agents/{agent_id}/apply-template`,
-  `agnes agent apply-template` and the MCP tool `agent_template_apply` give an agent a template's role,
-  instructions, tone and greeting, and record its suggested data and schedule as one settings change you
-  confirm.
+  `agnes agent apply-template` and the MCP tool `agent_template_apply` give a New agent a template's role,
+  instructions, tone and greeting at once; on an agent already set up they, and the template's suggested
+  data and schedule, arrive as one settings change you confirm.

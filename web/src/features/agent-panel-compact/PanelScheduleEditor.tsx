@@ -37,6 +37,18 @@ export function PanelScheduleEditor({
     wasBusy.current = state.busy
   }, [state.busy, state.error, onDone])
 
+  const editingNow = Boolean(state.draft.editing)
+  const sawEditing = useRef(false)
+  useEffect(() => {
+    if (!editId || state.rows === null) return
+    if (!row) {
+      onDone(false)
+      return
+    }
+    if (editingNow) sawEditing.current = true
+    else if (sawEditing.current && !state.busy) onDone(false)
+  }, [editId, row, state.rows, editingNow, state.busy, onDone])
+
   if (state.rows === null) return <StateView state="loading" message="Loading schedules…" />
   if (editId && !row) return null
   return (

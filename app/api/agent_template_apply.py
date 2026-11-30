@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import _get_db, require_person_or_their_agent_surface
+from src.audit_helpers import log_safe
 from src.repositories import agents_repo, chat_session_repo, users_repo
 
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
@@ -49,16 +50,23 @@ def apply_template(
     from app.api.agents_builder_shared import _template_prefill
     from src.agent_chat_setup.names import is_placeholder_name
 
+    from src.agent_chat_setup.check_before import with_check_before
+
     prefill = _template_prefill(template_id, owner)
-    content = {key: prefill[key] for key in CONTENT_FIELDS if prefill.get(key)}
     title = _plain_agent_name(prefill.get("name", ""))
-    if title and is_placeholder_name(agent.get("name")):
+    fresh = is_placeholder_name(agent.get("name"))
+    held_check = current_settings(agent, str(owner["id"])).get("check_before")
+    content = {key: prefill[key] for key in CONTENT_FIELDS if prefill.get(key)}
+    if held_check and content.get("instructions"):
+        content["instructions"] = with_check_before(content["instructions"], held_check)
+    if title and fresh:
         content["name"] = title
-    if content:
-        asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(**content), owner, conn))
+    applied: dict[str, Any] = content if fresh else {}
+    if applied:
+        asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(**applied), owner, conn))
     agent = agents_repo().get_by_id(str(agent["id"])) or agent
     current = current_settings(agent, str(owner["id"]))
-    suggested: dict[str, Any] = {}
+    suggested: dict[str, Any] = {} if fresh else {key: content[key] for key in CONTENT_FIELDS if key in content}
     wanted = [item for item in prefill.get("knowledge") or [] if item not in current["knowledge"]]
     if wanted:
         suggested["knowledge"] = [*current["knowledge"], *wanted]
@@ -89,6 +97,7 @@ def apply_template(
             proposals.append(
                 {"kind": "settings", "id": str(row["id"]), "fields": sorted(k for k in values if not k.startswith("_"))}
             )
+    content = applied
     return {"agent_id": str(agent["id"]), "applied": list(content), "proposals": proposals}
 
 
@@ -100,7 +109,7 @@ def apply_agent_template(
     user: dict = Depends(require_person_or_their_agent_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
-    """Give an agent you own a template's content: its role, instructions, tone and greeting, and its name while the agent is still called New agent. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings proposal the owner confirms with Apply change on the card in the agent's conversation. From a chat only the owner's own live turn may do this (`403 human_turn_required`), and `self` names the agent of that chat. `404 agent_not_found` for an agent you do not own, `404 template_not_found` for a template you cannot read."""
+    """Start an agent you own from a template. While the agent is still called New agent, the template's role, instructions, tone, greeting and name are set at once (a saved check-before rule is kept); on any other agent they join the proposal instead. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings proposal the owner confirms with Apply change on the card in the agent's conversation. From a chat only the owner's own live turn may do this (`403 human_turn_required`), and `self` names the agent of that chat. `404 agent_not_found` for an agent you do not own, `404 template_not_found` for a template you cannot read."""
     from app.api.agent_settings_changes import _human_turn
 
     owner = users_repo().get_by_id(str(user["id"]))
@@ -117,4 +126,15 @@ def apply_agent_template(
         raise _err(404, "agent_not_found")
     if session_id and not _human_turn(session_id, owner):
         raise _err(403, "human_turn_required")
-    return apply_template(agent, body.template_id, owner, conn, session_id)
+    result = apply_template(agent, body.template_id, owner, conn, session_id)
+    log_safe(
+        user_id=str(owner["id"]),
+        action="agent.template_applied",
+        resource=f"agent:{agent['id']}",
+        params={
+            "template_id": body.template_id,
+            "applied": result["applied"],
+            "proposal_ids": [proposal["id"] for proposal in result["proposals"]],
+        },
+    )
+    return result

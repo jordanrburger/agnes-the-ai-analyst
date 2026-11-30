@@ -13,17 +13,18 @@ UNTOUCHED_FOR = timedelta(hours=24)
 
 def remove_untouched_new_agents(now: datetime | None = None) -> list[str]:
     from app.api.conversational_agents import delete_unused_agent
+    from app.instance_config import get_agent_builder_retired
     from src.agent_chat_setup.names import is_placeholder_name
     from src.repositories import agents_repo, use_pg, users_repo
 
-    if not use_pg():
+    if not use_pg() or not get_agent_builder_retired():
         return []
     cutoff = (now or datetime.now(UTC)) - UNTOUCHED_FOR
     removed: list[str] = []
     for agent in agents_repo().list():
         if agent.get("is_default") or not is_placeholder_name(agent.get("name")):
             continue
-        if not _created_before(agent.get("created_at"), cutoff):
+        if not _created_before(agent.get("created_at"), cutoff) or _set_up(agent):
             continue
         owner = users_repo().get_by_id(str(agent.get("owner_user_id") or ""))
         if owner is None:
@@ -37,6 +38,19 @@ def remove_untouched_new_agents(now: datetime | None = None) -> list[str]:
             continue
         removed.append(str(agent["id"]))
     return removed
+
+
+def _set_up(agent: dict[str, Any]) -> bool:
+    from src.agent_chat_setup.opening import _job
+    from src.repositories import agent_schedules_repo, agents_repo, resource_grants_repo
+
+    agent_id = str(agent["id"])
+    return bool(
+        _job(agent)
+        or agents_repo().get_scope(agent_id)
+        or agent_schedules_repo().list_for_agent(agent_id)
+        or resource_grants_repo().list_all(resource_type="agent", resource_id=agent_id)
+    )
 
 
 def _created_before(created_at: Any, cutoff: datetime) -> bool:
