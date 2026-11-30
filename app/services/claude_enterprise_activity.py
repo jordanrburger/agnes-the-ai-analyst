@@ -15,6 +15,7 @@ from src.access_policy_schema import reader_masked_columns
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
 from src.repositories import sync_state_repo, table_registry_repo
+from src.sql_ident import quote_ident
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ def _scope(
         'max("date")',
         'count(DISTINCT user_id) FILTER (WHERE "date" >= $since)',
         'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND email IS DISTINCT FROM $me)',
-        *(f'sum({column}) FILTER (WHERE "date" >= $since)' for column in sums),
+        *(f'sum({quote_ident(column)}) FILTER (WHERE "date" >= $since)' for column in sums),
     )
     first_day, last_day, people, others, *totals = analytics.execute(
         f"SELECT {', '.join(selects)} FROM {source} WHERE {where}", {**bound, **params}
@@ -146,7 +147,7 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
         return None
     source, bound, _, numbers = governed
     tokens_sum, requests_sum = (
-        f"sum({column})" if column in numbers else "NULL" for column in ("total_tokens", "requests")
+        f"sum({quote_ident(column)})" if column in numbers else "NULL" for column in ("total_tokens", "requests")
     )
     products = analytics.execute(
         f"SELECT product, {tokens_sum}, {requests_sum} "
