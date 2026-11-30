@@ -10,4 +10,9 @@
 - **Apply a template to an agent you own.** `POST /api/v1/agents/{agent_id}/apply-template`,
   `agnes agent apply-template` and the MCP tool `agent_template_apply` give a New agent a template's role,
   instructions, tone and greeting at once; on an agent already set up they, and the template's suggested
-  data and schedule, arrive as one settings change you confirm.
+  data and schedule, arrive as one settings change you confirm. The template is named by its id or by its exact name.
+
+### Fixed
+- **An agent's address keeps letters with diacritics.** A name such as "Víkendové pády jobů" now gives the
+  address `vikendove-pady-jobu` instead of dropping the accented letters.
+- **The template gallery no longer scrolls sideways** when a template's description is long.
