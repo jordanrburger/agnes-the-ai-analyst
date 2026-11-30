@@ -28,18 +28,31 @@ When a matter is resolved, mark its topic done. A done topic leaves your list an
 
 ## In the web
 
-With topics switched on, the **Agents** section of the navigation lists each agent you talk to. The agent's row is your main conversation with it; your topics with that agent sit indented under it. While an agent's topics are folded away, its row shows how many open topics it has. Use the arrow on the row to show or hide them. A topic you have not read is bold with a dot, and the agent shows a dot too when any of its topics, or the main conversation, has something new. Which agents are open is forgotten when you reload the page.
+Topics stay out of the way until you start one. On [Agents](/agents), the conversation's **⋯** menu, and the same **⋯** on the agent's row in the list, start with **New topic**. It opens the topic at once: there is no title to type. The topic is called *New topic* until its first answer, then it is named from what you asked, the same way chats are named. **Rename topic…** in the topic's **⋯** changes the name, and a name you give is never replaced. If you are at the limit, you are told to mark one done first.
 
-To start a topic, use the **New topic** button on the agent's row, type a title and press Enter. You can also start one from the conversation itself: on [Agents](/agents), the menu under the agent's name lists your main conversation and each open topic, with **New topic…** at the end. If you are at the limit, you are told to mark one done first. Selecting a topic opens it on [Agents](/agents), next to the agent's panel, and marks it read.
+Your open topics with an agent show indented under it in the Agents list while that agent is open, and in the conversation history menu (the clock button in the conversation's header), with your done topics after them. Selecting a topic opens it next to the agent's panel and marks it read. A topic you have not read is bold with a dot. A topic shows **Back to main conversation** at the top.
 
-In a topic, the same menu under the agent's name shows the topic's title and offers **Rename topic…** and **Mark topic done**; marking done is refused while the agent is still answering, so try again when the answer is done. A done topic shows **This topic is done** with **Reopen**, and you cannot write until you reopen it. If a done topic is the one you wrote in from another tab, the same notice appears.
+In a topic, the **⋯** menu offers **New topic**, **Rename topic…**, **Mark done** and **Delete topic…**; marking done is refused while the agent is still answering, so try again when the answer is done. A done topic shows **This topic is done** with **Reopen**, and you cannot write until you reopen it. If a done topic is the one you wrote in from another tab, the same notice appears.
 
-At the end of the list, the **Done topics** link shows the done ones; select **Reopen** on a topic to bring it back, or its title to read it. A long list loads more on request with **Load more**.
+Where the navigation has an **Agents** section, your topics with each agent also sit indented under its row there. Use the arrow on the row to show or hide them, and the **Done topics** link at the end to reopen or read the done ones.
+
+## Continuing from an answer
+
+To follow a side question without derailing the conversation, open the **⋯** under a finished answer and choose **Continue from here (new topic)**. A new topic opens with the conversation up to and including that answer, followed by a line **Continued from …** with **View** to go back. The agent knows that context from its first reply. The original conversation does not change. It works from your main conversation and from any topic, also a done one, as long as the answer has finished. A conversation held back as sensitive cannot be continued this way.
+
+The copied messages cost nothing: they carry no tokens or spend, and they are not read again by the analysis that learns from your corrections.
+
+## Deleting a topic
+
+**Delete topic…** in a topic's **⋯** asks first, then deletes the topic and its messages for good. To keep the history, mark the topic done instead. A topic that an agent task delivers its results into cannot be deleted; mark it done.
 
 ## From the command line
 
 ```bash
+agnes chat topic new revenue-analyst
 agnes chat topic new revenue-analyst "Q3 close"
+agnes chat topic continue <session id> --through-turn <turn id>
+agnes chat topic delete <topic id>
 agnes chat topics revenue-analyst
 agnes chat revenue-analyst --topic <topic id>
 agnes chat topic rename <topic id> "Q3 close, final"
