@@ -492,40 +492,38 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
   ]
 }
 
-function leaderboardColumns(): Column<ActivityLeaderboard['rows'][number]>[] {
-  return [
-    { id: 'rank', header: 'Rank', cell: (row) => `#${row.rank}` },
-    {
-      id: 'person',
-      header: 'Person',
-      col: { width: '36%' },
-      cell: (row) => (
-        <LeaderboardPerson
-          name={row.display_name}
-          team={row.team_label}
-          isMe={row.is_me}
-          enterprise={row.enterprise}
-        />
-      ),
-    },
-    {
-      id: 'tokens',
-      header: 'Tokens',
-      cell: (row) => (
-        <div>
-          <strong>{formatNumber(row.tokens)}</strong>
-          {row.seat_tokens ? (
-            <div className="tw:text-sm tw:text-muted-foreground">
-              {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise (seat)`}
-            </div>
-          ) : null}
-        </div>
-      ),
-    },
-    { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
-    { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
-  ]
-}
+const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
+  { id: 'rank', header: 'Rank', cell: (row) => `#${row.rank}` },
+  {
+    id: 'person',
+    header: 'Person',
+    col: { width: '36%' },
+    cell: (row) => (
+      <LeaderboardPerson
+        name={row.display_name}
+        team={row.team_label}
+        isMe={row.is_me}
+        enterprise={row.enterprise}
+      />
+    ),
+  },
+  {
+    id: 'tokens',
+    header: 'Tokens',
+    cell: (row) => (
+      <div>
+        <strong>{formatNumber(row.tokens)}</strong>
+        {row.seat_tokens ? (
+          <div className="tw:text-sm tw:text-muted-foreground">
+            {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise (seat)`}
+          </div>
+        ) : null}
+      </div>
+    ),
+  },
+  { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
+  { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
+]
 
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
   {
@@ -604,7 +602,7 @@ function leaderboardSections(
             a rank.
           </p>
           <IndexBody
-            columns={leaderboardColumns()}
+            columns={leaderboardColumns}
             rows={board.rows}
             rowKey={(row) => String(board.rows.indexOf(row))}
             state="ready"
