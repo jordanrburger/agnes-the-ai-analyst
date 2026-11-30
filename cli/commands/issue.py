@@ -31,7 +31,7 @@ from cli import issue_status_filter
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
-from cli.issue_render import fit as _fit
+from cli.fixed_width import column_width, fixed_width_row
 from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
 from cli.query_hints import issue_not_found_hint
@@ -251,12 +251,22 @@ def list_issues(
     # when triage classifies it. The KIND column these replaced was a
     # reporter's own guess, and since no client sends one any more it would
     # read `bug` on every row for ever.
-    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
-    for r in rows:
+    number_width = column_width(5, (r.get("number") for r in rows)) + 1
+    reply_labels = [_replies_label(r.get("comment_count", 0)) for r in rows]
+    widths = (number_width, 11, 17, 9, column_width(9, reply_labels), 5)
+    typer.echo(fixed_width_row(widths, "#", "TICKET", "CATEGORY", "STATUS", "REPLIES", "AGE", "TITLE"))
+    for r, replies in zip(rows, reply_labels, strict=True):
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('external_key'), 12):<12}"
-            f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
-            f"{_replies_label(r.get('comment_count', 0)):<10}{_age(r.get('created_at')):<6}{r.get('title', '')}"
+            fixed_width_row(
+                widths,
+                f"#{r.get('number')}",
+                r.get("external_key"),
+                r.get("external_category"),
+                r.get("status"),
+                replies,
+                _age(r.get("created_at")),
+                r.get("title"),
+            )
         )
     truncated = body.get("truncated")
     if truncated:
@@ -357,13 +367,22 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str, s
         typer.echo("No reports match the search." if search else empty)
         return
     teamed = any(r.get("responder") for r in rows)
-    team_head = f"{'TEAM':<18}" if teamed else ""
-    typer.echo(f"{'#':<6} {'STATUS':<10}{team_head}{'REPORTER':<28}{'AGE':<6}TITLE")
+    number_width = column_width(5, (r.get("number") for r in rows)) + 1
+    widths = (number_width, 9, *((17,) if teamed else ()), 28, 5)
+    team_header = ("TEAM",) if teamed else ()
+    typer.echo(fixed_width_row(widths, "#", "STATUS", *team_header, "REPORTER", "AGE", "TITLE"))
     for r in rows:
-        team = f"{_fit((r.get('responder') or {}).get('name'), 18):<18}" if teamed else ""
+        team = ((r.get("responder") or {}).get("name"),) if teamed else ()
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}{team}"
-            f"{_fit(r.get('created_by_email'), 28):<28}{_age(r.get('created_at')):<6}{r.get('title', '')}"
+            fixed_width_row(
+                widths,
+                f"#{r.get('number')}",
+                r.get("status"),
+                *team,
+                r.get("created_by_email"),
+                _age(r.get("created_at")),
+                r.get("title"),
+            )
         )
     truncated = body.get("truncated")
     if truncated:

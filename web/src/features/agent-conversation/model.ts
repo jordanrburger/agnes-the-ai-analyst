@@ -9,6 +9,7 @@ import {
 import { STATUS_WORDS, TASK_WAITING_END } from '../../patterns/statusWords'
 import { nextRunWords } from '../agents-list/when'
 import type { ScheduleRow } from '../agent-schedules/types'
+import type { ScheduleHint } from '../agents-list/revealHints'
 import type { ConversationArtifact } from '../chat/model'
 import type { SavedEntry } from '../chat/useLibrarySaves'
 import type { SessionFile } from './api'
@@ -54,18 +55,27 @@ export interface ConversationList {
 
 export type PanelTab = 'runs' | 'files' | 'computer' | 'about'
 
-function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
-  return (
-    schedules
-      .filter((s) => s.enabled && s.next_run_at)
-      .map((s) => s.next_run_at as string)
-      .sort()[0] ?? null
-  )
+export type PageSchedules = readonly ScheduleRow[] | ScheduleHint
+
+export function scheduleHintOf(schedules: readonly ScheduleRow[]): ScheduleHint {
+  return {
+    next:
+      schedules
+        .filter((s) => s.enabled && s.next_run_at)
+        .map((s) => s.next_run_at as string)
+        .sort()[0] ?? null,
+    waiting: schedules.some((s) => s.last_run?.end_reason === TASK_WAITING_END),
+  }
 }
 
-export function waitingOnHandoff(agent: AgentIndexRow, schedules: readonly ScheduleRow[]): boolean {
+const summary = (schedules: PageSchedules): ScheduleHint =>
+  Array.isArray(schedules)
+    ? scheduleHintOf(schedules as readonly ScheduleRow[])
+    : (schedules as ScheduleHint)
+
+export function waitingOnHandoff(agent: AgentIndexRow, schedules: PageSchedules): boolean {
   if (rowStatus(agent) || isUnpublished(agent)) return false
-  return schedules.some((s) => s.last_run?.end_reason === TASK_WAITING_END)
+  return summary(schedules).waiting
 }
 
 export const withLiveWork = (agent: AgentIndexRow, working: boolean): AgentIndexRow =>
@@ -73,7 +83,7 @@ export const withLiveWork = (agent: AgentIndexRow, working: boolean): AgentIndex
 
 export function statusLine(
   agent: AgentIndexRow,
-  schedules: readonly ScheduleRow[],
+  schedules: PageSchedules,
   now: Date = new Date(),
   compact = false,
 ): string {
@@ -88,7 +98,7 @@ export function statusLine(
     : rowStatus(agent)
       ? agentStatusLabel(agent)
       : draft
-  const next = nextRunAt(schedules)
+  const next = summary(schedules).next
   const when = next ? nextRunWords(next, now) : ''
   return [word, when || null].filter(Boolean).join(' · ')
 }

@@ -5,7 +5,8 @@
     "0694_absences_view_people",
     "0695_absences_view_one_account",
     "0696_user_agent_admin_tools",
-    "0697_passthrough_tool_names"
+    "0697_passthrough_tool_names",
+    "0698_agent_flags"
   ],
-  "stamp": "0698_account_merges"
+  "stamp": "0699_account_merges"
 }

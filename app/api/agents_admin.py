@@ -3080,6 +3080,9 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     """
     _unbind_agent_prompt(agent_id)
     withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
+    from src.agent_flags import close_for_agent
+
+    close_for_agent(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)

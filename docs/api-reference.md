@@ -8678,9 +8678,8 @@ belt-and-braces Postgres advisory lock and a 20-minute wall-clock budget
 next tick rather than losing its progress). Returns 202 with `{"status":
 "queued", "job_id"}` on a fresh enqueue, 409 with the in-flight `job_id`
 when a run is already `queued`/`running` (the idempotency-keyed dedupe —
-expected under a fast scheduler cadence, not an error), and 501 (typed
-`requires_worker_role`) when this process/instance has no worker role, so
-enqueueing would leave the job unclaimed forever.
+expected under a fast scheduler cadence, not an error). A role-split `api`
+replica enqueues too; the worker plane claims the job.
 
 `GET /api/admin/knowledge-packaging/status` reports the last run's outcome
 (`{"job_id", "status", "created_at", "finished_at", "result"}`, where
@@ -13619,6 +13618,11 @@ for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
 `null`). The shared-session and agent row filters continue to return no
 internal rows; audit attribution does not grant the owner's access.
 
+For a built-in table query refused during statement preparation, the audit
+record includes `sql_hash`, `internal_tables` and `refusal: "prelude"`.
+The action is `query.internal` for execution and `query.dry_run` for a dry
+run. Only the hash of the statement is stored.
+
 On Postgres at most `query.internal_max_concurrent` statements over built-in
 tables hold a copy of their rows at once. Others wait up to
 `query.internal_queue_timeout_s`, and beyond that, or beyond
@@ -15472,6 +15476,22 @@ Reminder, expiry and pause, in the per-minute `agent-task-sweep`: one reminder (
 - /api/v1/agents/{agent_id}/contacts/{email}
 - /api/v1/agent-tasks/ask
 - /api/v1/agent-questions/{question_id}/answer
+
+### `/api/v1/agent-flags` — findings and actions an agent flags for a person
+
+An agent puts something in front of the person who must act on it: a **finding** (something wrong it found, such as a payment that looks like a duplicate invoice, with what it proposes) or an **action** (something a person should do). Behind the `agent_flags` switch (off: every route answers `404 agent_flags_disabled`) and the agent profiles feature; Postgres only. An open flag is an item in the recipient's Inbox (kind `agent_flag`, `target_type` `agent_flag`, `target_id` the flag id) under Needs you, so it counts on Home, until the agent resolves it. The flag keeps the agent, the run that raised it (`run_id`, `run_url`, shown only to the person whose run or conversation raised it, since nobody else can open it), the report and line it concerns and the accounting document number; the Inbox item links to `link`, or, for that person, to the run when there is none. The flag and its Inbox items change in one transaction, serialized per flag; an open flag's Inbox item is kept past the Inbox retention window, and every raise restores a missing one. Deleting the group a flag was sent to, or the agent that raised it (by its owner or an admin), resolves its open flags and their Inbox items; the resolved flag stays readable.
+
+`POST /api/v1/agent-flags` — `{key, kind?, title, body?, link?, document_number?, report?, line?, to_email?, to_group?}` → `200 {…flag, outcome, delivered_to}`. The running agent's own tool (`flag_raise`), authenticated by the session credential of the agent's conversation or run; the agent and the run come from the session (`409 flag_requires_agent_session`, `403 flag_session_mismatch`, `403 agent_access_revoked`; a run started by outside text gets `403 outside_text_run`). `kind` is `finding` (default) or `action`. It goes to the agent's owner by default, to `to_email` when that person is the owner or in a group the agent is shared with, or to `to_group` (a group the agent is shared with, by id or name; an everyone-scoped share does not count), whose active people get it, at most 500; anyone else gets `403 flag_recipient_not_allowed`, and both at once `422 flag_one_recipient_only`. `link` must be an Agnes path or URL (`422 link_not_agnes`). `key` (letters, digits and `._:-`, at most 100) is the agent's own id for the thing it flags: the same key updates the flag in place (`outcome: updated`, no new notification), reopens a resolved one (`reopened`), or changes nothing when nothing changed (`unchanged`, which still restores a missing Inbox item); a new recipient takes the item over and every earlier recipient's open item is resolved. A key that another person's run or conversation raised is refused with `409 flag_key_in_use` unless the caller owns the agent. `422 key_invalid`, `title_required`, `<field>_too_long`. Audited as `agent.flag.raised` with the flag id, kind, outcome and reach, never the text. MCP `flag_raise`.
+
+`POST /api/v1/agent-flags/{flag_id}/resolve` — `{resolution?}` → `200 {…flag, outcome}`. `flag_id` is the flag's id or its `key`. Only a conversation or run of the agent that raised it, for the person it was raised for or the agent's owner (`404 flag_not_found` otherwise); the Inbox items of everyone it reached are resolved with `resolution` (default "The agent no longer finds this") and leave Needs you. Resolving twice is harmless (`outcome: already_resolved`). Audited as `agent.flag.resolved`. MCP `flag_resolve`; no CLI verb, because only the agent's own session may resolve it.
+
+`GET /api/v1/agent-flags` — `?agent=&report=&state=open|resolved|all&limit=&offset=` → `200 {data: [flag], has_more}`: the flags addressed to the caller or to a group they are in, those the caller's own runs and conversations raised, and those raised by agents they own, open first, newest first, at most 200 a page. `report` filters to one report, for a report's detail. A flag is `{id, key, kind, state, title, body, link, document_number, report, line, agent: {id, name}, to: {type, id, name, email?}, run_id, run_url, created_at, updated_at, resolved_at, resolution}`. CLI `agnes agent flag list`; MCP `flags_list`.
+
+`GET /api/v1/agent-flags/{flag_id}` — `200 {flag}` for a person it is addressed to (directly or through a group), the person whose run or conversation raised it, or the owner of the agent that raised it; `404 flag_not_found` for anyone else. CLI `agnes agent flag show`; MCP `flag_get`.
+
+- /api/v1/agent-flags
+- /api/v1/agent-flags/{flag_id}
+- /api/v1/agent-flags/{flag_id}/resolve
 
 ### `/api/v1/me/agent-exchange-policy` — Sharing Rules and colleagues
 

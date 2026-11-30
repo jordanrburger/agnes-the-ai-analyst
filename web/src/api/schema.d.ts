@@ -21471,6 +21471,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_agent_flags_api_v1_agent_flags_get"];
+        put?: never;
+        post: operations["raise_agent_flag_api_v1_agent_flags_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-flags/{flag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_agent_flag_api_v1_agent_flags__flag_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-flags/{flag_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-messages": {
         parameters: {
             query?: never;
@@ -39563,6 +39611,77 @@ export interface components {
         FinanceSharingBody: {
             reason?: string | null;
             sharing: string[];
+        };
+        FlagAgent: {
+            id: string;
+            name: string;
+        };
+        FlagBody: {
+            body?: string | null;
+            document_number?: string | null;
+            key: string;
+            kind: "finding" | "action";
+            line?: string | null;
+            link?: string | null;
+            report?: string | null;
+            title: string;
+            to_email?: string | null;
+            to_group?: string | null;
+        };
+        FlagChangeOut: {
+            agent: components["schemas"]["FlagAgent"];
+            body?: string | null;
+            created_at: string;
+            delivered_to?: number | null;
+            document_number?: string | null;
+            id: string;
+            key: string;
+            kind: string;
+            line?: string | null;
+            link?: string | null;
+            outcome: "created" | "updated" | "reopened" | "unchanged" | "resolved" | "already_resolved";
+            report?: string | null;
+            resolution?: string | null;
+            resolved_at?: string | null;
+            run_id?: string | null;
+            run_url?: string | null;
+            state: "open" | "resolved";
+            title: string;
+            to: components["schemas"]["FlagRecipient"];
+            updated_at: string;
+        };
+        FlagListOut: {
+            data: components["schemas"]["FlagOut"][];
+            has_more: boolean;
+        };
+        FlagOut: {
+            agent: components["schemas"]["FlagAgent"];
+            body?: string | null;
+            created_at: string;
+            document_number?: string | null;
+            id: string;
+            key: string;
+            kind: string;
+            line?: string | null;
+            link?: string | null;
+            report?: string | null;
+            resolution?: string | null;
+            resolved_at?: string | null;
+            run_id?: string | null;
+            run_url?: string | null;
+            state: "open" | "resolved";
+            title: string;
+            to: components["schemas"]["FlagRecipient"];
+            updated_at: string;
+        };
+        FlagRecipient: {
+            email?: string | null;
+            id?: string | null;
+            name?: string | null;
+            type: "user" | "group";
+        };
+        FlagResolveBody: {
+            resolution?: string | null;
         };
         FleaEditLintFinding: {
             doc_url: string;
@@ -127783,6 +127902,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RailConversationOut"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_flags_api_v1_agent_flags_get: {
+        parameters: {
+            query?: {
+                agent?: string | null;
+                report?: string | null;
+                state?: "open" | "resolved" | "all";
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    raise_agent_flag_api_v1_agent_flags_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagChangeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_flag_api_v1_agent_flags__flag_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                flag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                flag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagResolveBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagChangeOut"];
                 };
             };
             401: {

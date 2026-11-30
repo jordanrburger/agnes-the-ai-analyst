@@ -51,6 +51,15 @@ has the scripts and the full audit loop.
    - The panel waits for `usePanelSettled`: its queries and the schedules.
    - A new query whose answer moves something (a card, a line, a button that
      appears) joins its region's gate. It must never paint after the reveal.
+   - A part the person has seen before may be drawn from what this browser
+     remembers of it, instead of waiting for its query. The query then
+     confirms it in the background (`revealHints.ts`). This covers the
+     schedule line of the header, the Computer button, the approval level,
+     whether a run card ends the transcript, and the live state of a
+     connection card. The problems note waits for the schedules unless this
+     browser last saw the agent, with its schedules loaded, without a note.
+     Remember only ids, times, enums, flags and in-app link targets, never
+     names or text. The first visit to an agent waits as before.
    - A fallback timer (`FIRST_PAINT_HOLD_MS`) is only a safety net, and the
      reveal must not depend on it.
    - Rounds 1, 3, 4 and 13 found: a list that reshuffled, cards that popped in

@@ -1021,6 +1021,10 @@ query timeout), and beyond **Built-in table queries waiting**
 answers `429` with `Retry-After`, and its audit record says `internal_busy`.
 Raise the number of copies only together with the server's memory limit.
 
+When statement preparation refuses a query over a built-in table, its audit
+record includes a hash of the statement and the built-in table IDs. Execution
+requests use `query.internal` and dry runs use `query.dry_run`.
+
 **Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
 default 500), in the same place, caps how often one report's data may be
 refreshed in a day, all its readers together. Every run with a reader's own
