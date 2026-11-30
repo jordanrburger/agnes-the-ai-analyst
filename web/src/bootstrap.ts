@@ -385,3 +385,17 @@ export function readBootstrap(doc: Document = document): Bootstrap {
   if (!el?.textContent) throw new BootstrapMissingError()
   return parseBootstrap(el.textContent)
 }
+
+let guardsRead: { text: string; guards: Record<string, boolean> } | null = null
+
+export function guardOn(name: string): boolean {
+  if (typeof document === 'undefined') return true
+  try {
+    const text = document.getElementById('agnes-bootstrap')?.textContent ?? ''
+    if (guardsRead?.text !== text)
+      guardsRead = { text, guards: parseBootstrap(text).flags?.guards ?? {} }
+    return guardsRead.guards[name] !== false
+  } catch {
+    return true
+  }
+}

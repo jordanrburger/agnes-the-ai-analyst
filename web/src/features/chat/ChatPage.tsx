@@ -224,7 +224,7 @@ import { isRecipient, rowStatus } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
-import type { Bootstrap } from '../../bootstrap'
+import { guardOn, type Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 import { ChatLoading } from './ChatLoading'
 import {
@@ -489,6 +489,7 @@ export const ChatPage = ({
   const lookupThread =
     agentConversations &&
     (row ? rowThread === 'main' || rowThread === 'topic' : chatId !== null && !sessions.isPending)
+  const [topicsOn] = useState(() => guardOn('agent_topics'))
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
@@ -501,7 +502,7 @@ export const ChatPage = ({
   const topic = useQuery({
     queryKey: ['chat', 'topic', chatId],
     queryFn: () => client.topic(chatId ?? ''),
-    enabled: chatId !== null && lookupThread && !rail.isPending && !railRow,
+    enabled: chatId !== null && lookupThread && topicsOn && !rail.isPending && !railRow,
     retry: false,
     meta: { errorShownInline: true },
   })
@@ -511,7 +512,8 @@ export const ChatPage = ({
     row !== undefined ||
     railRow !== undefined ||
     (!sessions.isPending &&
-      (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
+      (!lookupThread ||
+        (!rail.isPending && (railRow !== undefined || !topicsOn || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({

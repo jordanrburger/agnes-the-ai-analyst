@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useRef } from 'react'
+import { createContext, useCallback, useContext, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
+import { guardOn } from '../../bootstrap'
 import { profileKeys, type ApprovalLevel } from '../me-profile/api'
 import {
   APPROVAL_LEVEL_NAMES,
@@ -82,10 +83,11 @@ export function useChatApprovalLevel({
   const agent = !isDefault && agentId ? agentId : null
   const hintKey = agent ?? 'default'
   const queryKey = [...APPROVAL_LEVEL_QUERY_KEY, hintKey]
-  const hinted = known ? rememberedLevel(hintKey) : undefined
+  const [levelsOn] = useState(() => guardOn('approval_levels'))
+  const hinted = known && levelsOn ? rememberedLevel(hintKey) : undefined
   const read = useQuery({
     queryKey,
-    enabled: known,
+    enabled: known && levelsOn,
     initialData: hinted,
     initialDataUpdatedAt: 0,
     staleTime: 30_000,
@@ -153,12 +155,12 @@ export function useChatApprovalLevel({
     if (!pending.current.delete(requestId)) return
     if (decision === 'allow' || decision === 'allow_session') mutate.current('except_critical')
   }, [])
-  const data = read.data
+  const data = levelsOn ? read.data : null
   if (!data)
     return {
       level: null,
-      failed: read.isError,
-      pending: read.isPending,
+      failed: levelsOn && read.isError,
+      pending: levelsOn && read.isPending,
       stopAsking: { ...NO_STOP, settle },
     }
   const options = approvalLevelOptionsWithin(data.limit)
