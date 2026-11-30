@@ -365,7 +365,7 @@ function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
         />
       ),
       footer:
-        'Sessions started in this period. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.',
+        'Sessions active in this period, as in Sessions above. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.',
     },
   ]
 }

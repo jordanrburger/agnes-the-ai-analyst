@@ -63,7 +63,9 @@ def _organization_id(client: str, attrs: dict[str, Any]) -> str | None:
     found = (text.strip()[:64] or None) if text else None
     if found is not None:
         return found
-    signed_in = any(as_id(attrs.get(key)) for key in ("user.account_uuid", "user.account_id"))
+    signed_in = _email(attrs.get("user.email")) is not None or any(
+        as_id(attrs.get(key)) for key in ("user.account_uuid", "user.account_id")
+    )
     return None if signed_in else NO_ORGANIZATION
 
 
