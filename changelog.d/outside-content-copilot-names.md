@@ -3,4 +3,6 @@
   On the Copilot engine with a Claude model, the banner listed Agnes tools and `bash` as unclassified
   outside sources, so admin changes the person's approval level allows automatically waited for manual
   approval in nearly every conversation. Copilot tool names are now recognised whichever model serves
-  the chat.
+  the chat, and the upgrade removes the marks already recorded for Agnes's own tools from existing
+  conversations. Marks for `bash`, web and search tools, connectors and unrecognised tools stay, because
+  whether those read outside content depended on the call itself.
