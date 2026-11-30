@@ -5,8 +5,6 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
 import { AgentExchangeLine } from './AgentExchangeLine'
 import { exchangePlan } from './agentExchange'
-import { messageText } from './segments'
-import { stripTrailerFences } from './trailerFences'
 import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
 import {
@@ -21,7 +19,7 @@ import { ContextClearedDivider } from './ContextClearedDivider'
 import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
-import type { ChatMessage, ChatNotice, TranscriptItem, TranscriptState } from './model'
+import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
 import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
@@ -343,14 +341,14 @@ export const Transcript = ({
       )
     }
     const step = exchanges[index]
-    const exchangeRows = (step?.rows ?? []).map((exchange) => (
-      <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
-    ))
-    const { message } = item
+    const message = step?.message ?? item.message
+    const rowsAt = step?.rowsAt
     if (message.role === 'user')
       return (
         <Fragment key={message.id}>
-          {exchangeRows}
+          {(step?.rows ?? []).map((exchange) => (
+            <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
+          ))}
           {!step?.hidden && (
             <UserMessage
               message={message}
@@ -364,89 +362,74 @@ export const Transcript = ({
           ))}
         </Fragment>
       )
-    const copyBefore = (step?.pieces ?? [])
-      .flatMap((piece) =>
-        piece.kind === 'answer' && !piece.last
-          ? [stripTrailerFences(messageText(piece.message.parts)).trim()]
-          : [],
-      )
-      .filter(Boolean)
-      .join('\n\n')
-    const renderAnswer = (shown: ChatMessage, final: boolean, whole?: ChatMessage) => {
-      const latest = final && index === lastAnswer
-      const answer = (
-        <div key={shown.id} data-answer className="tw:empty:hidden">
-          <AssistantMessage
-            key={shown.id}
-            message={shown}
-            onRunDetails={
-              shown.producerRunId && onRunDetails
-                ? () => onRunDetails(shown.producerRunId!)
-                : undefined
-            }
-            identity={identity}
-            onFeedback={onFeedback}
-            onAskAgain={!shown.producerRunId && latest && onAskAgain ? onAskAgain : undefined}
-            latest={latest}
-            failed={
-              final &&
-              (shown.status === 'failed' ||
-                (() => {
-                  const next = state.items[index + 1]
-                  return next?.kind === 'notice' && next.notice.retry === true
-                })())
-            }
-            question={shown.producerRunId ? '' : questionBefore(state.items, index)}
-            asked={shown.producerRunId ? '' : askedBefore(state.items, index)}
-            replyAfter={replyAfter(state.items, index)}
-            decisions={state.decisions}
-            decisionHandlers={decisionHandlers}
-            suggest={latest && index > lastUser && suggest ? suggest : undefined}
-            setupSuggest={final && index === setupAt && suggest ? suggest : undefined}
-            viewAsk={viewAsk}
-            artifactCards={artifactCards ?? undefined}
-            scheduleProposals={scheduleProposals}
-            settingsChanges={settingsChanges}
-            conversationalAgents={conversationalAgents}
-            chatConnections={chatConnections}
-            workflowRunCards={workflowRunCards}
-            packageAccess={packageAccess}
-            chatId={notes.chatId ?? undefined}
-            fileChips={fileChips ?? undefined}
-            citations={citations ?? undefined}
-            documentPreview={documentPreview}
-            paneErrored={paneErrored}
-            onOpenApp={onOpenApp}
-            pinToHome={pinToHome}
-            onBadAnswer={onBadAnswer}
-            canFix={canFixAnswer && latest && !shown.producerRunId}
-            resultOnly={resultOnly}
-            footless={!final}
-            copyBefore={final ? copyBefore : ''}
-            whole={whole}
-          />
-        </div>
-      )
-      const runId = postedRunId(shown)
-      return runId ? (
-        <div key={shown.id} data-run-ids={runId}>
-          {answer}
-        </div>
-      ) : (
-        answer
-      )
-    }
-    if (!step?.pieces) return renderAnswer(message, true)
-    return (
-      <Fragment key={message.id}>
-        {step.pieces.map((piece) =>
-          piece.kind === 'row' ? (
-            <AgentExchangeLine key={piece.row.key} exchange={piece.row} identity={identity} />
-          ) : (
-            renderAnswer(piece.message, piece.last, piece.whole)
-          ),
-        )}
-      </Fragment>
+    const answer = (
+      <div key={message.id} data-answer className="tw:empty:hidden">
+        <AssistantMessage
+          key={message.id}
+          message={message}
+          onRunDetails={
+            message.producerRunId && onRunDetails
+              ? () => onRunDetails(message.producerRunId!)
+              : undefined
+          }
+          identity={identity}
+          onFeedback={onFeedback}
+          onAskAgain={
+            !message.producerRunId && index === lastAnswer && onAskAgain ? onAskAgain : undefined
+          }
+          latest={index === lastAnswer}
+          failed={
+            message.status === 'failed' ||
+            (() => {
+              const next = state.items[index + 1]
+              return next?.kind === 'notice' && next.notice.retry === true
+            })()
+          }
+          question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          asked={message.producerRunId ? '' : askedBefore(state.items, index)}
+          replyAfter={replyAfter(state.items, index)}
+          decisions={state.decisions}
+          decisionHandlers={decisionHandlers}
+          suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+          setupSuggest={index === setupAt && suggest ? suggest : undefined}
+          viewAsk={viewAsk}
+          artifactCards={artifactCards ?? undefined}
+          scheduleProposals={scheduleProposals}
+          settingsChanges={settingsChanges}
+          conversationalAgents={conversationalAgents}
+          chatConnections={chatConnections}
+          workflowRunCards={workflowRunCards}
+          packageAccess={packageAccess}
+          chatId={notes.chatId ?? undefined}
+          fileChips={fileChips ?? undefined}
+          citations={citations ?? undefined}
+          documentPreview={documentPreview}
+          paneErrored={paneErrored}
+          onOpenApp={onOpenApp}
+          pinToHome={pinToHome}
+          onBadAnswer={onBadAnswer}
+          canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
+          resultOnly={resultOnly}
+          exchangeAt={
+            rowsAt && rowsAt.size > 0
+              ? (toolUseId) => {
+                  const exchange = rowsAt.get(toolUseId)
+                  return exchange ? (
+                    <AgentExchangeLine exchange={exchange} identity={identity} />
+                  ) : null
+                }
+              : undefined
+          }
+        />
+      </div>
+    )
+    const runId = postedRunId(message)
+    return runId ? (
+      <div key={message.id} data-run-ids={runId}>
+        {answer}
+      </div>
+    ) : (
+      answer
     )
   }
 

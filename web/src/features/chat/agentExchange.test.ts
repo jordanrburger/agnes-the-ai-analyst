@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentMessageBody, exchangeMessages, exchangePlan } from './agentExchange'
-import type { ChatMessage, MessagePart, ToolPart, TranscriptItem } from './model'
+import type { MessagePart, ToolPart, TranscriptItem } from './model'
 
 const FRAME =
   'Message from agent "TEAG3109 Probe". Reply with message_agent(to="TEAG3109 Probe") when an answer is expected.'
@@ -40,17 +40,11 @@ describe('agentMessageBody', () => {
   })
 })
 
-const shape = (step: ReturnType<typeof exchangePlan>[number] | undefined) =>
-  step?.pieces?.map((piece) =>
-    piece.kind === 'row'
-      ? `row:${piece.row.entries.map((entry) => entry.kind).join(',')}`
-      : `answer${piece.last ? '(last)' : ''}:${piece.message.parts
-          .map((part) => (part.type === 'text' ? part.text : part.type))
-          .join('|')}`,
-  )
+const texts = (step: ReturnType<typeof exchangePlan>[number] | undefined) =>
+  step?.message?.parts.map((part) => (part.type === 'text' ? part.text : part.type))
 
 describe('exchangePlan', () => {
-  it('keeps what the agent tells its person and folds only the exchange, in order', () => {
+  it('keeps what the agent tells its person and folds only the agent-to-agent turn', () => {
     const items = [
       user('u1', 'zeptej se ho jak se má?'),
       assistant('m1', [
@@ -66,11 +60,8 @@ describe('exchangePlan', () => {
       ]),
     ]
     const plan = exchangePlan(items)
-    expect(shape(plan[1])).toEqual([
-      'answer:Pošlu agentovi zprávu.',
-      'row:out',
-      'answer(last):Zeptal jsem se ho.',
-    ])
+    expect(plan[1]?.message).toBeUndefined()
+    expect(plan[1]?.rowsAt?.get('t1')?.entries.map((entry) => entry.kind)).toEqual(['out'])
     expect(plan[2]?.hidden).toBe(true)
     const reply = plan[2]?.rows[0]
     expect(reply && exchangeMessages(reply)).toBe(2)
@@ -79,63 +70,20 @@ describe('exchangePlan', () => {
       'Agent odpověděl, poděkuju mu.',
       'Díky!',
     ])
-    expect(shape(plan[3])).toEqual(['answer(last):Probe odpověděl: mám se dobře.'])
+    expect(plan[3]?.rowsAt?.size).toBe(0)
+    expect(texts(plan[3])).toEqual(['tool', 'Probe odpověděl: mám se dobře.'])
   })
 
-  it('does not merge two sends to one agent across a result shown between them', () => {
-    const query: MessagePart = {
-      type: 'tool',
-      tool: 'query',
-      tool_use_id: 'q',
-      state: 'output-available',
-      args: {},
-    }
+  it('starts a new line when the agent says something between two sends', () => {
     const plan = exchangePlan([
       user('u1', 'ask Probe, then send it the total'),
-      assistant('m1', [sent('t1', 'Context?'), query, sent('t2', 'Total is 3')]),
+      assistant('m1', [
+        sent('t1', 'Context?'),
+        { type: 'text', text: 'Total is 3.' },
+        sent('t2', 'Total is 3'),
+      ]),
     ])
-    expect(shape(plan[1])).toEqual(['row:out', 'answer(last):tool', 'row:out'])
-  })
-
-  it('keeps the files and the evidence of a split answer on its last part', () => {
-    const file = { id: 'f1' } as unknown as NonNullable<ChatMessage['files']>[number]
-    const items = [
-      user('u1', 'total, then tell Billing'),
-      {
-        kind: 'message',
-        message: {
-          id: 'm1',
-          role: 'assistant',
-          files: [file],
-          parts: [
-            { type: 'text', text: 'Total is 3.' },
-            sent('t1', 'Total is 3.'),
-            { type: 'text', text: 'I told Billing.' },
-          ],
-        },
-      } as TranscriptItem,
-    ]
-    const pieces = exchangePlan(items)[1]?.pieces ?? []
-    const answers = pieces.flatMap((piece) => (piece.kind === 'answer' ? [piece] : []))
-    expect(answers.map((piece) => piece.message.files?.length ?? 0)).toEqual([0, 1])
-    expect(answers[1]?.whole?.parts.map((part) => (part.type === 'text' ? part.text : ''))).toEqual(
-      ['Total is 3.', 'I told Billing.'],
-    )
-  })
-
-  it('keeps the footer on the spoken part when only a silent step follows the last send', () => {
-    const whoami: MessagePart = {
-      type: 'tool',
-      tool: 'mcp__agnes__whoami',
-      tool_use_id: 'w',
-      state: 'output-available',
-      args: {},
-    }
-    const plan = exchangePlan([
-      user('u1', 'total, then tell Billing'),
-      assistant('m1', [{ type: 'text', text: 'Total is 3.' }, sent('t1', 'Total is 3.'), whoami]),
-    ])
-    expect(shape(plan[1])).toEqual(['answer(last):Total is 3.|tool', 'row:out'])
+    expect([...(plan[1]?.rowsAt?.keys() ?? [])]).toEqual(['t1', 't2'])
   })
 
   it('leaves a refused message as an ordinary step', () => {
@@ -144,6 +92,7 @@ describe('exchangePlan', () => {
       result: { status: 'denied', reason: 'agent_not_runnable' },
     }
     const plan = exchangePlan([assistant('m1', [{ type: 'text', text: 'Sending.' }, refused])])
-    expect(plan[0]?.pieces).toBeUndefined()
+    expect(plan[0]?.rowsAt).toBeUndefined()
+    expect(plan[0]?.message).toBeUndefined()
   })
 })
