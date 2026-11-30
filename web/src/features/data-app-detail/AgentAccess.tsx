@@ -19,6 +19,7 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { SettingRow } from '../../patterns/SettingRow'
 import { toast } from '../../patterns/toast'
+import { useAgentAccessQuery } from './queries'
 import { agentAccessNeedsPostgres, agentViewsSwitchedOff, dataAppDetailApi } from './api'
 import { problemText } from './agentAccessProblems'
 import { AGENT_ACCESS_QUERY_KEY } from './keys'
@@ -620,11 +621,7 @@ export function AgentAccessBlock({
   const key = AGENT_ACCESS_QUERY_KEY(slug)
   const [infoOpen, setInfoOpen] = useState(false)
   const [problems, setProblems] = useState<AgentAccessProblem[]>([])
-  const query = useQuery({
-    queryKey: key,
-    queryFn: () => client.agentAccess(slug),
-    retry: false,
-  })
+  const query = useAgentAccessQuery(api, slug)
 
   const toggle = useMutation({
     meta: { errorShownInline: true },

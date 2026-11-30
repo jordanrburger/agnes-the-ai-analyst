@@ -24,6 +24,7 @@ import { durationWords } from './deploymentFormat'
 import { JobRunDialog } from './JobRunDialog'
 import { JOB_RUN_QUERY_KEY, JOB_RUNS_QUERY_KEY, JOBS_QUERY_KEY } from './keys'
 import { jobRunMark } from './present'
+import { useJobsQuery } from './queries'
 import type { DataAppDetail, DataAppJob, DataAppJobRun, DataAppJobRunDetail } from './types'
 
 const POLL_MS = 5000
@@ -34,7 +35,7 @@ const ENDING: Record<string, string> = {
   lost: 'Its container was gone before it finished',
 }
 
-function outcomeLine(run: DataAppJobRun): string {
+export function outcomeLine(run: DataAppJobRun): string {
   return ENDING[run.status] || run.summary
 }
 
@@ -270,12 +271,7 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
   const [linkTaken, setLinkTaken] = useState(false)
   const [runsOf, setRunsOf] = useState<DataAppJob | null>(null)
   const [asking, setAsking] = useState<DataAppJob | null>(null)
-  const list = useQuery({
-    queryKey: JOBS_QUERY_KEY(app.slug),
-    queryFn: () => client.jobs(app.slug),
-    refetchInterval: (query) =>
-      query.state.data?.data.some((job) => job.last_run?.status === 'running') ? POLL_MS : false,
-  })
+  const list = useJobsQuery(api, app.slug)
   const start = useMutation({
     mutationFn: ({ job, params }: { job: DataAppJob; params?: Record<string, unknown> }) =>
       client.runJob(app.slug, job.name, params),

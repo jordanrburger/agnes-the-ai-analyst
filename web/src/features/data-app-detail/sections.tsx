@@ -83,7 +83,6 @@ import {
   DETAIL_QUERY_KEY,
   LOGS_QUERY_KEY,
   SECRETS_QUERY_KEY,
-  TABLES_QUERY_KEY,
   FILES_QUERY_KEY,
 } from './keys'
 import {
@@ -94,6 +93,11 @@ import {
 } from './types'
 import { pluralize } from '../../patterns/pluralize'
 import { formatBytes } from '../../patterns/numberFormat'
+import { parseEnv } from './env'
+import { useSecretsQuery, useTablesQuery } from './queries'
+import { sectionVisibility } from './sectionVisibility'
+import { IDLE_TIMEOUT_DEFAULT, formatIdleTimeout } from './summaries'
+import type { SectionSummaries } from './useSectionSummaries'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -134,19 +138,9 @@ const CRITICALITY_OPTIONS: SelectOption[] = [
   { value: '3', label: '3 — Everyday: grow it only when it keeps struggling' },
 ]
 
-const IDLE_TIMEOUT_DEFAULT = 1800
 const IDLE_TIMEOUT_PRESETS = [60, 300, 900, 1800, 3600, 7200, 21600, 43200, 86400, 172800]
 const IDLE_TIMEOUT_MAX_MINUTES = 2880
 const IDLE_TIMEOUT_CUSTOM = 'custom'
-
-function formatIdleTimeout(seconds: number): string {
-  if (seconds % 3600 === 0) {
-    const hours = seconds / 3600
-    return pluralize(hours, 'hour')
-  }
-  const minutes = seconds / 60
-  return pluralize(minutes, 'minute')
-}
 
 const ADMIN_ONLY = 'Only an admin can set it'
 
@@ -225,25 +219,6 @@ function idleSecondsToSave(values: Record<string, unknown>, current: number): nu
   return minutes === Math.round(current / 60) ? current : Math.round(minutes) * 60
 }
 
-interface EnvRow {
-  name: string
-  value: string
-}
-
-function parseEnv(raw: string | null | undefined): EnvRow[] {
-  if (!raw) return []
-  try {
-    const obj: unknown = JSON.parse(raw)
-    if (!obj || typeof obj !== 'object') return []
-    return Object.entries(obj as Record<string, unknown>).map(([name, value]) => ({
-      name,
-      value: typeof value === 'string' ? value : String(value),
-    }))
-  } catch {
-    return []
-  }
-}
-
 function identityNoteOwner(ownerEmail: string): string {
   return (
     "Viewers see data under the app owner's grants (" +
@@ -298,6 +273,7 @@ interface SectionsContext {
   openShare?: () => void
   codeOpen?: boolean | null
   onCodeOpenChange?: (open: boolean) => void
+  summaries?: SectionSummaries
 }
 
 interface AccessRow {
@@ -881,10 +857,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
   const [secret, setSecret] = useState(false)
   const [removing, setRemoving] = useState<EnvironmentRow | null>(null)
 
-  const secrets = useQuery({
-    queryKey: SECRETS_QUERY_KEY(app.slug),
-    queryFn: () => client.secrets(app.slug),
-  })
+  const secrets = useSecretsQuery(api, app.slug)
   const rows: EnvironmentRow[] = [
     ...parseEnv(app.env).map((v) => ({
       name: v.name,
@@ -1048,11 +1021,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
 }
 
 function DataTablesSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
-  const client = useMemo(() => dataAppDetailApi(api), [api])
-  const list = useQuery({
-    queryKey: TABLES_QUERY_KEY(app.slug),
-    queryFn: () => client.tables(app.slug),
-  })
+  const list = useTablesQuery(api, app.slug)
 
   const columns: Column<DataAppTable>[] = [
     { id: 'table', header: 'Table', cell: (t) => <code>{t.table_name}</code> },
@@ -1524,6 +1493,8 @@ export function asideSections(app: DataAppDetail, ctx: AsideContext): DetailSect
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
+  const visible = sectionVisibility(app, ctx)
+  const summary = ctx.summaries
   if (app.my_labels != null) {
     sections.push({
       id: 'labels',
@@ -1569,28 +1540,22 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
-  if (
-    app.kind === 'hosted' &&
-    ctx.agentAccess &&
-    ctx.canManage &&
-    app.my_role !== 'collaborator' &&
-    !app.is_draft
-  ) {
+  if (visible.agents) {
     sections.push({
       id: 'agents',
       icon: <Bot aria-hidden size={16} />,
       title: 'Agents',
-      meta: 'Which agents can read this app',
+      meta: summary?.agents ?? 'Which agents can read this app',
       collapsible: 'closed',
       body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
     })
   }
-  if (app.kind === 'hosted' && ctx.agentAccess && !app.is_draft) {
+  if (visible.signals) {
     sections.push({
       id: 'signals',
       icon: <Bell aria-hidden size={16} />,
       title: 'Signals',
-      meta: 'Which signals from this app reach your Inbox and Home',
+      meta: summary?.signals ?? 'Which signals from this app reach your Inbox and Home',
       collapsible: 'closed',
       body: (
         <SignalsBlock
@@ -1636,7 +1601,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'settings',
       icon: <Settings aria-hidden size={16} />,
       title: 'Runtime settings',
-      meta: 'Sleep time, size and environment variables',
+      meta: summary?.settings ?? 'Sleep time, size and environment variables',
       collapsible: 'closed',
       body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
@@ -1644,7 +1609,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'environment',
       icon: <KeyRound aria-hidden size={16} />,
       title: 'Variables & secrets',
-      meta: 'Values the app reads; secrets are encrypted and write-only',
+      meta: summary?.environment ?? 'Values the app reads; secrets are encrypted and write-only',
       collapsible: 'closed',
       body: <EnvironmentSection api={ctx.api} app={app} />,
     })
@@ -1656,22 +1621,22 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
-    if (!app.is_draft && app.repo_mode === 'internal') {
+    if (visible.jobs) {
       sections.push({
         id: 'jobs',
         icon: <Timer aria-hidden size={16} />,
         title: 'Jobs',
-        meta: 'Commands the app runs on a schedule',
+        meta: summary?.jobs ?? 'Commands the app runs on a schedule',
         collapsible: jobRunLink() || window.location.hash === '#jobs' ? 'open' : 'closed',
         body: <JobsSection api={ctx.api} app={app} />,
       })
     }
-    if (!app.is_draft) {
+    if (visible.tables) {
       sections.push({
         id: 'data-tables',
         icon: <Table aria-hidden size={16} />,
         title: 'App-owned tables',
-        meta: 'Tables the app writes its own data to',
+        meta: summary?.tables ?? 'Tables the app writes its own data to',
         collapsible: 'closed',
         body: <DataTablesSection api={ctx.api} app={app} />,
       })
@@ -1680,7 +1645,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'files',
       icon: <FileText aria-hidden size={16} />,
       title: 'Files',
-      meta: 'Uploads the app can read at runtime',
+      meta: summary?.files ?? 'Uploads the app can read at runtime',
       collapsible: 'closed',
       body: <FilesSection api={ctx.api} app={app} form={ctx.form} />,
     })
