@@ -281,7 +281,6 @@ function AgentsRoute() {
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
-    enabled: paintGate,
     refetchInterval: 30_000,
   })
   const templateQuery = useQuery({
