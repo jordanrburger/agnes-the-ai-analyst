@@ -1284,7 +1284,10 @@ class LiveDataService:
                 if include_fetches
                 else None
             )
-            entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy, publish)
+            from src.refresh_auth_cache import refresh_scope
+
+            with refresh_scope(viewer):
+                entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy, publish)
             ran = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
             with _viewer_cache_reachable():
                 inputs = (

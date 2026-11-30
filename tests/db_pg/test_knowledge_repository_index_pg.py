@@ -63,6 +63,11 @@ def _index_now(user_id: str = "analyst1") -> dict:
     return run({"user_id": user_id})
 
 
+@pytest.fixture(autouse=True)
+def _mirror_on(world, search_index_mirror_on):
+    return None
+
+
 @pytest.fixture
 def vault(world):
     _create(world, world.tokens.owner)
@@ -725,6 +730,34 @@ def test_a_direct_delete_move_and_clear_reach_the_mirror_without_the_sync(vault)
     assert "knowledge-base/personal/vet.md" not in paths
     assert "knowledge-base/topics/standup.md" not in paths
     assert "knowledge-base/topics/daily.md" in paths
+
+    index.clear("analyst1")
+    assert _mirrored_paths() == {}
+
+
+def test_a_move_a_delete_and_a_clear_leave_no_copy_while_the_mirror_is_off(vault):
+    from app import instance_config
+    from app.secrets import _state_dir
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    standup, daily = "knowledge-base/topics/standup.md", "knowledge-base/topics/daily.md"
+    (_state_dir() / "instance.yaml").write_text("features:\n  search_index_mirror: false\n")
+    instance_config.reset_cache()
+
+    def mirrored() -> set[str]:
+        return {
+            r.p
+            for r in _mirror("SELECT DISTINCT metadata ->> 'path' AS p FROM search_documents WHERE kind = 'note_chunk'")
+        }
+
+    index.move_file("analyst1", standup, daily, vault.head)
+    assert standup not in mirrored() and daily not in mirrored()
+
+    vet = "knowledge-base/personal/vet.md"
+    assert vet in mirrored()
+    index.delete_files("analyst1", [vet])
+    assert vet not in mirrored()
 
     index.clear("analyst1")
     assert _mirrored_paths() == {}

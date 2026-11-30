@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 
 MAX_AGE_S = 600.0
 SHARED = object()
+UNLISTED = object()
 
 
 class RefreshAuthCache:
@@ -25,6 +26,7 @@ class RefreshAuthCache:
         self._deadline = time.monotonic() + max_age_s
         self._lock = threading.Lock()
         self._values: dict[Hashable, Any] = {}
+        self._schemas: dict[Hashable, dict[str, Any]] = {}
         self._closed = False
 
     def _live(self) -> bool:
@@ -33,6 +35,7 @@ class RefreshAuthCache:
         if time.monotonic() >= self._deadline:
             self._closed = True
             self._values.clear()
+            self._schemas.clear()
             return False
         return True
 
@@ -40,6 +43,22 @@ class RefreshAuthCache:
         with self._lock:
             self._closed = True
             self._values.clear()
+            self._schemas.clear()
+
+    def tool_schema(self, namespace: Hashable, name: str) -> Any:
+        with self._lock:
+            if not self._live():
+                return UNLISTED
+            listed = self._schemas.get(namespace)
+            if listed is None or name not in listed:
+                return UNLISTED
+            return copy.deepcopy(listed[name])
+
+    def publish_tool_schemas(self, namespace: Hashable, schemas: dict[str, Any]) -> None:
+        held = copy.deepcopy(schemas)
+        with self._lock:
+            if self._live():
+                self._schemas[namespace] = held
 
     def lookup(self, key: Hashable, compute: Callable[[], T]) -> T:
         with self._lock:
@@ -105,6 +124,32 @@ def without_refresh_cache() -> Iterator[None]:
         yield
     finally:
         _bypass.reset(token)
+
+
+def _schema_store(namespace: Hashable) -> RefreshAuthCache | None:
+    store = _store.get()
+    if store is None or _bypass.get() or namespace is None:
+        return None
+    try:
+        hash(namespace)
+    except TypeError:
+        return None
+    return store
+
+
+def tool_schemas_cached(namespace: Hashable) -> bool:
+    return _schema_store(namespace) is not None
+
+
+def cached_tool_schema(namespace: Hashable, name: str) -> Any:
+    store = _schema_store(namespace)
+    return UNLISTED if store is None else store.tool_schema(namespace, name)
+
+
+def publish_tool_schemas(namespace: Hashable, schemas: dict[str, Any]) -> None:
+    store = _schema_store(namespace)
+    if store is not None:
+        store.publish_tool_schemas(namespace, schemas)
 
 
 def refresh_cached(
@@ -173,3 +218,26 @@ def tools_for_source(repo: Any, source_id: Any) -> Any:
     return refresh_cached(
         ("tool_registry.list_for_source", source_id), lambda: repo.list_for_source(source_id), on=repo
     )
+
+
+def reader_stack_tables(user: Any, conn: Any, compute: Callable[[], list[str]]) -> list[str]:
+    if _store.get() is None or _bypass.get() or not isinstance(user, dict):
+        return compute()
+    user_id = str(user.get("id") or "")
+    if not user_id or _principal(user) != user_id:
+        return compute()
+    from app.auth.elevation import admin_reach, elevation_paused
+    from app.auth.super_admin import user_reaches_private_content
+    from app.instance_config import get_stack_auto_membership
+    from src.rbac import _credential_surface
+
+    key = (
+        "rbac.stack_table_ids",
+        user_id,
+        _credential_surface(user),
+        elevation_paused(user_id),
+        admin_reach(user_id, conn),
+        user_reaches_private_content(user_id, conn),
+        get_stack_auto_membership(),
+    )
+    return refresh_cached(key, compute, principal=user_id, on=_NO_REPOSITORY if conn is None else conn)

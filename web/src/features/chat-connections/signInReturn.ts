@@ -55,11 +55,12 @@ export const signInMessage = (
   items: readonly TranscriptItem[],
   chatId: string,
   sourceId: string,
+  knownName?: string | null,
 ): string | null => {
   const last = [...items].reverse().find((item) => item.kind === 'message')
   if (last?.kind !== 'message') return null
   const message = last.message
   if (message.role !== 'assistant' || message.streaming) return null
-  const name = cardName(message, sourceId, chatId)
-  return name ? `I signed in to ${name}. Please continue.` : null
+  const onCard = cardName(message, sourceId, chatId)
+  return onCard ? `I signed in to ${knownName || onCard}. Please continue.` : null
 }

@@ -2410,7 +2410,7 @@ ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
-Where your admin has turned on better search, a search with several words finds
+Where better search is on (your admin can change it), a search with several words finds
 artifacts that contain any of them, not only those with every word, so a
 question in your own words still finds the document; the best match comes
 first. Put words in quotes to search for an exact phrase, and put a minus in

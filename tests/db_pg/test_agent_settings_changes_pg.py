@@ -997,3 +997,64 @@ def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(set
     assert texts[1].endswith("\nwhat changed?")
     assert told == {applied: "applied"}
     assert texts[2] == "thanks"
+
+
+def test_a_turn_resumed_by_the_persons_card_answer_stays_their_turn(settings_world, tmp_path):
+    import asyncio
+    import dataclasses
+
+    from app.chat import approval_level
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, DeliveryOutcome
+    from app.chat.persistence import ChatRepository
+    from app.chat.turn_context import read_turn
+    from app.coordination.factory import reset_coordination_for_tests
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle, _make_workdir_mgr
+
+    world = settings_world
+    repo = ChatRepository(None)
+    manager = ChatManager(
+        provider=SimpleNamespace(),
+        workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+    def _park(live, request_id):
+        frame = {"type": "approval_request", "request_id": request_id, "tool": "mcp__agnes__src.read", "durable": True}
+        live.pending_approvals[request_id] = frame
+        manager._park_approval(live, frame)
+
+    async def _resume(by_person):
+        session = _live_turn(world)
+        origin = read_turn(session.id).message_id
+        live = _attach_fake_live_with_fake_handle(manager, session.id, OWNER, FakeWS())
+        live.turn_message_id = origin
+        _park(live, "req-1")
+        live.pending_approvals.clear()
+        live.approval_origin_messages.clear()
+        live.turn_message_id = None
+        plain = manager._config
+        manager._config = dataclasses.replace(plain, harness="copilot")
+        try:
+            await manager._restore_parked_approvals(live, announce=False)
+        finally:
+            manager._config = plain
+        resumed = await manager._resume_parked_approval(live, "req-1", "allow", by_person=by_person)
+        turn = read_turn(session.id)
+        return (
+            resumed.outcome,
+            turn.message_id == origin,
+            approval_level.is_human_turn(OWNER, session.id, world.agent_id),
+        )
+
+    async def _run():
+        return await _resume(True), await _resume(False)
+
+    try:
+        by_person, by_rule = asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert by_person == (DeliveryOutcome.ACCEPTED_LOCAL, True, True)
+    assert by_rule == (DeliveryOutcome.ACCEPTED_LOCAL, False, False)

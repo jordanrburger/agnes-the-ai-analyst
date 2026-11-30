@@ -242,6 +242,8 @@ def test_reactions_are_listed_rate_the_turn_and_reach_the_agent_once(client: Tes
     untold = reactions.untold(chat_id)
     assert [(row["emoji"], row["excerpt"]) for row in untold] == [("👍", "Revenue grew 8 %.")]
     assert "Revenue grew 8 %." in reactions.note_for(untold)
+    assert reactions.untold(chat_id, frozenset({("t1", "b1", "👍")})) == untold
+    assert reactions.untold(chat_id, frozenset({("t1", "b1", "❤️")})) == []
     reactions.mark_told(chat_id, untold)
     assert reactions.untold(chat_id) == []
 

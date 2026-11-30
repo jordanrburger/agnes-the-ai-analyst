@@ -17,6 +17,8 @@ export const activityLabel = (activity: Activity | null): string => {
         !isSilentTool(activity.tool)
         ? `${DRAFTING[plainToolName(activity.tool)] ?? stepLabels(activity.tool, {}).present}…`
         : 'Thinking…'
+    case 'reaction':
+      return activity.emoji ? `Considering your ${activity.emoji}…` : 'Considering your reaction…'
     default:
       return 'Thinking…'
   }

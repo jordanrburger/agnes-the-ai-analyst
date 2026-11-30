@@ -3508,6 +3508,7 @@ JOB_POSTURE: dict[str, str] = {
     "memory-use-judge": "job.run",
     "corpus-chunks-embed": "job.run",
     "corpus-chunks-pages": "job.run",
+    "collections-search-mirror": "job.run",
     "graph-record-reconcile": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",

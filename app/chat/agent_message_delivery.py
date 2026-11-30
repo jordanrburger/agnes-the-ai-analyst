@@ -181,6 +181,7 @@ async def send(manager: Any, *, session_id: str, caller_user_id: str, caller_ema
     return {
         "status": "sent",
         "to": service.agent_label(target.agent),
+        "agent_id": str(target.agent["id"]),
         "conversation_id": receiving.id,
         "note": SENT_NOTE,
     }

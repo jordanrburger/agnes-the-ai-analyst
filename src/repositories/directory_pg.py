@@ -1734,6 +1734,21 @@ class DirectoryPgRepository:
                 derive(conn, {person_id} | people_referring_to(conn, address), locked=True)
         return removed
 
+    def shown_people_revision(self) -> str:
+        with self._engine.connect() as conn:
+            return str(
+                conn.execute(
+                    sa.text(
+                        """SELECT md5(coalesce(string_agg(email, ',' ORDER BY email), ''))
+                             FROM (SELECT email FROM user_org_attributes
+                                   UNION
+                                   SELECT lower(email) FROM users
+                                    WHERE deactivated_at IS NULL AND active IS NOT FALSE
+                                      AND COALESCE(kind, 'human') NOT IN ('service', 'system')) shown"""
+                    )
+                ).scalar_one()
+            )
+
     def departed_emails(self) -> set[str]:
         with self._engine.connect() as conn:
             return {

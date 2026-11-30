@@ -553,7 +553,11 @@ swap, a pause or a kill no longer retires them, and the Inbox row lives 30
 days. An answer to a parked card starts a resume turn: `user_msg` with
 `approval_resume` and no visible message, for which the runner calls
 `handle_pending_permission_request` instead of sending text; a sharing grant
-for a critical card is given to that new turn. Any other new message
+for a critical card is given to that new turn. When a person answered the
+card, the resume turn records the message of the turn that raised it
+(`origin_message_id` on the parked frame), so it stays that person's verified
+human turn and their approval level keeps applying to the next tool call; an
+answer that no person gave leaves the resume turn without one. Any other new message
 supersedes the parked cards: the manager resolves them as `superseded`, and
 the runner aborts the pending work and prefixes the message with a note that
 names the action and asks the agent to request it again at the end of its

@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.artifacts import search_mirror
-from src.search.index_mirror import mirror_safely
+from src.search.index_mirror import mirror_enabled, mirror_safely
 
 
 @dataclass(frozen=True)
@@ -161,6 +161,18 @@ class ArtifactSearchSectionsPgRepository:
                 {"fp": fingerprint},
             ).all()
         return [r[0] for r in rows]
+
+    def template_signature(self, fingerprint: str) -> tuple[int, int]:
+        with self._engine.connect() as conn:
+            count, keys = conn.execute(
+                sa.text(
+                    "SELECT count(*), COALESCE(sum(hashtextextended("
+                    "artifact_id || '|' || page_id || '|' || ordinal || '|' || generation, 0)::numeric), 0) "
+                    "FROM artifact_search_sections WHERE model_fingerprint = :fp AND embedding IS NOT NULL"
+                ),
+                {"fp": fingerprint},
+            ).one()
+        return int(count), int(keys)
 
     @contextmanager
     def template_lock(self) -> Iterator[bool]:
@@ -669,15 +681,21 @@ class ArtifactSearchSectionsPgRepository:
         search_mirror.sync_artifacts(conn, artifact_ids, with_vectors=with_vectors)
 
     def sync_search_index(self, artifact_ids: Sequence[str]) -> int:
+        if not mirror_enabled():
+            return 0
         for artifact_id in artifact_ids:
             with self._engine.begin() as conn:
                 self._sync_locked(conn, [artifact_id])
         return len(artifact_ids)
 
     def artifacts_out_of_sync_with_search_index(self, limit: int, after: str | None = None) -> list[str]:
+        if not mirror_enabled():
+            return []
         return search_mirror.artifacts_out_of_sync(self._engine, limit, after)
 
     def search_index_drift_window(self) -> str | None:
+        if not mirror_enabled():
+            return None
         return search_mirror.drift_window(self._engine)
 
     def stale_ids(

@@ -11,10 +11,10 @@ describe('conversation share', () => {
   })
 
   it('remembers the share and falls back to the default', () => {
-    expect(readShare()).toBe(40)
+    expect(readShare()).toBe(45)
     saveShare(35)
     expect(readShare()).toBe(35)
     window.localStorage.setItem('agnes.app-ask.share', 'abc')
-    expect(readShare()).toBe(40)
+    expect(readShare()).toBe(45)
   })
 })
