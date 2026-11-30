@@ -76,13 +76,16 @@ DB fetch order, not relevance. Fixed by:
 
 from __future__ import annotations
 
+import logging
 import math
+import time
 from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 
+from src.artifacts.search_models import RerankerConfig, SearchModelError, rerank, reranker_config
 from src.db_pg import exceeded_statement_bound
 from src.ingest.embeddings import (
     builtin_capability,
@@ -94,6 +97,8 @@ from src.ingest.embeddings import (
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.search.words import words as _tokenize
 from src.source_links import source_details_for_files
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
@@ -799,6 +804,21 @@ def reaches_collections(scope: RetrievalScope) -> bool:
     return readable is None or bool(readable)
 
 
+def _rerank_top(
+    top: list[tuple[float, dict[str, Any]]], query: str, reranker: RerankerConfig
+) -> list[tuple[float, dict[str, Any]]]:
+    if len(top) < 2:
+        return top
+    passages = [(chunk.get("text") or "")[: reranker.passage_chars] for _score, chunk in top]
+    try:
+        relevance = rerank(reranker, query, passages, time.monotonic() + reranker.timeout_ms / 1000)
+    except SearchModelError as exc:
+        log.info("collections: re-ranking skipped: %s", exc)
+        return top
+    order = sorted(range(len(top)), key=lambda i: (-relevance[i], i))
+    return [(score, top[i][1]) for (score, _chunk), i in zip(top, order, strict=True)]
+
+
 def _search_with_meta(
     scope: RetrievalScope,
     query: str,
@@ -959,7 +979,11 @@ def _search_with_meta(
             dict(ch, embedding=embeddings.get(ch.get("id"))) for ch in body_chunks if ch.get("id") in shortlist_ids
         ]
 
-    top, confidence = rank_chunks(body_chunks, query, k=k, q_vec=q_vec)
+    reranker = reranker_config()
+    top, confidence = rank_chunks(body_chunks, query, k=max(k, reranker.top_n) if reranker else k, q_vec=q_vec)
+    if reranker is not None and not body_timed_out:
+        top = _rerank_top(top, query, reranker)
+    top = top[:k]
 
     # The pool the name pass judges "does any passage explain the whole
     # question" over: the (shortlisted) body candidates plus the filename

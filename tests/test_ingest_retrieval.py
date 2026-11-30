@@ -920,3 +920,65 @@ def test_page_of_keeps_only_real_page_numbers():
 
     assert _page_of(2) == 2
     assert [_page_of(v) for v in (None, 0, -1, True, "2", 2.0)] == [None] * 6
+
+
+@pytest.fixture
+def rerank_endpoint(monkeypatch):
+    import http.server
+    import json
+    import threading
+
+    from src.artifacts import search_models
+
+    served = {"mode": "ok", "requests": [], "favour": ""}
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            served["requests"].append(body)
+            results = [
+                {"index": i, "relevance_score": 1.0 if served["favour"] in doc else 0.0}
+                for i, doc in enumerate(body["documents"])
+            ]
+            self.send_response(500 if served["mode"] == "error" else 200)
+            out = json.dumps({"results": results}).encode()
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    settings = {
+        ("reranker", "url"): f"http://127.0.0.1:{server.server_port}/v1/rerank",
+        ("reranker", "model"): "m",
+        ("reranker", "timeout_ms"): 5_000,
+        ("deadline_ms",): 10_000,
+    }
+    monkeypatch.setattr(search_models, "_value", lambda *k: settings.get(k))
+    monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
+    monkeypatch.setattr(search_models, "_api_key", lambda: None)
+    yield served
+    server.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["ok", "error"])
+def test_search_reranks_the_candidates_and_survives_a_failing_reranker(e2e_env, rerank_endpoint, mode):
+    from src.ingest.retrieval import search
+
+    rerank_endpoint.update(mode=mode, favour="second")
+    cid = _seed(
+        f"rerank-{mode}",
+        [
+            {"ordinal": 0, "text": "invoice payment terms first clause", "embedding": None},
+            {"ordinal": 1, "text": "invoice payment terms second clause", "embedding": None},
+        ],
+    )
+    hits = search(collection_scope([cid]), "invoice payment terms", k=2)
+    assert len(rerank_endpoint["requests"]) == 1
+    assert sorted(h["ordinal"] for h in hits) == [0, 1]
+    assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
+    if mode == "ok":
+        assert hits[0]["ordinal"] == 1

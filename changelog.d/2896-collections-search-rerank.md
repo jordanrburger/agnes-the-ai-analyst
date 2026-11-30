@@ -1,0 +1,2 @@
+### Changed
+- **Collections search re-ranks its best passages with the search re-ranker.** When `search.reranker.url` and `.model` are set, the best `search.reranker.top_n` passages of a Collections search are re-ordered by the re-ranking model, as artifact search already does, and the top `k` are returned. Without a re-ranker, or when it fails or is cut off by the search deadline, the order is unchanged.
