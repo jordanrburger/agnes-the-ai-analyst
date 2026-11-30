@@ -117,6 +117,7 @@ import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
 import { usePickedConnections } from '../chat-connections/useConnectionEntry'
+import { claimSignInReturn, signInReturn } from '../chat-connections/signInReturn'
 import {
   dataAppTitle,
   httpHref,
@@ -1327,15 +1328,25 @@ export const ChatPage = ({
     }),
     host?.onSession ?? null,
   )
-  useHistoryPaintedReport(
-    chatId,
+  const historyPainted =
     transcriptShown &&
-      runCards.settled &&
-      !approvalLevel.pending &&
-      connectionCardsLive &&
-      computersSettled,
-    host?.onHistoryPainted ?? null,
-  )
+    runCards.settled &&
+    !approvalLevel.pending &&
+    connectionCardsLive &&
+    computersSettled
+  useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
+  const signedIn =
+    !historyPainted || readOnly || paused || busy || session.state.turnInFlight
+      ? null
+      : signInReturn(session.state.items, chatId)
+  const signedInKey = signedIn?.key ?? null
+  const signedInText = signedIn?.text ?? null
+  const sendRef = useRef(session.send)
+  sendRef.current = session.send
+  useEffect(() => {
+    if (!signedInKey || !signedInText || !claimSignInReturn(signedInKey)) return
+    sendRef.current(signedInText)
+  }, [signedInKey, signedInText])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,

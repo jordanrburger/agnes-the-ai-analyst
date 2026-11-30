@@ -593,6 +593,17 @@ def _current_tool_fingerprint() -> str | None:
         return None
 
 
+def _passthrough_tool_ids() -> list[str] | None:
+    try:
+        from src.repositories import tool_registry_repo
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        return sorted(str(row["tool_id"]) for row in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True))
+    except Exception:
+        logger.warning("passthrough tool-set fingerprint unavailable", exc_info=True)
+        return None
+
+
 def _agent_uses_git_broker(agent_id: object) -> bool:
     """Whether a native sandbox for ``agent_id`` gets the git broker leg (§D).
 
@@ -836,7 +847,12 @@ def copilot_runner_policy(
         policy["copilot_routing"] = {"max_changes": automatic.max_changes}
     if surface == Surface.WEB.value:
         scope = repo.get_scope(agent_id) if agent_id else []
-        context = {"agent": agent, "scope": scope, "tools": _current_tool_fingerprint()}
+        context = {
+            "agent": agent,
+            "scope": scope,
+            "tools": _current_tool_fingerprint(),
+            "passthrough": _passthrough_tool_ids(),
+        }
         policy["copilot_context"] = hashlib.sha256(
             json.dumps(context, sort_keys=True, default=str).encode()
         ).hexdigest()

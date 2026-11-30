@@ -129,7 +129,8 @@ goes straight to Agnes, never into the chat.
 
 When a job needs a service such as Gmail or a CRM, your agent can offer it in the
 chat. "Connect Gmail" signs you in with your own account and brings you back to the
-conversation, and the agent uses it right away; Undo on the card takes it back. If
+conversation. The chat then sends "I signed in to Gmail. Please continue." for you,
+so the agent carries on with the job; Undo on the card takes it back. If
 you are already signed in, the card offers "Use in" the agent instead. If an admin
 limited the service to other groups, "Ask an admin for access" sends your request to
 the admins' Inbox; you get a notice when they decide, and can connect it then. A
