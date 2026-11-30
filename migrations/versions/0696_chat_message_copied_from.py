@@ -17,7 +17,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.execute("ALTER TABLE chat_messages ADD COLUMN copied_from_message_id text")
+    op.execute("ALTER TABLE chat_messages ADD COLUMN copied_from_message_id varchar")
 
 
 def downgrade() -> None:
