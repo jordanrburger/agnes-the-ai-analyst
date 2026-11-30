@@ -3519,6 +3519,7 @@ JOB_POSTURE: dict[str, str] = {
     "graph-record-reconcile": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
+    "collections-rebuild": "job.run",
     "data-app-tables-rebuild": "job.run",
     "corpus-extraction": "job.run",
     # A shard child (2026-09-03 auto-parallel-crawl design §4.3) is the SAME

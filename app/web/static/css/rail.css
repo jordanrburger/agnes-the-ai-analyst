@@ -2777,7 +2777,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger.rail-search-row--field {
         height: 38px;
-        margin: 2px 0 10px;
+        margin: 6px 0;
         padding-inline: 12px 8px;
         border: 1px solid var(--ds-border);
         border-radius: var(--ds-radius-pill, 999px);
