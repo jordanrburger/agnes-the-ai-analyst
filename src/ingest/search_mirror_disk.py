@@ -17,6 +17,7 @@ DISK_UNKNOWN = "disk_unknown"
 _CHUNK_ESTIMATE = "SELECT reltuples FROM pg_class WHERE oid = 'corpus_chunks'::regclass"
 _COPIED = "SELECT count(*) FROM search_documents WHERE kind = :kind"
 COUNT_TIMEOUT = "5s"
+QUERY_CANCELED = "57014"
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,12 @@ def open_disk(engine: sa.Engine) -> Disk:
         conn.rollback()
         chunks = conn.execute(sa.text(_CHUNK_ESTIMATE)).scalar()
         conn.rollback()
+        conn.execute(sa.text(f"SET LOCAL statement_timeout = '{COUNT_TIMEOUT}'"))
         try:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = '{COUNT_TIMEOUT}'"))
             documents = conn.execute(sa.text(_COPIED), {"kind": collection_mirror.KIND}).scalar()
-        except sa.exc.DBAPIError:
-            documents = 0
+        except sa.exc.OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) != QUERY_CANCELED:
+                raise
+            documents = chunks
     to_copy = max((chunks or 0) - max(documents or 0, 0), 0)
     return Disk(volume_path(engine.url, data_directory, str(_get_data_dir())), int(to_copy * BYTES_PER_CHUNK_ESTIMATE))
