@@ -190,7 +190,7 @@ class KnowledgeRepositoryIndexPgRepository:
         self._lock_files(conn, user_id)
         for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
             conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
-        mirror_safely(conn, "the notes", lambda: search_mirror.delete_owner(conn, user_id))
+        mirror_safely(conn, "the notes", lambda: search_mirror.delete_owner(conn, user_id), removal=True)
 
     @staticmethod
     def _lock_files(conn: Any, user_id: str, paths: list[str] | None = None) -> None:
@@ -211,7 +211,7 @@ class KnowledgeRepositoryIndexPgRepository:
             sa.text("DELETE FROM knowledge_repository_links WHERE user_id = :u AND from_path = ANY(:p)"), params
         )
         conn.execute(sa.text("DELETE FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p)"), params)
-        mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, list(paths)))
+        mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, list(paths)), removal=True)
 
     def search_candidates(
         self,

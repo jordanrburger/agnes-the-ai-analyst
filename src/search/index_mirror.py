@@ -13,8 +13,8 @@ def mirror_enabled() -> bool:
     return bool(switch_value("search_index_mirror"))
 
 
-def mirror_safely(conn: Any, what: str, action: Callable[[], None]) -> None:
-    if not mirror_enabled():
+def mirror_safely(conn: Any, what: str, action: Callable[[], None], *, removal: bool = False) -> None:
+    if not removal and not mirror_enabled():
         return
     try:
         with conn.begin_nested():

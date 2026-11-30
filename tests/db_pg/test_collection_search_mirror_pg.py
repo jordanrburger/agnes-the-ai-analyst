@@ -253,3 +253,21 @@ def test_an_instance_with_no_embedding_model_still_mirrors_the_text(pg_app, monk
 
     assert [d.content for d in _docs(pg_app).values()] == ["words only"]
     assert _vectors(pg_app) == []
+
+
+def test_a_removal_still_reaches_the_index_while_the_switch_is_off(pg_app):
+    repo = corpus_chunks_repo()
+    repo.add_many([_chunk("cf_1", 0, "alpha text"), _chunk("cf_2", 0, "gamma text")])
+    assert len(_docs(pg_app)) == 2
+
+    from app import instance_config
+    from app.secrets import _state_dir
+
+    (_state_dir() / "instance.yaml").write_text("features:\n  search_index_mirror: false\n")
+    instance_config.reset_cache()
+    repo.add_many([_chunk("cf_1", 1, "not copied while off")])
+    assert len(_docs(pg_app)) == 2
+
+    repo.delete_for_file("cf_1")
+    assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_a"}
+    assert len(_docs(pg_app)) == 1

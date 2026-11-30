@@ -27,3 +27,14 @@ def test_the_mirror_is_off_without_a_setting(tmp_path, monkeypatch):
     with sa.create_engine("sqlite://").connect() as conn:
         mirror_safely(conn, "x", lambda: calls.append(1))
     assert calls == []
+
+
+def test_a_removal_runs_while_the_switch_is_off(tmp_path, monkeypatch):
+    (tmp_path / "state").mkdir()
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    reset_cache()
+    calls = []
+    with sa.create_engine("sqlite://").connect() as conn:
+        mirror_safely(conn, "x", lambda: calls.append("create"))
+        mirror_safely(conn, "x", lambda: calls.append("remove"), removal=True)
+    assert calls == ["remove"]
