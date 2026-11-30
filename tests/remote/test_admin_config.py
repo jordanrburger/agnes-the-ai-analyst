@@ -43,6 +43,7 @@ EXCLUDED_FROM_SWEEP = {
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
+    "collections_rerank": "gates a call to the search re-ranker inside Collections search and has no page or route to probe; covered by tests/test_ingest_retrieval.py",
     "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",

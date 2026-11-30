@@ -6728,6 +6728,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.collections_rerank": {
+        "label": "Re-rank Collections search results",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Collections search re-orders its best passages with the search re-ranker, so their text goes to it. "
+        "Off by default; needs a re-ranker under search.reranker.",
+        "control": "toggle",
+    },
     "features.search_index_mirror": {
         "label": "Copy writes into the one search index",
         "area": "integrations",

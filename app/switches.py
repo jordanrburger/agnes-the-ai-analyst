@@ -5378,6 +5378,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="collections_rerank",
+        purpose="rollout",
+        issue=8750,
+        introduced="2026-11-30",
+        config_keys=("features", "collections_rerank"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Collections search re-orders its best `search.reranker.top_n` passages with the search re-ranker set under "
+            "`search.reranker`, as artifact search does, so the text of those passages goes to that re-ranker. Off: "
+            "Collections search ranks by embeddings and words only and sends nothing to the re-ranker. With no "
+            "re-ranker set, or when it fails, the order is unchanged. Live: read on every search."
+        ),
+    ),
+    Switch(
         name="search_index_mirror",
         purpose="rollout",
         issue=5352,
