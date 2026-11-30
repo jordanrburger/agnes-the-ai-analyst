@@ -2246,21 +2246,27 @@ def _remaining_deadline(timeout_s: float | None, started: float) -> float | None
 
 
 def _audit_query_http_error(
-    user, sql: str, exc: HTTPException, t0: float, *, action: str, dry_run: bool, delegated: bool
+    user, sql: str, exc: HTTPException, t0: float, *, action: str | None, dry_run: bool, delegated: bool = False
 ):
     params: dict[str, object] = {"duration_ms": int((time.monotonic() - t0) * 1000)}
     internal_refs = find_internal_refs(sql)
     if internal_refs:
         action = "query.internal"
         resource = "table:" + ",".join(internal_refs)
+        audit_sql = sql
+        if ";" in sql:
+            with contextlib.suppress(HTTPException):
+                audit_sql = _strip_trailing_semicolon_outside_comments(sql)
         params.update(
-            sql_hash=_internal_query_sql_hash(sql, dry_run=dry_run),
+            sql_hash=_internal_query_sql_hash(audit_sql, dry_run=dry_run),
             internal_tables=internal_refs,
             refusal="prelude",
             **_principal_audit_fields(user),
         )
         if dry_run:
             params["engine"] = "duckdb"
+    elif action is None:
+        return
     else:
         first_table = _first_table_from_sql(sql)
         resource = f"table:{first_table}" if first_table else "adhoc"
@@ -2490,9 +2496,7 @@ def _dry_run_report(
     return report
 
 
-def _catalog_request_prelude(
-    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False
-):
+def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate) -> tuple[QueryRequest, str, list[str]]:
     request = QueryRequest(sql=sql, limit=max_rows)
     sql_lower = request.sql.strip().lower()
 
@@ -2560,6 +2564,21 @@ def _catalog_request_prelude(
                     detail=f"Internal tables can't be joined with registered "
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
+    return request, sql_lower, internal_refs
+
+
+def _catalog_request_prelude(
+    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False
+):
+    try:
+        request, sql_lower, internal_refs = _prepare_catalog_request(
+            sql, max_rows=max_rows, user=user, conn=conn, local_gate=local_gate
+        )
+    except HTTPException as exc:
+        _audit_query_http_error(user, sql, exc, _t0, action=None, dry_run=dry_run)
+        raise
+
+    if internal_refs:
         if dry_run:
             *_planned, row_scope = _execute_internal_statement(
                 request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
@@ -2589,7 +2608,7 @@ def _run_internal_query_without_analytics(
         _refuse_internal_tables_with_source_paths(sql)
         local_gate = _internal_only_sql_gate(sql, user=user, sys_conn=conn, allowed=allowed)
     except HTTPException as exc:
-        _audit_query_http_error(user, sql, exc, _t0, action="query.local", dry_run=dry_run, delegated=False)
+        _audit_query_http_error(user, sql, exc, _t0, action="query.local", dry_run=dry_run)
         raise
     _request, _sql_lower, internal_result = _catalog_request_prelude(
         sql,
@@ -2705,7 +2724,11 @@ def run_catalog_query(
             dry_run=dry_run,
         )
     try:
-        bq_routing = _plan_bq_routing(sql, conn)
+        try:
+            bq_routing = _plan_bq_routing(sql, conn)
+        except HTTPException as exc:
+            _audit_query_http_error(user, sql, exc, _t0, action=None, dry_run=dry_run)
+            raise
         try:
             _refuse_internal_tables_with_source_paths(sql)
             if not bq_routing.databricks:
@@ -2726,7 +2749,7 @@ def run_catalog_query(
                 input_names=input_names,
             )
         except HTTPException as exc:
-            _audit_query_http_error(user, sql, exc, _t0, action="query.local", dry_run=dry_run, delegated=False)
+            _audit_query_http_error(user, sql, exc, _t0, action="query.local", dry_run=dry_run)
             raise
         request, sql_lower, internal_result = _catalog_request_prelude(
             sql,
