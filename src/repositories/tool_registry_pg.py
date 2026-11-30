@@ -136,10 +136,6 @@ class ToolRegistryPgRepository:
         read_only_hint: Optional[bool] = None,
         admin_read_only: Optional[bool] = None,
     ) -> bool:
-        """Insert a new tool row; an existing ``tool_id`` is left untouched.
-
-        Returns whether the row was inserted. ``upsert`` is the update path.
-        """
         _check_mode(mode, schedule)
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
