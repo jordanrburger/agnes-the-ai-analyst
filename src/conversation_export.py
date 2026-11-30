@@ -806,7 +806,7 @@ def iter_conversations(
     keys = [(row["last_message_at"], row["id"]) for row in rows]
 
     session_ids = [r["id"] for r in rows]
-    messages_by_session = repo_bundle.messages.list_for_sessions(session_ids)
+    messages_by_session = _typed_only(repo_bundle.messages.list_for_sessions(session_ids))
     totals_by_session = repo_bundle.calls.totals_for_sessions(session_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(session_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(session_ids)
@@ -843,6 +843,13 @@ def iter_conversations(
         )
         records.append({**record, **hidden})
     return records, next_cursor, keys
+
+
+def _typed_only(messages_by_session: dict[str, list[Any]]) -> dict[str, list[Any]]:
+    return {
+        sid: [m for m in messages if not getattr(m, "copied_from_message_id", None)]
+        for sid, messages in messages_by_session.items()
+    }
 
 
 def records_for_session_ids(
@@ -887,7 +894,7 @@ def records_for_session_ids(
     if not resolved_ids:
         return []
 
-    messages_by_session = repo_bundle.messages.list_for_sessions(resolved_ids)
+    messages_by_session = _typed_only(repo_bundle.messages.list_for_sessions(resolved_ids))
     totals_by_session = repo_bundle.calls.totals_for_sessions(resolved_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(resolved_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(resolved_ids)

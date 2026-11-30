@@ -161,6 +161,7 @@ def _chat_messages(conn: Connection, start: datetime, end: datetime) -> Iterator
         JOIN chat_sessions s ON s.id = m.session_id
         LEFT JOIN {_USERS_BY_EMAIL} u ON u.email_lc = lower(coalesce(nullif(m.sender_email, ''), s.user_email))
         WHERE m.role = 'user' AND m.created_at >= :start AND m.created_at < :end
+          AND m.copied_from_message_id IS NULL
         ORDER BY m.created_at, m.id
         """,
         start=start,
@@ -180,7 +181,7 @@ def _chat_messages(conn: Connection, start: datetime, end: datetime) -> Iterator
 
 _TURNS_IN_HISTORY = """
     SELECT DISTINCT session_id, turn_id FROM chat_messages
-    WHERE turn_id IS NOT NULL AND created_at >= :start AND created_at < :end
+    WHERE turn_id IS NOT NULL AND copied_from_message_id IS NULL AND created_at >= :start AND created_at < :end
 """
 
 _TURNS_WITHOUT_ANSWER_EVENT = """

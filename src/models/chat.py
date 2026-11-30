@@ -228,6 +228,7 @@ class ChatMessage(Base):
     client_msg_id: Mapped[str | None] = mapped_column(String, nullable=True)
     sender_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     sender_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    copied_from_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),

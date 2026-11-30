@@ -1415,3 +1415,74 @@ def test_topic_blank_title_still_refused(world, topics_on):
         f"/api/v1/agents/{world.agent_id}/topics", json={"title": "   "}, headers=_auth(world.grantee_token)
     )
     assert created.status_code == 422
+
+
+def _insert_message(session_id, role, content, *, copied_from=None, at=None):
+    from datetime import UTC, datetime
+
+    from src.repositories import agent_conversation_repo
+    from src.repositories.chat_messages_pg import insert_message_on
+
+    with agent_conversation_repo().engine.begin() as conn:
+        insert_message_on(
+            conn,
+            msg_id=f"msg_{uuid.uuid4().hex[:12]}",
+            now=at or datetime.now(UTC),
+            session_id=session_id,
+            role=role,
+            content=content,
+            tool_calls=None,
+            parts=None,
+            tokens_in=None,
+            tokens_out=None,
+            cache_read_tokens=None,
+            cache_creation_tokens=None,
+            llm_calls=None,
+            llm_duration_ms=None,
+            llm_ttfb_ms=None,
+            model=None,
+            sender_email=GRANTEE,
+            turn_id=None,
+            client_msg_id=None,
+            copied_from_message_id=copied_from,
+        )
+
+
+def test_first_user_message_skips_copies(world):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_conversation_repo, chat_message_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title=None)
+    start = datetime.now(UTC)
+    _insert_message(topic.id, "user", "copied question", copied_from="msg_source", at=start)
+    _insert_message(topic.id, "user", "typed question", at=start + timedelta(seconds=1))
+    assert chat_message_repo().get_first_user_message(topic.id) == "typed question"
+
+
+def test_corpus_export_skips_copied_messages(world):
+    from datetime import UTC, datetime, timedelta
+
+    from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
+    from src.repositories import agent_conversation_repo, chat_message_repo, chat_session_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title=None)
+    start = datetime.now(UTC)
+    _insert_message(topic.id, "user", "copied question", copied_from="msg_source", at=start)
+    _insert_message(topic.id, "user", "typed question", at=start + timedelta(seconds=1))
+
+    class _Empty:
+        def __getattr__(self, name):
+            return lambda *a, **k: {}
+
+    bundle = ConversationExportRepoBundle(
+        sessions=chat_session_repo(),
+        messages=chat_message_repo(),
+        calls=_Empty(),
+        feedback=_Empty(),
+        memories=_Empty(),
+        users=_Empty(),
+        content_mode="full",
+    )
+    records = records_for_session_ids(bundle, [topic.id])
+    assert [m["content"] for m in records[0]["messages_json"]] == ["typed question"]
