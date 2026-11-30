@@ -36,7 +36,10 @@ jobs:
 
       - name: Say so when the report could not run
         if: steps.report.outcome != 'success'
+        continue-on-error: true
         run: |
-          echo "### Product evidence: not evaluated" >> "$GITHUB_STEP_SUMMARY"
-          echo "The report step did not complete (checkout or script failure). Report-only: this check never blocks a merge." >> "$GITHUB_STEP_SUMMARY"
           echo "::warning title=Product evidence::the report could not run; evidence was not evaluated"
+          {
+            echo "### Product evidence: not evaluated"
+            echo "The report step did not complete (checkout or script failure). Report-only: this check never blocks a merge."
+          } >> "$GITHUB_STEP_SUMMARY" || true
