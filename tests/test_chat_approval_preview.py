@@ -2055,8 +2055,8 @@ def test_every_first_party_tool_has_a_plain_wording_whose_placeholders_are_its_a
     worded = set(ACTIONS) | set(ap._KINDS) | set(AGNES_WORDINGS) | set(PHRASES) | set(RETIRED_TOOL_ALIASES)
     assert not sorted(set(tools) - worded), "give each new tool a sentence in app/chat/approval_phrases.py"
     assert not sorted(set(PHRASES) - set(tools)), "a phrase names a tool that no longer exists"
-    variants = [(name, text) for name, options in VARIANTS.items() for flags, text in options]
-    assert all(flag in tools[name] for name, options in VARIANTS.items() for flags, _ in options for flag in flags)
+    variants = [(name, text) for name, options in VARIANTS.items() for _, text, _ in options]
+    assert all(flag in tools[name] for name, options in VARIANTS.items() for flags, _, _ in options for flag in flags)
     for name, template in [*PHRASES.items(), *variants]:
         keys = set(re.findall(r"\{(\w+)", template))
         assert keys <= tools[name], f"{name}: {sorted(keys - tools[name])} are not its arguments"
@@ -2080,7 +2080,9 @@ def test_the_sentence_names_the_agent_and_never_shows_an_opaque_id(seeded_app):
     def destructive(arguments):
         return build_plain_preview("mcp__agnes-foundation__admin_data_apps_gc", arguments)["destructive"]
 
-    assert destructive({"delete": True}) and not destructive({}), "the flag follows the call's mode, not its name"
+    assert destructive({"delete": True}) and not destructive({}), "the flag follows the call's mode"
+    trashed = build_plain_preview("mcp__agnes-foundation__data_app_trash", {"slug": "sales"})
+    assert trashed["destructive"], "the operation decides, not the first word of its sentence"
 
 
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):

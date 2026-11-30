@@ -528,19 +528,21 @@ PHRASES: dict[str, str] = {
     "workflow_validate": "Check a workflow for problems",
 }
 
-VARIANTS: dict[str, tuple[tuple[dict[str, bool], str], ...]] = {
+VARIANTS: dict[str, tuple[tuple[dict[str, bool], str, bool], ...]] = {
     "admin_data_apps_gc": (
-        ({"delete": True, "trash": True}, "Delete for good the data apps left in the trash too long"),
-        ({"delete": True}, "Delete the data apps nobody has used for a while"),
-        ({"trash": True}, "List the data apps left in the trash too long"),
+        ({"delete": True, "trash": True}, "Delete for good the data apps left in the trash too long", True),
+        ({"delete": True}, "Delete the data apps nobody has used for a while", True),
+        ({"trash": True}, "List the data apps left in the trash too long", False),
     ),
     "admin_directory_absences_import": (
-        ({"dry_run": True}, "Check approved absences from {source} without importing them"),
+        ({"dry_run": True}, "Check approved absences from {source} without importing them", False),
     ),
-    "admin_register_table": (({"dry_run": True}, "Check the table {name} without registering it"),),
-    "assigned_issue_awaiting_reporter": (({"waiting": False}, "Reopen an issue report that waited on its reporter"),),
-    "issue_await_reporter": (({"waiting": False}, "Reopen an issue report that waited on its reporter"),),
-    "query": (({"dry_run": True}, "Check a query on your data without running it"),),
-    "wallet_buy_access": (({"quote_only": True}, "Get a price for access to a paid service"),),
-    "wallet_paid_fetch": (({"quote_only": True}, "Get a price for fetching {url} with the company wallet"),),
+    "admin_register_table": (({"dry_run": True}, "Check the table {name} without registering it", False),),
+    "assigned_issue_awaiting_reporter": (
+        ({"waiting": False}, "Reopen an issue report that waited on its reporter", False),
+    ),
+    "issue_await_reporter": (({"waiting": False}, "Reopen an issue report that waited on its reporter", False),),
+    "query": (({"dry_run": True}, "Check a query on your data without running it", False),),
+    "wallet_buy_access": (({"quote_only": True}, "Get a price for access to a paid service", False),),
+    "wallet_paid_fetch": (({"quote_only": True}, "Get a price for fetching {url} with the company wallet", False),),
 }
