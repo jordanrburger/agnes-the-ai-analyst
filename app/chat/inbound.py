@@ -149,7 +149,7 @@ def peek_seq(chat_id: str) -> int:
         return 0
 
 
-async def _publish_entry(chat_id: str, payload: dict) -> int:
+def _append_entry(chat_id: str, payload: dict) -> int:
     """Shared append+notify tail for :func:`publish_inbound` /
     :func:`publish_control`: assign the next seq, durably append the entry,
     then best-effort notify. Raises :class:`InboundPublishFailed` if the
@@ -175,6 +175,10 @@ async def _publish_entry(chat_id: str, payload: dict) -> int:
             chat_id,
         )
     return seq
+
+
+async def _publish_entry(chat_id: str, payload: dict) -> int:
+    return _append_entry(chat_id, payload)
 
 
 async def publish_pending_wake(chat_id: str) -> int:
@@ -275,14 +279,20 @@ async def publish_control(
     :func:`publish_inbound` (a silently dropped kill is worse than a
     visible error).
     """
+    return await _publish_entry(chat_id, _control_payload(command, reason, extra))
+
+
+def append_control(chat_id: str, command: str, *, extra: Optional[dict] = None) -> int:
+    return _append_entry(chat_id, _control_payload(command, None, extra))
+
+
+def _control_payload(command: str, reason: Optional[str], extra: Optional[dict]) -> dict:
     payload: dict = {"type": "control", "command": command}
     if reason:
         payload["reason"] = reason
     if extra:
-        # command-specific fields (e.g. "approval" carries request_id +
-        # decision); reserved keys can't be clobbered
         payload.update({k: v for k, v in extra.items() if k not in payload and k not in ("type", "seq")})
-    return await _publish_entry(chat_id, payload)
+    return payload
 
 
 def read_new(chat_id: str, after_seq: int) -> list[dict]:

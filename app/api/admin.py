@@ -12266,6 +12266,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "message gets its own answer, one after another."
             ),
         },
+        "chat_reaction_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_reaction_turns", True),
+            "hint": (
+                "A reaction starts a short agent turn: an emoji reaction in the web chat, while the agent is not "
+                "busy, lets it act at once (a 👍 on its offer is a yes); other reactions get no reply. Each turn "
+                "is billed like a message. OFF: the agent sees reactions only at the start of its next turn."
+            ),
+        },
         "autonomous_agent_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "autonomous_agent_enabled", False),

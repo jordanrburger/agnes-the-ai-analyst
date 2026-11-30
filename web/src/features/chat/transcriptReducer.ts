@@ -989,6 +989,19 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
   }
 }
 
+const silentAnswer = (items: readonly TranscriptItem[], frame: AssistantMessageFrame): boolean => {
+  if (
+    frame.content.trim() ||
+    frame.parts?.length ||
+    frame.tool_calls?.length ||
+    frame.interrupted_reason ||
+    frame.interrupted_message
+  )
+    return false
+  const open = items[openAssistantIndex(items)]
+  return open === undefined || (open.kind === 'message' && open.message.parts.length === 0)
+}
+
 const onAssistantMessage = (state: TranscriptState, frame: AssistantMessageFrame, now: number) => {
   if (openAssistantIndex(state.items) === -1) {
     const index = lastAnswerIndex(state.items)
@@ -1330,6 +1343,13 @@ const onFrame = (
     case 'assistant_message':
       if (openAssistantIndex(state.items) === -1 && answeredTurn(state.items, frame.turn_id))
         return state
+      if (silentAnswer(state.items, frame))
+        return {
+          ...state,
+          activity: null,
+          items: dropOpenAssistant(state.items),
+          artifacts: Array.isArray(frame.artifacts) ? frame.artifacts : state.artifacts,
+        }
       return {
         ...state,
         activity: null,

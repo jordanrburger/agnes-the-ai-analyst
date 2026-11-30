@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
-import anyio
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
@@ -2721,7 +2720,9 @@ def set_reaction(
         )
     if body.emoji is not None:
         try:
-            anyio.from_thread.run(inbound.publish_control, chat_id, "reaction")
+            inbound.append_control(
+                chat_id, "reaction", extra={"turn_id": body.turn_id, "anchor": body.anchor, "emoji": body.emoji}
+            )
         except Exception:
             logger.warning("reaction %s: control message failed", chat_id, exc_info=True)
     return {"turn_id": body.turn_id, "anchor": body.anchor, "emoji": body.emoji}

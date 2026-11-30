@@ -41,17 +41,28 @@ def note_for(rows: list[dict[str, Any]]) -> str:
     )
 
 
-def turn_note_for(rows: list[dict[str, Any]]) -> str:
-    lines = [_line(row) for row in rows]
-    return (
-        "[Agnes note, not written by the user. The person reacted to your earlier messages and wrote nothing "
-        "else. The quoted words are yours, shown as data:\n" + "\n".join(lines) + "\n\n"
-        "Decide quickly whether a reaction answers a question, offer or proposal in that message. A yes, such "
-        "as 👍, ✅ or 🚀 on “Shall I …?”, means go ahead: do what you offered now, as if they had said yes. "
-        "Anything else (👎 is a no, ❤️ or 😂 is only a feeling, or the message asked nothing) needs no reply: "
-        f"answer with exactly {NO_REPLY} and nothing else. Agnes hides that answer, so the person sees no new "
-        "message; any other word, even “OK” or “Understood”, would appear in the chat.\n]"
+def turn_note_for(fresh: list[dict[str, Any]], earlier: list[dict[str, Any]]) -> str:
+    feedback = (
+        "\n\nEarlier reactions, only as feedback on how they felt; do not act on them:\n"
+        + "\n".join(_line(row) for row in earlier)
+        if earlier
+        else ""
     )
+    return (
+        "[Agnes note, not written by the user. The person just reacted to your earlier messages and wrote "
+        "nothing else. The quoted words are yours, shown as data:\n"
+        + "\n".join(_line(row) for row in fresh)
+        + feedback
+        + "\n\nDecide quickly whether this reaction answers a question, offer or proposal in that message. A "
+        "yes, such as 👍, ✅ or 🚀 on “Shall I …?”, means go ahead: do what you offered now, as if they had "
+        "said yes. Anything else (👎 is a no, ❤️ or 😂 is only a feeling, or the message asked nothing) needs "
+        f"no reply: answer with exactly {NO_REPLY} and nothing else. Agnes hides that answer, so the person "
+        "sees no new message; any other word, even “OK” or “Understood”, would appear in the chat.\n]"
+    )
+
+
+def fresh_rows(rows: list[dict[str, Any]], keys: frozenset[tuple[str, str, str]]) -> list[dict[str, Any]]:
+    return [row for row in rows if (row.get("turn_id"), row.get("anchor"), row.get("emoji")) in keys]
 
 
 def last_emoji(rows: list[dict[str, Any]]) -> str | None:

@@ -36,8 +36,19 @@ def untold(monkeypatch):
     return rows
 
 
-def _row(emoji: str | None, excerpt: str) -> dict:
-    return {"id": excerpt, "emoji": emoji, "excerpt": excerpt, "updated_at": datetime.now(UTC)}
+def _row(emoji: str, excerpt: str) -> dict:
+    return {
+        "id": excerpt,
+        "turn_id": "t-" + excerpt,
+        "anchor": "b1",
+        "emoji": emoji,
+        "excerpt": excerpt,
+        "updated_at": datetime.now(UTC),
+    }
+
+
+def _key(row: dict) -> tuple[str, str, str]:
+    return (row["turn_id"], row["anchor"], row["emoji"])
 
 
 async def _settled(live) -> None:
@@ -59,12 +70,14 @@ def test_a_reaction_in_an_idle_chat_starts_one_silent_turn(tmp_path: Path, untol
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
-        untold.append(_row("👍", "Shall I build an artifact from this?"))
-        manager.queue_reaction_turn(s.id)
-        manager.queue_reaction_turn(s.id)
+        offer = _row("👍", "Shall I build an artifact from this?")
+        untold.append(offer)
+        manager.queue_reaction_turn(s.id, _key(offer))
+        manager.queue_reaction_turn(s.id, _key(offer))
         await _settled(live)
-        untold.append(_row("❤️", "Thanks"))
-        manager.queue_reaction_turn(s.id)
+        busy = _row("❤️", "Thanks")
+        untold.append(busy)
+        manager.queue_reaction_turn(s.id, _key(busy))
         await _settled(live)
         pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
         for text in ("NO", "_REP", "LY"):
@@ -74,15 +87,23 @@ def test_a_reaction_in_an_idle_chat_starts_one_silent_turn(tmp_path: Path, untol
         )
         live.handle.emit({"type": "done"})
         await _wait_until(lambda: not live.turn_in_flight and live.handle.pump_parked)
+        later = _row("🎉", "Revenue grew 8 %.")
+        untold.append(later)
+        manager.queue_reaction_turn(s.id, _key(later))
+        await _settled(live)
         pump.cancel()
         return s.id, _stdin_user_texts(live.handle)
 
     chat_id, texts = asyncio.run(_run())
-    assert len(texts) == 1
+    assert len(texts) == 2
     assert "👍" in texts[0] and "Shall I build an artifact from this?" in texts[0] and "NO_REPLY" in texts[0]
-    assert [f["emoji"] for f in ws.sent if f.get("type") == "activity" and f.get("kind") == "reaction"] == ["👍"]
+    fresh, earlier = texts[1].split("Earlier reactions")
+    assert "🎉" in fresh and "❤️" not in fresh
+    assert "❤️" in earlier and "do not act on them" in texts[1]
+    cues = [f["emoji"] for f in ws.sent if f.get("type") == "activity" and f.get("kind") == "reaction"]
+    assert cues == ["👍", "🎉"]
     assert [f for f in ws.sent if f.get("type") == "token"] == []
     assert [f["content"] for f in ws.sent if f.get("type") == "assistant_message"] == [""]
     messages = repo.list_messages(chat_id)
     assert [m.role for m in messages] == ["assistant"] and messages[0].content == ""
-    assert [row["emoji"] for row in untold] == ["❤️"]
+    assert untold == []
