@@ -58,6 +58,10 @@ export function AppAskThread({
   const follow = useStickToBottom(state, state.items.length)
   const working = state.turnInFlight ? activityLabel(state.activity) : null
   const pending = Object.values(state.decisions).filter((card) => card.decision === null)
+  const lastUser = state.items.reduce(
+    (last, item, index) => (item.kind === 'message' && item.message.role === 'user' ? index : last),
+    -1,
+  )
   const handlers: DecisionHandlers = {
     brand,
     client,
@@ -76,7 +80,7 @@ export function AppAskThread({
         aria-label="Conversation about this app"
         className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-4 tw:overflow-y-auto tw:py-3"
       >
-        {state.items.map((item) => {
+        {state.items.map((item, index) => {
           if (item.kind === 'notice') {
             const resend = item.notice.resendId
             return (
@@ -84,6 +88,7 @@ export function AppAskThread({
                 key={item.notice.id}
                 notice={item.notice}
                 onContinue={null}
+                pluginCheck={index > lastUser ? session.pluginCheck : null}
                 onRetry={resend ? () => session.resend(resend) : null}
                 inline
               />
