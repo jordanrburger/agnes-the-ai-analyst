@@ -789,7 +789,7 @@
     if (seed && delivering) { delivering[name] = seed; }
     if (seed && pass) { pass.delivered[name] = seed; }
     if (seed) { return seedRead(seed, name); }
-    if (pass && pass.progressive) {
+    if (pass && pass.progressive && !disconnected) {
       var kept = Object.prototype.hasOwnProperty.call(cache, name) && cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
       if (kept && !(kept.body.verification && seedLapsed(kept))) {
         return { promise: Promise.resolve(copyBody(kept.body)), at: kept.at };
