@@ -193,6 +193,16 @@ describe('MCPSourcesPage', () => {
             },
           },
           { ...HTTP_SOURCE, last_check: { available: false }, created_by: null },
+          {
+            ...STDIO_SOURCE,
+            id: 's3',
+            name: 'Docs search',
+            last_check: {
+              available: true,
+              checked_at: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
+              outcome: 'reachable',
+            },
+          },
         ]),
     })
     await screen.findByText('Local tools')
@@ -205,6 +215,7 @@ describe('MCPSourcesPage', () => {
     const remote = within(rowOf('Remote API'))
     expect(remote.getByText('Unavailable')).toBeInTheDocument()
     expect(remote.getByText('unknown')).toBeInTheDocument()
+    expect(within(rowOf('Docs search')).getByText('OK · 5 h ago')).toBeInTheDocument()
   })
 
   it('flags a source that shares its endpoint and says so above the table', async () => {

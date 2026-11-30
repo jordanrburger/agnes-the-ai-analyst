@@ -130,6 +130,7 @@ describe('SemanticSourcesPage', () => {
     expect(screen.getByText('connection')).toBeInTheDocument()
     expect(screen.getByText('snowflake_semantic')).toBeInTheDocument()
     expect(within(rowOf('Finance models')).queryByText('Enabled')).toBeNull()
+    expect(within(rowOf('Finance models')).queryByText('Synced')).toBeNull()
     expect(within(rowOf('Snowflake native')).getByText('Disabled')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '3 models' })).toHaveAttribute(
       'href',
