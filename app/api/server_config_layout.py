@@ -3347,6 +3347,15 @@ FIELDS: dict[str, _Field] = {
         "per page. On by default where a model credential exists. Turning it off takes effect on the next file.",
         "control": "toggle",
     },
+    "extraction.scan_ocr.daily_spend_cap_usd": {
+        "label": "Scan OCR daily spend cap",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "Most scanned-PDF reading may spend in one UTC day; 25 when unset, 0 stops it. At this "
+        "amount scanned documents wait until the next day or until you raise it.",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",
