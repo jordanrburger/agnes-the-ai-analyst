@@ -42,7 +42,10 @@ def test_plus_agent_asks_its_job_and_names_itself_once(settings_world):
     conversation, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=first["id"])
     opening = chat_message_repo().list_recent_messages(conversation.id, limit=5)
     assert len(opening) == 1 and "What should I do for you?" in opening[0].content
-    assert "Your name is still `New agent`" in setup_turn_note(first["id"], conversation.id)
+    chips = opening[0].content.split("```next_actions\n", 1)[1]
+    assert chips.count("- Start from the “") == 3
+    note = setup_turn_note(first["id"], conversation.id)
+    assert "Your name is still `New agent`" in note and "agent_template_apply" in note
 
     session = _live_turn(world)
     named = _chat(
