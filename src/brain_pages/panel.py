@@ -26,7 +26,7 @@ def receives(user: Any, item: Mapping[str, Any]) -> bool:
     return _receives_all(user, [{**item, "status": ITEM_ACTIVE}])
 
 
-def _admitted(user: Any, item: Mapping[str, Any], revision: Mapping[str, Any]) -> bool:
+def revision_admitted(user: Any, item: Mapping[str, Any], revision: Mapping[str, Any]) -> bool:
     rows = [
         {**item, "status": ITEM_ACTIVE},
         {
@@ -60,7 +60,7 @@ def evidence_rows(user: Any, item_id: str, revision: int) -> list[dict] | None:
     shown = next(
         (r for r in items.list_revisions(item_id, reader=org_reader()) if int(r["revision"]) == revision), None
     )
-    if shown is None or not _admitted(user, item, shown):
+    if shown is None or not revision_admitted(user, item, shown):
         return None
     proposals = _source_proposals(item, shown)
     if not proposals:

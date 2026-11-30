@@ -3852,7 +3852,7 @@ def _message_sources(
     attach_brain_sources(
         sources,
         m.content,
-        (prior_tool_calls or []) + (m.tool_calls or []),
+        getattr(m, "parts", None),
         brain_resolver or BrainSourceResolver(user),
         as_of=getattr(m, "created_at", None),
         chat_id=getattr(m, "session_id", None),
@@ -4198,6 +4198,7 @@ def _message_rows(
         if m.id in question_cards:
             out[-1]["agent_question"] = question_cards[m.id]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
+        brain_resolver.note(m)
         if m.role == "user":
             user_text = m.content
         elif m.role == "assistant":

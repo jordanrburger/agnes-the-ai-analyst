@@ -19,7 +19,7 @@ export const BrainSourceLines = ({ lines }: { lines: BrainSource[] }) => (
         <p key={line.page_id} className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           From the Brain ·{' '}
           {line.url ? (
-            <AppLink href={line.url} external className={TEXT_LINK}>
+            <AppLink href={line.url} external className={`${TEXT_LINK} pattern-hit`}>
               {line.title}
             </AppLink>
           ) : (

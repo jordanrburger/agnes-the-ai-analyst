@@ -114,18 +114,35 @@ def test_a_page_left_out_of_the_index_still_delivers_its_facts():
 
 
 def test_an_answer_cites_a_page_it_linked_a_fact_it_cited_or_a_page_it_opened_and_named():
-    from app.chat.brain_sources import cited_pages, opened_refs
+    import json
 
-    opened = opened_refs(
+    from app.chat.brain_sources import cited_pages, might_cite, opened_pages
+
+    def read(tool: str, args: dict, result: object, state: str = "output-available") -> dict:
+        return {"type": "tool", "tool": tool, "args": args, "result": result, "state": state}
+
+    opened = opened_pages(
         [
-            {"tool": "mcp__agnes__brain_page", "args": {"ref": "People"}},
-            {"tool": "Bash", "args": {"command": "agnes memory page 'Sales pipeline'"}},
-            {"tool": "mcp__elsewhere__brain_page", "args": {"ref": "Finance"}},
+            read(
+                "mcp__agnes__brain_page", {"ref": "People"}, json.dumps({"page": {"id": "art_hr", "title": "People"}})
+            ),
+            read(
+                "Bash",
+                {"command": "agnes memory page 'Sales pipeline'"},
+                "https://reader.example/p/art_sales\n# Sales pipeline\n",
+            ),
+            read("mcp__agnes__brain_page", {"ref": "Finance"}, "boom", state="output-error"),
+            read(
+                "mcp__elsewhere__brain_page",
+                {"ref": "Finance"},
+                json.dumps({"page": {"id": "art_fin", "title": "Finance"}}),
+            ),
         ]
     )
-    assert opened == ["People", "Sales pipeline"]
+    assert [(o.key, o.title) for o in opened] == [("art_hr", "People"), ("art_sales", "Sales pipeline")]
     answer = "Deals move after a demo (https://reader.example/p/art_sales). People get 25 days. Finance agrees."
     assert [p.title for p, _ in cited_pages(PAGES, answer, opened, [])] == ["Sales pipeline", "People"]
     assert [p.title for p, _ in cited_pages(PAGES, answer, [], [])] == ["Sales pipeline"]
     cited = cited_pages(PAGES, answer, opened, ["mi_art_fin"])
     assert [(p.title, items) for p, items in cited][-1] == ("Finance", ["mi_art_fin"])
+    assert not might_cite({"claims": []}, "391", opened)

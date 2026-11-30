@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 import re
-import shlex
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.chat.artifact_sources import _cli_text, _result_json
 from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,9 @@ MAX_PAGES = 3
 RECENT = timedelta(days=30)
 MIN_TITLE_CHARS = 4
 _SERVERS = frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER})
+_ID_LIKE = re.compile(r"(?<![\w-])[\w-]{24}(?![\w-])")
+_READER_LINK = re.compile(r"/p/([\w-]{8,64})")
+_HEADING = re.compile(r"^# (.+)$", re.MULTILINE)
 
 
 def brain_sources_on() -> bool:
@@ -30,38 +34,50 @@ def _aware(value: Any) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def _cli_page_ref(command: str) -> str | None:
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return None
-    for index in range(len(words) - 1):
-        if words[index] == "memory" and words[index + 1] == "page":
-            rest = [w for w in words[index + 2 :] if not w.startswith("-")]
-            return rest[0] if rest else None
-    return None
+@dataclass(frozen=True)
+class Opened:
+    key: str
+    title: str
+
+    def is_page(self, page: Any) -> bool:
+        return self.key == page.artifact_id or bool(page.url and page.url.endswith(f"/p/{self.key}"))
 
 
-def opened_refs(tool_calls: Iterable[Any] | None) -> list[str]:
-    refs: list[str] = []
-    for call in tool_calls or []:
-        if not isinstance(call, dict) or call.get("interrupted"):
+def _is_brain_page_tool(tool: str) -> bool:
+    parts = tool.split("__", 2)
+    return len(parts) == 3 and parts[0] == "mcp" and parts[1] in _SERVERS and parts[2] == "brain_page"
+
+
+def opened_pages(parts: Any) -> list[Opened]:
+    if not isinstance(parts, list):
+        return []
+    found: list[Opened] = []
+    for part in parts:
+        if not isinstance(part, dict) or part.get("type") != "tool":
             continue
-        tool = call.get("tool")
-        raw = call.get("args")
+        if part.get("state") != "output-available" or part.get("is_error"):
+            continue
+        tool = part.get("tool")
+        raw = part.get("args")
         args: dict[str, Any] = raw if isinstance(raw, dict) else {}
-        if not isinstance(tool, str):
-            continue
         if tool == "Bash":
             command = args.get("command")
-            ref = _cli_page_ref(command) if isinstance(command, str) and "memory" in command else None
-        else:
-            parts = tool.split("__", 2)
-            named = len(parts) == 3 and parts[0] == "mcp" and parts[1] in _SERVERS and parts[2] == "brain_page"
-            ref = args.get("ref") if named else None
-        if isinstance(ref, str) and ref.strip():
-            refs.append(ref.strip())
-    return refs
+            if isinstance(command, str) and "memory" in command and "page" in command:
+                found += _opened_by_cli(_cli_text(part.get("result")))
+        elif isinstance(tool, str) and _is_brain_page_tool(tool):
+            page = _result_json(part.get("result")).get("page")
+            if isinstance(page, dict) and isinstance(page.get("id"), str):
+                found.append(Opened(page["id"], str(page.get("title") or "")))
+    return found
+
+
+def _opened_by_cli(text: str) -> list[Opened]:
+    body = _result_json(text).get("page")
+    if isinstance(body, dict) and isinstance(body.get("id"), str):
+        return [Opened(body["id"], str(body.get("title") or ""))]
+    keys = list(dict.fromkeys(_READER_LINK.findall(text)))
+    titles = _HEADING.findall(text)
+    return [Opened(key, titles[index] if index < len(titles) else "") for index, key in enumerate(keys)]
 
 
 def _cited_items(sources: dict[str, Any]) -> list[str]:
@@ -72,41 +88,43 @@ def _cited_items(sources: dict[str, Any]) -> list[str]:
     ]
 
 
-def might_cite(sources: dict[str, Any], content: str, tool_calls: Iterable[Any] | None) -> bool:
-    return "/p/" in content or bool(_cited_items(sources)) or bool(opened_refs(tool_calls))
-
-
-def _link_at(page: Any, content: str) -> int:
-    found = [content.find(page.artifact_id)]
-    if page.url:
-        tail = page.url[page.url.find("/p/") :] if "/p/" in page.url else page.url
-        found.append(content.find(tail))
-    hits = [at for at in found if at >= 0]
-    return min(hits) if hits else -1
-
-
-def _title_at(page: Any, content: str) -> int:
-    title = " ".join(page.title.split())
-    if len(title) < MIN_TITLE_CHARS:
+def _title_at(title: str, content: str) -> int:
+    words = " ".join(title.split())
+    if len(words) < MIN_TITLE_CHARS:
         return -1
-    pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in title.split(" ")) + r"(?!\w)"
+    pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in words.split(" ")) + r"(?!\w)"
     match = re.search(pattern, content, re.IGNORECASE)
     return match.start() if match else -1
 
 
-def cited_pages(
-    pages: Sequence[Any], content: str, opened: Iterable[str], cited_items: Iterable[str]
-) -> list[tuple[Any, list[str]]]:
-    from src.brain_pages.delivery import find_page
+def might_cite(sources: dict[str, Any], content: str, opened: Iterable[Opened]) -> bool:
+    return (
+        "/p/" in content
+        or _ID_LIKE.search(content) is not None
+        or bool(_cited_items(sources))
+        or any(_title_at(o.title, content) >= 0 for o in opened)
+    )
 
-    opened_ids = {found.artifact_id for ref in opened if (found := find_page(pages, ref)) is not None}
+
+def _link_at(page: Any, content: str) -> int:
+    found = [content.find(page.artifact_id)]
+    if page.url and "/p/" in page.url:
+        found.append(content.find(page.url[page.url.find("/p/") :]))
+    hits = [at for at in found if at >= 0]
+    return min(hits) if hits else -1
+
+
+def cited_pages(
+    pages: Sequence[Any], content: str, opened: Iterable[Opened], cited_items: Iterable[str]
+) -> list[tuple[Any, list[str]]]:
+    opened = list(opened)
     items = list(dict.fromkeys(cited_items))
     ranked: list[tuple[int, int, Any, list[str]]] = []
     for page in pages:
         on_page = [item for item in items if item in page.items]
         at = _link_at(page, content)
-        if at < 0 and page.artifact_id in opened_ids:
-            at = _title_at(page, content)
+        if at < 0 and any(o.is_page(page) for o in opened):
+            at = _title_at(page.title, content)
         if at >= 0:
             ranked.append((0, at, page, on_page))
         elif on_page:
@@ -123,25 +141,48 @@ def _teacher_name(people: Sequence[str], names: dict[str, dict]) -> str | None:
     return None
 
 
+def _may_see(reader: Any, item_id: str, taught: dict[str, Any]) -> bool:
+    from src.brain_pages.load import org_reader
+    from src.brain_pages.panel import revision_admitted
+    from src.repositories import memory_items_repo
+
+    item = memory_items_repo().get(item_id, reader=org_reader())
+    return item is not None and revision_admitted(reader, item, taught)
+
+
 def source_lines(
-    cited: Sequence[tuple[Any, list[str]]], *, as_of: Any = None, now: datetime | None = None
+    cited: Sequence[tuple[Any, list[str]]],
+    reader: Any,
+    *,
+    as_of: Any = None,
+    now: datetime | None = None,
+    may_see: Callable[[Any, str, dict[str, Any]], bool] = _may_see,
 ) -> list[dict[str, Any]]:
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_items_repo, users_repo
 
     if not cited:
         return []
-    wanted = {item for page, on_page in cited for item in (on_page or list(page.items))}
-    taught = memory_items_repo().last_taught(sorted(wanted), reader=MemoryReader.organisation(), as_of=_aware(as_of))
-    names = users_repo().get_info_by_ids(sorted({p for _at, people in taught.values() for p in people}))
+    shown: dict[str, int] = {}
+    for page, on_page in cited:
+        for item in on_page or list(page.items):
+            shown[item] = max(shown.get(item, 0), int(page.items.get(item) or 0))
+    taught = memory_items_repo().last_taught(
+        sorted(shown), reader=MemoryReader.organisation(), as_of=_aware(as_of), upto=shown
+    )
+    names = users_repo().get_info_by_ids(sorted({p for row in taught.values() for p in row["people"]}))
     now = now or datetime.now(UTC)
     lines: list[dict[str, Any]] = []
     for page, on_page in cited:
-        known = [taught[i] for i in (on_page or list(page.items)) if i in taught]
-        newest = max(known, key=lambda row: _aware(row[0]) or datetime.min.replace(tzinfo=UTC), default=None)
-        changed_at = _aware(newest[0]) if newest else None
-        teacher = _teacher_name(newest[1], names) if newest else None
+        known = [(item, taught[item]) for item in (on_page or list(page.items)) if item in taught]
+        newest = max(
+            known, key=lambda row: _aware(row[1]["changed_at"]) or datetime.min.replace(tzinfo=UTC), default=None
+        )
+        changed_at = _aware(newest[1]["changed_at"]) if newest else None
+        teacher = _teacher_name(newest[1]["people"], names) if newest else None
         recent = changed_at is not None and teacher is not None and now - changed_at <= RECENT
+        if recent and newest is not None and not may_see(reader, newest[0], newest[1]):
+            recent = False
         lines.append(
             {
                 "page_id": page.artifact_id,
@@ -155,47 +196,71 @@ def source_lines(
 
 
 class BrainSourceResolver:
-    def __init__(self, reader: Any) -> None:
+    def __init__(self, reader: Any | Callable[[], Any]) -> None:
         self._reader = reader
+        self._resolved = not callable(reader)
         self._on: bool | None = None
         self._pages: list[Any] | None = None
+        self.opened: list[Opened] = []
 
     def on(self) -> bool:
         if self._on is None:
             try:
-                self._on = self._reader is not None and brain_sources_on()
+                self._on = brain_sources_on()
             except Exception:
                 logger.warning("brain sources: switch check failed", exc_info=True)
                 self._on = False
         return self._on
 
+    def note(self, message: Any) -> None:
+        from app.chat.context_clear import is_context_cleared
+
+        if is_context_cleared(message):
+            self.opened = []
+        elif getattr(message, "role", None) == "assistant":
+            self.note_parts(getattr(message, "parts", None))
+
+    def note_parts(self, parts: Any) -> None:
+        for found in opened_pages(parts):
+            if found not in self.opened:
+                self.opened.append(found)
+
+    def reader(self) -> Any:
+        if not self._resolved:
+            self._reader = self._reader()
+            self._resolved = True
+        return self._reader
+
     def pages(self) -> list[Any]:
         if self._pages is None:
             from src.brain_pages.delivery import readable_pages
 
-            self._pages = readable_pages(self._reader)
+            reader = self.reader()
+            self._pages = readable_pages(reader) if reader is not None else []
         return self._pages
 
 
 def attach_brain_sources(
     sources: dict[str, Any],
     content: str | None,
-    tool_calls: Iterable[Any] | None,
+    parts: Any,
     resolver: BrainSourceResolver,
     *,
     as_of: Any = None,
     chat_id: Any = None,
 ) -> None:
     text = content or ""
-    calls = list(tool_calls or [])
     try:
-        if not resolver.on() or not might_cite(sources, text, calls):
+        if not resolver.on():
+            return
+        resolver.note_parts(parts)
+        if not might_cite(sources, text, resolver.opened):
             return
         pages = resolver.pages()
         if not pages:
             return
-        cited = cited_pages(pages, text, opened_refs(calls), _cited_items(sources))
-        lines = source_lines(cited, as_of=as_of)
+        cited = cited_pages(pages, text, resolver.opened, _cited_items(sources))
+        lines = source_lines(cited, resolver.reader(), as_of=as_of)
     except Exception:
         logger.warning("brain sources: derivation failed for session %s; no Brain line", chat_id, exc_info=True)
         return
