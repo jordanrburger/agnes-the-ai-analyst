@@ -366,7 +366,7 @@ dev = [
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).
@@ -495,7 +495,7 @@ select = ["F", "B006", "B017", "B023", "B904", "PLE", "LOG", "RUF006", "DTZ"]
 
 [tool.uv]
 dev-dependencies = [
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",
     "pytest-xdist>=3.0.0",
