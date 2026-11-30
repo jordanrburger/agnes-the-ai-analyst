@@ -88,7 +88,7 @@ export type TranscriptAction =
     }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
-type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
+type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' } | { type: 'continued_from' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
 const SENDER_LIMIT_NACK =
@@ -214,8 +214,11 @@ const producerRunId = (row: HistoryMessage): string | undefined => {
 export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   if (row.role !== 'user' && row.role !== 'assistant') return null
   const stored =
-    row.parts?.flatMap((part) => (part.type === 'context_cleared' ? [] : [fromStoredPart(part)])) ??
-    []
+    row.parts?.flatMap((part) =>
+      part.type === 'context_cleared' || part.type === 'continued_from'
+        ? []
+        : [fromStoredPart(part)],
+    ) ?? []
   const calls =
     stored.length === 0
       ? (row.tool_calls ?? []).flatMap((c, i) =>

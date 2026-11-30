@@ -16,6 +16,7 @@ import { RecordTitle } from '../../patterns/RecordTitle'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { withAskContext, type AskContext } from '../../patterns/askContext'
 import { LeaveGuard } from '../../patterns/leaveGuard'
+import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
@@ -168,6 +169,9 @@ import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { AGENT_CONVERSATIONS_UPDATED, reloadRail, sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
+import { deleteTopicError, topicMenuHead, topicMenuTail, topicTitle } from './topicMenu'
+import { conversationApi } from '../agent-conversation/api'
+import { startTopic } from '../agent-conversation/startTopic'
 import { copyTranscript } from './transcriptExport'
 import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
@@ -258,6 +262,7 @@ export interface ChatPageProps {
   agentPanel: boolean
   agentFirstPrompts?: boolean
   agentChatSetup?: boolean
+  agentTopics?: boolean
   agentOpensReady?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
@@ -372,6 +377,7 @@ export const ChatPage = ({
   viewer,
   embeddedAgent,
   agentProfiles,
+  agentTopics = false,
   agentConversations,
   conversationPrewarm = false,
   backgroundRuns = false,
@@ -429,6 +435,7 @@ export const ChatPage = ({
   const contextDiscard = useRef(composerContext.discard)
   const lockedRef = useRef(false)
   const [renaming, setRenaming] = useState(false)
+  const [deletingTopic, setDeletingTopic] = useState(false)
   const [tool, setTool] = useState<UploadAction | null>(null)
   const sidePane = useSidePane()
   const { open: openSidePane, close: closeSidePane } = sidePane
@@ -703,8 +710,9 @@ export const ChatPage = ({
     row?.title ??
     sessionTitle ??
     (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined)
-  const title = knownTitle ?? 'Untitled chat'
-  const headerTitle = knownTitle ?? (titlePending ? '' : title)
+  const untitledTopic = isTopic && !knownTitle && topic.data !== undefined
+  const title = untitledTopic ? topicTitle(null) : (knownTitle ?? 'Untitled chat')
+  const headerTitle = untitledTopic ? title : (knownTitle ?? (titlePending ? '' : title))
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
   const hasTurns = session.state.items.some((item) => item.kind === 'message')
@@ -1690,31 +1698,53 @@ export const ChatPage = ({
       : picked.state
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
+  const topicsChanged = () => {
+    void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+    reloadRail()
+    document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
+  }
+  const openMainConversation = () => {
+    const main = rail.data?.find((r) => r.agent_id === agentId)
+    if (main) onOpen(main.session_id)
+    else host?.onSession(null, false)
+  }
+  const deleteTopic = useMutation({
+    mutationFn: () => conversationApi.deleteTopic(chatId ?? ''),
+    onSuccess: () => {
+      setDeletingTopic(false)
+      topicsChanged()
+      openMainConversation()
+    },
+    meta: { success: 'Topic deleted.', errorShownInline: true },
+  })
+  const topicMenu = {
+    topicsOn: agentTopics && agentId !== undefined && chatId !== null,
+    kind: threadKind,
+    closed: topicClosed,
+    onNew: () =>
+      void startTopic(agentId ?? '', (created) => {
+        topicsChanged()
+        onOpen(created.session_id, true)
+      }),
+    onRename: () => setRenaming(true),
+    onDone: () =>
+      patchTopic.mutate(
+        { closed: true },
+        {
+          onSuccess: topicsChanged,
+          onError: (error) =>
+            toast.warning(
+              topicErrorMessage(error, 'The topic could not be marked done. Try again.'),
+            ),
+        },
+      ),
+    onDelete: () => setDeletingTopic(true),
+  }
   const pageMenu = host && pageAgent ? agentPageMenu(pageAgent, host.actions) : []
   const menuItems: OverflowMenuItem[] = chatId
     ? [
+        ...topicMenuHead(topicMenu),
         ...collab.items,
-        ...(isTopic && !topicClosed
-          ? [
-              { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
-              {
-                label: 'Mark done',
-                onSelect: () =>
-                  patchTopic.mutate(
-                    { closed: true },
-                    {
-                      onError: (error) =>
-                        toast.warning(
-                          topicErrorMessage(
-                            error,
-                            'The topic could not be marked done. Try again.',
-                          ),
-                        ),
-                    },
-                  ),
-              },
-            ]
-          : []),
         {
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
@@ -1723,6 +1753,7 @@ export const ChatPage = ({
           ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
           : []),
         ...pageMenu.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
+        ...topicMenuTail(topicMenu),
       ]
     : pageMenu
   const menu =
@@ -2512,6 +2543,23 @@ export const ChatPage = ({
           {(contentLoading || !showLanding) && composer}
         </ChatStage>
         {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
+        {deletingTopic && (
+          <ConfirmAction
+            open
+            title="Delete this topic?"
+            body={`${title} and its messages are deleted for good. To keep them, mark the topic done instead.`}
+            confirmLabel="Delete topic"
+            cancelLabel="Cancel"
+            tone="danger"
+            busy={deleteTopic.isPending}
+            error={deleteTopic.error ? deleteTopicError(deleteTopic.error) : undefined}
+            onCancel={() => {
+              deleteTopic.reset()
+              setDeletingTopic(false)
+            }}
+            onConfirm={() => deleteTopic.mutate()}
+          />
+        )}
         {renaming && (
           <RenameTopicDialog
             open
