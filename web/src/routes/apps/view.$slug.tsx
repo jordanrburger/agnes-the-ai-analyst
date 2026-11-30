@@ -653,7 +653,14 @@ function DataAppViewRoute() {
               composer.current?.focus()
             }}
             onSend={submit}
-            onAskAgain={askAgainText ? () => ask.session.send(askAgainText) : null}
+            onAskAgain={
+              askAgainText
+                ? () => {
+                    ask.session.send(askAgainText)
+                    focusLater(() => composer.current)
+                  }
+                : null
+            }
             unavailable={availability.enabled ? null : availability.reason}
             onNew={() => {
               ask.openChat(null)
