@@ -111,6 +111,7 @@ describe('exchangePlan', () => {
     const plan = exchangePlan([assistant('m1', [sending])])
     const agent = plan[0]?.rowsAt?.get('t1')?.agent
     expect(agent?.id).toBe('1e1efa2d-9126-5157-afef-a11ab1986b07')
+    expect(agent?.name.trim()).not.toBe('')
     expect(agent?.name).not.toContain('1e1efa2d')
   })
 
