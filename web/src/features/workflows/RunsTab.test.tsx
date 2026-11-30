@@ -613,7 +613,7 @@ describe('Workflow runs', () => {
     await act(() =>
       harness.latestRouter!.navigate({ href: `/workflows/${WF_ID}?tab=diagram&run=run-1` }),
     )
-    await screen.findByText('Read the run as text')
+    expect(await screen.findByRole('radio', { name: /^Run/ })).toBeChecked()
     const refreshed = await backToRuns()
     await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(RUNS_PAGE))
     expect(screen.getByRole('button', { name: 'Load older runs' })).toBeInTheDocument()

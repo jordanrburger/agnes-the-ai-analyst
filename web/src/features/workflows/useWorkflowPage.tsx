@@ -5,9 +5,9 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { toast } from '../../patterns/toast'
 import { workflowError } from './errors'
 import { STOP_RUN_BODY } from './RunDetail'
-import { RUN_STEPS_ANCHOR, RunStrip, type RunMode } from './RunStrip'
+import { RunSwitch, type RunMode } from './RunStrip'
 import { openRun, rememberRun, runToShow } from './runPick'
-import { canCancel, finishedCost, isOpen } from './runs'
+import { canCancel, isOpen } from './runs'
 import {
   askAbout,
   askedStep,
@@ -55,14 +55,7 @@ import { useWorkingCopyChanged } from './workingCopy'
 import { useWaiting } from './useWaiting'
 import { RunsTab } from './RunsTab'
 import { SettingsTab } from './SettingsTab'
-import type {
-  Definition,
-  RunStep,
-  Viewer,
-  WorkflowCheck,
-  WorkflowRunDetail,
-  WorkflowShow,
-} from './types'
+import type { Definition, Viewer, WorkflowCheck, WorkflowRunDetail, WorkflowShow } from './types'
 import { mayOperate, pausedNote, roleOf, useWorkflowControls } from './useControls'
 import {
   byUrgency,
@@ -654,42 +647,25 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
               request={designerRequest}
               onRequestTaken={takeDesignerRequest}
             >
-              {!deputyView && (runMode || (runs?.length ?? 0) > 0) && stripRunId !== null && (
-                <div className="tw:pb-3">
-                  <RunStrip
-                    mode={runMode ? 'run' : 'design'}
-                    run={stripRun}
-                    steps={shownDetail?.steps as unknown as RunStep[] | undefined}
-                    runs={runs}
-                    cost={
-                      shownDetail
-                        ? finishedCost(shownDetail.console?.cost, isOpen(shownDetail.run))
-                        : null
-                    }
-                    heldId={stripHeldId}
-                    held={designDirty && !runMode}
-                    onPick={pickMode}
-                    runHref={(runId) => workflowRunHref(id, runId, show.instance)}
-                    runsHref={workflowRunsHref(id, show.instance)}
-                    textHref={`${workflowRunHref(id, stripRunId, show.instance)}#${RUN_STEPS_ANCHOR}`}
-                    designVersion={
-                      show.active_version ?? show.versions[0]?.version_number ?? undefined
-                    }
-                    onShowVersion={(version) =>
-                      goSearch((next) => {
-                        next.set('tab', 'diagram')
-                        next.delete('run')
-                        next.set('version', String(version))
-                      })
-                    }
-                  />
-                </div>
-              )}
               <UrlTabs
                 label="Workflow"
                 source={{ param: 'tab' }}
                 defaultTab="diagram"
                 resetParams={deputyView ? ['run', 'version'] : ['version']}
+                aside={
+                  !deputyView && (runMode || (runs?.length ?? 0) > 0) && stripRunId !== null ? (
+                    <RunSwitch
+                      mode={runMode ? 'run' : 'design'}
+                      run={stripRun}
+                      runs={runs}
+                      heldId={stripHeldId}
+                      held={designDirty && !runMode}
+                      onPick={pickMode}
+                      runHref={(runId) => workflowRunHref(id, runId, show.instance)}
+                      runsHref={workflowRunsHref(id, show.instance)}
+                    />
+                  ) : null
+                }
                 tabs={
                   show.deputy_view
                     ? [

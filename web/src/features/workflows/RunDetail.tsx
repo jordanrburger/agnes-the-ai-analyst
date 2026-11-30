@@ -3,7 +3,7 @@ import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RUN_STEPS_ANCHOR } from './RunStrip'
+import { RUN_STEPS_ANCHOR, RunStatus } from './RunStrip'
 import { useNow } from './useNow'
 import type { ApiClient } from '../../api/client'
 import {
@@ -620,6 +620,7 @@ export function RunDetail({
   onForeign,
   embedded = false,
   renderDiagram,
+  onShowVersion,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -631,6 +632,7 @@ export function RunDetail({
   onForeign: () => void
   embedded?: boolean
   renderDiagram?: (definition: Definition, version: number) => ReactNode
+  onShowVersion?: (version: number) => void
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -640,6 +642,12 @@ export function RunDetail({
   const [stepsOpen, setStepsOpen] = useState(false)
   const stepsRef = useRef<HTMLDivElement>(null)
   const [youWaitSeen, setYouWaitSeen] = useState(false)
+  const readAsText = () => {
+    setStepsOpen(true)
+    window.requestAnimationFrame(() =>
+      stepsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
+    )
+  }
   useEffect(() => {
     if (hash !== RUN_STEPS_ANCHOR) return
     setStepsOpen(true)
@@ -1058,7 +1066,17 @@ export function RunDetail({
         refresh={[RUN_KEY(id, runId), RUNS_KEY(id), APPROVALS_KEY(id)]}
       />
       {embedded ? (
-        runNotes
+        <>
+          <RunStatus
+            run={run}
+            steps={steps}
+            cost={cost}
+            designVersion={show.active_version ?? show.versions[0]?.version_number ?? undefined}
+            onShowVersion={onShowVersion}
+            onReadAsText={readAsText}
+          />
+          {runNotes}
+        </>
       ) : (
         <SectionCard
           id="workflow-run"

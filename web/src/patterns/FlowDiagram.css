@@ -642,11 +642,11 @@ a.flow-diagram__node:focus-visible {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: 340px;
+  width: 440px;
   max-width: calc(100vw - 48px);
-  max-height: min(560px, 72vh);
+  max-height: min(760px, calc(100vh - 120px));
   overflow: auto;
-  padding: 12px 14px;
+  padding: 16px 20px 20px;
   border: 1px solid var(--ds-border-strong);
   border-radius: var(--ds-radius-card);
   font-size: var(--fs-13, 13px);

@@ -1,5 +1,5 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { AppLink, OverflowMenu, Segmented, StatusMark } from '../../patterns'
+import { OverflowMenu, Segmented, StatusMark } from '../../patterns'
 import { momentText } from '../../patterns/moment'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { HeldHint } from './HeldHint'
@@ -30,38 +30,27 @@ export function runSentence(
   return runNote(run)
 }
 
-export function RunStrip({
+export function RunSwitch({
   mode,
   run,
-  steps,
   runs,
   heldId,
   held,
   onPick,
   runHref,
   runsHref,
-  textHref,
-  designVersion,
-  onShowVersion,
-  cost,
 }: {
   mode: RunMode
   run: WorkflowRun | undefined
-  steps?: readonly Pick<RunStep, 'waits_for'>[]
   runs?: readonly WorkflowRun[]
   heldId: string
   held: boolean
   onPick: (mode: RunMode) => void
   runHref: (runId: string) => string
   runsHref: string
-  textHref: string
-  designVersion?: number
-  onShowVersion?: (version: number) => void
-  cost?: string | null
 }) {
   const now = useNow()
   const when = run ? momentText(startOf(run), now, { withDay: true }) : ''
-  const ranOn = run?.definition_version ?? null
   const others: OverflowMenuItem[] = [...(runs ?? [])]
     .sort((a, b) => (startOf(a) < startOf(b) ? 1 : -1))
     .slice(0, MENU_RUNS)
@@ -80,63 +69,83 @@ export function RunStrip({
     ...others,
     { label: 'All runs', href: runsHref, separator: others.length > 0 },
   ]
-  const sentence = mode === 'run' && run ? runSentence(run, steps) : null
   return (
-    <div className="tw:flex tw:flex-col tw:gap-1.5">
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2 tw:rounded-lg tw:bg-muted tw:p-1.5 tw:pr-3">
-        <Segmented
-          type="single"
-          size="small"
-          aria-label="Show the design or a run"
-          aria-describedby={held ? heldId : undefined}
-          value={mode}
-          disabled={held}
-          onValueChange={(next: string) => next && onPick(next as RunMode)}
-        >
-          <Segmented.Item value="design">Design</Segmented.Item>
-          <Segmented.Item value="run">{when ? `Run · ${when}` : 'Run'}</Segmented.Item>
-        </Segmented>
-        {mode === 'run' && run && (
-          <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-sm">
-            <StatusMark size="md" {...runMark(run)} />
-            {sentence && <span className="tw:font-semibold">{sentence}</span>}
-            <span className="tw:text-muted-foreground">
-              {[
-                modeLabel(run),
-                ranOn != null ? `version ${ranOn}` : null,
-                runElapsed(run, now),
-                cost ?? null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </span>
-        )}
-        {mode === 'design' && (
-          <span className="tw:text-sm tw:text-muted-foreground">
-            {designVersion != null
-              ? `Version ${designVersion} · click a step to change it`
-              : 'Click a step to change it'}
-          </span>
-        )}
-        <span className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-          {!held && (
-            <OverflowMenu
-              label="Show another run"
-              items={menu}
-              align="end"
-              trigger={
-                <Button type="button" variant="invisible" size="small">
-                  {mode === 'run' ? 'Change run' : 'Show a run'}
-                </Button>
-              }
-            />
-          )}
-          {mode === 'run' && <AppLink href={textHref}>Read the run as text</AppLink>}
+    <>
+      {held && <HeldHint id={heldId}>Save or cancel your changes to show a run.</HeldHint>}
+      <Segmented
+        type="single"
+        size="small"
+        aria-label="Show the design or a run"
+        aria-describedby={held ? heldId : undefined}
+        value={mode}
+        disabled={held}
+        onValueChange={(next: string) => next && onPick(next as RunMode)}
+      >
+        <Segmented.Item value="design">Design</Segmented.Item>
+        <Segmented.Item value="run">{when ? `Run · ${when}` : 'Run'}</Segmented.Item>
+      </Segmented>
+      {!held && (
+        <OverflowMenu
+          label="Show another run"
+          items={menu}
+          align="end"
+          trigger={
+            <Button type="button" variant="invisible" size="small">
+              Change run
+            </Button>
+          }
+        />
+      )}
+    </>
+  )
+}
+
+export function RunStatus({
+  run,
+  steps,
+  cost,
+  designVersion,
+  onShowVersion,
+  onReadAsText,
+}: {
+  run: WorkflowRun
+  steps?: readonly Pick<RunStep, 'waits_for'>[]
+  cost?: string | null
+  designVersion?: number
+  onShowVersion?: (version: number) => void
+  onReadAsText: () => void
+}) {
+  const now = useNow()
+  const sentence = runSentence(run, steps)
+  const waiting = sentence?.startsWith('Waiting for') === true
+  const mark = runMark(run)
+  const ranOn = run.definition_version ?? null
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1">
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm">
+        <StatusMark
+          size="md"
+          tone={waiting ? 'needs-you' : mark.tone}
+          label={waiting && sentence ? sentence : mark.label}
+        />
+        {!waiting && sentence && <span>{sentence}</span>}
+        <span className="tw:text-muted-foreground">
+          {[
+            modeLabel(run),
+            momentText(startOf(run), now, { withDay: true }),
+            ranOn != null ? `version ${ranOn}` : null,
+            runElapsed(run, now),
+            cost ?? null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        <span className="tw:ml-auto">
+          <ButtonInline onClick={onReadAsText}>Read the run as text</ButtonInline>
         </span>
       </div>
-      {mode === 'run' && ranOn != null && designVersion != null && ranOn !== designVersion && (
-        <span className="tw:px-1.5 tw:text-xs tw:text-muted-foreground">
+      {ranOn != null && designVersion != null && ranOn !== designVersion && (
+        <span className="tw:text-xs tw:text-muted-foreground">
           {`This run used version ${ranOn}, so the diagram is version ${ranOn}. Design shows version ${designVersion}. `}
           {onShowVersion && (
             <ButtonInline onClick={() => onShowVersion(ranOn)}>
@@ -145,7 +154,6 @@ export function RunStrip({
           )}
         </span>
       )}
-      {held && <HeldHint id={heldId}>Save or cancel your changes to show a run.</HeldHint>}
     </div>
   )
 }

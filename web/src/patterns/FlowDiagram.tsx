@@ -1577,7 +1577,7 @@ function editable(target: EventTarget | null): boolean {
 
 const REVEAL_GAP = 24
 const CARD_OFFSET = 10
-const CARD_WIDTH = 340
+const CARD_WIDTH = 440
 const CARD_EDGE = 16
 const PINNED_PAD = 20
 const OPEN_LAYER =

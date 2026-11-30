@@ -400,6 +400,7 @@ export function DiagramTab({
         onBack={showDraft}
         onOpen={openRunPage}
         onForeign={leaveRun}
+        onShowVersion={(next) => choose(next, true)}
         embedded
         renderDiagram={() =>
           editFrame(
