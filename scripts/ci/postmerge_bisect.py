@@ -49,6 +49,7 @@ _OUTCOME = re.compile(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b")
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
 BASE_INSTALL = ("dev", "server", "extraction")
 NIGHTLY_JOB_INSTALL = {"rich-extras": ("dev", "server", "docling", "embeddings")}
+ROLLUP_JOB = "test"
 ADOPT_POLL_SECONDS = 60
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
@@ -199,7 +200,7 @@ def jobs_passed(jobs: Iterable[dict], names: Iterable[str]) -> bool:
 
 
 def is_test_job(name: str) -> bool:
-    return name.startswith("test-") or name in NIGHTLY_JOB_INSTALL
+    return name.startswith("test-") or name in NIGHTLY_JOB_INSTALL or name == ROLLUP_JOB
 
 
 def nightly_jobs(names: Iterable[str]) -> list[str]:
@@ -434,9 +435,16 @@ def cmd_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
+def without_redundant_rollup(jobs: Sequence[dict]) -> list[dict]:
+    others = [job for job in jobs if job["name"] != ROLLUP_JOB]
+    return others or list(jobs)
+
+
 def failed_jobs(repo: str, run_id: int) -> list[dict]:
     jobs = _gh_lines(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest", ".jobs[]")
-    return [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and is_test_job(j["name"])]
+    return without_redundant_rollup(
+        [j for j in jobs if j.get("conclusion") in FAILED_CONCLUSIONS and is_test_job(j["name"])]
+    )
 
 
 def junit_artifact_name(job_name: str) -> str:

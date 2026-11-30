@@ -102,12 +102,11 @@ def test_expired_entry_stops_quarantining(pytester: pytest.Pytester):
 
 
 def test_only_a_test_that_passed_on_its_rerun_in_two_runs_is_proposed_for_quarantine():
-    def item(test: str, kinds: list[tuple[str, str]]) -> dict:
-        evidence = [{"kind": kind, "run_id": run, "head_sha": "s", "event": "merge_group"} for kind, run in kinds]
-        return {"test_id": test, "score": 0.1, "runs": 40, "evidence": evidence}
-
     def entry(test: str) -> dict:
         return {"test": test, "reason": "r", "added": "2026-11-29", "expires": "2026-12-13", "issue": ""}
+
+    def item(test: str, run_ids: list[str]) -> dict:
+        return {"test_id": test, "score": 0.1, "runs": 40, "run_ids": run_ids, "entry": entry(test)}
 
     tests = {
         "proven": "tests/test_a.py::test_proven",
@@ -116,15 +115,12 @@ def test_only_a_test_that_passed_on_its_rerun_in_two_runs_is_proposed_for_quaran
         "vitest": "web/src/a.test.tsx::renders",
     }
     report = {
-        "top": [
-            item(tests["proven"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
-            item(
-                tests["weak"], [("rerun_pass", "1"), ("same_commit_mixed", "2"), ("unrelated_failure_then_pass", "3")]
-            ),
-            item(tests["listed"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
-            item(tests["vitest"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
-        ],
-        "suggested_quarantine": [entry(test) for test in tests.values()],
+        "rerun_passes": [
+            item(tests["proven"], ["1", "2"]),
+            item(tests["weak"], ["1", "1"]),
+            item(tests["listed"], ["1", "2"]),
+            item(tests["vitest"], ["1", "2"]),
+        ]
     }
     proven = quarantine_update.proven_flaky(report, ["tests/test_b.py"], 2)
     assert [item.test for item in proven] == [tests["proven"]]

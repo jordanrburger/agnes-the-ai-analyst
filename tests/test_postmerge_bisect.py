@@ -10,6 +10,7 @@ from scripts.ci.postmerge_bisect import (
     jobs_passed,
     lane_install,
     lane_jobs,
+    without_redundant_rollup,
     parse_summary_failures,
     quarantine_owner,
     read_quarantine,
@@ -194,6 +195,9 @@ def test_a_failed_nightly_only_job_is_triaged_alone_in_its_own_environment():
     assert lane_install(["test-shard (1)"]) == ["dev", "server", "extraction"]
     assert not jobs_settled([{"name": "rich-extras", "status": "in_progress"}])
     assert jobs_settled([{**rich, "status": "completed"}]) and jobs_conclusion([rich]) == "failure"
+    rollup = {"name": "test", "conclusion": "failure"}
+    assert without_redundant_rollup([rollup, shard]) == [shard]
+    assert without_redundant_rollup([rollup]) == [rollup]
     jobs = [{"name": "rich-extras", "conclusion": "success"}, {"name": "test-pg (1)", "conclusion": "failure"}]
     assert jobs_passed(jobs, ["rich-extras"])
     assert not jobs_passed(jobs, ["rich-extras", "test-pg (1)"])

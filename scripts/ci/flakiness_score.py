@@ -89,7 +89,9 @@ def expected_rosters(attempts: list[Attempt]) -> dict[str, set[tuple[str, str]]]
 
 
 class RunIndex:
-    def __init__(self, attempts: Iterable[Attempt], files_run: dict[tuple[str, str, str, str], set[str]] | None = None) -> None:
+    def __init__(
+        self, attempts: Iterable[Attempt], files_run: dict[tuple[str, str, str, str], set[str]] | None = None
+    ) -> None:
         listed = list(attempts)
         self.files_run = files_run or {}
         self.attempts = {attempt.key: attempt for attempt in listed}
@@ -457,6 +459,17 @@ def build_report(
         ],
         "flaky_test_ids": [item.test_id for item in flaky],
         "suggested_quarantine": [suggested_entry(item, today) for item in fresh[:top]],
+        "rerun_passes": [
+            {
+                "test_id": item.test_id,
+                "score": round(item.score, 4),
+                "runs": item.runs,
+                "run_ids": sorted({evidence.run_id for evidence in item.evidence if evidence.kind == RERUN_PASS}),
+                "entry": suggested_entry(item, today),
+            }
+            for item in fresh
+            if any(evidence.kind == RERUN_PASS for evidence in item.evidence)
+        ],
     }
 
 

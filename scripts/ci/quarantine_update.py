@@ -27,7 +27,6 @@ DESCRIPTION = (
     "ticket, and comment on the ticket when a quarantine entry expired."
 )
 QUARANTINE_FILE = "tests/quarantine.json"
-AUTOMATIC_KINDS = frozenset({"rerun_pass"})
 PYTEST_ID = re.compile(r"^(tests|connectors)/\S+\.py::\S")
 BRANCH_PREFIX = "bot/quarantine/"
 TICKET_TITLE = "Flaky test: {test}"
@@ -164,18 +163,13 @@ def linear_from_env(env: dict[str, str], timeout_s: int, required: bool) -> Line
     return LinearTarget(client, env["LINEAR_TEAM_ID"], env["LINEAR_PROJECT_ID"], env["LINEAR_ASSIGNEE_ID"])
 
 
-def rerun_passes(evidence: Iterable[dict]) -> list[str]:
-    return sorted({str(item["run_id"]) for item in evidence if item.get("kind") in AUTOMATIC_KINDS})
-
-
 def proven_flaky(report: dict, listed: Iterable[str], min_events: int) -> list[Proven]:
-    suggested = {entry["test"]: entry for entry in report.get("suggested_quarantine", [])}
     found = []
-    for item in report.get("top", []):
+    for item in report.get("rerun_passes", []):
         test = item["test_id"]
-        runs = rerun_passes(item.get("evidence", []))
-        entry = suggested.get(test)
-        if entry is None or not PYTEST_ID.match(test) or len(runs) < min_events:
+        runs = sorted({str(run_id) for run_id in item["run_ids"]})
+        entry = item["entry"]
+        if not PYTEST_ID.match(test) or len(runs) < min_events:
             continue
         if any(test == prefix or test.startswith((prefix + "::", prefix + "[")) for prefix in listed):
             continue
