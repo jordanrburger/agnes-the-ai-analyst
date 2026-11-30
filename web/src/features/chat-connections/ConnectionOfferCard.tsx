@@ -62,8 +62,17 @@ const rememberedCard = (card: ConnectionCard): ConnectionCard | null => {
   if (!card.source_id) return null
   const hint = cardHintFor(card.session_id, card.source_id)
   if (!hint || (hint.paused ?? false) !== adminModePaused()) return null
-  const { paused: _paused, ...shown } = hint
-  return { ...card, ...shown } as ConnectionCard
+  return {
+    ...card,
+    kind: hint.kind,
+    source_id: hint.source_id,
+    href: hint.href,
+    oauth_setup_href: hint.oauth_setup_href,
+    admin: hint.admin,
+    attach: hint.attach,
+    owner: hint.owner,
+    redirect: hint.redirect,
+  } as ConnectionCard
 }
 
 const rememberLive = (card: ConnectionCard, live: ConnectionCard) => {
