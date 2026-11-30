@@ -26,9 +26,17 @@ jobs:
           persist-credentials: false
 
       - name: Report whether a UI pull request carries product evidence
+        id: report
         continue-on-error: true
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 -m scripts.ci.pr_evidence --base "$PR_BASE" --head "$PR_HEAD"
+
+      - name: Say so when the report could not run
+        if: steps.report.outcome != 'success'
+        run: |
+          echo "### Product evidence: not evaluated" >> "$GITHUB_STEP_SUMMARY"
+          echo "The report step did not complete (checkout or script failure). Report-only: this check never blocks a merge." >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Product evidence::the report could not run; evidence was not evaluated"
