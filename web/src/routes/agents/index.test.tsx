@@ -1028,7 +1028,7 @@ describe('AgentsPage', () => {
       },
       PAGE,
       false,
-      { agent_builder_retired: true, agent_chat_setup: true },
+      { plugins_destination: false, agent_builder_retired: true, agent_chat_setup: true },
     )
     await screen.findAllByText('Close checker')
     await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
@@ -1054,7 +1054,7 @@ describe('AgentsPage', () => {
       },
       PAGE,
       false,
-      { agent_builder_retired: true },
+      { plugins_destination: false, agent_builder_retired: true },
     )
     await screen.findAllByText('Close checker')
     await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
