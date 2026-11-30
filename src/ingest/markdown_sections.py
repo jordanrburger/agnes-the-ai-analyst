@@ -4,6 +4,7 @@ import re
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_COMMENT = re.compile(r"^\s*<!--.*-->\s*$")
 PATH_SEPARATOR = " > "
 SECTION_VERSION = 1
 
@@ -30,6 +31,16 @@ def _closes(line: str, fence: tuple[str, int]) -> bool:
     return len(stripped) >= size and set(stripped) == {char}
 
 
+def _leading_comments(lines: list[str]) -> int:
+    start = len(lines)
+    for index in range(len(lines) - 1, -1, -1):
+        if _COMMENT.match(lines[index]):
+            start = index
+        elif lines[index].strip():
+            break
+    return len(lines) - start
+
+
 def markdown_sections(text: str) -> list[tuple[str | None, str]]:
     trail: list[tuple[int, str]] = []
     sections: list[tuple[str | None, str]] = []
@@ -54,8 +65,11 @@ def markdown_sections(text: str) -> list[tuple[str | None, str]]:
             continue
         if found := heading(line):
             level, title = found
+            carried = _leading_comments(current)
+            opening = current[len(current) - carried :]
+            del current[len(current) - carried :]
             flush()
-            current = [line]
+            current = [*opening, line]
             trail = [(lvl, name) for lvl, name in trail if lvl < level]
             trail.append((level, title))
             continue

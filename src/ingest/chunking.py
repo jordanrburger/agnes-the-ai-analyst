@@ -17,8 +17,11 @@ it.
 
 from __future__ import annotations
 
+import bisect
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import accumulate
 from typing import List, Optional
 
 from src.ingest.pages import PageStarts, page_at
@@ -104,6 +107,30 @@ def _chunk_page(starts: PageStarts, offset: int, piece: str) -> Optional[int]:
     return page_at(starts, offset + len(piece) - len(piece.lstrip()))
 
 
+def _placed(full: str, sections: list[str]) -> list[Optional[Callable[[int], int]]]:
+    lines = full.splitlines(keepends=True)
+    flat_lines = full.splitlines()
+    flat_starts = list(accumulate((len(line) + 1 for line in flat_lines), initial=0))
+    full_starts = list(accumulate((len(line) for line in lines), initial=0))
+    flat = "\n".join(flat_lines)
+
+    def mapper(at: int) -> Callable[[int], int]:
+        def to_full(start: int) -> int:
+            line = bisect.bisect_right(flat_starts, at + start) - 1
+            return full_starts[line] + at + start - flat_starts[line]
+
+        return to_full
+
+    placed: list[Optional[Callable[[int], int]]] = []
+    cursor = 0
+    for section in sections:
+        at = flat.find(section, cursor)
+        placed.append(mapper(at) if at >= 0 else None)
+        if at >= 0:
+            cursor = at + len(section)
+    return placed
+
+
 def chunk_text(
     source: "ExtractResult | str",
     *,
@@ -134,9 +161,11 @@ def chunk_text(
     ordinal = 0
 
     if elements:
-        for section_path, text in elements:
-            for piece in _window(text, target_chars, overlap_chars):
-                chunks.append(Chunk(ordinal=ordinal, text=piece, section_path=section_path))
+        placed = _placed(full, [text for _, text in elements]) if page_starts else [None] * len(elements)
+        for (section_path, text), offset_of in zip(elements, placed, strict=True):
+            for start, piece in _window_spans(text, target_chars, overlap_chars):
+                page = _chunk_page(page_starts, offset_of(start), piece) if offset_of else None
+                chunks.append(Chunk(ordinal=ordinal, text=piece, section_path=section_path, page=page))
                 ordinal += 1
     else:
         for offset, piece in _window_spans(full, target_chars, overlap_chars):
