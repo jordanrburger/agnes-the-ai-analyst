@@ -1,5 +1,4 @@
 import { Badge, Button, Select } from '@keboola/design'
-import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -32,7 +31,12 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
-import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
+import {
+  enterpriseBoardSections,
+  enterpriseSections,
+  type EnterpriseState,
+} from './claudeEnterprise'
+import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
   meActivityApi,
@@ -493,17 +497,9 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
   {
     id: 'person',
     header: 'Person',
+    col: { width: '36%' },
     cell: (row) => (
-      <div className="tw:flex tw:items-center tw:gap-3">
-        <PersonAvatar aria-hidden user={{ name: row.display_name, email: undefined }} size={32} />
-        <div>
-          <div className="tw:flex tw:items-center tw:gap-2">
-            <strong>{row.display_name}</strong>
-            {row.is_me ? <Badge color="blue-inverse">You</Badge> : null}
-          </div>
-          <div className="tw:text-sm tw:text-muted-foreground">{row.team_label}</div>
-        </div>
-      </div>
+      <LeaderboardPerson name={row.display_name} team={row.team_label} isMe={row.is_me} />
     ),
   },
   { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
@@ -1256,6 +1252,7 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
     ...sections,
     ...enterpriseSections(ctx.enterprise),
     ...board,
+    ...enterpriseBoardSections(ctx.enterprise),
     ...skills,
     {
       id: 'record',
