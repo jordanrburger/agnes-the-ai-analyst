@@ -1566,6 +1566,7 @@ function pinnedViewport(layout: FlowLayout, width: number): { x: number; y: numb
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '])
 const TYPED_MS = 600
 const PAGE_TOP = 96
+const SETTLE_MS = 800
 
 function editable(target: EventTarget | null): boolean {
   return (
@@ -1654,17 +1655,25 @@ function SelectedCardView({
     ref.current?.focus({ preventScroll: true })
   }, [nodeId])
   useEffect(() => {
-    if (!still) return
-    const frame = requestAnimationFrame(() => {
-      const box = ref.current?.getBoundingClientRect()
-      if (!box) return
+    const el = ref.current
+    if (!still || !el) return
+    const opened = performance.now()
+    const bringIn = () => {
+      if (performance.now() - opened > SETTLE_MS) return
+      const box = el.getBoundingClientRect()
       const below = box.bottom + REVEAL_GAP - window.innerHeight
       if (below <= 0) return
       const room = Math.max(0, box.top - PAGE_TOP)
-      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-      window.scrollBy({ top: Math.min(below, room), behavior: calm ? 'auto' : 'smooth' })
-    })
-    return () => cancelAnimationFrame(frame)
+      if (room <= 0) return
+      window.scrollBy({ top: Math.min(below, room), behavior: 'auto' })
+    }
+    const frame = requestAnimationFrame(bringIn)
+    const watch = new ResizeObserver(() => requestAnimationFrame(bringIn))
+    watch.observe(el)
+    return () => {
+      cancelAnimationFrame(frame)
+      watch.disconnect()
+    }
   }, [nodeId, still])
   useEffect(() => {
     const el = ref.current

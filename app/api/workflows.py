@@ -589,13 +589,20 @@ class ConnectionToolOut(BaseModel):
 
 
 class ConnectionToolsOut(BaseModel):
-    source: ConnectionSourceOut
+    source: ConnectionSourceOut | None = Field(
+        description="The connection, or null when `probe` is set and the caller has no connection of that name."
+    )
     tools: list[ConnectionToolOut]
 
 
 @router.get("/connection-tools", response_model=ConnectionToolsOut)
 def get_connection_tools(
     connection: str = Query(min_length=1, max_length=200, description="A connection's id or name."),
+    probe: bool = Query(
+        default=False,
+        description="Answer a connection the caller cannot see, or that does not exist, with a null source "
+        "instead of a 404, for the editor's check of which systems the workflow can reach.",
+    ),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """The passthrough tools of one connection that the caller may use, for the diagram editor's tool picker."""
@@ -605,6 +612,8 @@ def get_connection_tools(
     _require_authoring(user, instance=False)
     found = connection_tools.tools_for_editor(user, connection)
     if found is None:
+        if probe:
+            return {"source": None, "tools": []}
         raise HTTPException(status_code=404, detail={"error": "connection_not_found"})
     return found
 

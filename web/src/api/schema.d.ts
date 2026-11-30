@@ -35105,7 +35105,7 @@ export interface components {
             read_only: boolean;
         };
         ConnectionToolsOut: {
-            source: components["schemas"]["ConnectionSourceOut"];
+            source: components["schemas"]["ConnectionSourceOut"] | null;
             tools: components["schemas"]["ConnectionToolOut"][];
         };
         ConnectorAck: {
@@ -145690,6 +145690,7 @@ export interface operations {
         parameters: {
             query: {
                 connection: string;
+                probe?: boolean;
             };
             header?: {
                 authorization?: string | null;

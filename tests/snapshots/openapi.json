@@ -46763,7 +46763,15 @@
       "ConnectionToolsOut": {
         "properties": {
           "source": {
-            "$ref": "#/components/schemas/ConnectionSourceOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The connection, or null when `probe` is set and the caller has no connection of that name."
           },
           "tools": {
             "items": {
@@ -334304,6 +334312,18 @@
               "minLength": 1,
               "title": "Connection",
               "type": "string"
+            }
+          },
+          {
+            "description": "Answer a connection the caller cannot see, or that does not exist, with a null source instead of a 404, for the editor's check of which systems the workflow can reach.",
+            "in": "query",
+            "name": "probe",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Answer a connection the caller cannot see, or that does not exist, with a null source instead of a 404, for the editor's check of which systems the workflow can reach.",
+              "title": "Probe",
+              "type": "boolean"
             }
           },
           {

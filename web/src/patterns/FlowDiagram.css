@@ -882,11 +882,19 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__chip ~ .flow-diagram__menu {
-  top: 50%;
-  right: 3px;
-  border-radius: var(--ds-radius-sm);
+  top: -11px;
+  right: -11px;
+  border-radius: var(--ds-radius-pill);
   background: var(--ds-surface);
-  transform: translateY(-50%);
+  box-shadow: 0 0 0 1px var(--ds-border-strong);
+}
+
+.flow-diagram__chip ~ .flow-diagram__menu button {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--ds-radius-pill);
 }
 
 @media (hover: hover) {

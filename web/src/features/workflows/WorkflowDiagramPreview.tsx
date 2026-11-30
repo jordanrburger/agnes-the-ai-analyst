@@ -39,6 +39,19 @@ export function WorkflowDiagramPreview({
   const [scale, setScale] = useState(FALLBACK_SCALE)
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
   const model = useMemo(() => modelOf(row.preview), [row.preview])
+  const [drawn, setDrawn] = useState(false)
+
+  useEffect(() => {
+    const el = host.current
+    if (!el || !near || drawn || typeof MutationObserver === 'undefined') return
+    const check = () => {
+      if (el.querySelector('.react-flow__node')) setDrawn(true)
+    }
+    check()
+    const observer = new MutationObserver(check)
+    observer.observe(el, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [near, drawn])
 
   useEffect(() => {
     const el = host.current
@@ -76,6 +89,9 @@ export function WorkflowDiagramPreview({
       data-diagram-preview=""
       className="tw:relative tw:min-h-0 tw:flex-1 tw:overflow-hidden tw:rounded-md tw:bg-card"
     >
+      {drawn ? null : (
+        <div className="tw:absolute tw:inset-0 tw:overflow-hidden tw:p-2">{fallback}</div>
+      )}
       {near ? (
         <div
           inert

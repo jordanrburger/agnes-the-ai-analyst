@@ -31,9 +31,11 @@ export function useConnectionTools(
     })),
     combine: (results) =>
       results.map((result) => ({
-        data: result.data,
+        data: result.data?.source ? result.data : undefined,
         failed: result.isError,
-        hidden: result.error instanceof ApiError && result.error.status === 404,
+        hidden:
+          (result.data !== undefined && !result.data.source) ||
+          (result.error instanceof ApiError && result.error.status === 404),
         error: result.isError ? humanError(result.error) : undefined,
         refetch: result.refetch,
       })),
@@ -50,7 +52,7 @@ export function useConnectionTools(
           state: data ? 'ready' : answer?.hidden ? 'hidden' : answer?.failed ? 'failed' : 'loading',
           error: answer?.error,
           retry: answer ? () => void answer.refetch() : undefined,
-          personalLogin: data?.source.personal_login === true,
+          personalLogin: data?.source?.personal_login === true,
           tools: (data?.tools ?? []).map((tool) => ({
             name: tool.name,
             description: tool.description,
@@ -80,8 +82,10 @@ export function useProviderConnections(
     })),
     combine: (results) =>
       results.map((result) => ({
-        ready: result.data !== undefined,
-        missing: result.error instanceof ApiError && result.error.status === 404,
+        ready: Boolean(result.data?.source),
+        missing:
+          (result.data !== undefined && !result.data.source) ||
+          (result.error instanceof ApiError && result.error.status === 404),
         failed: result.isError,
       })),
   })

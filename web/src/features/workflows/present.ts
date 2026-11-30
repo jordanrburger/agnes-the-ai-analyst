@@ -253,6 +253,7 @@ export interface StepDetail {
   lines?: string[]
   code?: boolean
   collection?: string
+  artifact?: string
 }
 
 export interface StepSummary {
@@ -547,7 +548,13 @@ function details(
         .filter(Boolean)
       if (pages.length) out.push({ label: 'Pages', text: pages.join('\n'), lines: pages })
     } else {
-      const given = inputText(definition, input, loops)
+      const artifact = resolve(definition, input.artifact)
+      const named = artifact && !artifact.startsWith('$') ? artifact : null
+      if (named) out.push({ label: 'Artifact', text: named, artifact: named })
+      const rest = named
+        ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'artifact'))
+        : input
+      const given = inputText(definition, rest, loops)
       if (given) out.push({ label: 'Input', text: given })
     }
   } else if (kind === 'switch') {

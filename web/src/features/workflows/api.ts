@@ -166,7 +166,11 @@ export function workflowsApi(api: ApiClient) {
         }),
       ),
     connectionTools: (connection: string): Promise<ConnectionToolsView> =>
-      unwrap(api.GET('/api/workflows/connection-tools', { params: { query: { connection } } })),
+      unwrap(
+        api.GET('/api/workflows/connection-tools', {
+          params: { query: { connection, probe: true } },
+        }),
+      ),
     dsl: (instance = false): Promise<WorkflowDsl> =>
       unwrap(api.GET('/api/workflows/dsl', { params: { query: instance ? { instance } : {} } })),
     previewEdits: (id: string, body: EditPreviewRequest): Promise<EditPreview> =>
