@@ -230,7 +230,8 @@ _SUMMARY_UPSERT_SQL = """
       user_id              = EXCLUDED.user_id,
       uploaded_at = COALESCE(usage_session_summary.uploaded_at, EXCLUDED.uploaded_at),
       origin = COALESCE(EXCLUDED.origin, usage_session_summary.origin),
-      claude_account = COALESCE(EXCLUDED.claude_account, usage_session_summary.claude_account)
+      claude_account = CASE WHEN EXCLUDED.claude_account = '' THEN NULL
+                            ELSE COALESCE(EXCLUDED.claude_account, usage_session_summary.claude_account) END
 """
 
 
@@ -631,15 +632,12 @@ class UsagePgRepository:
         return _activity_days(self._activity_read(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params))
 
     def sessions_by_claude_account(self, user_id: str, since: datetime) -> dict[str, int]:
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT claude_account, count(*) FROM usage_session_summary "
-                    f"WHERE user_id = :uid AND started_at >= :since AND NOT ({_CHAT_FILE_PREDICATE}) "
-                    "GROUP BY claude_account"
-                ),
-                {"uid": user_id, "since": since},
-            ).fetchall()
+        ctes, params = self._active_session_days(since, user_id)
+        rows = self._activity_read(
+            f"WITH {ctes} SELECT s.claude_account, count(*) FROM active_sessions a "
+            "JOIN usage_session_summary s ON s.session_file = a.session GROUP BY s.claude_account",
+            params,
+        )
         return {account or "unknown": int(count) for account, count in rows}
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:

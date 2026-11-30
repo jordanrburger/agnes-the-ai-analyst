@@ -352,12 +352,12 @@ function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
     {
       id: 'claude-account',
       title: 'Claude account',
-      meta: 'Which Claude account your Claude Code sessions ran under.',
+      meta: 'How many of your Claude Code sessions ran under each kind of Claude account.',
       body: (
         <FactList
           layout="grid"
           facts={[
-            { label: 'Enterprise organization', value: formatNumber(accounts.enterprise_org) },
+            { label: 'Company Claude Enterprise', value: formatNumber(accounts.enterprise_org) },
             { label: 'Another account', value: formatNumber(accounts.other_account) },
             { label: 'No account', value: formatNumber(accounts.no_account) },
             { label: 'Not labelled', value: formatNumber(accounts.unknown) },
@@ -365,7 +365,7 @@ function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
         />
       ),
       footer:
-        'Sessions started in this period. Not labelled covers sessions before the account label existed, uploaded sessions, and other tools. No account means an API key, Bedrock or Vertex.',
+        'Sessions started in this period. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.',
     },
   ]
 }

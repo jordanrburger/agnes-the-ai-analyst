@@ -66,7 +66,7 @@ def _assemble(
         username=username,
         user_id=user_id,
         origin=MERGED_ORIGIN if session.get("has_file") else ORIGIN,
-        claude_account=account_kind(session),
+        claude_account=account_kind(session) or "",
         uploaded_at=session.get("first_received_at"),
     )
     surface = "codex" if session["client"] == "codex" else "claude_code"
