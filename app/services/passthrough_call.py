@@ -29,6 +29,7 @@ from app.api.mcp_policy import (
     enforce_source_url_runtime_policy,
     forward_agent_id,
     note_denial,
+    passthrough_text,
     redact_pii,
     redact_response,
     source_unavailable_text,
@@ -356,7 +357,8 @@ def _response_bytes(result: ToolCallResult, limit: int | None) -> int:
     if isinstance(measured, int):
         return measured
     structured = result.data if getattr(result, "structured_present", False) else None
-    return response_size(result.text or "", structured, limit)
+    embedded = getattr(result, "resource_text", "") or ""
+    return response_size(result.text or "", structured, limit) + len(embedded.encode("utf-8"))
 
 
 def _failure(exc: BaseException) -> tuple[str, str, float | None]:
@@ -568,9 +570,10 @@ def _shape(
     tool: dict[str, Any],
     is_admin: bool,
 ) -> tuple[str, Any, str | None]:
-    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     if not result.is_error:
+        text, data = passthrough_text(result, pii_fields)
         return text, data, None
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     scrubbed = getattr(result, "error_text", None)
     if pii_fields:
         text = _pii_safe_error_text(result, pii_fields)

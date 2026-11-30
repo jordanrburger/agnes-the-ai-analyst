@@ -118,6 +118,8 @@ def test_a_call_returns_the_sdk_result_contract(seeded_app):
 
 
 def test_an_embedded_file_reaches_the_caller_unless_the_tool_masks_fields(seeded_app):
+    from app.api.mcp_policy import EMBEDDED_FILE_WITHHELD
+
     source_id = _source()
     group_id = _group_for_analyst()
     _tool(source_id, "plain_file", group_id=group_id)
@@ -132,7 +134,7 @@ def test_an_embedded_file_reaches_the_caller_unless_the_tool_masks_fields(seeded
         masked = _call(mcp, "masked_file", {"q": "x"})
 
     assert plain.content[0].text == 'downloaded\n{"secret": "s3"}'
-    assert masked.content[0].text == f"downloaded\n{tg.EMBEDDED_FILE_WITHHELD}"
+    assert masked.content[0].text == f"downloaded\n{EMBEDDED_FILE_WITHHELD}"
     assert "s3" not in masked.content[0].text
 
 

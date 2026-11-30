@@ -1281,6 +1281,20 @@ def redact_response(
     return json.dumps(redacted), redacted
 
 
+EMBEDDED_FILE_WITHHELD = (
+    "[An embedded file was left out: this tool has masked fields, and fields inside a file cannot be masked.]"
+)
+
+
+def passthrough_text(result: Any, pii_fields: Optional[List[str]]) -> Tuple[str, Optional[Any]]:
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    embedded = getattr(result, "resource_text", "")
+    if not isinstance(embedded, str) or not embedded:
+        return text, data
+    addition = EMBEDDED_FILE_WITHHELD if pii_fields else embedded
+    return (f"{text}\n{addition}" if text else addition), data
+
+
 def _quoted(value: str) -> str:
     return '"' + value + '"'
 
