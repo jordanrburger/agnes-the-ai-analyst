@@ -365,7 +365,7 @@ def refresh(run: Run) -> dict[str, dict]:
         if workers <= 1:
             ran = [_refresh_one(run, query, plan.timing) for query, plan in zip(due, plans, strict=True)]
         else:
-            order = _order(plans, workers)
+            order = _order(plans, workers if run.watch is not None else len(plans))
             started = [(due[index], plans[index].timing) for index in order]
             contexts = [contextvars.copy_context() for _ in due]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:

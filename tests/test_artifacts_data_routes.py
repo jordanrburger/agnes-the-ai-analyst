@@ -619,8 +619,6 @@ def test_a_refresh_run_stops_when_group_access_ends_even_inside_the_refresh_cach
             members.groups[READER] = set()
             seen["within"] = watch.proceed()
             seen["final"] = watch.confirm()
-            members.groups[READER] = {"g-sales"}
-            now[0] += runs.AUTHORITY_RECHECK_S + 1
             seen["later"] = watch.proceed()
 
     live.on_watch = certified_phase
@@ -629,8 +627,8 @@ def test_a_refresh_run_stops_when_group_access_ends_even_inside_the_refresh_cach
     assert run.status == "stopped" and run.refusal["status"] == 404
 
 
-def test_a_refresh_run_sees_lost_access_once_its_recheck_window_has_passed(
-    data_client, reader_state, live, runs, monkeypatch
+def test_a_refresh_run_sees_a_held_version_once_its_recheck_window_has_passed(
+    data_client, reader_state, live, review, runs, monkeypatch
 ):
     from types import SimpleNamespace
 
@@ -641,14 +639,29 @@ def test_a_refresh_run_sees_lost_access_once_its_recheck_window_has_passed(
 
     def certified_phase(watch) -> None:
         seen["before"] = watch.proceed()
-        monkeypatch.setattr("app.artifacts.reader_auth.reader_session_ended", lambda rsid: True)
+        review.hold = _HOLDS["flagged"]
         seen["within"] = watch.proceed()
         now[0] += runs.AUTHORITY_RECHECK_S + 1
         seen["after"] = watch.proceed()
 
     live.on_watch = certified_phase
-    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"], version_number=1)))
     assert seen == {"before": True, "within": True, "after": False}
+    assert run.refusal["body"]["error"] == "code_review_flagged"
+
+
+def test_signing_out_stops_a_refresh_run_at_its_next_step(data_client, reader_state, live, runs, monkeypatch):
+    _viewer(reader_state, live)
+    seen: dict = {}
+
+    def certified_phase(watch) -> None:
+        seen["before"] = watch.proceed()
+        monkeypatch.setattr("app.artifacts.reader_auth.reader_session_ended", lambda rsid: True)
+        seen["next"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    assert seen == {"before": True, "next": False}
     assert run.refusal["body"]["error"] == "invalid_data_token"
 
 

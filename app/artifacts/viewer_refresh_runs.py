@@ -143,11 +143,26 @@ class _Watch:
         return self._verdict(fresh=True)
 
     def _verdict(self, *, fresh: bool) -> bool:
-        refusal = _expired_token() if self.run.token_expired() else self._authority(fresh)
+        refusal = _expired_token() if self.run.token_expired() else self._session() or self._authority(fresh)
         if refusal is None:
             return True
         self.run.refused(refusal)
         return False
+
+    def _session(self) -> dict | None:
+        from app.artifacts.reader_auth import binding_holds
+        from src.refresh_auth_cache import without_refresh_cache
+        from src.request_memo import without_request_memo
+
+        claims = self.ctx.claims or {}
+        binding = claims.get("bnd")
+        try:
+            with without_refresh_cache(), without_request_memo():
+                live = isinstance(binding, dict) and binding_holds(binding, str(claims.get("sub") or ""))
+        except Exception:
+            log.warning("artifacts: a viewer refresh could not confirm its reader session", exc_info=True)
+            live = False
+        return None if live else _session_ended()
 
     def _authority(self, fresh: bool) -> dict | None:
         with self._lock:
@@ -169,6 +184,17 @@ class _Watch:
 
 def _wall() -> float:
     return datetime.now(UTC).timestamp()
+
+
+def _session_ended() -> dict:
+    return {
+        "status": 403,
+        "body": {
+            "error": "invalid_data_token",
+            "message": "the reader session this data token was issued under has ended",
+            "hint": "reload the document to get a fresh token",
+        },
+    }
 
 
 def _expired_token() -> dict:
