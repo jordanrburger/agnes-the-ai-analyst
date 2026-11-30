@@ -173,3 +173,26 @@ def tools_for_source(repo: Any, source_id: Any) -> Any:
     return refresh_cached(
         ("tool_registry.list_for_source", source_id), lambda: repo.list_for_source(source_id), on=repo
     )
+
+
+def reader_stack_tables(user: Any, conn: Any, compute: Callable[[], list[str]]) -> list[str]:
+    if _store.get() is None or _bypass.get() or not isinstance(user, dict):
+        return compute()
+    user_id = str(user.get("id") or "")
+    if not user_id or _principal(user) != user_id:
+        return compute()
+    from app.auth.elevation import admin_reach, elevation_paused
+    from app.auth.super_admin import user_reaches_private_content
+    from app.instance_config import get_stack_auto_membership
+    from src.rbac import _credential_surface
+
+    key = (
+        "rbac.stack_table_ids",
+        user_id,
+        _credential_surface(user),
+        elevation_paused(user_id),
+        admin_reach(user_id, conn),
+        user_reaches_private_content(user_id, conn),
+        get_stack_auto_membership(),
+    )
+    return refresh_cached(key, compute, principal=user_id, on=_NO_REPOSITORY if conn is None else conn)
