@@ -46,31 +46,8 @@ def shareable(evidence: Iterable[Mapping[str, Any]]) -> bool:
     return not files.unknown and not files.files
 
 
-def added_items(
-    proposal: Mapping[str, Any], item_ids: Sequence[str], *, conn: Connection | None = None
-) -> list[str] | None:
-    from src.repositories import memory_items_repo
-
-    named = set(contradicted_item_ids(dict(proposal)))
-    extra = [i for i in dict.fromkeys(item_ids) if i and i not in named]
-    scope = str((proposal.get("payload") or {}).get("scope") or ALL)
-    items = memory_items_repo()
-    for item_id in extra:
-        item = items.get(item_id, conn=conn, reader=MemoryReader.organisation())
-        if item is None or item.get("status") != "active" or str(item.get("scope") or ALL) != scope:
-            return None
-    return extra
-
-
-def extend(proposal: Mapping[str, Any], extra: Sequence[str], *, conn: Connection | None = None) -> None:
-    from src.repositories import improvement_proposals_repo
-
-    if not extra:
-        return
-    listed = [str(i) for i in (proposal.get("payload") or {}).get("conflict_item_ids") or []]
-    improvement_proposals_repo().set_payload_value(
-        str(proposal["id"]), "conflict_item_ids", list(dict.fromkeys([*listed, *extra])), conn=conn
-    )
+def covers(proposal: Mapping[str, Any], item_ids: Sequence[str]) -> bool:
+    return set(item_ids) <= set(contradicted_item_ids(dict(proposal)))
 
 
 def other_versions(payload: Mapping[str, Any]) -> list[str]:
@@ -80,12 +57,19 @@ def other_versions(payload: Mapping[str, Any]) -> list[str]:
     return [str(v.get("statement") or "") for v in versions if isinstance(v, dict) and v.get("statement")]
 
 
-def note_version(
-    proposal: Mapping[str, Any], statement: str, user_id: str | None, *, conn: Connection | None = None
-) -> bool:
-    from src.repositories import improvement_proposals_repo
-    from src.repositories.improvement_proposals_pg import normalise_statement
+def note_version(proposal_id: str, statement: str, user_id: str | None, *, conn: Connection | None = None) -> bool:
+    from src.repositories import memory_items_repo
 
+    if conn is None:
+        with memory_items_repo().transaction() as own:
+            return note_version(proposal_id, statement, user_id, conn=own)
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES, normalise_statement
+
+    proposals = improvement_proposals_repo()
+    proposal = proposals.lock(proposal_id, conn=conn)
+    if proposal is None or proposal.get("status") not in OPEN_STATUSES:
+        return False
     payload = proposal.get("payload") or {}
     wanted = normalise_statement(statement)
     known = {normalise_statement(str(payload.get("statement") or ""))}
@@ -96,7 +80,7 @@ def note_version(
     if len(versions) >= MAX_OTHER_VERSIONS:
         return False
     versions.append({"statement": statement, "user_id": user_id})
-    return improvement_proposals_repo().set_payload_value(str(proposal["id"]), OTHER_VERSIONS_KEY, versions, conn=conn)
+    return proposals.set_payload_value(proposal_id, OTHER_VERSIONS_KEY, versions, conn=conn)
 
 
 def _misrouted() -> list[dict[str, Any]]:
@@ -110,7 +94,7 @@ def _misrouted() -> list[dict[str, Any]]:
     )
 
 
-def _destination(gap: Mapping[str, Any], payload: dict[str, Any], conn: Connection) -> tuple[dict, list[str]] | None:
+def _destination(gap: Mapping[str, Any], payload: dict[str, Any], conn: Connection) -> dict[str, Any] | None:
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
@@ -127,9 +111,8 @@ def _destination(gap: Mapping[str, Any], payload: dict[str, Any], conn: Connecti
             continue
         if str(candidate_payload.get("scope") or ALL) != str(payload.get("scope") or ALL):
             continue
-        extra = added_items(candidate, disputed, conn=conn)
-        if extra is not None:
-            return candidate, extra
+        if covers(candidate, disputed):
+            return candidate
     return None
 
 
@@ -150,22 +133,21 @@ def _repair_one(gap_id: str, actor_id: str) -> tuple[str, str] | None:
         ):
             return None
         payload = {k: v for k, v in (gap.get("payload") or {}).items() if k not in GAP_ONLY_KEYS}
-        found = _destination(gap, payload, conn)
-        if found is not None:
-            joined, extra = found
+        joined = _destination(gap, payload, conn)
+        if joined is not None:
+            joined_id = str(joined["id"])
             evidence = proposals.evidence_rows(gap_id, conn=conn, reader=reader)
             authors = [str(e["user_id"]) for e in evidence if e.get("user_id")]
             known = {
                 str(e["user_id"])
-                for e in proposals.evidence_rows(joined["id"], conn=conn, reader=reader)
+                for e in proposals.evidence_rows(joined_id, conn=conn, reader=reader)
                 if e.get("user_id")
             }
-            proposals.move_evidence(gap_id, joined["id"], conn=conn)
-            proposals.mark_merged(gap_id, into=joined["id"], decided_by=actor_id, conn=conn)
-            extend(joined, extra, conn=conn)
+            proposals.move_evidence(gap_id, joined_id, conn=conn)
+            proposals.mark_merged(gap_id, into=joined_id, decided_by=actor_id, conn=conn)
             if authors and authors[0] not in known and shareable(evidence):
-                note_version(joined, str(payload.get("statement") or ""), authors[0], conn=conn)
-            return "merged", str(joined["id"])
+                note_version(joined_id, str(payload.get("statement") or ""), authors[0], conn=conn)
+            return "merged", joined_id
         statement = str(payload.get("statement") or "")
         proposals.move_to_memory(
             gap_id,
@@ -176,10 +158,12 @@ def _repair_one(gap_id: str, actor_id: str) -> tuple[str, str] | None:
         return "converted", gap_id
 
 
-def repair_misrouted(actor_id: str, settle_one: Callable[[str], Any]) -> dict[str, Any]:
+def repair_misrouted(actor_id: str, settle_one: Callable[[str], Any], *, stop: Callable[[], bool]) -> dict[str, Any]:
     converted: list[str] = []
     merged: list[dict[str, str]] = []
     for gap in _misrouted():
+        if stop():
+            break
         try:
             done = _repair_one(str(gap["id"]), actor_id)
         except Exception:

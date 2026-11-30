@@ -26,9 +26,8 @@ from src.corporate_memory.conflict_owner import (
     statement_author,
 )
 from src.corporate_memory.conflict_reports import (
-    added_items,
+    covers,
     disputed_item_ids,
-    extend,
     is_held,
     note_version,
     open_conflict_ids,
@@ -836,17 +835,15 @@ class _Run:
                 or self._withholds_owner_path(proposal_id, signal)
             ):
                 continue
-            extra = added_items(proposal, disputed)
-            if extra is None:
+            if not covers(proposal, disputed):
                 continue
             known = {e.get("user_id") for e in proposal.get("evidence") or [] if e.get("user_id")}
             if not self._attach(proposal_id, signal):
                 continue
-            extend(proposal, extra)
             if (
                 signal.get("user_id") not in known
                 and shareable([_evidence(signal)])
-                and note_version(proposal, decision.statement, signal.get("user_id"))
+                and note_version(proposal_id, decision.statement, signal.get("user_id"))
             ):
                 self.stats["conflict_versions"] += 1
             self.stats["joined_conflicts"] += 1
@@ -858,8 +855,6 @@ class _Run:
             return False
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         if proposal.get("status") not in OPEN_STATUSES or not is_conflict(proposal):
-            return False
-        if self.autopilot and not is_held(proposal):
             return False
         if not self._attach(proposal_id, {**signal, ROUTED_AS_MEMORY_KEY: True}):
             return False

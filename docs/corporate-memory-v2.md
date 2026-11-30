@@ -2195,30 +2195,33 @@ storing. Off, every step below behaves as described in the rest of this document
    looks for an open contradiction about any of the same items (`open_conflicts_about`, keyed on `target_id`
    and `conflict_item_ids`, which also place it on its Brain page). Under the switch it joins only one that
    is already held for people (screened, or with an open decision request: `conflict_reports.is_held`), so a
-   report never rides on a contradiction the screen may still drop. The report attaches as evidence, so its
-   person becomes a party and gets the card. Items the report names that the open one does not are added to
-   its `conflict_item_ids` when they are active and share its scope (`added_items`, `extend`), so settling
-   retires them too; otherwise the report stays a contradiction of its own. A statement that differs from
-   the open one's, from a person not already on it, is kept in `payload.other_versions` (`note_version`, at
-   most 5) and shown on the decide page under the new side as "Also said", but only when that conversation
-   used no files the restricted-source manifest guards (`shareable`), because voters see it. An `attach`
-   from a source-gap signal to a held contradiction is honoured the same way. Settling closes the one
-   proposal and its one decision request.
+   report never rides on a contradiction the screen may still drop. It joins only when every item it disputes
+   is already on the open one (`covers`), so the open one's items, card key and settling stay as they were;
+   a report that names more items stays a contradiction of its own. The report attaches as evidence, so its
+   person becomes a party and gets the card. A statement that differs from the open one's, from a person not
+   already on it, is kept in `payload.other_versions` (`note_version`, under the proposal's lock, at most 5)
+   and shown on the decide page under the new side as "Also said", but only when that conversation used no
+   files the restricted-source manifest guards (`shareable`), because voters see it. An `attach` the model
+   picks from a source-gap signal to an open contradiction is honoured the same way; the screen reads every
+   evidence quote. Settling closes the one proposal and its one decision request.
 9. **The contradiction screen.** The first time `settle()` meets a contradiction that is not yet held, one
    call (`memory_autopilot_conflict_screen`, `ai_judge.screen_conflict`) applies the judge's rules
    (`JUDGE_RULES`) plus two of its own: a guess ("I think", "maybe") and a statement that does not actually
    disagree with the stored item are dropped. It never decides which side is right. A no rejects the proposal
    as `agnes-autopilot` with the reason (`review._autopilot_allows` lets Agnes reject a held conflict only while
    it is unscreened); a yes sets `payload.conflict_screened` and files the decision request. Under the switch
-   `file_for_proposal` files only a screened contradiction, so a card answer cannot skip the screen. A
+   `file_for_proposal` files only a screened contradiction and `open_items` offers cards only for one, so a
+   card answer cannot skip the screen; a contradiction already held through an open request is marked
+   screened on its next settle. A
    contradiction whose stored item is no longer active is rejected without a call. A model error leaves it
    for the next sweep.
 10. **Repairing misrouted contradictions.** Each autopilot sweep (hourly, and `agnes admin memory autopilot run`)
    first runs `conflict_reports.repair_misrouted`, oldest first. An open source gap with `action`
    `resolve_conflict` is merged into a held contradiction about the same item (destination locked and
-   rechecked, evidence moved, status `merged`, its statement noted as another version), or, when there is
+   rechecked, its items covered, evidence moved, status `merged`, its statement noted as another version), or, when there is
    none, turned into a memory proposal in place (`move_to_memory`, gap-only payload keys dropped) and screened
-   at once, before the next gap is looked at. It is idempotent; the run's `repaired` field lists what it
+   at once, before the next gap is looked at. Those screens count against the run's `limit` and deadline,
+   and the gaps left wait for the next run. It is idempotent; the run's `repaired` field lists what it
    changed.
 
 Delivery without domains and conflict cards are separate parts of the same rollout.
