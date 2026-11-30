@@ -133,6 +133,7 @@ def _when(value: Any) -> str | None:
 
 
 def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
+    from src.corporate_memory.conflict_reports import other_versions
     from src.repositories import memory_items_repo
     from src.repositories.decision_requests_pg import ORIGIN_MEMORY_CONFLICT, OPEN
     from src.corporate_memory.scope import MemoryReader
@@ -169,6 +170,7 @@ def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
             "statement": str(payload.get("statement") or ""),
             "said_by": _names(list(dict.fromkeys(authors))),
             "said_at": _when(proposal.get("created_at")),
+            "also": [_clip(v, 1000) for v in other_versions(payload)],
         },
     }
 

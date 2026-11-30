@@ -266,14 +266,17 @@ def _withdrawn_long_enough(conn: Connection, proposal_id: str) -> bool:
     return withdrawn is not None and withdrawn <= datetime.now(UTC) - EVIDENCE_WITHDRAWN_GRACE
 
 
-def _autopilot_allows(conn: Connection, proposal: dict[str, Any]) -> bool:
-    from src.corporate_memory.autopilot import autopilot_on, held_for_people
+def _autopilot_allows(conn: Connection, proposal: dict[str, Any], decision: str) -> bool:
+    from src.corporate_memory.autopilot import HELD_CONFLICT, autopilot_on, held_for_people
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
 
     if not autopilot_on() or _withdrawn_at(conn, proposal["id"]) is not None:
         return False
     held = held_for_people(
         proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
     )
+    if held == HELD_CONFLICT and decision == "reject":
+        return not (proposal.get("payload") or {}).get(SCREENED_KEY)
     return held is None
 
 
@@ -281,7 +284,7 @@ def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | N
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
     if actor_id == AUTOPILOT_ACTOR:
-        return _autopilot_allows(conn, proposal)
+        return _autopilot_allows(conn, proposal, decision)
     if decision == "reject":
         latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
         return actor_id is None and (

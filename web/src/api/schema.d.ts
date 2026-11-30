@@ -42941,6 +42941,14 @@ export interface components {
             action: string;
             content?: string | null;
         };
+        MemoryAutopilotMergeOut: {
+            into: string;
+            source_gap_id: string;
+        };
+        MemoryAutopilotRepairOut: {
+            converted?: string[];
+            merged?: components["schemas"]["MemoryAutopilotMergeOut"][];
+        };
         MemoryAutopilotResultOut: {
             item_id: string | null;
             outcome: "approved" | "rejected" | "held" | "skipped" | "error";
@@ -42960,6 +42968,7 @@ export interface components {
             open: number;
             rejected: number;
             remaining: number;
+            repaired?: components["schemas"]["MemoryAutopilotRepairOut"];
             results: components["schemas"]["MemoryAutopilotResultOut"][];
             skipped: number;
         };

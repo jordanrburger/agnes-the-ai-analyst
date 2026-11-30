@@ -1370,3 +1370,43 @@ def test_one_improvement_run_at_a_time_holds_a_conversation(store):
                 assert (first, second, other) == (True, False, True)
     with signals.conversation_claim(source="chat", thread_id="t1") as again:
         assert again
+
+
+def test_a_contradiction_read_as_a_source_gap_becomes_one_memory_conflict_that_later_reports_join(store):
+    signals, proposals, items = store
+    items.create_item(
+        item_id="mem_1",
+        title="battery warranty",
+        statement="The battery warranty is 3 years.",
+        entities=[],
+        scope="all",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+
+    def conflict(statement):
+        return {
+            "action": "resolve_conflict",
+            "target_id": "mem_1",
+            "conflict_item_ids": [],
+            "title": "battery warranty",
+            "statement": statement,
+            "domain_ids": [],
+            "reason": "contradicts the stored warranty",
+        }
+
+    _capture(signals, "c1", [_signal(0, kind="source_gap", statement="The battery warranty is 2 years.", user="u1")])
+    _run(Scripted(conflict("The battery warranty is 2 years.")))
+    _capture(signals, "c2", [_signal(0, kind="user_corrected", statement="Warranty: 18 months.", user="u2")])
+    stats = _run(Scripted(conflict("The battery warranty is 18 months.")))
+
+    reader = MemoryReader.organisation()
+    assert proposals.list(target_kind="source_gap", reader=reader) == []
+    [row] = proposals.list(reader=reader)
+    joined = proposals.get(row["id"], reader=reader)
+    assert (joined["target_kind"], joined["action"], joined["target_id"]) == ("memory", "resolve_conflict", "mem_1")
+    assert sorted(e["user_id"] for e in joined["evidence"]) == ["u1", "u2"]
+    assert [v["statement"] for v in joined["payload"]["other_versions"]] == ["The battery warranty is 18 months."]
+    assert (stats["joined_conflicts"], stats["conflict_versions"]) == (1, 1)
