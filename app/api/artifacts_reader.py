@@ -6206,14 +6206,6 @@ def _without_rows(entry: Any) -> Any:
     return {key: value for key, value in entry.items() if key != "rows"} if isinstance(entry, dict) else entry
 
 
-def _results_member(results: dict[str, Any], seeded: set[str]) -> tuple[str, list[bytes]]:
-    members = [
-        (name, _encoded_entry(_without_rows(entry) if name in seeded else entry, None) or [])
-        for name, entry in results.items()
-    ]
-    return ("results", _encoded_object(members))
-
-
 def _served_split(ctx: DataContext, live: Any, names: list[str] | None) -> tuple[dict[str, dict], dict[str, dict]]:
     served: dict[str, dict] = {}
     refused: dict[str, dict] = {}
@@ -6226,6 +6218,52 @@ def _served_split(ctx: DataContext, live: Any, names: list[str] | None) -> tuple
     return served, refused
 
 
+def _row_pieces(rows: list) -> list[bytes]:
+    pieces: list[bytes] = []
+    start, step = 0, 1
+    while start < len(rows):
+        chunk = _compact(rows[start : start + step])[1:-1]
+        pieces.append(b"," + chunk if start else chunk)
+        start += step
+        step = max(1, min(_ENCODE_CHUNK_ROWS, step * _ENCODE_CHUNK_BYTES // max(len(chunk), 1)))
+    return pieces
+
+
+def _around_rows(entry: dict, rows: list[bytes]) -> list[bytes]:
+    head = _compact({key: value for key, value in entry.items() if key != "rows"})
+    return [head[:-1] + (b',"rows":[' if len(head) > 2 else b'"rows":['), *rows, b"]}"]
+
+
+class _Results:
+    def __init__(self, results: dict[str, Any] | None) -> None:
+        self.entries = results or {}
+        self.rows = {
+            name: _row_pieces(entry["rows"])
+            for name, entry in self.entries.items()
+            if isinstance(entry, dict) and isinstance(entry.get("rows"), list)
+        }
+        self.full = {
+            name: _around_rows(entry, self.rows[name]) if name in self.rows else (_encoded_entry(entry, None) or [])
+            for name, entry in self.entries.items()
+        }
+        self.stub = {
+            name: [_compact(_without_rows(entry))] if name in self.rows else self.full[name]
+            for name, entry in self.entries.items()
+        }
+
+    def saving(self, name: str) -> int:
+        if name not in self.entries:
+            return 0
+        return _wire_size(self.full[name]) - _wire_size(self.stub[name])
+
+    def same_rows(self, name: str, snapshot: dict) -> bool:
+        return name in self.rows and snapshot.get("rows") == self.entries[name]["rows"]
+
+    def member(self, seeded: set[str]) -> tuple[str, list[bytes]]:
+        members = [(name, self.stub[name] if name in seeded else self.full[name]) for name in self.entries]
+        return ("results", _encoded_object(members))
+
+
 def _bounded_seed(
     live: Any,
     head: list[tuple[str, list[bytes]]],
@@ -6233,7 +6271,8 @@ def _bounded_seed(
     refused: dict[str, dict],
     results: dict[str, Any] | None = None,
 ) -> list[bytes]:
-    full = [*head, _results_member(results, set())] if results is not None else head
+    encoded = _Results(results)
+    full = [*head, encoded.member(set())] if results is not None else head
     tail = [("refused", [_compact(refused)])]
     reserved = _encoded_object([*full, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
     room = int(live.limits.get("max_result_bytes") or 0) - _wire_size(reserved)
@@ -6242,9 +6281,15 @@ def _bounded_seed(
     omitted: list[str] = []
     for name in sorted(served, key=lambda n: (served[n].get("row_count") or 0, n)):
         key = (b"," if snapshots else b"") + _compact(name) + b":"
-        saving = _rows_saving(results, name)
-        budget = room + saving - len(key)
-        pieces = _encoded_entry(served[name], budget) if budget > 0 else None
+        saving = encoded.saving(name)
+        pieces: list[bytes] | None
+        if encoded.same_rows(name, served[name]):
+            pieces = _around_rows(served[name], encoded.rows[name])
+            if len(key) + _wire_size(pieces) - saving > room:
+                pieces = None
+        else:
+            budget = room + saving - len(key)
+            pieces = _encoded_entry(served[name], budget) if budget > 0 else None
         if pieces is None:
             omitted.append(name)
             continue
@@ -6253,16 +6298,9 @@ def _bounded_seed(
         seeded.add(name)
     omitted.sort()
     if results is not None:
-        head = [*head, _results_member(results, seeded)]
+        head = [*head, encoded.member(seeded)]
     members = [*head, ("snapshots", [b"{", *snapshots, b"}"]), *tail, ("omitted", [_compact(omitted)])]
     return _encoded_object(members)
-
-
-def _rows_saving(results: dict[str, Any] | None, name: str) -> int:
-    if not results or name not in results:
-        return 0
-    entry = results[name]
-    return _wire_size(_encoded_entry(entry, None) or []) - _wire_size(_encoded_entry(_without_rows(entry), None) or [])
 
 
 def _grouped(pieces: list[bytes]) -> Iterator[bytes]:
