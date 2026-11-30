@@ -557,7 +557,12 @@ def conflict_for_proposal(proposal_id: str) -> OpenItem | None:
 
     reader = MemoryReader.organisation()
     proposal = improvement_proposals_repo().get(proposal_id, reader=reader)
-    if proposal is None or not _company_proposal(proposal) or not _is_conflict_proposal(proposal):
+    if (
+        proposal is None
+        or not _company_proposal(proposal)
+        or not _is_conflict_proposal(proposal)
+        or not _put_to_people(proposal)
+    ):
         return None
     payload = proposal.get("payload") or {}
     targets = [str(i) for i in payload.get("conflict_item_ids") or [] if i]

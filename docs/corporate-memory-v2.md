@@ -2202,16 +2202,16 @@ storing. Off, every step below behaves as described in the rest of this document
    already on it, is kept in `payload.other_versions` (`note_version`, under the proposal's lock, at most 5)
    and shown on the decide page under the new side as "Also said", but only when that conversation used no
    files the restricted-source manifest guards (`shareable`), because voters see it. An `attach` the model
-   picks from a source-gap signal to an open contradiction is honoured the same way; the screen reads every
-   evidence quote. Settling closes the one proposal and its one decision request.
+   picks from a source-gap signal to an open contradiction is honoured the same way; the screen reads the
+   first eight evidence quotes that are not withdrawn. Settling closes the one proposal and its one decision request.
 9. **The contradiction screen.** The first time `settle()` meets a contradiction that is not yet held, one
    call (`memory_autopilot_conflict_screen`, `ai_judge.screen_conflict`) applies the judge's rules
    (`JUDGE_RULES`) plus two of its own: a guess ("I think", "maybe") and a statement that does not actually
    disagree with the stored item are dropped. It never decides which side is right. A no rejects the proposal
    as `agnes-autopilot` with the reason (`review._autopilot_allows` lets Agnes reject a held conflict only while
    it is unscreened); a yes sets `payload.conflict_screened` and files the decision request. Under the switch
-   `file_for_proposal` files only a screened contradiction and `open_items` offers cards only for one, so a
-   card answer cannot skip the screen; a contradiction already held through an open request is marked
+   `file_for_proposal` files only a screened contradiction, and `open_items` offers cards and the Brain page
+   comment only for one, so neither a card answer nor a page link can skip the screen; a contradiction already held through an open request is marked
    screened on its next settle. A
    contradiction whose stored item is no longer active is rejected without a call. A model error leaves it
    for the next sweep.
@@ -2220,8 +2220,8 @@ storing. Off, every step below behaves as described in the rest of this document
    `resolve_conflict` is merged into a held contradiction about the same item (destination locked and
    rechecked, its items covered, evidence moved, status `merged`, its statement noted as another version), or, when there is
    none, turned into a memory proposal in place (`move_to_memory`, gap-only payload keys dropped) and screened
-   at once, before the next gap is looked at. Those screens count against the run's `limit` and deadline,
-   and the gaps left wait for the next run. It is idempotent; the run's `repaired` field lists what it
+   at once, before the next gap is looked at. Each of those screens counts against the run's `limit` and
+   deadline, and the gaps left count in `remaining`, so the CLI keeps going until none is left. It is idempotent; the run's `repaired` field lists what it
    changed.
 
 Delivery without domains and conflict cards are separate parts of the same rollout.

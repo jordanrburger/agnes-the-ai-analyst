@@ -398,16 +398,15 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
     judging = Judging(extractor=extractor)
 
     def spent() -> bool:
-        decided = sum(1 for r in judging.results if r.outcome in (APPROVED, REJECTED, "error"))
-        return decided >= limit or (deadline is not None and time.monotonic() >= deadline)
+        return len(judging.results) >= limit or (deadline is not None and time.monotonic() >= deadline)
 
     repaired = repair_misrouted(AUTOPILOT_ACTOR, lambda proposal_id: settle_quietly(proposal_id, judging), stop=spent)
-    judged = sum(1 for r in judging.results if r.outcome in (APPROVED, REJECTED, "error"))
-    remaining = 0
+    judged = len(judging.results)
+    remaining = int(repaired.pop("left", 0))
     ids = open_memory_proposal_ids()
     for position, proposal_id in enumerate(ids):
         if judged >= limit or (deadline is not None and time.monotonic() >= deadline):
-            remaining = len(ids) - position
+            remaining += len(ids) - position
             break
         result = settle_quietly(proposal_id, judging)
         if result is None or result.outcome in (APPROVED, REJECTED, "error"):

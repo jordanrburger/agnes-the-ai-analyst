@@ -161,9 +161,10 @@ def _repair_one(gap_id: str, actor_id: str) -> tuple[str, str] | None:
 def repair_misrouted(actor_id: str, settle_one: Callable[[str], Any], *, stop: Callable[[], bool]) -> dict[str, Any]:
     converted: list[str] = []
     merged: list[dict[str, str]] = []
-    for gap in _misrouted():
+    gaps = _misrouted()
+    for position, gap in enumerate(gaps):
         if stop():
-            break
+            return {"converted": converted, "merged": merged, "left": len(gaps) - position}
         try:
             done = _repair_one(str(gap["id"]), actor_id)
         except Exception:

@@ -120,9 +120,7 @@ class Verdict:
 
 def _evidence_lines(evidence: Sequence[dict[str, Any]]) -> list[str]:
     lines = []
-    for row in list(evidence)[:MAX_EVIDENCE]:
-        if row.get("withdrawn_at") is not None:
-            continue
+    for row in [r for r in evidence if r.get("withdrawn_at") is None][:MAX_EVIDENCE]:
         quote = collapse(row.get("evidence_quote"), 600)
         statement = collapse(row.get("statement"), 400)
         kind = collapse(row.get("signal_kind") or row.get("evidence_kind")) or "signal"
