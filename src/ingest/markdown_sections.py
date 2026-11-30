@@ -32,14 +32,11 @@ def _closes(line: str, fence: tuple[str, int]) -> bool:
     return len(stripped) >= size and set(stripped) == {char}
 
 
-def _leading_comments(lines: list[str]) -> int:
-    start = len(lines)
-    for index in range(len(lines) - 1, -1, -1):
-        if _COMMENT.match(lines[index]):
-            start = index
-        elif lines[index].strip():
-            break
-    return len(lines) - start
+def _opening_cut(lines: list[str]) -> int:
+    cut = len(lines)
+    while cut and (not lines[cut - 1].strip() or _COMMENT.match(lines[cut - 1])):
+        cut -= 1
+    return cut
 
 
 def markdown_sections(text: str) -> list[tuple[str | None, str]]:
@@ -66,9 +63,9 @@ def markdown_sections(text: str) -> list[tuple[str | None, str]]:
             continue
         if found := heading(line):
             level, title = found
-            carried = _leading_comments(current)
-            opening = current[len(current) - carried :]
-            del current[len(current) - carried :]
+            cut = _opening_cut(current)
+            opening = current[cut:]
+            del current[cut:]
             flush()
             current = [*opening, line]
             trail = [(lvl, name) for lvl, name in trail if lvl < level]

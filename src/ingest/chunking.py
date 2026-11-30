@@ -17,11 +17,9 @@ it.
 
 from __future__ import annotations
 
-import bisect
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from itertools import accumulate
 from typing import List, Optional
 
 from src.ingest.markdown_sections import LINE_BREAK
@@ -87,18 +85,22 @@ def _window(text: str, target: int, overlap: int) -> List[str]:
     return [piece for _, piece in _window_spans(text, target, overlap)]
 
 
-def _sanitized_page_starts(raw: str, starts: PageStarts) -> PageStarts:
-    """Move page offsets from ``raw`` onto ``_sanitize_control_chars(raw)``.
+def _flat_text(text: str) -> str:
+    return _sanitize_control_chars(LINE_BREAK.sub("\n", text))
 
-    Sanitizing only deletes characters, so each offset shifts left by the
-    number deleted before it. Sanitizes once per page gap: linear in the text.
+
+def _moved_page_starts(raw: str, starts: PageStarts, clean: Callable[[str], str]) -> PageStarts:
+    """Move page offsets from ``raw`` onto ``clean(raw)``.
+
+    Each offset becomes the length of the cleaned text before it. Cleans once
+    per page gap: linear in the text.
     """
     out: PageStarts = []
     previous = 0
     shifted = 0
     for offset, page in starts:
         offset = min(max(offset, previous), len(raw))
-        shifted += len(_sanitize_control_chars(raw[previous:offset]))
+        shifted += len(clean(raw[previous:offset]))
         out.append((shifted, page))
         previous = offset
     return out
@@ -106,30 +108,6 @@ def _sanitized_page_starts(raw: str, starts: PageStarts) -> PageStarts:
 
 def _chunk_page(starts: PageStarts, offset: int, piece: str) -> Optional[int]:
     return page_at(starts, offset + len(piece) - len(piece.lstrip()))
-
-
-def _placed(full: str, sections: list[str]) -> list[Optional[Callable[[int], int]]]:
-    flat_lines = LINE_BREAK.split(full)
-    breaks = [len(found.group()) for found in LINE_BREAK.finditer(full)] + [0]
-    flat_starts = list(accumulate((len(line) + 1 for line in flat_lines), initial=0))
-    full_starts = list(accumulate((len(line) + end for line, end in zip(flat_lines, breaks, strict=True)), initial=0))
-    flat = "\n".join(flat_lines)
-
-    def mapper(at: int) -> Callable[[int], int]:
-        def to_full(start: int) -> int:
-            line = bisect.bisect_right(flat_starts, at + start) - 1
-            return full_starts[line] + at + start - flat_starts[line]
-
-        return to_full
-
-    placed: list[Optional[Callable[[int], int]]] = []
-    cursor = 0
-    for section in sections:
-        at = flat.find(section, cursor)
-        placed.append(mapper(at) if at >= 0 else None)
-        if at >= 0:
-            cursor = at + len(section)
-    return placed
 
 
 def chunk_text(
@@ -153,19 +131,23 @@ def chunk_text(
             (_sanitize_control_chars(section_path) if section_path else section_path, _sanitize_control_chars(text))
             for section_path, text in source.elements
         ]
-        full = _sanitize_control_chars(source.full_text)
+        clean = _flat_text if elements else _sanitize_control_chars
+        full = clean(source.full_text)
         page_starts = source.page_starts
         if page_starts and full != source.full_text:
-            page_starts = _sanitized_page_starts(source.full_text, page_starts)
+            page_starts = _moved_page_starts(source.full_text, page_starts, clean)
 
     chunks: List[Chunk] = []
     ordinal = 0
 
     if elements:
-        placed = _placed(full, [text for _, text in elements]) if page_starts else [None] * len(elements)
-        for (section_path, text), offset_of in zip(elements, placed, strict=True):
+        cursor = 0
+        for section_path, text in elements:
+            at = full.find(text, cursor) if page_starts else -1
+            if at >= 0:
+                cursor = at + len(text)
             for start, piece in _window_spans(text, target_chars, overlap_chars):
-                page = _chunk_page(page_starts, offset_of(start), piece) if offset_of else None
+                page = _chunk_page(page_starts, at + start, piece) if at >= 0 else None
                 chunks.append(Chunk(ordinal=ordinal, text=piece, section_path=section_path, page=page))
                 ordinal += 1
     else:
