@@ -1356,7 +1356,7 @@ export const ChatPage = ({
   const cardsOpen = Object.values(session.state.decisions).some(
     (card) => card.kind !== 'admin_change' && card.decision === null,
   )
-  const signInBlocked = readOnly || paused || session.state.turnInFlight || cardsOpen
+  const signInBlocked = readOnly || paused || session.state.turnInFlight
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
   signInLive.current = {
@@ -1400,9 +1400,20 @@ export const ChatPage = ({
     cardDecisions.chatId === chatId && cardDecisions.decisions.length > 0
       ? cardDecisions.decisions
       : null
-  const decisionsReady = historyPainted && !busy && !signInBlocked ? decisionsWaiting : null
-  const decisionsLive = useRef({ blocked: true, send: session.send, agentId: boundAgentId })
-  decisionsLive.current = { blocked: signInBlocked, send: session.send, agentId: boundAgentId }
+  const decisionsBlocked = signInBlocked || cardsOpen
+  const decisionsReady = historyPainted && !busy && !decisionsBlocked ? decisionsWaiting : null
+  const decisionsLive = useRef({
+    blocked: true,
+    send: session.send,
+    agentId: boundAgentId,
+    maxChars: messageMaxChars,
+  })
+  decisionsLive.current = {
+    blocked: decisionsBlocked,
+    send: session.send,
+    agentId: boundAgentId,
+    maxChars: messageMaxChars,
+  }
   useEffect(() => {
     if (!chatId || !decisionsReady) return
     let cancelSecond = () => {}
@@ -1411,7 +1422,7 @@ export const ChatPage = ({
         const live = decisionsLive.current
         if (live.blocked) return
         setCardDecisions({ chatId, decisions: [] })
-        const text = decisionMessage(decisionsReady, live.agentId)
+        const text = decisionMessage(decisionsReady, live.agentId, live.maxChars)
         if (text) live.send(text)
       })
     })

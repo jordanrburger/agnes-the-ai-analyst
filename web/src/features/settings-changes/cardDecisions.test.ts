@@ -26,6 +26,8 @@ describe('decisionMessage', () => {
     )
     expect(several?.match(/Agent a/g)).toHaveLength(1)
     expect(several).toContain('Agent b')
+    const short = decisionMessage([decided('a', 'confirm')], 'chat-agent', 20)
+    expect(short === null ? 0 : [...short].length).toBeLessThanOrEqual(40)
     expect(
       decisionMessage([decided('own', 'confirm', 'chat-agent', true)], 'chat-agent'),
     ).toBeNull()
