@@ -580,8 +580,10 @@
       if (!lang) { lang = holders[h].getAttribute("lang"); }
     }
     if (!twins.length) { return tagCrossed(crossed, source); }
-    var quote = "";
-    for (var q = 0; q < marks.length; q++) { quote += marks[q].textContent || ""; }
+    var span = document.createRange();
+    span.setStartBefore(marks[0]);
+    span.setEndAfter(marks[marks.length - 1]);
+    var quote = span.toString();
     var flat = flatten();
     var ranges = [];
     for (var t = 0; t < twins.length; t++) {

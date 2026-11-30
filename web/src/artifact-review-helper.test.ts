@@ -559,6 +559,18 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent).join('')).toBe('People, Agents, Checks')
   })
 
+  it('finds the same words in the translation when the quote spans formatted words', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<ul><li lang="cs">Dráhy <b>People</b> <b>Agents</b> jsou barva.</li>' +
+        '<li lang="en">Lanes <b>People</b> <b>Agents</b> are a colour.</li></ul>',
+      [{ tid: 't1', exact: 'People Agents' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('PeopleAgents')
+    expect(document.querySelector('[lang="en"]')!.textContent).toBe('Lanes People Agents are a colour.')
+  })
+
   it('keeps the whole translation highlighted when the quote is only part of a word there', () => {
     showOnly('en')
     loadWithAnchors(
