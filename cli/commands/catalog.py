@@ -6,6 +6,7 @@ from typing import Optional
 import typer
 
 from cli.api_paths import encode_segment
+from cli.auth_errors import AuthError, emit
 from cli.client import api_get, error_detail
 from cli.v2_client import api_get_json, V2ClientError
 
@@ -76,6 +77,8 @@ def catalog(
 
     try:
         data = api_get_json("/api/v2/catalog", refresh=int(refresh))
+    except AuthError as e:
+        emit(e, as_json=json)
     except V2ClientError as e:
         typer.echo(f"Error: catalog fetch failed: {e}", err=True)
         raise typer.Exit(5) from e

@@ -7,7 +7,7 @@ import pytest
 
 import cli.commands.notifications as mod
 from cli.main import app
-from tests._cli import CliRunner
+from tests._cli import CliRunner, run_agnes_main
 
 runner = CliRunner()
 
@@ -239,3 +239,10 @@ def test_show_prints_one_item_and_its_origin(monkeypatch):
     assert shown.output.rstrip().endswith("source: server")
     assert json.loads(runner.invoke(app, ["notifications", "show", "n1", "--json"]).output)["source"] == "server"
     assert runner.invoke(app, ["notifications", "show", "gone"]).exit_code == 1
+
+
+def test_a_revoked_token_gets_the_classified_credential_error(monkeypatch, capsys):
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _resp(401, {"detail": "Token revoked"}))
+    code, out, _ = run_agnes_main(monkeypatch, capsys, "notifications", "list", "--json")
+    assert code == 1
+    assert json.loads(out)["error"] == "credential_expired"
