@@ -232,6 +232,13 @@ def _without_memo(fn: Callable[[], Any]) -> Any:
         return fn()
 
 
+def fresh(fn: Callable[[], Any]) -> Any:
+    from src.refresh_auth_cache import without_refresh_cache
+
+    with without_refresh_cache():
+        return _without_memo(fn)
+
+
 def _json_cell(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, str)):
         return value
@@ -610,7 +617,7 @@ class Batch:
                 )
             return None
 
-        failure = _without_memo(recheck)
+        failure = fresh(recheck)
         if failure is not None:
             return ctx.failed(failure)
         if _clock() >= ctx.deadline:
