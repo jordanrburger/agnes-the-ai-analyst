@@ -1568,7 +1568,7 @@ function AgentsRoute() {
           if (inUrl !== search.session)
             void navigate({
               search: (s) => ({ ...s, session: inUrl }),
-              replace: !picked && search.session === undefined,
+              replace: !picked && (search.session === undefined || search.session === sessionId),
             })
         }}
         onSaveTemplate={
