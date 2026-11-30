@@ -1,7 +1,7 @@
 """directory absences: a read-only view behind the agnes_absences internal table
 
-Revision ID: 0690_directory_absences_view
-Revises: 0689_workflow_human_task_parts
+Revision ID: 0692_directory_absences_view
+Revises: 0691_source_modified_by
 Create Date: 2026-11-28
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0690_directory_absences_view"
-down_revision: str | Sequence[str] | None = "0689_workflow_human_task_parts"
+revision: str = "0692_directory_absences_view"
+down_revision: str | Sequence[str] | None = "0691_source_modified_by"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

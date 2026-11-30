@@ -6,6 +6,7 @@ import functools
 import inspect
 import json
 import logging
+import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
@@ -44,6 +45,7 @@ from connectors.mcp.client import (
     credential_origin,
     response_size,
 )
+from src import mcp_call_timings
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
@@ -329,7 +331,7 @@ def _without_memo(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
 
 async def _off_loop(ctx: PassthroughContext, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     context = contextvars.copy_context()
-    call = functools.partial(context.run, _without_memo, fn, *args, **kwargs)
+    call = functools.partial(context.run, mcp_call_timings.offloaded(_without_memo), fn, *args, **kwargs)
     return await asyncio.get_running_loop().run_in_executor(ctx.executor, call)
 
 
@@ -378,6 +380,19 @@ async def call_passthrough(
     call: CallTool | None = None,
     before_dispatch: BeforeDispatch | None = None,
 ) -> PassthroughOutcome:
+    with mcp_call_timings.recording():
+        return await _call_passthrough(tool_id, arguments, ctx, call=call, before_dispatch=before_dispatch)
+
+
+async def _call_passthrough(
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: PassthroughContext,
+    *,
+    call: CallTool | None,
+    before_dispatch: BeforeDispatch | None,
+) -> PassthroughOutcome:
+    started = time.monotonic()
     forward = call or call_tool_async
     if ctx.reader_only:
         plan = await _off_loop(ctx, _gate_once, tool_id, arguments, ctx, consume_rate_limit=True)
@@ -400,7 +415,9 @@ async def call_passthrough(
             )
 
     try:
-        guard = await asyncio.to_thread(prepare_guard, authority, tool, source, arguments, action_recheck(authority))
+        guard = await asyncio.to_thread(
+            mcp_call_timings.offloaded(prepare_guard), authority, tool, source, arguments, action_recheck(authority)
+        )
     except DispatchRefused as exc:
         _deny(authority, tool_id, exc.code)
         return PassthroughOutcome(FORBIDDEN, "dispatch_refused", exc.message, source_id=source_id, tool=tool)
@@ -427,6 +444,7 @@ async def call_passthrough(
         )
 
     images_policy = image_policy()
+    mcp_call_timings.since("gate_ms", started)
     try:
         result = await forward_guarded(
             guard,
@@ -493,10 +511,11 @@ async def call_passthrough(
             tool=tool,
         )
 
-    if ctx.reader_only:
-        shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
-    else:
-        shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
+    with mcp_call_timings.step("normalize_ms"):
+        if ctx.reader_only:
+            shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
+        else:
+            shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
     _audit_call(ctx, tool_id, tool, source, plan, result, images)
     text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
@@ -572,6 +591,7 @@ def _audit_call(
     authority = ctx.authority
     sign_in_user = plan.sign_in_user
     rode = credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=plan.forwarded_agent_id)
+    timings = mcp_call_timings.current()
     log_safe(
         user_id=authority.user_id,
         action="mcp.passthrough_call",
@@ -589,5 +609,6 @@ def _audit_call(
             **({"agent_id": ctx.agent_id} if ctx.agent_id else {}),
             **(ctx.attribution.audit_params() if ctx.attribution is not None else {}),
             **images.audit_params(),
+            **(timings.params() if timings is not None else {}),
         },
     )

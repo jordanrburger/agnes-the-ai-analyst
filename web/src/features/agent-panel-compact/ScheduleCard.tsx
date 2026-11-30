@@ -1,3 +1,4 @@
+import { ButtonInline } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
@@ -84,7 +85,13 @@ export function ScheduleCard({
           }
         />
       )}
-      {editHref ? <AppLink href={editHref}>Manage schedules</AppLink> : null}
+      {editHref ? (
+        <div className="sched-list__more">
+          <ButtonInline color="link" asChild>
+            <AppLink href={editHref}>Manage schedules</AppLink>
+          </ButtonInline>
+        </div>
+      ) : null}
       {actions.confirmRemove}
     </PanelCard>
   )

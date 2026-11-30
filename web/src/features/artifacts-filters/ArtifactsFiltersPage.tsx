@@ -2590,12 +2590,8 @@ export function ArtifactsFiltersPage({
               <SystemsList
                 design={designSystemRows}
                 content={contentSystemRows}
-                designState={
-                  designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
-                }
-                contentState={
-                  contentSystems.isError ? 'failed' : contentSystems.isPending ? 'loading' : 'ready'
-                }
+                designQuery={designSystems}
+                contentQuery={contentSystems}
                 searching={Boolean(search.q)}
                 canAddStarters={offerStarters}
                 selected={selectedSystem}

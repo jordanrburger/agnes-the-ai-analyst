@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { useDecisionActions } from '../../features/decisions/actions'
 import { decisionsApi } from '../../features/decisions/api'
 import { BindingNote, ProvenanceSection, StatementSection } from '../../features/decisions/sections'
@@ -91,7 +91,7 @@ function DecisionDetailRoute() {
         },
       ]}
       loading="Loading decision…"
-      failed={<StateView state="failed" message="Failed to load this decision." />}
+      failed={<LoadFailed what="this decision" query={query} />}
       notFound={
         <StateView state="not_found" message="This decision does not exist or you cannot see it." />
       }

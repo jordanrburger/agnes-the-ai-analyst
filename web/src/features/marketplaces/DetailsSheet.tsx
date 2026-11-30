@@ -2,7 +2,7 @@ import { AppLink } from '../../patterns/AppLink'
 import { StatusMark } from '../../patterns/StatusMark'
 import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
-import { StateView } from '../../patterns'
+import { LoadFailed, StateView, type FailedQuery } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { safeHttpUrl, syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
@@ -16,7 +16,7 @@ export interface DetailsSheetProps {
   marketplace: Marketplace
   plugins: Plugin[] | undefined
   loading: boolean
-  error: string | null
+  failed: FailedQuery | null
   reachBusyPlugin: string | null
   onRequestToggle: (plugin: Plugin) => void
 }
@@ -125,7 +125,7 @@ export function DetailsSheetBody({
   marketplace,
   plugins,
   loading,
-  error,
+  failed,
   reachBusyPlugin,
   onRequestToggle,
 }: DetailsSheetProps) {
@@ -135,11 +135,9 @@ export function DetailsSheetBody({
   }, [marketplace])
 
   if (loading) {
-    return <StateView state="loading" message="Loading…" />
+    return <StateView state="loading" message="Loading the plugins…" />
   }
-  if (error) {
-    return <StateView state="failed" message={`Failed to load plugins: ${error}`} />
-  }
+  if (failed) return <LoadFailed what="the plugins" query={failed} />
   return (
     <>
       <p>

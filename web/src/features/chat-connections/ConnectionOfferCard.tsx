@@ -2,7 +2,7 @@ import { retryWhileServerIsAway } from '../../api/queryClient'
 import { readBootstrap } from '../../bootstrap'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import {
   AppLink,
@@ -54,6 +54,27 @@ const adminModePaused = (): boolean => {
   }
 }
 
+const liveCardQuery = (card: ConnectionCard, client: ChatConnectionsClient) => ({
+  queryKey: connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`),
+  queryFn: () =>
+    client.card(
+      card.source_id ? { sourceId: card.source_id } : { service: card.name },
+      card.session_id,
+    ),
+  initialData: card,
+  initialDataUpdatedAt: 0,
+  retry: retryWhileServerIsAway,
+  refetchOnWindowFocus: 'always' as const,
+})
+
+export function useConnectionCardsLive(
+  cards: readonly ConnectionCard[],
+  client: ChatConnectionsClient,
+): boolean {
+  const states = useQueries({ queries: cards.map((card) => liveCardQuery(card, client)) })
+  return states.every((state) => state.dataUpdatedAt > 0 || state.isError || state.failureCount > 0)
+}
+
 export const ConnectionOfferCard = ({
   card,
   client,
@@ -63,16 +84,9 @@ export const ConnectionOfferCard = ({
 }) => {
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
-  const target = card.source_id ? { sourceId: card.source_id } : { service: card.name }
-  const key = connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`)
-  const live = useQuery({
-    queryKey: key,
-    queryFn: () => client.card(target, card.session_id),
-    initialData: card,
-    initialDataUpdatedAt: 0,
-    retry: retryWhileServerIsAway,
-    refetchOnWindowFocus: 'always',
-  })
+  const query = liveCardQuery(card, client)
+  const key = query.queryKey
+  const live = useQuery(query)
   const current = live.data
   const browserDecides =
     live.dataUpdatedAt === 0 &&

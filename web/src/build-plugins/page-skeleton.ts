@@ -20,6 +20,7 @@ type Kind =
   | 'builder'
   | 'settings'
   | 'inbox'
+  | 'agents'
   | 'home'
   | 'home-classic'
 
@@ -62,6 +63,7 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
   },
   settings: { module: '/src/patterns/settingsParts.tsx', component: 'SettingsPending' },
   inbox: { module: '/src/features/notifications/skeletons.tsx', component: 'InboxSkeleton' },
+  agents: { module: '/src/features/agents-list/skeletons.tsx', component: 'AgentsPageSkeleton' },
   home: {
     module: '/src/patterns/PageSkeleton.tsx',
     component: 'PageSkeleton',
@@ -86,7 +88,11 @@ const ARCHETYPE_KINDS: Record<string, Kind> = {
   SettingsArea: 'settings',
 }
 
-const BESPOKE_KINDS: Record<string, Kind> = { 'routes/inbox': 'inbox', 'routes/dashboard': 'home' }
+const BESPOKE_KINDS: Record<string, Kind> = {
+  'routes/inbox': 'inbox',
+  'routes/dashboard': 'home',
+  'routes/agents/index': 'agents',
+}
 
 function routeFiles(routeTree: string): Map<string, string> {
   const files = new Map<string, string>()
@@ -138,21 +144,33 @@ function routeSources(root: string): string[] {
   )
 }
 
+const SHAPE_SCRIPTS: Partial<
+  Record<Kind, { module: string; name: string; into: RegExp; at?: 'end' }>
+> = {
+  'home-classic': {
+    module: '/src/patterns/homeShape.ts',
+    name: 'HOME_SHAPE_SCRIPT',
+    into: /<div class="[^"]*page-skeleton__home--classic[^"]*"[^>]*>/,
+  },
+  agents: {
+    module: '/src/features/agents-list/skeletons.tsx',
+    name: 'AGENTS_SHAPE_SCRIPT',
+    into: /<\/div>$/,
+    at: 'end',
+  },
+}
+
 async function render(server: ViteDevServer, kind: Kind): Promise<string> {
   const source = KIND_SOURCES[kind]
   const module = await server.ssrLoadModule(source.module)
   const component = module[source.component] as ComponentType
   const html = renderToStaticMarkup(createElement(component, source.props))
-  const script =
-    kind === 'home-classic'
-      ? ((await server.ssrLoadModule('/src/patterns/homeShape.ts')).HOME_SHAPE_SCRIPT as string)
-      : undefined
-  return script
-    ? html.replace(
-        /<div class="[^"]*page-skeleton__home--classic[^"]*"[^>]*>/,
-        (open) => `${open}<script>${script}</script>`,
-      )
-    : html
+  const shape = SHAPE_SCRIPTS[kind]
+  if (!shape) return html
+  const script = (await server.ssrLoadModule(shape.module))[shape.name] as string
+  return html.replace(shape.into, (tag) =>
+    shape.at === 'end' ? `<script>${script}</script>${tag}` : `${tag}<script>${script}</script>`,
+  )
 }
 
 export function pageSkeletonHtml(): Plugin {

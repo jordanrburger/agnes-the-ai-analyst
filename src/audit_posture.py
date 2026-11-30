@@ -2587,6 +2587,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
+    "GET /api/me/stats/claude-enterprise": "usage.claude_enterprise_view",
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
     "GET /api/me/sessions/ratings": "exempt:self",
@@ -3282,6 +3283,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /marketplace.zip",
         "GET /marketplace/cowork/{prefixed_name}.zip",
         "GET /api/me/stats/summary",
+        "GET /api/me/stats/claude-enterprise",
     }
 )
 
@@ -3568,6 +3570,7 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
     "jobs-prune": "job.run",
+    "extraction-runs-prune": "job.run",
     "session-sensitivity-rate": "job.run",
     "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",

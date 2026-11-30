@@ -180,7 +180,7 @@ export function CatalogPanel({
         entry={phase.entry}
         groups={groups.data}
         isPending={groups.isPending}
-        failed={groups.isError}
+        failed={groups.isError ? groups : undefined}
         selected={flow.selectedGroups}
         onChange={flow.setSelectedGroups}
         allowWrites={flow.allowWrites}

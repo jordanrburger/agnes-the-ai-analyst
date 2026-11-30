@@ -17,6 +17,8 @@ from sqlalchemy.engine import Engine
 
 from src.ingest.embeddings import BUILTIN_MODELS, embedding_dimension, vector_model_key
 from src.db_pg import exceeded_statement_bound
+from src.search import collection_mirror
+from src.search.index_mirror import mirror_safely
 from src.search.words import words
 
 if TYPE_CHECKING:
@@ -156,9 +158,11 @@ class CorpusChunksPgRepository:
             embedding = chunk.get("embedding")
             if embedding is not None and len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
+        added: list[str] = []
         with self._engine.begin() as conn:
             for chunk in chunks:
                 chunk_id = "ck_" + secrets.token_hex(8)
+                added.append(chunk_id)
                 embedding = chunk.get("embedding")
                 conn.execute(
                     sa.text(
@@ -187,15 +191,19 @@ class CorpusChunksPgRepository:
                         "metadata": chunk.get("metadata"),
                     },
                 )
+            mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunks(conn, added))
         return len(chunks)
 
     def delete_for_file(self, file_id: str) -> None:
         """Remove all chunks for the given file (idempotent)."""
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM corpus_chunks WHERE file_id = :file_id"),
-                {"file_id": file_id},
+            removed = list(
+                conn.execute(
+                    sa.text("DELETE FROM corpus_chunks WHERE file_id = :file_id RETURNING id"),
+                    {"file_id": file_id},
+                ).scalars()
             )
+            mirror_safely(conn, "the collection chunks", lambda: collection_mirror.delete_chunks(conn, removed))
 
     def reassign_file_corpus(
         self, file_id: str, target_corpus_id: str, *, expected_corpus_id: str | None = None
@@ -210,8 +218,11 @@ class CorpusChunksPgRepository:
             sql += " AND corpus_id = :expected"
             params["expected"] = expected_corpus_id
         with self._engine.begin() as conn:
-            res = conn.execute(sa.text(sql), params)
-            return int(res.rowcount or 0)
+            moved = list(conn.execute(sa.text(sql + " RETURNING id"), params).scalars())
+            mirror_safely(
+                conn, "the collection chunks", lambda: collection_mirror.move_chunks(conn, moved, target_corpus_id)
+            )
+            return len(moved)
 
     # ------------------------------------------------------------------
     # Reads
@@ -454,25 +465,36 @@ class CorpusChunksPgRepository:
         dim = BUILTIN_MODELS[keep_model][1]
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
-            removed = conn.execute(
-                sa.text(
-                    "DELETE FROM corpus_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM corpus_chunk_vectors o "
-                    "WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM corpus_chunk_vectors k "
-                    "WHERE k.chunk_id = o.chunk_id AND k.model = :model) OR EXISTS (SELECT 1 FROM corpus_chunks c "
-                    "WHERE c.id = o.chunk_id AND cardinality(c.embedding) = :dim)) LIMIT :limit)"
-                ),
-                {"model": keep_model, "dim": dim, "limit": int(limit)},
-            ).rowcount
-            if removed < limit:
-                removed += conn.execute(
+            touched = list(
+                conn.execute(
                     sa.text(
-                        "UPDATE corpus_chunks SET embedding = NULL WHERE ctid IN (SELECT c.ctid FROM corpus_chunks c "
-                        "WHERE c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim "
-                        "AND EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
-                        "LIMIT :limit)"
+                        "DELETE FROM corpus_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM corpus_chunk_vectors o "
+                        "WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM corpus_chunk_vectors k "
+                        "WHERE k.chunk_id = o.chunk_id AND k.model = :model) OR EXISTS (SELECT 1 FROM corpus_chunks c "
+                        "WHERE c.id = o.chunk_id AND cardinality(c.embedding) = :dim)) LIMIT :limit) "
+                        "RETURNING chunk_id"
                     ),
-                    {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
-                ).rowcount
+                    {"model": keep_model, "dim": dim, "limit": int(limit)},
+                ).scalars()
+            )
+            removed = len(touched)
+            if removed < limit:
+                cleared = list(
+                    conn.execute(
+                        sa.text(
+                            "UPDATE corpus_chunks SET embedding = NULL WHERE ctid IN (SELECT c.ctid FROM corpus_chunks c "
+                            "WHERE c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim "
+                            "AND EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
+                            "LIMIT :limit) RETURNING id"
+                        ),
+                        {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
+                    ).scalars()
+                )
+                removed += len(cleared)
+                touched += cleared
+            mirror_safely(
+                conn, "the collection chunks", lambda: collection_mirror.sync_chunk_vectors(conn, sorted(set(touched)))
+            )
         return removed
 
     @staticmethod
@@ -496,7 +518,7 @@ class CorpusChunksPgRepository:
         for embedding in vectors.values():
             if len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
-        updated = 0
+        written: list[str] = []
         if model is not None:
             with self._engine.begin() as conn:
                 for chunk_id, embedding in vectors.items():
@@ -508,8 +530,12 @@ class CorpusChunksPgRepository:
                         ),
                         {"id": chunk_id, "model": model, "embedding": list(embedding)},
                     )
-                    updated += result.rowcount or 0
-            return updated
+                    if result.rowcount:
+                        written.append(chunk_id)
+                mirror_safely(
+                    conn, "the collection chunks", lambda: collection_mirror.sync_chunk_vectors(conn, written)
+                )
+            return len(written)
         with self._engine.begin() as conn:
             for chunk_id, embedding in vectors.items():
                 result = conn.execute(
@@ -519,8 +545,10 @@ class CorpusChunksPgRepository:
                     ),
                     {"id": chunk_id, "embedding": list(embedding), "dim": dim},
                 )
-                updated += result.rowcount or 0
-        return updated
+                if result.rowcount:
+                    written.append(chunk_id)
+            mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunk_vectors(conn, written))
+        return len(written)
 
     def list_files_missing_pages(self, *, after_file_id: str | None, limit: int) -> list[str]:
         """File ids with at least one page-less chunk, ascending, keyset-paginated.

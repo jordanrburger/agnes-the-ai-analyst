@@ -43,7 +43,7 @@ export interface BuilderOptions {
 
 export type BuilderLoad =
   | { kind: 'loading' }
-  | { kind: 'failed'; message: string }
+  | { kind: 'failed'; error: unknown; refetch: () => unknown }
   | { kind: 'ready'; agent: BuilderAgent; row: IndexRow | null; context: PageContext }
 
 const LIST_SEARCH_KEY = 'agnes.agents.listSearch'
@@ -314,7 +314,16 @@ export function useAgentBuilder(
   const leaving = toAdminInventory || bounce || !!agent?.is_default
   const failure = context.error ?? loaded.error ?? (openId ? row.error : null)
   const load: BuilderLoad = failure
-    ? { kind: 'failed', message: failText(failure) }
+    ? {
+        kind: 'failed',
+        error: failure,
+        refetch: () =>
+          Promise.all([
+            ...(context.isError ? [context.refetch()] : []),
+            ...(openId && loaded.isError ? [loaded.refetch()] : []),
+            ...(openId && row.isError ? [row.refetch()] : []),
+          ]),
+      }
     : agent &&
         context.data &&
         !leaving &&

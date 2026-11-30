@@ -45,6 +45,7 @@ from mcp.shared.exceptions import MCPError
 
 from connectors.mcp.bounded_session import BoundedClientSession
 from connectors.mcp.run_sessions import RunSessions
+from src import mcp_call_timings
 
 if TYPE_CHECKING:
     from src.wallet.access_network import PinnedConnection
@@ -1372,9 +1373,10 @@ async def _open_session(
 
         enforce_source_url_runtime_policy(source)
         probe.resolving_credential = True
-        headers = await _resolve_http_headers_async(
-            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
-        )
+        with mcp_call_timings.step("credential_ms"):
+            headers = await _resolve_http_headers_async(
+                source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
+            )
         probe.resolving_credential = False
         probe.credential_at = datetime.now(timezone.utc)
         if reader_credential_only and not headers:
@@ -1390,6 +1392,7 @@ async def _open_session(
             ) as reused:
                 yield reused
             return
+        mcp_call_timings.flag("session_new", 1)
         async with _open_remote(transport, url, headers, probe) as session:
             yield session
         return
@@ -1488,6 +1491,8 @@ async def call_tool_async(
     probe = _Probe()
     if reader_credential_only:
         caller_agent_id = None
+    timings = mcp_call_timings.current()
+    opening = time.monotonic()
     try:
         async with _open_session(
             source,
@@ -1499,6 +1504,7 @@ async def call_tool_async(
             reader_credential_only=reader_credential_only,
             sessions=sessions if pinned is None else None,
         ) as session:
+            mcp_call_timings.since("session_ms", opening)
             _capture_instructions(source, session, pinned)
             if before_call is not None:
                 try:
@@ -1510,17 +1516,25 @@ async def call_tool_async(
             expect_reply = getattr(session, "expect_reply", None)
             if callable(expect_reply):
                 expect_reply()
+            if timings is not None:
+                timings.call_sent()
             try:
                 result = await session.call_tool(tool_name, arguments or {})
             except MCPError as exc:
                 if pinned is None:
                     raise
                 raise _pinned_rpc_failure(exc.code, exc.message) from None
+            finally:
+                if timings is not None:
+                    timings.reply_received()
             probe.phase = "response"
-            if max_text_bytes is None:
-                outcome = _normalize_result(result, probe.secrets, None)
-            else:
-                outcome = await asyncio.to_thread(_normalize_result, result, list(probe.secrets), max_text_bytes)
+            with mcp_call_timings.step("normalize_ms"):
+                if max_text_bytes is None:
+                    outcome = _normalize_result(result, probe.secrets, None)
+                else:
+                    outcome = await asyncio.to_thread(
+                        mcp_call_timings.offloaded(_normalize_result), result, list(probe.secrets), max_text_bytes
+                    )
     except BaseException as exc:
         leaf = _single_leaf(exc)
         if isinstance(leaf, _CallerAbort):

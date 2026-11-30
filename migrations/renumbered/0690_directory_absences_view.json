@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0690_extraction_run_days",
+    "0691_source_modified_by"
+  ],
+  "stamp": "0692_directory_absences_view"
+}

@@ -5352,7 +5352,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -41997,6 +41997,39 @@
         "title": "CitationTerm",
         "type": "object"
       },
+      "ClaudeEnterpriseActivityResponse": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "engagement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseEngagement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "ClaudeEnterpriseActivityResponse",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -45574,7 +45607,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -69217,6 +69250,209 @@
           "created"
         ],
         "title": "EnsuredConversationOut",
+        "type": "object"
+      },
+      "EnterpriseCount": {
+        "properties": {
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "metric",
+          "value"
+        ],
+        "title": "EnterpriseCount",
+        "type": "object"
+      },
+      "EnterpriseEngagement": {
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "counts"
+        ],
+        "title": "EnterpriseEngagement",
+        "type": "object"
+      },
+      "EnterpriseProduct": {
+        "properties": {
+          "counted_by_otel": {
+            "title": "Counted By Otel",
+            "type": "boolean"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
+          }
+        },
+        "required": [
+          "tokens",
+          "requests",
+          "counted_by_otel"
+        ],
+        "title": "EnterpriseProduct",
+        "type": "object"
+      },
+      "EnterpriseUsage": {
+        "properties": {
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "tokens_outside_claude_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Outside Claude Code"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "tokens_outside_claude_code",
+          "products"
+        ],
+        "title": "EnterpriseUsage",
         "type": "object"
       },
       "EntityDraft": {
@@ -163143,6 +163379,25 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TakeControlBody": {
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The screen to take, by its `display`: an agent's screen from `screens`, or any other value (the owner's own screen is `:99`) for the owner's own screen. It wins over a pending hand request. Without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen.",
+            "title": "Display"
+          }
+        },
+        "title": "TakeControlBody",
         "type": "object"
       },
       "TaskContact": {
@@ -286805,6 +287060,80 @@
         ]
       }
     },
+    "/api/me/stats/claude-enterprise": {
+      "get": {
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage`` and ``engagement`` are ``null`` when the caller cannot\nread that table or it has not synced yet. A read that returns either is\naudited as ``usage.claude_enterprise_view``.",
+        "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
+        "parameters": [
+          {
+            "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaudeEnterpriseActivityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Claude Enterprise Activity",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/stats/queries": {
       "get": {
         "description": "Audit-log rows where ``action LIKE 'query.%'`` for the caller.\n\nCovers query.local (DuckDB on parquet), query.hybrid (BQ + local\njoin), query.remote (BQ direct), and query.internal (admin\ninternal queries that get attributed to the actor). Cursor\npagination on (timestamp, id) so streams under concurrent\nwrites don't double-render rows.",
@@ -318031,7 +318360,7 @@
     },
     "/api/v1/computers/{computer_id}/hand-back": {
       "post": {
-        "description": "Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
+        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
         "operationId": "hand_back_api_v1_computers__computer_id__hand_back_post",
         "parameters": [
           {
@@ -319735,7 +320064,7 @@
     },
     "/api/v1/computers/{computer_id}/take-control": {
       "post": {
-        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
+        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. `display` names the screen to take (the one the owner is looking at): an agent's screen, or the owner's own for any display no live agent screen has; without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
         "operationId": "take_control_api_v1_computers__computer_id__take_control_post",
         "parameters": [
           {
@@ -319764,6 +320093,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TakeControlBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -329774,13 +330120,13 @@
             }
           },
           {
-            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
             "in": "query",
             "name": "usage",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
               "title": "Usage",
               "type": "boolean"
             }

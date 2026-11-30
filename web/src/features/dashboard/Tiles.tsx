@@ -10,7 +10,14 @@ import {
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
-import { AppLink, DialogShell, ListRow, StateView, matchesAllTerms } from '../../patterns'
+import {
+  AppLink,
+  DialogShell,
+  ListRow,
+  LoadFailed,
+  StateView,
+  matchesAllTerms,
+} from '../../patterns'
 import { LandingArrange } from '../../patterns/LandingArrange'
 import { LandingSection } from '../../patterns/LandingPage'
 import {
@@ -885,7 +892,7 @@ export function AddTileDialog({
         {candidates.isPending ? (
           <StateView state="loading" message="Finding numbers you can pin…" />
         ) : candidates.isError ? (
-          <StateView state="failed" message="Numbers you can pin could not be loaded." />
+          <LoadFailed what="the numbers you can pin" query={candidates} />
         ) : none ? (
           <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(onTrack) && !atLimit} />
         ) : groups.length === 0 && !usageGroup && !metricsGroup ? (

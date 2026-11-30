@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Button } from '@keboola/design'
+import { ButtonInline } from '@keboola/design'
 import { AppLink, ReadMore, StateView } from '../../patterns'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { CompactPanelApi } from './api'
@@ -56,7 +56,7 @@ export function AboutCard({
               label="What I do"
               value={current.role}
               placeholder="Add one line on what this agent is for"
-              lines={{ min: 2, max: 6 }}
+              lines={{ min: 1, max: 6 }}
               tone="lead"
               onEditingChange={onEditingChange}
               onSave={(role) => save('role', { ...current, role })}
@@ -69,7 +69,7 @@ export function AboutCard({
                 label="Instructions"
                 value={current.instructions}
                 placeholder="Add what this agent does and how"
-                lines={{ min: 4, max: 14 }}
+                lines={{ min: 1, max: 14 }}
                 tone="body"
                 onEditingChange={onEditingChange}
                 onSave={(instructions) => save('instructions', { ...current, instructions })}
@@ -104,9 +104,9 @@ export function AboutCard({
         ) : null}
         {canEdit ? (
           <div>
-            <Button variant="secondary" size="small" asChild>
+            <ButtonInline color="link" asChild>
               <AppLink href={builderHref(agent)}>Edit agent</AppLink>
-            </Button>
+            </ButtonInline>
           </div>
         ) : null}
       </div>

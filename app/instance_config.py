@@ -1388,22 +1388,10 @@ def get_agent_first_prompts_enabled() -> bool:
     return bool(switch_value("agent_first_prompts"))
 
 
-def get_compact_agent_panel_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("compact_agent_panel"))
-
-
 def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("simple_agents_list"))
-
-
-def get_inline_agent_output_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("inline_agent_output"))
 
 
 def get_watch_channel_edit_enabled() -> bool:
@@ -3372,6 +3360,14 @@ def get_jobs_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 30
+
+
+def get_extraction_runs_retention_days() -> int:
+    val = get_value("retention", "extraction_runs_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:

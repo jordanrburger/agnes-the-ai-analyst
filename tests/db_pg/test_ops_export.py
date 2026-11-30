@@ -560,6 +560,37 @@ def test_instance_chat_is_one_snapshot_row_of_engine_and_cap_settings(env):
     assert isinstance(row["daily_spend_cap_usd"], float) and isinstance(row["rate_messages_per_hour"], int)
 
 
+SWITCHES_TABLE = {
+    "columns": ["instance", "captured_at", "as_of", "switch_name", "value", "default_value", "source"],
+    "primaryKey": ["instance", "as_of", "switch_name"],
+}
+
+
+def test_instance_switches_uploads_one_row_per_switch_with_its_value_and_source(env, monkeypatch):
+    from app.instance_config import FEATURE_FLAGS
+    from app.instance_overlay import overlay_path, write_overlay_sections
+
+    monkeypatch.setitem(TABLES, "instance_switches", SWITCHES_TABLE)
+    write_overlay_sections(overlay_path(), {"features": {"google_group_source": True}})
+    assert _provision(env).status_code == 200
+
+    started = datetime.now(UTC).date()
+    assert runner.tick(force=True)["status"] == "ok"
+    finished = datetime.now(UTC).date()
+
+    header, *lines = env.storage.of("import", "instance_switches")[-1]["csv"]
+    assert header == SWITCHES_TABLE["columns"]
+    rows = [dict(zip(header, line, strict=True)) for line in lines]
+    by_name = {row["switch_name"]: row for row in rows}
+    assert len(by_name) == len(rows)
+    assert set(by_name) == {flag.name for flag in FEATURE_FLAGS}
+    row = by_name["google_group_source"]
+    assert (row["value"], row["default_value"], row["source"]) == ("true", "false", "overlay")
+    assert row["instance"] and row["captured_at"] and row["as_of"] in {started.isoformat(), finished.isoformat()}
+    assert {r["source"] for r in rows} <= {"overlay", "yaml", "env", "default", "preset"}
+    assert "invalid" not in {r["value"] for r in rows}
+
+
 def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, monkeypatch):
     import sqlalchemy as sa
 
@@ -805,6 +836,39 @@ def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_chan
             "admin_changes_before_first_read": 1,
         },
     }
+
+
+def test_the_extraction_runs_export_counts_pruned_runs_through_the_daily_summary(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import extraction_runs_repo
+
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM extraction_run_days"))
+        conn.execute(sa.text("DELETE FROM extraction_runs"))
+        for index, age in enumerate((60, 60, 59, 58, 2)):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO extraction_runs (id, connection_id, status, phase, started_at) "
+                    "VALUES (:id, 'c1', :status, 'ingest', now() - make_interval(days => :age))"
+                ),
+                {"id": f"r{index}", "status": "failed" if index == 1 else "done", "age": age},
+            )
+
+    def exported():
+        with engine.connect() as conn:
+            return conn.execute(sa.text("SELECT COALESCE(SUM(runs), 0) FROM ops_extraction_runs_daily")).scalar()
+
+    before = exported()
+    pruned = extraction_runs_repo().prune_history_batch(
+        "c1", before=datetime.now(UTC) - timedelta(days=30), keep=[], limit=100
+    )
+    with engine.connect() as conn:
+        detail = conn.execute(sa.text("SELECT count(*) FROM extraction_runs")).scalar()
+
+    assert (before, pruned, detail, exported()) == (5, 4, 1, 5)
 
 
 _ONTOLOGY_DOCUMENT = {

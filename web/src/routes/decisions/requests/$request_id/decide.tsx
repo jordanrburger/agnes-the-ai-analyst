@@ -14,7 +14,7 @@ import {
   type DecisionRequestDecided,
 } from '../../../../features/decisions/requests'
 import type { Decision } from '../../../../features/decisions/types'
-import { Note, StateView } from '../../../../patterns'
+import { LoadFailed, Note, StateView } from '../../../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../../../patterns/FormPage'
 import { toast } from '../../../../patterns/toast'
 
@@ -257,7 +257,7 @@ function DecideRequestRoute() {
             message="This request does not exist or you cannot see it."
           />
         ) : (
-          <StateView state="failed" message="Failed to load the request. Reload to try again." />
+          <LoadFailed what="the request" query={query} />
         )
       }
     />

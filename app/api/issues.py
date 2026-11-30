@@ -2418,7 +2418,7 @@ def _escalate(repo: Any, issue_id: str, user: Any) -> dict:
     if row is None or _is_withheld(row, user) or not _asks_for_person(repo, row, user):
         raise _err(404, "not_found", f"No issue {issue_id!r} you can ask a person about.")
     try:
-        moved = repo.ask_for_person(row["id"])
+        moved = repo.ask_for_person(row["id"], by_reporter=row["created_by"] == _reporter(user)[0])
     except KeyError:
         raise _err(404, "not_found", f"No issue {issue_id!r} you can ask a person about.") from None
     except AnswerRefused as refused:

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { ProseView } from '../../patterns/ProseView'
 import { StateView } from '../../patterns/StateView'
+import { LoadFailed } from '../../patterns/LoadFailed'
 import { documentationApi } from '../../features/documentation/api'
 import { pageNav } from '../../features/documentation/pageNav'
 import type { DocumentationPage } from '../../features/documentation/types'
@@ -47,7 +48,7 @@ function DocumentationPageRoute() {
         </>
       )}
       loading="Loading documentation…"
-      failed={<StateView state="failed" message="Failed to load this page." />}
+      failed={<LoadFailed what="this page" query={page} />}
       notFound={
         <StateView
           state="not_found"

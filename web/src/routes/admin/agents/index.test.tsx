@@ -771,7 +771,7 @@ describe('AdminAgentsPage', () => {
         })
         expect(
           await within(panel).findByText(
-            /Could not load the history: Something went wrong on the server/,
+            /Couldn't load the history\. Something went wrong on the server/,
           ),
         ).toBeInTheDocument()
         expect(within(panel).getAllByTestId('pending-request')).toHaveLength(2)
