@@ -67,7 +67,7 @@ export const handAnswerToArtifact = (markdown: string, question: string) => {
 
 export const handQuestionToAgentBuilder = (question: string) => {
   if (builderRetired()) {
-    window.location.assign(`/agents?ask=${encodeURIComponent(agentBrief(question))}`)
+    window.location.assign(`/agents?brief=${encodeURIComponent(agentBrief(question))}`)
     return true
   }
   if (!writeBuilderPrefill(agentBrief(question))) return false

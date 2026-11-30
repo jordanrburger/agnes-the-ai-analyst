@@ -1,5 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
-import { settingsHref } from '../agents-list/model'
+import { builderRetired, settingsHref } from '../agents-list/model'
 import { Calendar, Link as LinkIcon, Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -1061,8 +1061,8 @@ export function ShareDialog({
                 <Alert variant="warning">
                   <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
                     <span>
-                      Give “{request.title || 'this agent'}” a role in the builder before you share
-                      it.
+                      Give “{request.title || 'this agent'}” a role in{' '}
+                      {builderRetired() ? 'Advanced settings' : 'the builder'} before you share it.
                     </span>
                     <Button
                       type="button"
@@ -1070,7 +1070,7 @@ export function ShareDialog({
                       size="small"
                       onClick={() => window.location.assign(settingsHref({ id }))}
                     >
-                      Open builder
+                      {builderRetired() ? 'Advanced settings' : 'Open builder'}
                     </Button>
                   </span>
                 </Alert>

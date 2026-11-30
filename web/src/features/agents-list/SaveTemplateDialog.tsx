@@ -3,6 +3,7 @@ import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useEffect, useId, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { DialogShell } from '../../patterns/DialogShell'
+import { builderRetired } from './model'
 
 export const TEMPLATE_NAME_MAX = 100
 export const TEMPLATE_DESCRIPTION_MAX = 500
@@ -48,7 +49,7 @@ export function saveTemplateProblem(error: Error): SaveTemplateProblem {
   if (code === 'template_instructions_too_short' || code === 'agent_has_no_instructions')
     return {
       field: 'instructions',
-      text: `This agent’s instructions are too short to share${min ? ` (at least ${min} characters)` : ''}. Add more in the builder, then save it again.`,
+      text: `This agent’s instructions are too short to share${min ? ` (at least ${min} characters)` : ''}. Add more in ${builderRetired() ? 'Advanced settings' : 'the builder'}, then save it again.`,
     }
   if (code === 'template_description_too_long')
     return {

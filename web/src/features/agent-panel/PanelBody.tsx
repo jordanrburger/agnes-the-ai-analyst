@@ -64,7 +64,9 @@ export function PanelBody({
             </Button>
             {builder ? (
               <Button asChild variant="invisible" size="small">
-                <AppLink href={builder}>Open in the agent builder</AppLink>
+                <AppLink href={builder}>
+                  {builderRetired() ? 'Advanced settings' : 'Open in the agent builder'}
+                </AppLink>
               </Button>
             ) : null}
           </span>

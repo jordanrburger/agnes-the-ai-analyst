@@ -136,6 +136,7 @@ import { defaultAgentChatPath } from '../../features/chat-connections/returnPara
 type AgentsSearch = {
   q?: string
   ask?: string
+  brief?: string
   open?: string
   session?: string
   run?: string
@@ -165,6 +166,7 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
   for (const key of [
     'q',
     'ask',
+    'brief',
     'open',
     'session',
     'run',
@@ -799,6 +801,13 @@ function AgentsRoute() {
       openAgentById(created.id)
     },
   })
+  const briefStarted = useRef<string | null>(null)
+  useEffect(() => {
+    if (!oneClick || !search.brief || search.open) return
+    if (briefStarted.current === search.brief) return
+    briefStarted.current = search.brief
+    createNow.mutate()
+  }, [oneClick, search.brief, search.open, createNow])
   const rename = useMutation({
     mutationFn: ({ agent, name }: { agent: AgentIndexRow; name: string }) =>
       client.rename(agent.id, name),
@@ -1257,6 +1266,16 @@ function AgentsRoute() {
       onAllTemplates={() =>
         variant === 'page' && !galleryTemplates ? setView('templates') : openGallery()
       }
+      start={
+        oneClick
+          ? {
+              describe: (brief) => void navigate({ search: (s) => ({ ...s, brief }) }),
+              blank: () => createNow.mutate(),
+              useTemplate: (t) => fromTemplate.mutate(t),
+              busy: createNow.isPending || fromTemplate.isPending,
+            }
+          : undefined
+      }
     />
   )
 
@@ -1377,6 +1396,8 @@ function AgentsRoute() {
         rememberFocus()
         setDeletingTemplate(t)
       }}
+      onUse={oneClick ? (t) => fromTemplate.mutate(t) : undefined}
+      using={fromTemplate.isPending}
     />
   ) : null
 
@@ -1581,7 +1602,8 @@ function AgentsRoute() {
         }}
         coldStart={!historyPainted}
         onHistoryPainted={onHistoryPainted}
-        question={search.ask}
+        question={search.ask ?? search.brief}
+        seedsMain={!search.ask && Boolean(search.brief)}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
         onPanel={agentPanel.set}
@@ -1660,7 +1682,8 @@ function AgentsRoute() {
       onHistoryPainted={onHistoryPainted}
       coldStart={!historyPainted}
       sessionId={search.session}
-      question={search.ask}
+      question={search.ask ?? search.brief}
+      seedsMain={!search.ask && Boolean(search.brief)}
       fullScreen={narrow}
       panelOpen={agentPanel.open}
       onPanel={agentPanel.set}

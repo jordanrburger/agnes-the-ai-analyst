@@ -57,6 +57,7 @@ export interface ConversationPaneProps {
   keepsConversation?: (search: object) => boolean
   sessionId?: string
   mainSessionId?: string
+  seedsMain?: boolean
   context?: ConversationContext
   question?: string
   fullScreen: boolean
@@ -329,7 +330,8 @@ export function ConversationPane(props: ConversationPaneProps) {
     const first: Kept = {
       key: 'conversation-1',
       agentRef: agentId,
-      startSession: sessionId ?? (question ? null : (props.mainSessionId ?? null)),
+      startSession:
+        sessionId ?? (question && !props.seedsMain ? null : (props.mainSessionId ?? null)),
       question,
       used: 1,
     }

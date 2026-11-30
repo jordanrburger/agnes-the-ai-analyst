@@ -427,7 +427,10 @@ export function retiredBuilderTarget(search: URLSearchParams): string {
       if (search.get(key)) kept.set(key, search.get(key) ?? '')
     return `/agents/settings?${kept.toString()}`
   }
-  return search.get('template') ? '/agents?from_template=1' : '/agents'
+  const template = search.get('template')
+  return template
+    ? `/agents?${new URLSearchParams({ view: 'templates', tpl: template }).toString()}`
+    : '/agents'
 }
 
 export function clientRedirect(
@@ -441,7 +444,8 @@ export function clientRedirect(
     if (retired) {
       if (search.get('open') && search.get('section'))
         return `/agents/settings?${search.toString()}`
-      if (search.get('template')) return '/agents?from_template=1'
+      if (search.get('template'))
+        return retiredBuilderTarget(new URLSearchParams({ template: search.get('template') ?? '' }))
       return search.get('new') ? '/agents' : null
     }
     const opens =
