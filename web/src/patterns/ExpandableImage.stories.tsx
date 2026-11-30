@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
+import { KindTile } from './KindTile'
 import { ExpandableImage } from './ExpandableImage'
 
 function picture(width: number, height: number) {
@@ -55,4 +57,27 @@ export const LazyWithDimensions: Story = {
 
 export const SmallerThanTheScreen: Story = {
   args: { src: picture(120, 80), alt: 'small.png' },
+}
+
+export const FallsBackWhenItCannotLoad: Story = {
+  args: { src: 'data:image/png;base64,broken', alt: 'missing.png', width: 40, height: 40 },
+  render: function Render(args) {
+    const [broken, setBroken] = useState(false)
+    return broken ? (
+      <KindTile kind="doc" size={40} />
+    ) : (
+      <ExpandableImage {...args} onError={() => setBroken(true)} />
+    )
+  },
+}
+
+export const ThumbnailOpensTheOriginal: Story = {
+  args: {
+    src: picture(80, 45),
+    fullSrc: picture(1600, 900),
+    alt: 'Screenshot',
+    width: 40,
+    height: 40,
+    style: { objectFit: 'cover' },
+  },
 }

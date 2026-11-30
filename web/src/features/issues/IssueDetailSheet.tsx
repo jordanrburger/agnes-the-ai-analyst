@@ -40,7 +40,7 @@ import {
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
 import { PersonName } from './PersonName'
-import { reporterEmail, reporterName, viaSuffix } from './via'
+import { commentAuthorName, reporterEmail, reporterName } from './via'
 import { TEXT_LINK } from '../../patterns/textLink'
 
 hostedIn('SidePanel')
@@ -159,12 +159,6 @@ function recentErrors(detail: IssueDetail): string[] {
   })
 }
 
-function authorName(comment: IssueComment): string {
-  const who = comment.author_display_name || comment.author_email || comment.author_id || '—'
-  if (comment.automated) return 'Automated answer via ' + who
-  return who + viaSuffix(comment.via)
-}
-
 function RemovedFile({ name }: { name: string }) {
   return (
     <span className="iss-file-removed tw:inline-flex tw:items-center tw:gap-2" style={FILE_REMOVED}>
@@ -231,7 +225,7 @@ function CommentItem({
   return (
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
-        <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
+        <span style={COMMENT_AUTHOR}>{commentAuthorName(comment)}</span>
         <Badge variant="pill">{commentBadgeLabel(comment)}</Badge>
         <Timestamp value={comment.created_at} />
       </div>

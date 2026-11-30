@@ -6,7 +6,12 @@ import { SidePanel, StateView, StatusMark, Timestamp } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { History, ShareLine } from '../admin-agents/AgentPanel'
 import type { adminAgentsApi } from '../admin-agents/api'
-import { firstName, ownerLabel, type PendingActions } from '../admin-agents/PendingBlock'
+import {
+  firstName,
+  ownerLabel,
+  requesterDeleted,
+  type PendingActions,
+} from '../admin-agents/PendingBlock'
 import type {
   AgentShareEvent,
   AgentShareHistory,
@@ -417,7 +422,9 @@ export function RequestReview({
       footer={
         item && (
           <div className="rv-footer">
-            {!gone && <span className="rv-footer__note">{who} is notified either way.</span>}
+            {!gone && !requesterDeleted(item.row, item.request) && (
+              <span className="rv-footer__note">{who} is notified either way.</span>
+            )}
             <div className="rv-footer__buttons">
               <Button
                 type="button"

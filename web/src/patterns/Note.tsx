@@ -228,7 +228,7 @@ function NoteList({ id, role, heading, dismissLabel, items, children }: NoteList
 function Details({ details }: { details: NoteDetails }) {
   return (
     <details className="note__details">
-      <summary className="note__details-summary">
+      <summary className="note__details-summary pattern-hit">
         <ChevronRight className="note__details-chevron" aria-hidden size={14} />
         {details.summary}
       </summary>

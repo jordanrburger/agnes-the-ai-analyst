@@ -15,6 +15,7 @@ function status(over: Partial<DataStatus> = {}): DataStatus {
     truncated: false,
     refusals: [],
     missing_columns: [],
+    as_of_due: false,
     refreshed_at: '2026-11-13T10:00:00Z',
     last_attempt: { at: '2026-11-13T10:00:00Z', outcome: 'succeeded' },
     refresh: { state: 'idle' },

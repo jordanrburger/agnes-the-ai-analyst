@@ -31,7 +31,7 @@ from app.api.v2_quota import KIND_DAILY_BYTES, QuotaExceededError, _build_quota_
 from app.api.v2_scan import _ESTIMATE_QUOTA_REASONS, _bq_dry_run_bytes, refuse_local_copy_in_passthrough
 from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.session_principal import PRINCIPAL_TYPES, ChannelPrincipal
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_value
 from app.serialization import AgnesJSONResponse
@@ -941,6 +941,8 @@ class QueryDryRunResponse(BaseModel):
 
 
 def _principal_audit_fields(user) -> dict[str, object]:
+    if isinstance(user, ChannelPrincipal):
+        return {"principal": {"kind": type(user).__name__}}
     if not isinstance(user, PRINCIPAL_TYPES):
         return {}
     return {
@@ -953,6 +955,12 @@ def _principal_audit_fields(user) -> dict[str, object]:
             },
         }
     }
+
+
+def _internal_query_sql_hash(sql: str, *, dry_run: bool) -> str:
+    if dry_run:
+        return hash_args(sql)
+    return hashlib.sha256(sql.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _execute_internal_statement(
@@ -987,6 +995,7 @@ def _execute_internal_statement(
         refusal: str, detail: str, *, error: str | None = None, status_code: int = 400, headers: dict | None = None
     ) -> HTTPException:
         params: dict[str, object] = {
+            "sql_hash": _internal_query_sql_hash(request.sql or "", dry_run=plan_only),
             "internal_tables": internal_refs,
             "is_admin": is_admin,
             "refusal": refusal,
@@ -996,11 +1005,10 @@ def _execute_internal_statement(
         if error is not None:
             params["error"] = error
         if plan_only:
-            params.update(sql_hash=hash_args(request.sql or ""), engine="duckdb")
+            params["engine"] = "duckdb"
             first_table = _first_table_from_sql(request.sql)
             resource = f"table:{first_table}" if first_table else "adhoc"
         else:
-            params["sql_hash"] = hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest()
             resource = "table:" + ",".join(internal_refs)
         log_safe(
             user_id=_identity_for_audit(user)[0],
@@ -1070,7 +1078,7 @@ def _run_internal_query(
         [str(v) if v is not None and not isinstance(v, (int, float, bool, str)) else v for v in row] for row in rows
     ]
     params: dict[str, object] = {
-        "sql_hash": hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest(),
+        "sql_hash": _internal_query_sql_hash(request.sql or "", dry_run=False),
         "internal_tables": internal_refs,
         "is_admin": is_admin,
         "rows_returned": len(serializable),
@@ -2239,21 +2247,39 @@ def _remaining_deadline(timeout_s: float | None, started: float) -> float | None
     return remaining
 
 
-def _audit_query_http_error(user, sql: str | None, exc: HTTPException, t0: float, *, action: str, delegated: bool):
-    _first_table = _first_table_from_sql(sql or "")
-    _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
-    _err_params = {
-        "sql_preview": (sql or "")[:200],
-        "error": str(exc.detail)[:200],
-        "duration_ms": int((time.monotonic() - t0) * 1000),
-    }
+def _audit_query_http_error(
+    user, sql: str, exc: HTTPException, t0: float, *, action: str | None, dry_run: bool, delegated: bool = False
+):
+    params: dict[str, object] = {"duration_ms": int((time.monotonic() - t0) * 1000)}
+    internal_refs = find_internal_refs(_mask_sql_noise(sql))
+    if internal_refs:
+        action = "query.internal"
+        resource = "table:" + ",".join(internal_refs)
+        audit_sql = sql
+        if ";" in sql:
+            with contextlib.suppress(HTTPException):
+                audit_sql = _strip_trailing_semicolon_outside_comments(sql)
+        params.update(
+            sql_hash=_internal_query_sql_hash(audit_sql, dry_run=dry_run),
+            internal_tables=internal_refs,
+            refusal="prelude",
+            **_principal_audit_fields(user),
+        )
+        if dry_run:
+            params["engine"] = "duckdb"
+    elif action is None:
+        return
+    else:
+        first_table = _first_table_from_sql(sql)
+        resource = f"table:{first_table}" if first_table else "adhoc"
+        params["sql_hash"] = hash_args(sql)
     if delegated:
-        _err_params["credential"] = "delegated"
+        params["credential"] = "delegated"
     log_safe(
         user_id=_identity_for_audit(user)[0],
-        action=action,
-        resource=_resource,
-        params=with_data_app_slug(_err_params, user),
+        action=_audit_action(dry_run, action),
+        resource=resource[:256],
+        params=with_data_app_slug(params, user),
         result=f"error.{exc.status_code}",
         client_kind=client_kind_from_user(user),
     )
@@ -2472,9 +2498,7 @@ def _dry_run_report(
     return report
 
 
-def _catalog_request_prelude(
-    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False
-):
+def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate) -> tuple[QueryRequest, str, list[str]]:
     request = QueryRequest(sql=sql, limit=max_rows)
     sql_lower = request.sql.strip().lower()
 
@@ -2542,6 +2566,21 @@ def _catalog_request_prelude(
                     detail=f"Internal tables can't be joined with registered "
                     f"table {rid!r} in a single SELECT (v1 limitation).",
                 )
+    return request, sql_lower, internal_refs
+
+
+def _catalog_request_prelude(
+    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False
+):
+    try:
+        request, sql_lower, internal_refs = _prepare_catalog_request(
+            sql, max_rows=max_rows, user=user, conn=conn, local_gate=local_gate
+        )
+    except HTTPException as exc:
+        _audit_query_http_error(user, sql, exc, _t0, action=None, dry_run=dry_run)
+        raise
+
+    if internal_refs:
         if dry_run:
             *_planned, row_scope = _execute_internal_statement(
                 request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
@@ -2571,7 +2610,7 @@ def _run_internal_query_without_analytics(
         _refuse_internal_tables_with_source_paths(sql)
         local_gate = _internal_only_sql_gate(sql, user=user, sys_conn=conn, allowed=allowed)
     except HTTPException as exc:
-        _audit_query_http_error(user, sql, exc, _t0, action=_audit_action(dry_run, "query.local"), delegated=False)
+        _audit_query_http_error(user, sql, exc, _t0, action="query.local", dry_run=dry_run)
         raise
     _request, _sql_lower, internal_result = _catalog_request_prelude(
         sql,
@@ -2658,13 +2697,13 @@ def run_catalog_query(
     dependency would have yielded.
     """
     _assert_sql_within_length_cap(sql)
-    from app.auth.session_principal import ChannelPrincipal
-
+    _t0 = time.monotonic()
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
-        raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
+        refusal = HTTPException(status_code=403, detail="channel_internal_tables_not_available")
+        _audit_query_http_error(user, sql, refusal, _t0, action=None, dry_run=dry_run)
+        raise refusal
     if inputs and find_internal_refs(sql):
         raise _inputs_not_local()
-    _t0 = time.monotonic()
     _steps = _StepTimings(_t0)
     allowed = _allowed_tables_for_gates(user, conn)
     input_names = query_inputs.names(inputs)
@@ -2687,7 +2726,11 @@ def run_catalog_query(
             dry_run=dry_run,
         )
     try:
-        bq_routing = _plan_bq_routing(sql, conn)
+        try:
+            bq_routing = _plan_bq_routing(sql, conn)
+        except HTTPException as exc:
+            _audit_query_http_error(user, sql, exc, _t0, action=None, dry_run=dry_run)
+            raise
         try:
             _refuse_internal_tables_with_source_paths(sql)
             if not bq_routing.databricks:
@@ -2708,7 +2751,7 @@ def run_catalog_query(
                 input_names=input_names,
             )
         except HTTPException as exc:
-            _audit_query_http_error(user, sql, exc, _t0, action=_audit_action(dry_run, "query.local"), delegated=False)
+            _audit_query_http_error(user, sql, exc, _t0, action="query.local", dry_run=dry_run)
             raise
         request, sql_lower, internal_result = _catalog_request_prelude(
             sql,
@@ -3250,7 +3293,8 @@ def run_catalog_query(
             request.sql,
             exc,
             _t0,
-            action=_audit_action(dry_run, "query.remote" if _dry_run_set else "query.local"),
+            action="query.remote" if _dry_run_set else "query.local",
+            dry_run=dry_run,
             delegated=_passthrough is not None,
         )
         raise

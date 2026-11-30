@@ -1,4 +1,5 @@
 import { Button, ClipboardButton } from '@keboola/design'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -24,6 +25,7 @@ import { durationWords } from './deploymentFormat'
 import { JobRunDialog } from './JobRunDialog'
 import { JOB_RUN_QUERY_KEY, JOB_RUNS_QUERY_KEY, JOBS_QUERY_KEY } from './keys'
 import { jobRunMark } from './present'
+import { useJobsQuery } from './queries'
 import type { DataAppDetail, DataAppJob, DataAppJobRun, DataAppJobRunDetail } from './types'
 
 const POLL_MS = 5000
@@ -34,7 +36,7 @@ const ENDING: Record<string, string> = {
   lost: 'Its container was gone before it finished',
 }
 
-function outcomeLine(run: DataAppJobRun): string {
+export function outcomeLine(run: DataAppJobRun): string {
   return ENDING[run.status] || run.summary
 }
 
@@ -51,8 +53,8 @@ function startedBy(run: DataAppJobRun): ReactNode {
   return run.triggered_by_email || run.triggered_by
 }
 
-export function jobRunLink(): { job: string; run: string } | null {
-  const params = new URLSearchParams(window.location.search)
+export function jobRunLink(search = window.location.search): { job: string; run: string } | null {
+  const params = new URLSearchParams(search)
   const job = params.get('job')
   const run = params.get('job_run')
   return job && run ? { job, run } : null
@@ -266,16 +268,20 @@ function RunsDialog({
 export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const [linked] = useState(jobRunLink)
-  const [linkTaken, setLinkTaken] = useState(false)
+  const linked = jobRunLink(useLocation().searchStr)
+  const navigate = useNavigate()
+  const closeLinked = () =>
+    void navigate({
+      to: '.',
+      search: (prev) => ({ ...prev, job: undefined, job_run: undefined }),
+      hash: true,
+      resetScroll: false,
+      hashScrollIntoView: false,
+      replace: true,
+    })
   const [runsOf, setRunsOf] = useState<DataAppJob | null>(null)
   const [asking, setAsking] = useState<DataAppJob | null>(null)
-  const list = useQuery({
-    queryKey: JOBS_QUERY_KEY(app.slug),
-    queryFn: () => client.jobs(app.slug),
-    refetchInterval: (query) =>
-      query.state.data?.data.some((job) => job.last_run?.status === 'running') ? POLL_MS : false,
-  })
+  const list = useJobsQuery(api, app.slug)
   const start = useMutation({
     mutationFn: ({ job, params }: { job: DataAppJob; params?: Record<string, unknown> }) =>
       client.runJob(app.slug, job.name, params),
@@ -367,13 +373,13 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         }}
       />
       {runsOf && <RunsDialog api={api} app={app} job={runsOf} onClose={() => setRunsOf(null)} />}
-      {!runsOf && !linkTaken && linkedJob && (
+      {!runsOf && linked && linkedJob && (
         <RunsDialog
           api={api}
           app={app}
           job={linkedJob}
-          initialRun={linked?.run}
-          onClose={() => setLinkTaken(true)}
+          initialRun={linked.run}
+          onClose={closeLinked}
         />
       )}
       {asking && (

@@ -144,7 +144,8 @@ accents. Amounts, dates and states are filters, not search words.
 - **Allowances** (`/wallet/allowances`): each person's daily and monthly
   ceilings, what they used today and this month as a share of each ceiling,
   and their freeze. Sort by utilisation to see who is closest to a ceiling.
-  A person's name opens their page (`/wallet/allowances/<user id>`).
+  A current user's name opens their page (`/wallet/allowances/<user id>`).
+  References to removed accounts read **Deleted user**.
 - **Mandates** (`/wallet/mandates`): every Spending Mandate with its person,
   agent, task, usage window and what is left, searched by task, agent or
   person. A mandate opens its own page (`/wallet/mandates/<id>`).

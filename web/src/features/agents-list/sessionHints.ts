@@ -1,3 +1,5 @@
+import { REVEAL_HINTS_PREFIX, setRevealHintsOwner } from './revealHints'
+
 const PREFIX = 'agnes.agentMainSessions:'
 
 interface SessionRow {
@@ -39,12 +41,14 @@ export const rememberSessionHints = (owner: string, rows: readonly SessionRow[])
 }
 
 export const forgetSessionHints = (keepOwner?: string | null) => {
+  setRevealHintsOwner(keepOwner)
   const storage = store()
   if (!storage) return
   try {
     const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
-    for (const key of keys)
-      if (key?.startsWith(PREFIX) && key !== PREFIX + (keepOwner ?? '')) storage.removeItem(key)
+    for (const prefix of [PREFIX, REVEAL_HINTS_PREFIX])
+      for (const key of keys)
+        if (key?.startsWith(prefix) && key !== prefix + (keepOwner ?? '')) storage.removeItem(key)
   } catch {
     return
   }

@@ -24,6 +24,7 @@ _CORPUS_FILES_UNSCOPED = _Methods(
     (
         "delete",
         "get",
+        "get_many",
         "get_by_path",
         "list_children",
         "list_ids_outside_sharepoint",

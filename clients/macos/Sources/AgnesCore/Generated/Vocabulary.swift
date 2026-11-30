@@ -949,6 +949,21 @@ public enum Vocabulary {
   public static let commentsStale = "This passage has changed"
   public static let commentsClose = "Hide comments"
   public static let commentsLinkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
+  public static let commentsOnSelection = "Comment on selection"
+  public static let commentsSelectedPassage = "Comment on the selected passage"
+  public static let commentsPassagePlaceholder = "Comment on this passage…"
+  public static let commentsWholeDocumentInstead = "Comment on the whole document instead"
+  public static func commentsFromVersion(version: CustomStringConvertible) -> String {
+    "From version \(version)"
+  }
+  public static let commentsShowInText = "Show in text"
+  public static let commentsNotInText = "This passage is not in the text on screen."
+  public static let commentsSeveralInText = "This passage appears more than once in the text on screen, so it is not marked there."
+  public static let commentsNotVisible = "This passage is not visible on screen now. It may be in another language or in a closed section."
+  public static let commentsStaleNotInText = "This passage has changed since the comment was written, so it is not in the text on screen."
+  public static let commentsPassageRefused = "The quoted passage is not in this version's text. Your text is kept."
+  public static let commentsTextUnreadable = "The text on screen could not be read. Comment on the whole document instead."
+  public static let commentsTooLong = "This comment is too long."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -1494,5 +1509,18 @@ public enum Vocabulary {
     VocabularyException(key: "comments.stale", text: "This passage has changed", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.close", text: "Hide comments", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.link_unresolved", text: "The linked comment could not be found here. These are the comments of this Page.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.on_selection", text: "Comment on selection", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.selected_passage", text: "Comment on the selected passage", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.passage_placeholder", text: "Comment on this passage…", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.whole_document_instead", text: "Comment on the whole document instead", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.from_version", text: "From version {version}", rationale: "A passage comment drafted before a newer version opened is posted to the version the passage was selected in; the line under the quoted passage says which."),
+    VocabularyException(key: "comments.show_in_text", text: "Show in text", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.not_in_text", text: "This passage is not in the text on screen.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.several_in_text", text: "This passage appears more than once in the text on screen, so it is not marked there.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.not_visible", text: "This passage is not visible on screen now. It may be in another language or in a closed section.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.stale_not_in_text", text: "This passage has changed since the comment was written, so it is not in the text on screen.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.passage_refused", text: "The quoted passage is not in this version's text. Your text is kept.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.text_unreadable", text: "The text on screen could not be read. Comment on the whole document instead.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.too_long", text: "This comment is too long.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
   ]
 }

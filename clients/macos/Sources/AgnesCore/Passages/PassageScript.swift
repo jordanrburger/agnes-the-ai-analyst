@@ -2,27 +2,27 @@ import Foundation
 import WebKit
 
 @MainActor
-protocol PassageScripting: AnyObject {
+public protocol PassageScripting: AnyObject {
   func call(_ body: String, _ arguments: [String: Any]) async -> Any?
 }
 
 @MainActor
-enum PassageScript {
-  static let world = WKContentWorld.world(name: "agnes-passages")
-  static let handler = "selection"
-  static let timeout: TimeInterval = 2
+public enum PassageScript {
+  public static let world = WKContentWorld.world(name: "agnes-passages")
+  public static let handler = "selection"
+  public static let timeout: TimeInterval = 2
 
-  static let read = "return passages.read(token, slot);"
-  static let mark = "return passages.mark(token, offsets, waiting);"
-  static let reveal = "return passages.reveal(token, start, end);"
-  static let hit = "return passages.hit(token, pageX, pageY);"
+  public static let read = "return passages.read(token, slot);"
+  public static let mark = "return passages.mark(token, offsets, waiting);"
+  public static let reveal = "return passages.reveal(token, start, end);"
+  public static let hit = "return passages.hit(token, pageX, pageY);"
 
-  static let visible = "return passages.visible(token, offsets);"
-  static let clear = "passages.clear();"
-  static let selecting = "return passages.selecting();"
-  static let deselect = "passages.deselect();"
+  public static let visible = "return passages.visible(token, offsets);"
+  public static let clear = "passages.clear();"
+  public static let selecting = "return passages.selecting();"
+  public static let deselect = "passages.deselect();"
 
-  static let install = """
+  public static let install = """
     (() => {
       const getter = (type, name) => Object.getOwnPropertyDescriptor(type.prototype, name).get;
       const bodyOf = getter(Document, 'body');
@@ -426,24 +426,28 @@ enum PassageScript {
     })();
     """
 
-  static func userScript() -> WKUserScript {
+  public static func userScript() -> WKUserScript {
     WKUserScript(source: install, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)
   }
 }
 
 @MainActor
-final class WebPassageScript: NSObject, PassageScripting, WKScriptMessageHandler {
+public final class WebPassageScript: NSObject, PassageScripting, WKScriptMessageHandler {
   private weak var view: WKWebView?
-  var onSelection: () -> Void = {}
+  public var onSelection: () -> Void = {}
 
-  func install(in configuration: WKWebViewConfiguration) {
+  override public init() {
+    super.init()
+  }
+
+  public func install(in configuration: WKWebViewConfiguration) {
     configuration.userContentController.addUserScript(PassageScript.userScript())
     configuration.userContentController.add(self, contentWorld: PassageScript.world, name: PassageScript.handler)
   }
 
-  func attach(_ view: WKWebView) { self.view = view }
+  public func attach(_ view: WKWebView) { self.view = view }
 
-  func remove(from view: WKWebView) {
+  public func remove(from view: WKWebView) {
     view.configuration.userContentController.removeScriptMessageHandler(
       forName: PassageScript.handler, contentWorld: PassageScript.world)
     view.configuration.userContentController.removeAllUserScripts()
@@ -451,14 +455,14 @@ final class WebPassageScript: NSObject, PassageScripting, WKScriptMessageHandler
     self.view = nil
   }
 
-  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+  public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.world == PassageScript.world, message.frameInfo.isMainFrame, let view, message.webView === view,
       PassageValue.bool(message.body) != nil
     else { return }
     onSelection()
   }
 
-  func call(_ body: String, _ arguments: [String: Any]) async -> Any? {
+  public func call(_ body: String, _ arguments: [String: Any]) async -> Any? {
     guard let view else { return nil }
     return await withCheckedContinuation { continuation in
       let answer = Answer(continuation)
@@ -480,39 +484,39 @@ final class WebPassageScript: NSObject, PassageScripting, WKScriptMessageHandler
       self.continuation = continuation
     }
 
-    func finish(_ value: Any?) {
+    func finish(_ value: sending Any?) {
       continuation?.resume(returning: value)
       continuation = nil
     }
   }
 }
 
-enum PassageValue {
-  static func bool(_ value: Any?) -> Bool? {
+public enum PassageValue {
+  public static func bool(_ value: Any?) -> Bool? {
     guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
     return number.boolValue
   }
 
-  static func int(_ value: Any?) -> Int? {
+  public static func int(_ value: Any?) -> Int? {
     guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
     return Int(exactly: number.doubleValue)
   }
 
-  static func indexes(_ value: Any?, below count: Int) -> [Int] {
+  public static func indexes(_ value: Any?, below count: Int) -> [Int] {
     guard let values = value as? [Any], values.count <= count else { return [] }
     let indexes = values.compactMap(int)
     return indexes.count == values.count && indexes.allSatisfy { (0..<count).contains($0) } ? indexes : []
   }
 }
 
-struct PassageSnapshot: Equatable, Sendable {
-  let text: String
-  let start: Int
-  let end: Int
-  let selected: String
-  let over: Bool
+public struct PassageSnapshot: Equatable, Sendable {
+  public let text: String
+  public let start: Int
+  public let end: Int
+  public let selected: String
+  public let over: Bool
 
-  static func decode(_ value: Any?) -> PassageSnapshot? {
+  public static func decode(_ value: Any?) -> PassageSnapshot? {
     guard let fields = value as? [String: Any],
       let text = fields["text"] as? String, text.utf16.count <= PassageLimits.text,
       let selected = fields["selected"] as? String, selected.utf16.count <= PassageLimits.selected,

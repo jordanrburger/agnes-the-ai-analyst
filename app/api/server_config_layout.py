@@ -1616,6 +1616,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
+    "artifacts.limits.viewer_result_retention_s": {
+        "label": "Per-reader last good result kept",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reader's own last good numbers of a certified query with MCP inputs stay available "
+        "to that reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never "
+        "less than two refresh cadences. 0 turns this off: a failed refresh drops them and numbers from an "
+        "earlier day are not shown. Only that reader sees them; every open re-checks their access. "
+        "Applies to the next refresh.",
+    },
     "artifacts.limits.max_working_copies_per_user": {
         "label": "Working copies per person",
         "area": "server",
@@ -3346,6 +3358,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Sends the pages of a PDF without a text layer to the configured AI provider, which costs money "
         "per page. On by default where a model credential exists. Turning it off takes effect on the next file.",
         "control": "toggle",
+    },
+    "extraction.scan_ocr.daily_spend_cap_usd": {
+        "label": "Scan OCR daily spend cap",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "Most scanned-PDF reading may spend in one UTC day; 25 when unset, 0 stops it. At this "
+        "amount scanned documents wait until the next day or until you raise it. Needs the Postgres app-state "
+        "backend: on DuckDB an unset amount leaves scan OCR uncapped and an amount set stops it.",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
@@ -6728,6 +6750,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.collections_rerank": {
+        "label": "Re-rank Collections search results",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Collections search re-orders its best passages with the search re-ranker, so their text goes to it. "
+        "Off by default; needs a re-ranker under search.reranker.",
+        "control": "toggle",
+    },
     "features.search_index_mirror": {
         "label": "Copy writes into the one search index",
         "area": "integrations",
@@ -8195,6 +8226,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+    },
+    "features.agent_flags": {
+        "label": "Let agents flag findings and actions for people",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A running agent can put a finding or an action in the Inbox and under Needs you of its owner, of a person in a group it is shared with, or of such a group, with the document and report it concerns and a link to its run, and close it when the problem is gone. Off by default.",
     },
     "features.chat_clear_command_enabled": {
         "label": "Let people clear an agent's context with /clear",

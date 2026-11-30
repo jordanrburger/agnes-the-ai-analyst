@@ -15,6 +15,16 @@ public struct ReaderCommentsTarget: Equatable, Sendable {
   public let version: Int?
 }
 
+public struct ReaderPassageComment: Equatable, Sendable {
+  public let anchor: PassageAnchor
+  public let target: ReaderCommentsTarget
+
+  public func fits(_ shown: ReaderCommentsTarget?) -> Bool {
+    guard shown?.version != nil, target.version != nil else { return false }
+    return ReaderCommentsModel.sameDocument(target, shown)
+  }
+}
+
 @MainActor
 public final class ReaderCommentsModel: ObservableObject {
   @Published public private(set) var target: ReaderCommentsTarget?
@@ -30,9 +40,15 @@ public final class ReaderCommentsModel: ObservableObject {
   @Published public private(set) var revealedThreadID: String?
   @Published public private(set) var notice: String?
   @Published public private(set) var loadRevision = 0
+  @Published public private(set) var passage: ReaderPassageComment?
+  @Published public private(set) var placeNotes: [String: String] = [:]
+  @Published public private(set) var revealRevision = 0
+
+  public static let passageBodyLimit = 10_000
 
   public var clientProvider: (@MainActor () -> AgnesRESTClient?)?
   public var onRESTError: (@MainActor (Error, String) -> Void)?
+  public var onPassagePosted: (@MainActor (PassageAnchor) -> Void)?
 
   private var generation = 0
   private var draftOwner: ReaderCommentsTarget?
@@ -45,6 +61,11 @@ public final class ReaderCommentsModel: ObservableObject {
 
   public var openCount: Int { listing?.openCount ?? 0 }
 
+  public var shownPassage: ReaderPassageComment? {
+    guard let passage, passage.fits(target) else { return nil }
+    return passage
+  }
+
   public func count(_ status: RemoteCommentStatus) -> Int {
     (listing?.threads ?? []).filter { ($0.status ?? .open) == status }.count
   }
@@ -54,17 +75,70 @@ public final class ReaderCommentsModel: ObservableObject {
     let next = ReaderCommentsTarget(
       account: client.account, artifactID: artifactID, pageID: pageID, version: version)
     if !Self.sameDocument(next, target) { listing = nil }
-    if !Self.sameDocument(next, draftOwner) {
-      draft = ""
-      replyDrafts = [:]
-      actionError = nil
-      revealedThreadID = nil
-      notice = nil
-      status = .open
-    }
+    adopt(next)
+    if let passage, !passage.fits(next) { self.passage = nil }
     target = next
-    draftOwner = next
     await reload()
+  }
+
+  public func startPassage(_ anchor: PassageAnchor, artifactID: String, pageID: String?, version: Int) {
+    guard let client = clientProvider?() else { return }
+    let owner = ReaderCommentsTarget(account: client.account, artifactID: artifactID, pageID: pageID, version: version)
+    adopt(owner)
+    passage = ReaderPassageComment(anchor: anchor, target: owner)
+    status = .open
+    actionError = nil
+    notice = nil
+  }
+
+  public func quoteInDraft(_ quote: String, artifactID: String, pageID: String?, version: Int) {
+    guard let client = clientProvider?() else { return }
+    adopt(ReaderCommentsTarget(account: client.account, artifactID: artifactID, pageID: pageID, version: version))
+    passage = nil
+    let block = quote.split(whereSeparator: \.isNewline)
+      .map { "> " + $0.trimmingCharacters(in: .whitespaces) }
+      .joined(separator: "\n")
+    let kept = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    draft = kept.isEmpty ? block + "\n\n" : (draft.contains(block) ? draft : draft + "\n\n" + block)
+    status = .open
+    actionError = nil
+    notice = nil
+  }
+
+  public func cannotReadSelection(artifactID: String, pageID: String?, version: Int) {
+    guard let client = clientProvider?() else { return }
+    adopt(ReaderCommentsTarget(account: client.account, artifactID: artifactID, pageID: pageID, version: version))
+    notice = Vocabulary.commentsTextUnreadable
+  }
+
+  public func dropPassage() {
+    passage = nil
+    actionError = nil
+  }
+
+  public func focus(threadID: String) {
+    guard let thread = listing?.threads.first(where: { $0.id == threadID }) else { return }
+    status = thread.status ?? .open
+    revealedThreadID = thread.id
+    revealRevision += 1
+    notice = nil
+  }
+
+  public func notePlace(_ text: String?, threadID: String) {
+    placeNotes[threadID] = text
+  }
+
+  private func adopt(_ next: ReaderCommentsTarget) {
+    guard !Self.sameDocument(next, draftOwner) else { return }
+    draft = ""
+    replyDrafts = [:]
+    actionError = nil
+    revealedThreadID = nil
+    notice = nil
+    status = .open
+    passage = nil
+    placeNotes = [:]
+    draftOwner = next
   }
 
   public func reload() async {
@@ -89,13 +163,24 @@ public final class ReaderCommentsModel: ObservableObject {
     let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !body.isEmpty, !isPosting, let target, let version = target.version, let client = client(for: target)
     else { return }
+    let passage = shownPassage
+    if passage != nil, body.unicodeScalars.count > Self.passageBodyLimit {
+      actionError = Vocabulary.commentsTooLong
+      return
+    }
     isPosting = true
     actionError = nil
     defer { isPosting = false }
     do {
-      try await client.postComment(artifactID: target.artifactID, version: version, pageID: target.pageID, body: body)
+      try await client.postComment(
+        artifactID: target.artifactID, version: passage?.target.version ?? version, pageID: target.pageID,
+        body: body, selector: passage?.anchor)
       if Self.sameDocument(draftOwner, target), draft.trimmingCharacters(in: .whitespacesAndNewlines) == body {
         draft = ""
+      }
+      if let passage, self.passage == passage {
+        self.passage = nil
+        onPassagePosted?(passage.anchor)
       }
       guard self.target == target else { return }
       status = .open
@@ -103,7 +188,11 @@ public final class ReaderCommentsModel: ObservableObject {
     } catch {
       guard self.target == target, !(error is CancellationError) else { return }
       onRESTError?(error, client.account.profile)
-      actionError = Vocabulary.commentsPostFailed
+      if passage != nil, case .server(422, "anchor_not_found", _) = error as? AgnesRESTError {
+        actionError = Vocabulary.commentsPassageRefused
+      } else {
+        actionError = Vocabulary.commentsPostFailed
+      }
     }
   }
 
@@ -160,6 +249,7 @@ public final class ReaderCommentsModel: ObservableObject {
     case .thread(let thread):
       status = thread.status ?? .open
       revealedThreadID = thread.id
+      revealRevision += 1
       notice = nil
     case .missing:
       notice = Vocabulary.commentsLinkUnresolved
@@ -173,7 +263,7 @@ public final class ReaderCommentsModel: ObservableObject {
     RemoteCommentAction.available(thread, mayModerate: listing?.mayModerate ?? false)
   }
 
-  public static func sameDocument(_ left: ReaderCommentsTarget?, _ right: ReaderCommentsTarget?) -> Bool {
+  public nonisolated static func sameDocument(_ left: ReaderCommentsTarget?, _ right: ReaderCommentsTarget?) -> Bool {
     guard let left, let right else { return false }
     return left.account == right.account && left.artifactID == right.artifactID && left.pageID == right.pageID
   }
@@ -183,6 +273,7 @@ public final class ReaderCommentsModel: ObservableObject {
     target = nil
     listing = nil
     phase = .idle
+    placeNotes = [:]
   }
 
   public func invalidate() {
@@ -197,6 +288,8 @@ public final class ReaderCommentsModel: ObservableObject {
     revealedThreadID = nil
     notice = nil
     status = .open
+    passage = nil
+    placeNotes = [:]
   }
 
   private func client(for target: ReaderCommentsTarget) -> AgnesRESTClient? {
