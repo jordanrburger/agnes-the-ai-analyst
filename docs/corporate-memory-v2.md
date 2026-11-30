@@ -1944,9 +1944,12 @@ reading the switch on every call.
   domain filter on proposals is skipped and requests carry no domain, so they
   route to the admins. A party gets the card only when the conversation is on
   the item, matched the same way as without autopilot (`term`, `embedding`,
-  `lexical`); the weekly limit and "Don't ask me about this" still hold. A
-  party who is not discussing it hears of it from the Brain page comment that
-  tags them, and the admins from the memory-conflict decision request. A colleague asked
+  `lexical`); the weekly limit and "Don't ask me about this" still hold. For
+  two answers that come from a conflict proposal, a party who is not
+  discussing it hears of it from the Brain page comment that tags them, and
+  the admins from the memory-conflict decision request. A rule against a
+  definition has neither: like without autopilot, it is asked about only on
+  topic. A colleague asked
   through Ask someone can still answer: their answer is a vote.
 - **Binding.** An admin's or a named metric owner's answer settles the item.
   Any other answer is a vote, and it settles the item when both sides agree:

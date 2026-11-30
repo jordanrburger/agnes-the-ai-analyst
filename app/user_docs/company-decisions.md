@@ -119,9 +119,11 @@ and **Not sure**, **Ask someone** and **Not me**.
 - With **Brain autopilot** on, cards are only about two versions of something,
   never about a fact nobody confirmed. A card goes to the people behind each
   version and to the owner of a metric the question names, under their answer
-  in Agnes when the conversation is about it. A conflict you are not talking
-  about still reaches you: the Brain page comment on it tags you, and admins
-  see it on Decision requests. It is settled when both sides pick the same
+  in Agnes when the conversation is about it. When a new statement contradicts
+  a stored fact and you are not talking about it, the Brain page comment on it
+  tags you, and admins see it on Decision requests. A team rule that differs
+  from a definition is asked about only in a conversation about it, as without
+  autopilot. It is settled when both sides pick the same
   version, or when an admin or the metric's owner answers; other answers count
   as votes. The version that loses is removed from what
   Agnes knows, and the Brain page that showed the disagreement is rewritten.
