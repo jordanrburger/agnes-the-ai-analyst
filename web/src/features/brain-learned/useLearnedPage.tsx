@@ -50,11 +50,11 @@ const KIND_WORD: Record<EventKind, string> = {
 }
 
 const KIND_STATUS: Record<EventKind, FeedStatus> = {
-  learned: { tone: 'ready' },
-  changed: { tone: 'ready' },
-  removed: { tone: 'unavailable' },
-  refused: { tone: 'unavailable' },
-  settled: { tone: 'ready' },
+  learned: { tone: 'ready', label: KIND_WORD.learned },
+  changed: { tone: 'ready', label: KIND_WORD.changed },
+  removed: { tone: 'unavailable', label: KIND_WORD.removed },
+  refused: { tone: 'unavailable', label: KIND_WORD.refused },
+  settled: { tone: 'ready', label: KIND_WORD.settled },
 }
 
 const eventId = (event: LearnedEvent) => event.id
