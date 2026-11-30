@@ -507,10 +507,25 @@ def _describer(origin: str, source: str | None, name: str) -> Describer | None:
     if own is not None:
         return own
     from app.api.mcp.foundation_tools import RETIRED_TOOL_ALIASES
-    from app.chat.approval_phrases import PHRASES
+    from app.chat.approval_phrases import PHRASES, VARIANTS
 
-    template = PHRASES.get(RETIRED_TOOL_ALIASES.get(name, name))
-    return phrase_describer(template) if template else None
+    tool = RETIRED_TOOL_ALIASES.get(name, name)
+    template = PHRASES.get(tool)
+    if not template:
+        return None
+
+    def describe(args: dict, source: str | None) -> Described:
+        chosen = next(
+            (
+                variant
+                for flags, variant in VARIANTS.get(tool, ())
+                if all(args.get(key) is value for key, value in flags.items())
+            ),
+            template,
+        )
+        return phrase_describer(chosen)(args, source)
+
+    return describe
 
 
 _AGENT_REF_KEYS = ("agent", "agent_id", "agent_slug", "slug")

@@ -18,6 +18,32 @@ const passwordCard = (command: string): ApprovalCard => ({
   sending: false,
 })
 
+describe('approvalView destructive tools with a server sentence', () => {
+  it('keeps the delete buttons and shows the call up front', () => {
+    const tool = 'mcp__agnes-foundation__data_app_table_delete'
+    const view = approvalView(
+      {
+        ...passwordCard('{"slug":"sales","table":"orders"}'),
+        tool,
+        preview: {
+          kind: 'action',
+          tool: 'data_app_table_delete',
+          headline: 'Delete the table',
+          sentence: [{ text: 'Delete the table “orders” and its data from the app “sales”.' }],
+        },
+      },
+      'Agnes',
+    )
+    expect(view).toMatchObject({
+      question: 'Delete the table “orders” and its data from the app “sales”?',
+      allowLabel: 'Delete',
+      denyLabel: "Don't delete",
+      danger: true,
+    })
+    expect(view.code).toContain('orders')
+  })
+})
+
 describe('approvalView password buttons', () => {
   it.each([
     ['bare arguments', '{"artifact_id":"a1","clear":true}'],

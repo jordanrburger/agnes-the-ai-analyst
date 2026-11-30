@@ -2048,14 +2048,16 @@ def test_every_first_party_tool_has_a_plain_wording_whose_placeholders_are_its_a
     from app.api import mcp_http
     from app.api.mcp.foundation_tools import RETIRED_TOOL_ALIASES
     from app.chat.approval_actions import ACTIONS
-    from app.chat.approval_phrases import PHRASES
+    from app.chat.approval_phrases import PHRASES, VARIANTS
     from app.chat.approval_plain import AGNES_WORDINGS
 
     tools = {t.name: set(t.input_schema.get("properties", {})) for t in asyncio.run(mcp_http.mcp.list_tools())}
     worded = set(ACTIONS) | set(ap._KINDS) | set(AGNES_WORDINGS) | set(PHRASES) | set(RETIRED_TOOL_ALIASES)
     assert not sorted(set(tools) - worded), "give each new tool a sentence in app/chat/approval_phrases.py"
     assert not sorted(set(PHRASES) - set(tools)), "a phrase names a tool that no longer exists"
-    for name, template in PHRASES.items():
+    variants = [(name, text) for name, options in VARIANTS.items() for flags, text in options]
+    assert all(flag in tools[name] for name, options in VARIANTS.items() for flags, _ in options for flag in flags)
+    for name, template in [*PHRASES.items(), *variants]:
         keys = set(re.findall(r"\{(\w+)", template))
         assert keys <= tools[name], f"{name}: {sorted(keys - tools[name])} are not its arguments"
         assert not re.search(r"[_`]|\b(slug|uuid|id|mcp|api)\b", re.sub(r"\{[^}]*\}", "", template), re.I), name

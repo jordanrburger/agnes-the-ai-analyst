@@ -564,7 +564,6 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
   const description = typeof args?.description === 'string' ? args.description : ''
   const meaning = bash ? (cut ? cutMeaning(command) : commandMeaning(command, description)) : null
   const bare = card.tool ? bareTool(card.tool) : ''
-  const local = !card.plan && !preview && !bash
   const ownMessage =
     !card.plan && !bash && isMessageTool(bare) ? stringArg(args, MESSAGE_KEYS) : null
   const message = ownMessage?.value ?? preview?.message
@@ -578,7 +577,11 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
   const destructive: keyof typeof DESTRUCTIVE_BUTTONS | null =
     meaning?.danger === true
       ? 'command'
-      : local && !buttons.danger && isDestructiveTool(card.tool)
+      : !card.plan &&
+          !bash &&
+          !buttons.danger &&
+          buttons.allowLabel === 'Allow' &&
+          isDestructiveTool(card.tool)
         ? 'tool'
         : null
   const maskedArgs = args ? maskSecrets(args) : undefined

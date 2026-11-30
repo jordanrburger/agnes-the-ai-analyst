@@ -15,7 +15,7 @@ PHRASES: dict[str, str] = {
     "admin_config_surface": "Read the instance's whole configuration",
     "admin_data_app_scaling_decisions": "List the autoscaling decisions for {app|data apps}",
     "admin_data_app_transfer": "Move the app {slug} to {to|another owner}",
-    "admin_data_apps_gc": "Clean up data apps nobody uses",
+    "admin_data_apps_gc": "List the data apps nobody has used for a while",
     "admin_data_apps_usage": "List every data app on the instance",
     "admin_directory_absences_import": "Import approved absences from {source}",
     "admin_directory_alias_add": "Add {alias} as an address of {email}",
@@ -238,7 +238,7 @@ PHRASES: dict[str, str] = {
     "data_app_collaborators": "List who can change the app {slug}",
     "data_app_create": "Create the app {name}",
     "data_app_create_draft": "Create a draft of the app {slug}",
-    "data_app_delete_draft": "Delete a draft of the app {slug}",
+    "data_app_delete_draft": "Delete the draft {draft_slug} of the app {slug}",
     "data_app_deploy": "Deploy the app {slug}",
     "data_app_deployment_approve": "Approve a deployment of the app {slug} for production",
     "data_app_deployment_get": "Look up a deployment of the app {slug}",
@@ -257,7 +257,7 @@ PHRASES: dict[str, str] = {
     "data_app_label": "Change your labels on the app {slug}",
     "data_app_link": "Add the outside app {name} to the app list",
     "data_app_logs": "Show the logs of the app {slug}",
-    "data_app_publish_draft": "Publish a draft of the app {slug} as the live version",
+    "data_app_publish_draft": "Publish the draft {draft_slug} as the live version of the app {slug}",
     "data_app_query_cost": "Show what the queries of the app {slug} cost",
     "data_app_readiness": "Check whether the app {slug} is up and running",
     "data_app_restore": "Restore the app {slug} from the trash",
@@ -526,4 +526,21 @@ PHRASES: dict[str, str] = {
     "workflow_templates": "List the workflow templates",
     "workflow_test_run": "Start a test run of a workflow",
     "workflow_validate": "Check a workflow for problems",
+}
+
+VARIANTS: dict[str, tuple[tuple[dict[str, bool], str], ...]] = {
+    "admin_data_apps_gc": (
+        ({"delete": True, "trash": True}, "Delete for good the data apps left in the trash too long"),
+        ({"delete": True}, "Delete the data apps nobody has used for a while"),
+        ({"trash": True}, "List the data apps left in the trash too long"),
+    ),
+    "admin_directory_absences_import": (
+        ({"dry_run": True}, "Check approved absences from {source} without importing them"),
+    ),
+    "admin_register_table": (({"dry_run": True}, "Check the table {name} without registering it"),),
+    "assigned_issue_awaiting_reporter": (({"waiting": False}, "Reopen an issue report that waited on its reporter"),),
+    "issue_await_reporter": (({"waiting": False}, "Reopen an issue report that waited on its reporter"),),
+    "query": (({"dry_run": True}, "Check a query on your data without running it"),),
+    "wallet_buy_access": (({"quote_only": True}, "Get a price for access to a paid service"),),
+    "wallet_paid_fetch": (({"quote_only": True}, "Get a price for fetching {url} with the company wallet"),),
 }
