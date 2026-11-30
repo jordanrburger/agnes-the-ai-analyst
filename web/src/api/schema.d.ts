@@ -41883,9 +41883,11 @@ export interface components {
         LeaderboardRow: {
             active_days: number;
             display_name: string;
+            enterprise: boolean;
             is_me: boolean;
             prompts: number;
             rank: number;
+            seat_tokens?: number | null;
             team_label: string;
             tokens: number;
         };

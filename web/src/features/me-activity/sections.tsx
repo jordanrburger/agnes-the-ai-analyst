@@ -492,20 +492,37 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
   ]
 }
 
-const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
-  { id: 'rank', header: 'Rank', cell: (row) => `#${row.rank}` },
-  {
-    id: 'person',
-    header: 'Person',
-    col: { width: '36%' },
-    cell: (row) => (
-      <LeaderboardPerson name={row.display_name} team={row.team_label} isMe={row.is_me} />
-    ),
-  },
-  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
-  { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
-  { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
-]
+function leaderboardColumns(withSeat: boolean): Column<ActivityLeaderboard['rows'][number]>[] {
+  return [
+    { id: 'rank', header: 'Rank', cell: (row) => `#${row.rank}` },
+    {
+      id: 'person',
+      header: 'Person',
+      col: { width: '36%' },
+      cell: (row) => (
+        <LeaderboardPerson
+          name={row.display_name}
+          team={row.team_label}
+          isMe={row.is_me}
+          enterprise={row.enterprise}
+        />
+      ),
+    },
+    { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
+    ...(withSeat
+      ? [
+          {
+            id: 'seat_tokens',
+            header: 'Of which Claude Enterprise',
+            cell: (row: ActivityLeaderboard['rows'][number]) =>
+              row.enterprise ? formatNumber(row.seat_tokens ?? 0) : '—',
+          },
+        ]
+      : []),
+    { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
+    { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
+  ]
+}
 
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
   {
@@ -567,6 +584,7 @@ function leaderboardSections(
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
+  const withSeat = board.rows.some((row) => row.enterprise)
   const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
@@ -583,7 +601,7 @@ function leaderboardSections(
             a rank.
           </p>
           <IndexBody
-            columns={leaderboardColumns}
+            columns={leaderboardColumns(withSeat)}
             rows={board.rows}
             rowKey={(row) => String(board.rows.indexOf(row))}
             state="ready"
@@ -592,7 +610,7 @@ function leaderboardSections(
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise seat usage outside Claude Code (Claude Code is already in the sessions)' : ''}.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',

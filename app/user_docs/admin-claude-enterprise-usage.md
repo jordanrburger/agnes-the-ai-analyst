@@ -118,8 +118,19 @@ than their own row, two more sections follow the leaderboard:
   without an Agnes account is in no team, so the team totals can add up to less
   than the section total.
 
+The main leaderboard counts the same seat usage. When the reader may read more
+than their own seat row, each person's tokens outside Claude Code from the seat
+data are added to the tokens that rank them (Claude Code is already in their
+session telemetry, so it is not added twice), and a seat user with no session
+telemetry ranks too. A person with seat data carries a "Claude Enterprise"
+badge, and an "Of which Claude Enterprise" column shows their seat tokens. Team
+totals include it. Active days are the larger of the telemetry days and the seat
+days, so they are a lower bound for someone with both. Seat users without an
+Agnes account are not on the main leaderboard.
+
 With the row rule from the setup above, everyone sees only their own seat and
-these two sections stay hidden. Without it, everyone who has the package sees
+these two sections stay hidden, and the main leaderboard counts session
+telemetry only. Without it, everyone who has the package sees
 everyone's names and figures. They stay hidden too when a row rule hides token
 or request figures, and in a period in which no seat used anything outside
 Claude Code.

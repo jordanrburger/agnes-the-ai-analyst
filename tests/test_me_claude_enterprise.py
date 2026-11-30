@@ -100,6 +100,14 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
         assert response.status_code == 200, response.text
         return response.json()
 
+    def summary_board():
+        response = seeded_app["client"].get(
+            "/api/me/stats/summary",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["leaderboard"]
+
     def audited():
         return len(audit_repo().query(action="usage.claude_enterprise_view", user_id="analyst1")[0])
 
@@ -113,6 +121,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert first["engagement"] is None
     assert (own["people"], own["only_you"], own["tokens_outside_claude_code"]) == (1, True, 10)
     assert own["leaderboard"] is None
+    assert summary_board()["rows"] == []
     assert own["synced_at"] is None
     sync_state_repo().update_sync(table_id=USAGE, rows=5, file_size_bytes=1, hash="h")
     assert read()["usage"]["synced_at"] is not None
@@ -141,6 +150,10 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
         (r["rank"], r["display_name"], r["tokens"], r["claude_code_tokens"], r["is_me"]) for r in board["rows"]
     ] == [(1, "Analyst", 10, 500, True), (2, NO_AGNES_ACCOUNT, 7, 0, False)]
     assert board["top_count"] == 2
+    merged = summary_board()
+    assert [(r["display_name"], r["tokens"], r["seat_tokens"], r["enterprise"]) for r in merged["rows"]] == [
+        ("Analyst", 10, 10, True)
+    ]
     policy(USAGE, f"SELECT * REPLACE ('redacted' AS user_id) FROM {USAGE}")
     redacted = read()["usage"]
     assert [r["tokens"] for r in redacted["leaderboard"]["rows"]] == [10, 7]
