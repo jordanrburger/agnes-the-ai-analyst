@@ -77,7 +77,10 @@ export const jobsSummary = (jobs: DataAppJob[]): string => {
 export const tablesSummary = (tables: DataAppTable[]): string => {
   if (tables.length === 0) return 'No tables'
   const [only, ...rest] = tables
-  return joined(pluralize(tables.length, 'table'), only && rest.length === 0 ? only.table_name : null)
+  return joined(
+    pluralize(tables.length, 'table'),
+    only && rest.length === 0 ? only.table_name : null,
+  )
 }
 
 export const FILES_UNAVAILABLE_SUMMARY = 'Not available on this instance'

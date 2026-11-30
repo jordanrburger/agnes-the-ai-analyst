@@ -79,12 +79,7 @@ import { SignalsBlock } from './Signals'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { CAN_SEE, ownerNameOf, readsAs, whatYouSee, whoCanOpen } from './accessWords'
 import { collaboratorLabel, useCollaborators } from './collaborators'
-import {
-  DETAIL_QUERY_KEY,
-  LOGS_QUERY_KEY,
-  SECRETS_QUERY_KEY,
-  FILES_QUERY_KEY,
-} from './keys'
+import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SECRETS_QUERY_KEY, FILES_QUERY_KEY } from './keys'
 import {
   type DataAppDetail,
   type DataAppFile,

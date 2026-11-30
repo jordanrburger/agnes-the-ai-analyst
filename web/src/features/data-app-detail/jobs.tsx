@@ -1,4 +1,5 @@
 import { Button, ClipboardButton } from '@keboola/design'
+import { useLocation } from '@tanstack/react-router'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -52,8 +53,8 @@ function startedBy(run: DataAppJobRun): ReactNode {
   return run.triggered_by_email || run.triggered_by
 }
 
-export function jobRunLink(): { job: string; run: string } | null {
-  const params = new URLSearchParams(window.location.search)
+export function jobRunLink(search = window.location.search): { job: string; run: string } | null {
+  const params = new URLSearchParams(search)
   const job = params.get('job')
   const run = params.get('job_run')
   return job && run ? { job, run } : null
@@ -267,8 +268,8 @@ function RunsDialog({
 export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const [linked] = useState(jobRunLink)
-  const [linkTaken, setLinkTaken] = useState(false)
+  const linked = jobRunLink(useLocation().searchStr)
+  const [takenRun, setTakenRun] = useState<string | null>(null)
   const [runsOf, setRunsOf] = useState<DataAppJob | null>(null)
   const [asking, setAsking] = useState<DataAppJob | null>(null)
   const list = useJobsQuery(api, app.slug)
@@ -363,13 +364,13 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         }}
       />
       {runsOf && <RunsDialog api={api} app={app} job={runsOf} onClose={() => setRunsOf(null)} />}
-      {!runsOf && !linkTaken && linkedJob && (
+      {!runsOf && linked && linked.run !== takenRun && linkedJob && (
         <RunsDialog
           api={api}
           app={app}
           job={linkedJob}
           initialRun={linked?.run}
-          onClose={() => setLinkTaken(true)}
+          onClose={() => setTakenRun(linked.run)}
         />
       )}
       {asking && (

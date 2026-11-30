@@ -142,13 +142,14 @@ export function useDataAppDetailPage(
       menu: actions?.menu,
     }),
     notes: (app) => {
-      if (app.trashed_at) return (
-        <Note tone="warn" heading="This app is in trash">
-          {app.kind === 'linked'
-            ? 'Nobody can open or change it here. Its listing and who it was shared with are kept. Restore it to bring it back as it was, or delete it permanently.'
-            : 'Nobody can open or change it, and it is not running. Its code, files, secrets and the data it collected are kept. Restore it to bring it back as it was, or delete it permanently.'}
-        </Note>
-      )
+      if (app.trashed_at)
+        return (
+          <Note tone="warn" heading="This app is in trash">
+            {app.kind === 'linked'
+              ? 'Nobody can open or change it here. Its listing and who it was shared with are kept. Restore it to bring it back as it was, or delete it permanently.'
+              : 'Nobody can open or change it, and it is not running. Its code, files, secrets and the data it collected are kept. Restore it to bring it back as it was, or delete it permanently.'}
+          </Note>
+        )
       const jobItems = failedJobItems(summaries.failedJobs, new Date())
       if (jobItems.length === 0)
         return app.state_detail ? <Note tone="warn">{app.state_detail}</Note> : null
