@@ -6110,21 +6110,68 @@ def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, li
     if ctx.user is not None and (ctx.artifact.get("data_mode") or "none") == "viewer":
         if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
+    snapshot = _served_snapshot(ctx, name, live.snapshot(ctx.artifact, name, viewer=ctx.user))
+    if snapshot is None:
+        raise _no_snapshot(ctx)
+    return _data_json(snapshot)
+
+
+def _served_snapshot(ctx: DataContext, name: str, snapshot: dict | None) -> dict | None:
     from src.artifacts.data_approvals import result_closed
 
-    snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
-    if snapshot is not None and result_closed(ctx.artifact, ctx.reader, name, snapshot.get("generation")):
-        snapshot = None
-    if snapshot is None:
-        if (ctx.artifact.get("data_mode") or "none") == "viewer":
-            raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
-        raise ArtifactError("no_snapshot", 404, "no snapshot for this query yet")
+    if snapshot is None or result_closed(ctx.artifact, ctx.reader, name, snapshot.get("generation")):
+        return None
     if ctx.user is None and isinstance(snapshot.get("verification"), dict):
-        snapshot = {
+        return {
             **snapshot,
             "verification": {**snapshot["verification"], "approved_by_email": None, "certified_by_email": None},
         }
-    return _data_json(snapshot)
+    return snapshot
+
+
+def _no_snapshot(ctx: DataContext) -> ArtifactError:
+    if (ctx.artifact.get("data_mode") or "none") == "viewer":
+        return ArtifactError("refresh_required", 409, "this query has not been run for you yet")
+    return ArtifactError("no_snapshot", 404, "no snapshot for this query yet")
+
+
+def _refusal(error: ArtifactError) -> dict:
+    return {"status": error.status, "body": error.as_dict()}
+
+
+def _within_bound(results: dict[str, dict], cap: int) -> tuple[dict[str, dict], list[str]]:
+    sizes = {name: len(json.dumps(entry, allow_nan=False)) for name, entry in results.items()}
+    total = sum(sizes.values())
+    omitted: list[str] = []
+    for name in sorted(sizes, key=lambda n: (-sizes[n], n)):
+        if total <= cap:
+            break
+        total -= sizes[name]
+        omitted.append(name)
+    return {name: entry for name, entry in results.items() if name not in omitted}, sorted(omitted)
+
+
+@read_once_per_request
+def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer: dict) -> dict:
+    body = {key: value for key, value in answer.items() if key != "results"}
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        held = _refusal(hold_error(hold))
+        return {**body, "results": {}, "refused": dict.fromkeys(answer.get("results") or {}, held), "omitted": []}
+    if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
+        live.require_person_session(ctx.artifact, ctx.user, request)
+    results: dict[str, dict] = {}
+    refused: dict[str, dict] = {}
+    for name, snapshot in live.viewer_snapshots(ctx.artifact, viewer=ctx.user).items():
+        served = _served_snapshot(ctx, name, snapshot)
+        if served is None:
+            refused[name] = _refusal(_no_snapshot(ctx))
+        else:
+            results[name] = served
+    results, omitted = _within_bound(results, int(live.limits.get("max_result_bytes") or 0))
+    return {**body, "results": results, "refused": refused, "omitted": omitted}
 
 
 @router.post("/p/{share_id}/data/refresh", dependencies=[Depends(_require_host_scope)])
@@ -6155,7 +6202,8 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
             raise hold_error(hold)
         if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
-        return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
+        answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
+        return _data_json(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
 
     from src.artifacts.data_approvals import open_manifest

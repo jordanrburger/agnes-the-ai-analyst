@@ -219,6 +219,26 @@ const scenarios = {
     return {a: a.rows, b: b.rows, a2: a2.rows, b2: b2.rows, first, reads, after: calls.filter(c => c.key === 'POST /refresh').length};
   },
 
+  async refresh_seeds_rows() {
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: ['b'],
+        results: {a: {columns: ['v'], rows: [['a']]}, bad: {rows: 'x'}},
+        refused: {c: {status: 409, body: {error: 'refresh_required'}}}}]],
+      'GET /a': [[200, {columns: ['v'], rows: [['old']]}]],
+      'GET /b': [[200, {columns: ['v'], rows: [['b']]}]],
+      'GET /bad': [[200, {columns: ['v'], rows: [['bad']]}]],
+    };
+    const Agnes = load();
+    await settle();
+    await Agnes.refresh();
+    const [a, b, bad] = await Promise.all([Agnes.data('a'), Agnes.data('b'), Agnes.data('bad')]);
+    let c = null;
+    try { await Agnes.data('c'); } catch (e) { c = e.code; }
+    return {a: a.rows, b: b.rows, bad: bad.rows, c, refreshes: count('POST /refresh'),
+      reads: {a: count('GET /a'), b: count('GET /b'), bad: count('GET /bad'), c: count('GET /c')}};
+  },
+
   async announce_refetches_only_changed_data() {
     const manifest = (stamp, stale) => [200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
       {name: 'a', refreshed_at: stamp, stale_seconds: stale}, {name: 'b', refreshed_at: stamp, stale_seconds: stale}]}];
@@ -541,6 +561,11 @@ def test_parallel_cold_panels_share_one_refresh():
     assert result["first"] == 1
     assert result["reads"] == {"a": 2, "b": 2}
     assert result["after"] == 2
+
+    seeded = _run("refresh_seeds_rows")
+    assert seeded["a"] == [["a"]] and seeded["b"] == [["b"]] and seeded["bad"] == [["bad"]]
+    assert seeded["c"] == "refresh_required" and seeded["refreshes"] == 2
+    assert seeded["reads"] == {"a": 0, "b": 1, "bad": 1, "c": 0}
 
     announced = _run("announce_refetches_only_changed_data")
     assert announced["initial"] == {"a": 1, "b": 1}

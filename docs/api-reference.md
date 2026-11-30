@@ -7863,7 +7863,12 @@ host, all of them for **signed-in readers only**:
   the worker's ceiling for one refresh) after enqueueing one deduplicated `artifacts-refresh`
   worker job under the artifact's backing account, or `200` with the last
   result when the call is inside the author's cadence; `viewer`: `200` with
-  the rows, computed as the caller.
+  the rows, computed as the caller. Each entry of a `viewer` answer's
+  `results` is what `GET /p/{share_id}/data/{name}` would serve that reader at
+  that moment (code-review hold and person session re-checked after the run);
+  `refused` maps a name to the `{status, body}` that route would answer
+  instead, and `omitted` lists the largest results left out once the answer
+  would exceed `artifacts.limits.max_result_bytes` — read those per name.
 - `POST /p/{share_id}/data/auto-refresh` — `shared`: `202 {enqueued, job_id,
   generation, max_wait_s}` after queueing a refresh of only the verified-metric
   entries whose metric allows refresh on open and whose snapshot is due, or

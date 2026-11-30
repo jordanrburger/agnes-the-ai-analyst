@@ -60,6 +60,7 @@
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
   var rowReads = Object.create(null);
+  var seeded = { cache: null, bodies: Object.create(null), refusals: Object.create(null) };
   var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
@@ -682,7 +683,50 @@
     return typeof structuredClone === "function" ? structuredClone(body) : JSON.parse(JSON.stringify(body));
   }
 
+  function seedFromRefresh(body) {
+    if (!body || body.job_id || !body.results || typeof body.results !== "object" || !Array.isArray(body.omitted)) { return; }
+    var bodies = Object.create(null);
+    var refusals = Object.create(null);
+    var name;
+    for (name in body.results) {
+      if (!Object.prototype.hasOwnProperty.call(body.results, name)) { continue; }
+      var entry = body.results[name];
+      if (entry && typeof entry === "object" && Array.isArray(entry.rows) && Array.isArray(entry.columns)) {
+        bodies[name] = entry;
+      }
+    }
+    var refused = body.refused && typeof body.refused === "object" ? body.refused : {};
+    for (name in refused) {
+      if (!Object.prototype.hasOwnProperty.call(refused, name)) { continue; }
+      var refusal = refused[name];
+      if (refusal && refusal.status === 409 && refusal.body && typeof refusal.body.error === "string") {
+        refusals[name] = refusal;
+      }
+    }
+    seeded = { cache: cache, bodies: bodies, refusals: refusals };
+  }
+
+  function forgetSeed(name) {
+    delete seeded.bodies[name];
+    delete seeded.refusals[name];
+  }
+
+  function seededRead(name) {
+    if (seeded.cache !== cache) { return null; }
+    if (seeded.bodies[name]) { return Promise.resolve(copyBody(seeded.bodies[name])); }
+    var refusal = seeded.refusals[name];
+    if (!refusal) { return null; }
+    var error = new Error(refusal.body.error);
+    error.status = refusal.status;
+    error.code = refusal.body.error;
+    error.detail = copyBody(refusal.body);
+    dropRowsIfRefused(error);
+    return Promise.reject(error);
+  }
+
   function readRows(name) {
+    var seed = seededRead(name);
+    if (seed) { return seed; }
     var shared = rowReads[name];
     if (shared && shared.cache === cache && shared.manifest === manifest) { return shared.promise.then(copyBody); }
     var promise = call("/" + encodeURIComponent(name), { method: "GET" });
@@ -757,6 +801,7 @@
         var validUntil = Math.min(isNaN(expires) ? Infinity : expires, fetched + VERIFICATION_TTL_MS);
         if (current && (current.status === "verified" || current.status === "verified_narrowed") && validUntil <= Date.now()) {
           delete cache[name];
+          forgetSeed(name);
           return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
         }
         return current;
@@ -795,6 +840,7 @@
             summary.error = null;
           }
           cache = {};
+          seedFromRefresh(body);
           return loadManifest().then(function () {
             announce();
             return summary;
