@@ -776,6 +776,18 @@ def _check_deadline(state: _RunState) -> None:
         raise _Failure(DEADLINE, "deadline", "the run reached its time limit")
 
 
+def while_proceeding(admit: AdmitFn, proceed: Callable[[], bool] | None) -> AdmitFn:
+    if proceed is None:
+        return admit
+
+    def checked(fetch: dict[str, Any]) -> None:
+        if not proceed():
+            raise AdmissionRefused(UNAVAILABLE, "refresh_stopped", "this refresh stopped, so no further call was made")
+        admit(fetch)
+
+    return checked
+
+
 def _admission_failure(exc: BaseException) -> _Failure:
     if isinstance(exc, AdmissionRefused):
         return _Failure(exc.kind, exc.reason, exc.message)

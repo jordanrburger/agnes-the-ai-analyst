@@ -428,6 +428,8 @@ def _refresh_entry(run: Run, query: Any) -> dict:
         outcome = _execute(run, query)
         if outcome[0].get("reason") == STOPPED:
             return outcome[0]
+        if outcome[1] is None and run.watch is not None and not run.watch.proceed():
+            return outcome[0]
         if run.watch is not None and not run.watch.holds():
             return run.failed(
                 Failure(CHANGED, "access_changed", "your access changed while these numbers were fetched"),
@@ -543,7 +545,14 @@ def _compute(
         )
     before = live._read_versions(dependencies)
     try:
-        fetched = query_inputs.fetch(state.definition, state.specs, state.values, viewer, query_inputs.RUN_ARTIFACT)
+        fetched = query_inputs.fetch(
+            state.definition,
+            state.specs,
+            state.values,
+            viewer,
+            query_inputs.RUN_ARTIFACT,
+            run.watch.proceed if run.watch is not None else None,
+        )
     except CertifiedQueryError as exc:
         return failure_of(exc, state)
     except Exception:

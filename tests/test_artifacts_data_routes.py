@@ -472,34 +472,6 @@ def _ended(runs, run_id: str):
     return runs._RUNS[run_id]
 
 
-def test_a_progressive_viewer_refresh_serves_each_entry_once_committed(data_client, reader_state, live, runs):
-    _viewer(reader_state, live)
-    gate = threading.Event()
-
-    def committed_then_wait(watch) -> None:
-        watch.committed("revenue")
-        gate.wait(5)
-
-    live.on_watch = committed_then_wait
-    token = _token(reader_state["artifact"])
-    run_id = _start_run(data_client, token)
-    assert _start_run(data_client, token) == run_id
-    poll = f"/p/{SHARE}/data/refresh/{run_id}"
-    body = data_client.get(poll, headers=_auth(token)).json()
-    deadline = time.monotonic() + 5
-    while not body["completed"] and time.monotonic() < deadline:
-        body = data_client.get(poll, headers=_auth(token)).json()
-    assert (body["status"], body["sequence"], body["completed"]) == ("running", 1, ["revenue"])
-    assert body["snapshots"]["revenue"]["rows"] == [[7]] and body["refused"] == {} and "results" not in body
-    gate.set()
-    _ended(runs, run_id)
-    ended = data_client.get(f"{poll}?after=1", headers=_auth(token)).json()
-    assert (ended["status"], ended["sequence"], ended["completed"], ended["snapshots"]) == ("done", 2, [], {})
-    assert ended["refreshed"] is True
-    assert data_client.get(poll, headers=_auth(token)).json()["completed"] == ["revenue"]
-    assert len(live.viewer_runs) == 1
-
-
 @pytest.mark.parametrize("stranger", ["another_session", "another_reader"])
 def test_a_refresh_run_answers_only_the_page_session_that_started_it(data_client, reader_state, live, runs, stranger):
     _viewer(reader_state, live)
@@ -586,28 +558,6 @@ def test_a_refresh_run_stops_when_group_access_ends_even_inside_the_refresh_cach
     run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
     assert seen == {"before": True, "after": False}
     assert run.status == "stopped" and run.refusal["status"] == 404
-
-
-def test_a_refresh_run_nobody_follows_schedules_no_more_work(data_client, reader_state, live, runs, monkeypatch):
-    from types import SimpleNamespace
-
-    _viewer(reader_state, live)
-    now = [1000.0]
-    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
-    seen: dict = {}
-
-    def outlive_the_lease(watch) -> None:
-        now[0] += runs.LEASE_S + 1
-        seen.update(proceed=watch.proceed(), holds=watch.holds())
-
-    live.on_watch = outlive_the_lease
-    token = _token(reader_state["artifact"])
-    run_id = _start_run(data_client, token)
-    run = _ended(runs, run_id)
-    assert seen == {"proceed": False, "holds": True}
-    assert run.status == "stopped" and run.refusal is None
-    live.on_watch = None
-    assert _start_run(data_client, token) != run_id
 
 
 @pytest.mark.parametrize("path", ["/data", "/data/revenue", "/data/refresh", "/data/jobs/job_1", "/fetch-progress"])

@@ -961,3 +961,54 @@ def test_a_refused_viewer_filtered_result_stays_for_the_credential_that_ran_it(s
     assert refused["status"] == "failed" and "rows" not in refused
     assert "access policy" in refused["error"]
     assert live.cache.kv_get(_entry_key("run-1")) is not None
+
+
+def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_reader_is_gone(
+    client, stack, monkeypatch
+):
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from app.artifacts import viewer_refresh_runs as runs
+
+    monkeypatch.setattr(runs, "_ACTIVE", {})
+    monkeypatch.setattr(runs, "_RUNS", runs.OrderedDict())
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr("src.artifacts.live_data._viewer_query_concurrency", lambda: (1, 8))
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    queries = [{"name": f"q{n}", "sql": f"SELECT {n} AS n FROM orders"} for n in range(4)]
+    number = _publish(stack, queries)
+    _decide(stack, number, "approve")
+    second = threading.Event()
+    called: list[str] = []
+
+    def run(sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None):
+        called.append(next(q["name"] for q in queries if q["sql"].split(" AS")[0] in sql))
+        if len(called) == 2:
+            second.wait(10)
+        return FakeResult(rows=[[len(called)]])
+
+    monkeypatch.setattr(stack["runner"], "run", run)
+    token = _page_token(stack, number)
+    started = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
+    assert started.status_code == 202, started.text
+    poll = f"/p/{share}/data/refresh/{started.json()['run_id']}"
+    deadline = time.monotonic() + 10
+    body = client.get(poll, headers=token).json()
+    while body["completed"] != ["q0"] and time.monotonic() < deadline:
+        body = client.get(poll, headers=token).json()
+    assert body["status"] == "running" and body["snapshots"]["q0"]["rows"] == [[1]]
+    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
+
+    now[0] += runs.LEASE_S + 1
+    second.set()
+    run_state = runs._RUNS[started.json()["run_id"]]
+    while run_state.status == "running" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert run_state.status == "stopped"
+    assert called == ["q0", "q1"]
+    assert client.get(f"/p/{share}/data/q1", headers=token).json()["rows"] == [[2]]
+    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
