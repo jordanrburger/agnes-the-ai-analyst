@@ -171,7 +171,7 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
             {"product": product, "tokens": tokens, "requests": requests, "counted_by_otel": product == OTEL_PRODUCT}
             for product, tokens, requests in products
         ],
-        "leaderboard": None if scope["only_you"] else _leaderboard(analytics, source, bound, params, masked, numbers),
+        "leaderboard": _leaderboard(analytics, source, bound, params, masked, numbers),
     }
 
 
