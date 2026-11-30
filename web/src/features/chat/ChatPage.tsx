@@ -566,6 +566,7 @@ export const ChatPage = ({
     conversationPrewarm: prepareConversation,
     backgroundRuns,
     adminChanges,
+    pageSurface: true,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
