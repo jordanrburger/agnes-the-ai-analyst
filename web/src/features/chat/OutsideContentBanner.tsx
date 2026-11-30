@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Note, Timestamp } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import type { OutsideContentState, OutsideSource } from './model'
@@ -14,8 +14,6 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   cap: 'Earlier read',
 }
 
-const SCROLL_AFTER = 8
-
 const SourceLine = ({ source }: { source: OutsideSource }) => {
   const kind = KIND_WORDS[source.kind] ?? 'Outside source'
   const label = source.label && source.label !== source.kind ? source.label : null
@@ -29,6 +27,33 @@ const SourceLine = ({ source }: { source: OutsideSource }) => {
           <Timestamp value={source.firstSeenAt} />
         </>
       )}
+    </div>
+  )
+}
+
+const SourceList = ({ sources }: { sources: readonly OutsideSource[] }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  const [scrollable, setScrollable] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return undefined
+    const check = () => setScrollable(el.scrollHeight > el.clientHeight + 1)
+    check()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check)
+    observer?.observe(el)
+    return () => observer?.disconnect()
+  }, [sources])
+  return (
+    <div
+      ref={ref}
+      className="tw:max-h-48 tw:overflow-y-auto"
+      role="region"
+      aria-label="Sources this conversation read"
+      tabIndex={scrollable ? 0 : undefined}
+    >
+      {sources.map((source, index) => (
+        <SourceLine key={`${source.kind}:${source.label}:${index}`} source={source} />
+      ))}
     </div>
   )
 }
@@ -52,18 +77,7 @@ export const OutsideContentBanner = ({
         count > 0
           ? {
               summary: `What it read: ${pluralize(count, 'source')}`,
-              body: (
-                <div
-                  className="tw:max-h-48 tw:overflow-y-auto"
-                  role="region"
-                  aria-label="Sources this conversation read"
-                  tabIndex={count > SCROLL_AFTER ? 0 : undefined}
-                >
-                  {state.sources.map((source, index) => (
-                    <SourceLine key={`${source.kind}:${source.label}:${index}`} source={source} />
-                  ))}
-                </div>
-              ),
+              body: <SourceList sources={state.sources} />,
             }
           : undefined
       }
