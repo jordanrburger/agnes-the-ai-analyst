@@ -939,12 +939,8 @@ export const useChatSession = ({
           preparationTimer.current = null
           setLine((previous) => (previous?.origin === 'startup' ? null : previous))
         }
-        if (status.phase === 'failed')
-          dispatch(
-            live.current.pageSurface
-              ? { type: 'dropNotice', id: RESTARTING_NOTICE_ID }
-              : { type: 'restartFailed', text: RECONNECT_FAILED_COPY, reload: reloadPage },
-          )
+        if (status.phase === 'failed' && live.current.pageSurface)
+          dispatch({ type: 'dropNotice', id: RESTARTING_NOTICE_ID })
         setPhase(status.phase)
         const next =
           preparationExpired.current && status.phase === 'starting' ? null : lineFor(status)

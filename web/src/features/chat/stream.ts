@@ -220,7 +220,12 @@ export const createChatStream = (deps: StreamDeps) => {
   let reopening: Promise<boolean> | null = null
   let resolveReopening: ((ok: boolean) => void) | null = null
   let stopTimer: ReturnType<typeof setTimeout> | null = null
-  let quiesce: { startedAt: number; attempt: number; outlasted?: boolean } | null = null
+  let quiesce: {
+    startedAt: number
+    attempt: number
+    outlasted?: boolean
+    upgrade?: boolean
+  } | null = null
   let restart: { startedAt: number; attempt: number; outlasted?: boolean } | null = null
   let outlasting: number | null = null
   let runnerRecovery: 'waiting' | 'expired' | null = null
@@ -421,13 +426,14 @@ export const createChatStream = (deps: StreamDeps) => {
   const scheduleQuiesce = (id: string, reason: string) => {
     const now = Date.now()
     quiesce = quiesce ?? { startedAt: now, attempt: 0 }
+    if (reason === 'server_upgrading') quiesce.upgrade = true
     const delay = quiesceDelay(quiesce.startedAt, now, quiesce.attempt)
     if (delay === null) {
       if (
-        reason === 'server_upgrading' &&
+        quiesce.upgrade === true &&
         !quiesce.outlasted &&
         outlastOutage(id, () => {
-          quiesce = { startedAt: Date.now(), attempt: 0, outlasted: true }
+          quiesce = { startedAt: Date.now(), attempt: 0, outlasted: true, upgrade: true }
           scheduleQuiesce(id, reason)
         })
       )

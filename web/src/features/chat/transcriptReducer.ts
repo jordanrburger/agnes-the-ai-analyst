@@ -82,7 +82,6 @@ export type TranscriptAction =
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
   | { type: 'newVersion'; brand: string; reload: () => void }
-  | { type: 'restartFailed'; text: string; reload: () => void }
   | {
       type: 'decisionSending'
       requestId: string
@@ -2269,21 +2268,6 @@ export const transcriptReducer = (
                 id: RESTARTING_NOTICE_ID,
                 tone: 'info',
                 text: updatedCopy(action.brand),
-                retry: false,
-                action: { label: 'Reload', run: action.reload },
-              })
-            : it,
-        ),
-      }
-    case 'restartFailed':
-      return {
-        ...state,
-        items: state.items.map((it) =>
-          it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
-            ? noticeItem({
-                id: 'reconnect-failed',
-                tone: 'error',
-                text: action.text,
                 retry: false,
                 action: { label: 'Reload', run: action.reload },
               })
