@@ -1,0 +1,301 @@
+# Agent topics: a quieter entry point, delete, and "Continue from here"
+
+Status: proposal, 2026-11-30.
+
+## Intent
+
+A person talks to an agent in one main conversation. Agent Topics
+(`GLOSSARY.md` → *Agent Topic*) already let them keep side conversations with
+the same agent, and the `agent_topics` switch is on in production. Three
+things are missing for topics to be something people reach for without being
+pushed into them:
+
+1. **Topics are optional and quiet.** Someone who never opens a topic should
+   not see topic controls next to every agent. Creating one is a deliberate
+   choice behind the ⋯ menu.
+2. **A topic can be deleted**, not only marked done.
+3. **A conversation can branch from any answer.** "Continue from here" takes
+   the conversation up to that answer into a new topic, so the person can
+   follow a side question without derailing the main thread. It is not
+   called "fork": the word is too technical for the people who use chat.
+
+Success: a person who has never used topics sees no change in their main
+conversation; a person who wants a side thread gets one in two clicks from the
+answer where the side question came up, with the agent already knowing the
+context.
+
+## Today (verified in code, 2026-11-30)
+
+- Switch `agent_topics` (`app/switches.py`), rollout, default off; on in the
+  Keboola production and dev instances together with `agent_conversations`.
+- API `app/api/agent_topics.py`: create (`POST /api/v1/agents/{agent_id}/topics`),
+  rename, mark done and reopen (`PATCH /api/v1/agent-threads/{session_id}`),
+  mark read. Open-topic limit per person and agent, 20 by default.
+- CLI `agnes chat topic new|rename|close|reopen|read`, `agnes chat topics`.
+- Web entry points, all visible whether or not the person uses topics:
+  a **+** "New topic with <agent>" action on every agent row in the rail,
+  which opens an inline title field (`web/src/chrome/history/RailAgents.tsx`),
+  and a **Done topics** link under it shown unconditionally; a `TopicTree`
+  with **New topic** under the open agent on `/agents`
+  (`web/src/features/agents-list/TopicTree.tsx`, which opens the title dialog
+  of `startTopic`). Inside an open topic the header ⋯ has **Rename topic** and
+  **Mark done** (`web/src/features/chat/ChatPage.tsx`); a done topic shows
+  "This topic is done" with **Reopen**. `app/user_docs/agent-topics.md` still
+  describes a conversation switcher under the agent's name with **New
+  topic…**; no such component exists in `web/src`, so that paragraph is stale.
+- No delete. `hard_delete_session` (`src/repositories/chat_sessions_pg.py`)
+  deletes only rows with `agent_thread IS NULL`, and
+  `DELETE /api/chat/sessions/{chat_id}/permanent` refuses agent threads
+  (`refuse_agent_thread`).
+- History reaches a fresh runtime from the stored messages:
+  `_build_restore_bundle` (`app/chat/manager.py`) stages a bounded excerpt
+  (24,000 characters, newest first) and the full history file at sandbox boot,
+  and both the docker runner and the copilot runtime read them
+  (`app/chat/copilot_runtime.py` `_session_context_files`). A session whose
+  messages exist before its first turn therefore starts with that context
+  without any runtime change.
+- An answer's ⋯ menu (`web/src/features/chat/AnswerFooter.tsx`, `extras`
+  ordered by `MENU_ORDER`) already holds per-answer actions (Run details, Pin
+  to Home, Save as artifact, Make it an agent) and knows the answer's `turnId`.
+
+## Goals
+
+- G1. No topic control is visible to a person until they choose to use topics.
+- G2. **New topic…** lives in the conversation header's ⋯ menu.
+- G3. **Delete topic…** permanently removes a topic and its messages, after a
+  confirmation that names it (UX principle *destructive-confirms*).
+- G4. **Continue from here** on a finished answer creates a topic holding the
+  conversation up to and including that answer, opens it, and the agent's
+  first turn there has that history as context.
+- G5. CLI, REST and docs reach the same actions (rule 8, sync-map).
+
+## Non-goals
+
+- Branching ordinary chats with the default assistant (`/chat` sessions that
+  are not agent threads). They have no topic container; that is a later step
+  if people ask for it.
+- Branching from the middle of a turn, editing an earlier message, or
+  re-running an answer in place.
+- Carrying the sandbox's files, tool state or running background work into
+  the new topic. Only the conversation text travels.
+- Merging a topic back into the main conversation.
+- A new switch. Everything here sits under `agent_topics` (rule 19: one switch
+  covers the capability).
+
+## Anti-goals
+
+- The main conversation changes for someone who never uses topics.
+- A continued topic doubles anything that is counted per message: daily spend,
+  token totals, LLM cost, or Brain signals from the person's corrections.
+- Delete leaves orphans: a background run, an Agent Task or a sandbox still
+  pointing at a topic that is gone.
+
+## Approaches considered for "Continue from here"
+
+**A. Copy the messages into a new topic (chosen).** The new topic is an
+ordinary Agent Topic whose first rows are copies of the source conversation's
+messages up to the chosen answer, followed by a marker row. Everything that
+reads a conversation (the transcript, restore at sandbox boot, export, search)
+works unchanged, and deleting either conversation never affects the other.
+Cost: duplicated text in `chat_messages`, and every per-message counter has to
+ignore the copies (see Constraints).
+
+**B. A pointer to the parent and a cut-off.** The new topic stores
+`continued_from_session_id` and the last message id, and readers prepend the
+parent's history. No duplication, but every reader of history (restore,
+transcript, export, session analysis, search, the unseen-posts digest) must
+learn about the prefix, and deleting or clearing the parent silently changes
+the child.
+
+**C. Rewind in place.** A marker in the same conversation that limits the
+agent's context to messages before it, like `/clear` does today
+(`app/chat/context_clear.py`). Cheap, but it is not "going to the side": the
+person loses the thread they were in, which is the opposite of the request.
+
+A keeps one conversation self-contained and needs no change to the runtimes,
+so it is the one to build.
+
+## Design
+
+### 1. Quiet entry point (G1, G2)
+
+- Rail: remove the per-agent **+** action and its inline title field. An
+  agent row shows its topics (indented, as today), together with the **Done
+  topics** link, only when the person has at least one open topic with that
+  agent. Someone whose topics with an agent are all done finds them on
+  `/agents` (next point). This needs no new field from the server: the rail
+  already knows the open topics.
+- `/agents` list: `TopicTree` renders only when the person has at least one
+  topic (open or done) with the agent (it already loads both lists), and loses
+  its **New topic** button.
+- Conversation header ⋯, main conversation and every topic: **New topic…**
+  opens the existing title dialog (`startTopic`). In an open topic, the ⋯ menu
+  reads **New topic…**, **Rename topic…**, **Mark done**, then **Delete
+  topic…** last after a separator. In a done topic, it reads **New topic…**
+  and **Delete topic…** (Reopen stays on the "This topic is done" notice).
+- The limit message keeps today's wording, which takes the number from the
+  server's `topic_limit_reached` answer and never hard-codes it; **Continue
+  from here** uses the same message.
+- Fix the stale switcher paragraph in `app/user_docs/agent-topics.md` as part
+  of the docs change.
+
+### 2. Delete topic (G3)
+
+- `DELETE /api/v1/agent-threads/{session_id}`: owner only (the same
+  `_owned_thread_dep` gate as rename), topics only (`409 main_conversation`
+  for the main one), `409 turn_running` while a turn runs, `409 topic_has_task`
+  while any `agent_tasks` row points at the topic, whatever its status.
+  `agent_tasks.topic_session_id` is NOT NULL with no foreign key
+  (`migrations/versions/0358_agent_tasks.py`), so deleting such a topic would
+  leave task rows pointing at nothing; the person marks the topic done
+  instead. The web does not offer **Delete topic…** on such a topic and says
+  why on hover (UX principle *disabled-says-why*).
+- Order mirrors the permanent chat delete: fence background runs
+  (`fence_runs_before_teardown`), tear down the sandbox (`_kill_quietly`,
+  typed retryable refusal if teardown fails), delete the row and its messages
+  in one transaction with the same scrubbing `hard_delete_session` does
+  (`chat_message_feedback` deleted, `llm_calls` identity scrubbed, background
+  run bindings scrubbed), then `purge_chat_sessions` for what was derived from
+  it.
+- The repository change is a topic-scoped delete on the conversation
+  repository (`agent_conversation_repo().delete_topic`), taking the
+  per-person-and-agent advisory lock the other topic writes take, rather than
+  widening `hard_delete_session`'s `agent_thread IS NULL` guard.
+- Web: **Delete topic…** in the topic's ⋯ and on a done topic's row under
+  **Done topics**. Dialog: "Delete "<title>"? Its messages are deleted for
+  good. To keep them, mark the topic done instead." Buttons **Delete topic**
+  (danger) and **Cancel**. After delete the page opens the main conversation
+  and toasts "Topic deleted."
+- Audit: `agent.topic.delete` in `CATALOG` and `POSTURE`.
+
+### 3. Continue from here (G4)
+
+- Entry: **Continue from here** in a finished answer's ⋯ menu
+  (`AnswerFooter` `extras`, ordered after the existing items), only in an
+  agent conversation (main or topic, open or done) with `agent_topics` on.
+  Not on an answer still streaming, a failed turn, or an agent post the
+  person has not answered (those have no turn of their own to end at).
+- It opens the same title dialog as **New topic…**, prefilled with the
+  question that led to the answer (its first line, cut to the 120-character
+  title limit), confirm button **Start topic**. The person can edit the title.
+- `POST /api/v1/agent-threads/{session_id}/continue` with
+  `{ "through_turn_id": "...", "title": "..." }`: owner only, `404` when the
+  turn has no message in that conversation (`chat_messages.turn_id`),
+  `409 turn_running` when that turn is not finished (`chat_turns`),
+  `409 topic_limit_reached` at the limit, and `409 session_restricted` when
+  the source session carries a held sensitivity decision (`restrict` or
+  `erase`, `app/auth/session_sensitivity.py`), so a copy can never expose or
+  outlive content that was held. It creates the topic (`created_by="person"`)
+  and copies, in one transaction:
+  - the messages `runtime_handoff.history_messages` would give the source
+    (so a `/clear` before the chosen answer is respected and managed
+    steering messages are left out), up to and including the last message of
+    `through_turn_id`;
+  - each copy keeps role, content, parts and `created_at`, gets a new id, and
+    records `copied_from_message_id` (with no foreign key, so a copy stays a
+    copy after its source is deleted); token counts, `spend_usd`,
+    LLM latency and cost fields are zero on the copy;
+  - each source turn gets one new turn id, shared by that turn's copies. The
+    copies therefore keep their feedback, ⋯ menu and **Continue from here**
+    without colliding with the source's feedback (looked up by `turn_id` and
+    `user_id`). No `chat_turns`, `usage_turns` or `llm_calls` rows are copied,
+    so **Run details** is not offered on a copied answer;
+  - then one marker row, rendered as a divider: "Continued from <source
+    title> · <time of the answer>", linking back to the answer in the source
+    (the main conversation's title is the agent's name).
+- The new topic is marked read up to the marker, so it does not show as
+  unread, and the web opens it at once.
+- The agent's first turn in the topic boots a fresh sandbox, which stages the
+  copied history through the existing restore path. No runtime change.
+- Audit: `agent.topic.continue` with the source session, the new topic and the
+  number of messages copied (ids and counts only).
+
+### 4. CLI, MCP, docs
+
+- CLI: `agnes chat topic delete <topic id>` (asks unless `--yes`) and
+  `agnes chat topic continue <session id> --through-turn <turn id> [--title …]`.
+  `agnes chat history` (or the existing transcript command) prints turn ids
+  so the CLI can name one.
+- MCP: none for delete (destructive, person-only; classified `_EXEMPT` with
+  that reason); `continue` gets the same classification unless a review asks
+  for a tool.
+- `app/user_docs/agent-topics.md`: rewrite *In the web* for the ⋯ entry
+  point, add *Deleting a topic* and *Continuing from an answer*, and the two
+  CLI commands. `docs/api-reference.md` for both routes. One
+  `changelog.d/` fragment.
+- `GLOSSARY.md` → *Agent Topic*: add that a topic can be started from an
+  answer ("Continue from here", never "fork" or "branch" in the UI) and can be
+  deleted.
+
+## Constraints
+
+- Postgres only, like the rest of agent conversations; one Alembic revision
+  adds `chat_messages.copied_from_message_id` (nullable) if no existing column
+  can carry it.
+- **Counters ignore copies.** The daily spend re-seed sums
+  `chat_messages.spend_usd` and chat cost reads token columns, so copies carry
+  zero usage.
+- **A correction typed once is captured once** (`.claude/rules/brain.md`,
+  goal 3). Session analysis and the Brain fast path read copied messages as
+  context, so a correction in the topic ("no, that's wrong") is read against
+  what it refers to, but they never emit a signal whose evidence is a copied
+  message. The same holds for every other reader that derives something from
+  a person's words: personal capture, `src/standing_instructions/capture.py`
+  and `src/product_events/backfill.py`. If the analysis input cannot mark
+  context-only rows cheaply, the fallback is to skip copies entirely and
+  accept the weaker context; the builder says which in the PR.
+- The new topic goes through sensitivity classification like any other
+  session.
+- Private like any topic: only the person sees it, the agent's owner does not.
+- No comments in code (rule 2); user-visible strings sentence case.
+- `/agents` UI bar (`.claude/rules/agents-ui.md`): the list and conversation
+  must not shift when a topic appears or disappears; measure before and after.
+
+## Decided by the product owner
+
+- Topics stay optional; the entry point is the ⋯ menu.
+- A topic can be deleted, not only archived; **Mark done** stays as the
+  archive.
+- Branching is offered and is not called "fork".
+
+## Calls made in this proposal (open to change)
+
+- The name **Continue from here** for the action, and that its result is an
+  ordinary Agent Topic rather than a new kind of thing.
+- Copying (approach A) over a pointer or a rewind.
+- Continue only in agent conversations, not in plain chats.
+- Delete refused while any Agent Task row points at the topic, so a topic a
+  task ever used can only be marked done.
+- Continue refused from a session with a held sensitivity decision.
+- Copies get fresh turn ids and no run records; Run details is not offered on
+  them.
+- The Brain reads copies as context but never captures from them.
+- Continue allowed from a done topic too (it reads like reopening history
+  without reopening the topic).
+- A person whose topics with an agent are all done finds them on `/agents`,
+  not in the rail.
+
+## Left to the builder
+
+- Exact component split in the web (where the switcher's visibility check
+  lives, how the marker row renders; reuse the `/clear` divider styling).
+- Whether `copied_from_message_id` is a column or a key in the message's
+  existing metadata, as long as the counters can filter on it cheaply.
+- The prefilled title's wording when the question is empty (fall back to
+  "Continued from <source title>").
+
+## Verification
+
+- Live, on an instance with `agent_topics` on and the copilot runtime (the
+  production harness): continue from the third answer of a main conversation,
+  ask "what did we decide two answers ago?" in the new topic, and the agent
+  answers from the copied history; the main conversation is unchanged; the
+  daily spend and `agnes admin telemetry chat-cost` did not grow from the copy.
+- Delete a topic with a finished background run: the row, messages and
+  sandbox are gone, `llm_calls` rows remain with scrubbed identity, the audit
+  shows `agent.topic.delete`.
+- A person with no topics sees no topic control in the rail, on `/agents` or
+  in the conversation, other than **New topic…** in ⋯.
+- Basic route tests for the two endpoints (owner gate, `409` cases), per
+  rule 13; the `/agents` UI checks from `agents-ui.md` for the removed
+  buttons.
