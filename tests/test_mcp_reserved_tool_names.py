@@ -148,6 +148,13 @@ def test_admin_create_names_a_passthrough_tool_chat_can_call(seeded_app):
         for tool_id in ("t1", "t2", "t3")
     ]
     assert names == ["issues_search", "coa_issues_search", "coa_issues_search_2"]
+    long_name = "x" * 64
+    first_long = client.post("/api/admin/mcp-tools", headers=headers, json={**body, "original_name": long_name})
+    second_long = client.post("/api/admin/mcp-tools", headers=headers, json={**body, "original_name": long_name})
+    assert first_long.json()["exposed_name"] == long_name
+    assert second_long.json()["exposed_name"] == "coa_" + "x" * 64
+    third_long = client.post("/api/admin/mcp-tools", headers=headers, json={**body, "original_name": long_name})
+    assert third_long.json()["exposed_name"] == ("coa_" + "x" * 64)[:62] + "_2"
 
     refused = client.post("/api/admin/mcp-tools", headers=headers, json={**body, "exposed_name": "coa.search"})
     assert refused.status_code == 400, refused.text

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.resource_types import ResourceType
-from src.mcp_tool_shape import passthrough_name
+from src.mcp_tool_shape import numbered_name, passthrough_name
 from src.repositories import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -279,9 +279,9 @@ def _assign_exposed_names(source_name: str, names: list[str], taken: set[str]) -
         if name in assigned:
             continue
         prefixed = passthrough_name(source_name, name)
-        candidate, suffix = prefixed, 2
+        candidate, number = prefixed, 2
         while not _free(candidate, taken):
-            candidate, suffix = f"{prefixed}_{suffix}", suffix + 1
+            candidate, number = numbered_name(prefixed, number), number + 1
         assigned[name] = candidate
         taken.add(candidate)
     return assigned

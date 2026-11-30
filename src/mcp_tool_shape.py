@@ -113,6 +113,14 @@ def passthrough_name(*parts: str) -> str:
     return "_".join(_NOT_IN_PASSTHROUGH_NAME.sub("_", part) for part in parts if part)
 
 
+_TOOL_NAME_MAX = 64
+
+
+def numbered_name(base: str, number: int) -> str:
+    suffix = f"_{number}"
+    return f"{base[: _TOOL_NAME_MAX - len(suffix)]}{suffix}"
+
+
 def passthrough_renames(
     rows: Iterable[tuple[str, str]], is_reserved: Callable[[str], bool] = lambda _name: False
 ) -> Dict[str, str]:
@@ -123,9 +131,9 @@ def passthrough_renames(
         if passthrough_name_problem(name) is None:
             continue
         base = passthrough_name(name) or "tool"
-        candidate, suffix = base, 2
+        candidate, number = base, 2
         while candidate in taken or is_reserved(candidate):
-            candidate, suffix = f"{base}_{suffix}", suffix + 1
+            candidate, number = numbered_name(base, number), number + 1
         taken.add(candidate)
         renames[tool_id] = candidate
     return renames
