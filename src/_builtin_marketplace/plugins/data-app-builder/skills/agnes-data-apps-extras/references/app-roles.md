@@ -42,7 +42,9 @@ that time plus a short group cache.
    succeeded, append one row to a second table `role_syncs` holding that
    `synced_at` (also when the sync found no roles). Read roles with
    `WHERE synced_at = (SELECT max(synced_at) FROM app_<slug>_role_syncs)`
-   (a table is queried as `app_<slug>_<table>`), so a half
+   (a table is queried as `app_<slug>_<table>` with hyphens in the slug written
+   as underscores, so `sales-dashboard` gives `app_sales_dashboard_role_syncs`),
+   so a half
    written snapshot is never read. Do not use the per-key `QUALIFY` of
    `references/app-tables.md` here: it would keep keys that the newest sync no
    longer lists. Or keep the roles in the app's own database, where rows can be
