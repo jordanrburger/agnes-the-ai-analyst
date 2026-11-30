@@ -22,10 +22,10 @@ const metaOf = (row: UploadRow, chatId: string | null, sessions: readonly Sessio
   return `From ${originOf(row, sessions)}${when ? ` · ${when}` : ''}`
 }
 
-const sourceChat = (row: UploadRow) =>
+const sourceChats = (row: UploadRow) =>
   row.owner_chat_id && row.visible_chat_ids.includes(row.owner_chat_id)
-    ? row.owner_chat_id
-    : (row.visible_chat_ids[0] ?? null)
+    ? [row.owner_chat_id, ...row.visible_chat_ids.filter((id) => id !== row.owner_chat_id)]
+    : row.visible_chat_ids
 
 export const PreviousUploadsDialog = ({
   uploads,
@@ -105,7 +105,7 @@ export const PreviousUploadsDialog = ({
             <li key={row.id} className="tw:flex tw:items-center tw:gap-3">
               <span className="tw:flex tw:h-12 tw:w-16 tw:shrink-0 tw:items-center tw:justify-center">
                 <FileThumb
-                  chatId={sourceChat(row)}
+                  chatIds={sourceChats(row)}
                   path={`uploads/${row.filename}`}
                   name={row.filename}
                   size="picker"

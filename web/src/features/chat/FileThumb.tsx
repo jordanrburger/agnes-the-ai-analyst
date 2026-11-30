@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ExpandableImage } from '../../patterns/ExpandableImage'
 import { KindTile } from '../../patterns/KindTile'
 import { kindFor, thumbnailable } from './attachments'
@@ -9,44 +9,70 @@ const SIZES = {
   picker: { width: 64, height: 48, tile: 44 },
 } as const
 
+const ROUNDS = 2
+const RETRY_MS = 4000
+
 const IMAGE_CLASS =
   'tw:shrink-0 tw:rounded-md tw:border tw:border-border tw:object-cover tw:object-top'
 
+const withQuery = (href: string, version: string | undefined, round: number) =>
+  `${href}${version ? `&v=${encodeURIComponent(version)}` : ''}${round > 0 ? `&retry=${round}` : ''}`
+
 export const FileThumb = ({
-  chatId,
+  chatIds,
   path,
   name,
+  version,
   size = 'row',
   expandable = false,
 }: {
-  chatId: string | null
+  chatIds: readonly string[]
   path: string
   name: string
+  version?: string
   size?: keyof typeof SIZES
   expandable?: boolean
 }) => {
-  const [broken, setBroken] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [waiting, setWaiting] = useState(false)
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setTimeout(() => {
+      setWaiting(false)
+      setAttempt((current) => current + 1)
+    }, RETRY_MS)
+    return () => window.clearTimeout(timer)
+  }, [waiting])
   const box = SIZES[size]
-  if (broken || !chatId || !thumbnailable(name))
+  const attempts = chatIds.length * ROUNDS
+  const chat = attempt < attempts ? chatIds[attempt % chatIds.length] : undefined
+  if (waiting || !chat || !thumbnailable(name))
     return <KindTile kind={kindFor(name, '') === 'data' ? 'data' : 'doc'} size={box.tile} />
+  const round = Math.floor(attempt / chatIds.length)
+  const failed = () => {
+    const next = attempt + 1
+    if (next < attempts && next % chatIds.length === 0) setWaiting(true)
+    else setAttempt(next)
+  }
+  const src = withQuery(thumbHref(chat, path), version, round)
   const style = { width: box.width, height: box.height }
   if (expandable)
     return (
       <ExpandableImage
-        src={thumbHref(chatId, path)}
-        fullSrc={rawHref(chatId, path)}
+        src={src}
+        fullSrc={withQuery(rawHref(chat, path), version, 0)}
         alt={name}
         width={box.width}
         height={box.height}
         loading="lazy"
         className={IMAGE_CLASS}
         style={style}
-        onError={() => setBroken(true)}
+        onError={failed}
       />
     )
   return (
     <img
-      src={thumbHref(chatId, path)}
+      src={src}
       alt=""
       width={box.width}
       height={box.height}
@@ -54,7 +80,7 @@ export const FileThumb = ({
       decoding="async"
       className={IMAGE_CLASS}
       style={style}
-      onError={() => setBroken(true)}
+      onError={failed}
     />
   )
 }

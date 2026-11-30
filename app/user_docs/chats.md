@@ -666,6 +666,10 @@ Good to know:
   Agents page, the agent panel's **Outputs** card). To use
   it in another conversation, pick it from **From another chat** instead of
   uploading it again.
+- PNG, JPEG, WebP and GIF images show a small preview in the **Files**
+  panel, in **Outputs** and in **From another chat**, so a screenshot can
+  be told apart without reading its name. In **From another chat**, click a
+  preview to see the image at full size before you pick it.
 - With the Copilot engine enabled, the assistant looks at an attached image,
   and at the chart images of an artifact region you select, the same way it
   does on the default engine. A model your administrator added from another
