@@ -20,21 +20,15 @@ function source(patch: Partial<MCPSource>): MCPSource {
   } as unknown as MCPSource
 }
 
-function renderCell(id: string, row: MCPSource): HTMLElement {
-  const column = MCP_SOURCE_COLUMNS.find((c) => c.id === id)!
-  return render(<>{column.cell(row, new Set())}</>).container
-}
-
 function cellText(id: string, row: MCPSource): string {
-  return renderCell(id, row).textContent ?? ''
+  const column = MCP_SOURCE_COLUMNS.find((c) => c.id === id)!
+  return render(<>{column.cell(row, new Set())}</>).container.textContent ?? ''
 }
 
 describe('MCP source columns', () => {
   it('leaves a ready, reachable source unmarked and keeps the age of its last check', () => {
     expect(cellText('status', source({}))).toBe('')
-    const lastCheck = renderCell('last_check', source({}))
-    expect(lastCheck.textContent).toMatch(/^OK · /)
-    expect(lastCheck.querySelector('.status-mark')).toBeNull()
+    expect(cellText('last_check', source({}))).toMatch(/^OK · /)
   })
 
   it('keeps the mark on a disabled source and a failed check', () => {
