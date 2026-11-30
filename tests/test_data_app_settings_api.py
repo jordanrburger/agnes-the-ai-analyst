@@ -35,6 +35,46 @@ def _set_state(slug, state):
     data_apps_repo().set_state(row["id"], state)
 
 
+class TestOwnerSleepLimits:
+    @pytest.fixture
+    def limited(self, api_env):
+        sections = {"data_apps": {"max_idle_timeout_s": 7200}, "features": {"data_app_owner_pause": False}}
+        response = api_env["client"].post(
+            "/api/admin/server-config", json={"sections": sections}, headers=_auth(api_env["admin_pat"])
+        )
+        assert response.status_code == 200, response.text
+
+    def test_owner_is_held_to_the_limits_and_an_admin_is_not(self, owned, patch, limited):
+        r = patch("owner", "sapp", {"idle_timeout_s": 86400})
+        assert (r.status_code, r.json()["detail"]) == (
+            403,
+            {"error": "idle_timeout_above_limit", "max_idle_timeout_s": 7200},
+        )
+        r = patch("owner", "sapp", {"sleep_mode": "pause"})
+        assert (r.status_code, r.json()["detail"]) == (403, {"error": "admin_required_for_pause"})
+        assert patch("owner", "sapp", {"idle_timeout_s": 7200}).status_code == 200
+        r = patch("admin", "sapp", {"idle_timeout_s": 86400, "sleep_mode": "pause"})
+        assert r.status_code == 200, r.text
+        assert r.json()["sleep_limits"] == {
+            "max_idle_timeout_s": 7200,
+            "owner_pause_allowed": False,
+            "stop_paused_after_s": 14400,
+            "stop_paused_after_per_app": False,
+        }
+
+    def test_an_app_already_above_the_limits_keeps_its_setting(self, owned, patch, limited):
+        assert patch("admin", "sapp", {"idle_timeout_s": 86400, "sleep_mode": "pause"}).status_code == 200
+        r = patch("owner", "sapp", {"idle_timeout_s": 86400, "sleep_mode": "pause", "description": "d"})
+        assert r.status_code == 200, r.text
+        assert (r.json()["idle_timeout_s"], r.json()["sleep_mode"]) == (86400, "pause")
+
+    def test_create_refuses_a_setting_above_the_limits(self, client_as_user, limited):
+        r = client_as_user.post("/api/data-apps", json={"slug": "lapp", "name": "L", "sleep_mode": "pause"})
+        assert (r.status_code, r.json()["detail"]) == (403, {"error": "admin_required_for_pause"})
+        r = client_as_user.post("/api/data-apps", json={"slug": "lapp", "name": "L", "idle_timeout_s": 7201})
+        assert r.status_code == 403
+
+
 class TestLiveSettings:
     def test_idle_timeout_and_sleep_mode(self, owned, patch):
         r = patch("owner", "sapp", {"idle_timeout_s": 900, "sleep_mode": "pause"})
@@ -52,8 +92,9 @@ class TestLiveSettings:
     def test_out_of_range_runtime_settings_clamped(self, owned, patch, body):
         assert patch("owner", "sapp", body).status_code == 400
 
-    def test_files_cache_ttl_s_requires_postgres_backend(self, owned, patch):
-        r = patch("owner", "sapp", {"files_cache_ttl_s": 300})
+    @pytest.mark.parametrize("field", ["files_cache_ttl_s", "stop_paused_after_s"])
+    def test_postgres_only_settings_require_postgres_backend(self, owned, patch, field):
+        r = patch("owner", "sapp", {field: 300})
         assert (r.status_code, r.json()["error"]) == (501, "requires_postgres_backend")
 
     def test_sleep_mode_validated(self, owned, patch):

@@ -50,7 +50,7 @@ answers ``503 builder_llm_unavailable`` and the page falls back to the
 hand-editable panel, which is fully functional on its own — the assistant is
 an accelerator, never the only door. Under ``LOCAL_DEV_MODE``/``TESTING`` a
 scripted stub stands in so the surface can be exercised end-to-end with no
-key (mirrors ``services/kai_engine_stub`` for chat).
+key.
 """
 
 from __future__ import annotations
@@ -952,7 +952,7 @@ async def builder_engine_reply(
 ):
     """Parse one engine reply into the builder's turn envelope. Never writes.
 
-    The engine-backed conversation (the ``agent-builder`` chat profile, see
+    The chat conversation (the ``agent-builder`` chat profile, see
     ``engine_context``) ends a configuring reply with a fenced
     ``builder_patch`` block. This turns that reply into the same envelope
     ``builder_turn`` answers with — ``reply`` stripped of its trailers,
@@ -975,9 +975,6 @@ async def builder_engine_reply(
         raw_patch = payload.patch
     suggestions = extract_next_actions(prose)
     prose = strip_fenced(prose, "next_actions")
-    # The engine's own rails ask every answer for a `sources` trailer; it is
-    # a chat affordance, not a builder one, and it must not land in the
-    # transcript as a wall of `table:` lines.
     prose = strip_fenced(prose, "sources")
     patch = _sanitize_patch(
         raw_patch,

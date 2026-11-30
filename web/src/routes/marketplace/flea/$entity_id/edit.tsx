@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
-import { Note, StateView, type NoteItem } from '../../../../patterns'
+import { LoadFailed, Note, type NoteItem } from '../../../../patterns'
 import { FormPage } from '../../../../patterns/FormPage'
 import { toast } from '../../../../patterns/toast'
 import { fleaEditApi, type FleaEdit } from '../../../../features/flea-edit/api'
@@ -92,7 +92,7 @@ function FleaEditRoute() {
         },
       ]}
       loading="Loading item…"
-      failed={<StateView state="failed" message="Failed to load the item" />}
+      failed={<LoadFailed what="the item" query={query} />}
     />
   )
 }

@@ -1,22 +1,25 @@
 import { Badge, Button, Checkbox, Progress } from '@keboola/design'
-import { ArrowDown, ArrowUp, Check, ChevronDown } from '@keboola/design/icons'
-import { useId, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Check, ChevronDown, TriangleAlert } from '@keboola/design/icons'
+import { useId, useState, type MouseEvent, type ReactNode } from 'react'
 import { pluralize } from './pluralize'
 import './ChatBlocks.css'
 
 export function ChatCaption({
-  icon,
+  icon: givenIcon,
   title,
   meta,
   actions,
+  tone,
 }: {
   icon?: ReactNode
   title?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
+  tone?: 'warn'
 }) {
+  const icon = tone === 'warn' ? <TriangleAlert /> : givenIcon
   return (
-    <header className="chat-caption">
+    <header className="chat-caption" data-tone={tone}>
       {icon && (
         <span className="chat-caption__icon" aria-hidden>
           {icon}
@@ -85,6 +88,22 @@ export interface ChatThingItem {
   snippet?: ReactNode
   actions?: ReactNode
   hoverActions?: ReactNode
+  select?: { checked: boolean; onChange: (checked: boolean) => void; label: string }
+  onOpen?: () => void
+  current?: boolean
+}
+
+const OWN_CLICK = 'a, button, input, label, [role="checkbox"]'
+
+const rowClick = (item: ChatThingItem) => {
+  if (item.select) return () => item.select?.onChange(!item.select.checked)
+  const open = item.onOpen
+  if (!open) return undefined
+  return (event: MouseEvent<HTMLLIElement>) => {
+    if (event.target instanceof Element && event.target.closest(OWN_CLICK)) return
+    if (window.getSelection()?.toString()) return
+    open()
+  }
 }
 
 export function ChatThingList({
@@ -92,40 +111,74 @@ export function ChatThingList({
   caption,
   items,
   footer,
+  tone,
+  status,
+  variant,
 }: {
   label: string
   caption: ReactNode
   items: readonly ChatThingItem[]
   footer?: ReactNode
+  tone?: 'warn'
+  status?: ReactNode
+  variant?: 'documents'
 }) {
   return (
-    <section className="chat-things" aria-label={label}>
+    <section className="chat-things" aria-label={label} data-tone={tone} data-variant={variant}>
       {caption}
-      <ul className="chat-things__list">
-        {items.map((item) => (
-          <li key={item.key} className="chat-things__row">
-            <span className="chat-things__kind" data-tone={item.tone} aria-hidden>
-              {item.kind}
-            </span>
-            <span className="chat-things__body">
-              <span className="chat-things__name">
-                {item.name}
-                {item.hint && <span className="chat-things__hint">{item.hint}</span>}
-              </span>
-              {item.meta && <span className="chat-things__meta">{item.meta}</span>}
-              {item.snippet && <span className="chat-things__snippet">{item.snippet}</span>}
-            </span>
-            {(item.actions || item.hoverActions) && (
-              <span className="chat-things__actions">
-                {item.hoverActions && (
-                  <span className="chat-things__hover">{item.hoverActions}</span>
+      {status && <div className="chat-things__status">{status}</div>}
+      {items.length > 0 && (
+        <ul className="chat-things__list">
+          {items.map((item) => (
+            <li
+              key={item.key}
+              className="chat-things__row"
+              data-selected={item.select?.checked || undefined}
+              data-selectable={item.select ? true : undefined}
+              data-openable={!item.select && item.onOpen ? true : undefined}
+              data-current={item.current || undefined}
+              aria-current={item.current || undefined}
+              tabIndex={!item.select && item.onOpen ? -1 : undefined}
+              onClick={rowClick(item)}
+            >
+              {item.select ? (
+                <span className="chat-things__pick" onClick={(event) => event.stopPropagation()}>
+                  <Checkbox
+                    checked={item.select.checked}
+                    aria-label={item.select.label}
+                    onCheckedChange={(checked) => item.select?.onChange(checked === true)}
+                  />
+                </span>
+              ) : (
+                <span className="chat-things__kind" data-tone={item.tone} aria-hidden>
+                  {item.kind}
+                </span>
+              )}
+              <span className="chat-things__body">
+                <span className="chat-things__name">
+                  {item.name}
+                  {item.hint && <span className="chat-things__hint">{item.hint}</span>}
+                </span>
+                {variant !== 'documents' && item.meta && (
+                  <span className="chat-things__meta">{item.meta}</span>
                 )}
-                {item.actions}
+                {item.snippet && <span className="chat-things__snippet">{item.snippet}</span>}
+                {variant === 'documents' && item.meta && (
+                  <span className="chat-things__meta">{item.meta}</span>
+                )}
               </span>
-            )}
-          </li>
-        ))}
-      </ul>
+              {(item.actions || item.hoverActions) && (
+                <span className="chat-things__actions">
+                  {item.hoverActions && (
+                    <span className="chat-things__hover">{item.hoverActions}</span>
+                  )}
+                  {item.actions}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {footer && <div className="chat-things__more">{footer}</div>}
     </section>
   )
@@ -830,12 +883,21 @@ export function ChatViewTable({
   empty?: ReactNode
 }) {
   const acting = rows.some((row) => row.action)
+  const compact = columns.length <= 3
   return (
     <ChatViewFrame label={label} caption={caption} toolbar={toolbar} footer={footer}>
       {rows.length === 0 && empty ? (
         empty
       ) : (
-        <div className={scroll ? 'chat-data__body chat-data__body--scroll' : 'chat-data__body'}>
+        <div
+          className={[
+            'chat-data__body',
+            scroll && 'chat-data__body--scroll',
+            compact && 'chat-data__body--keep',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
           <table className="chat-data__table">
             <thead>
               <tr>
@@ -889,8 +951,10 @@ export function ChatViewTable({
           </table>
         </div>
       )}
-      {rows.length > 0 && cardSort && <div className="chat-view-table__card-sort">{cardSort}</div>}
-      {rows.length > 0 && (
+      {!compact && rows.length > 0 && cardSort && (
+        <div className="chat-view-table__card-sort">{cardSort}</div>
+      )}
+      {!compact && rows.length > 0 && (
         <div className="chat-view-table__cards" role="list" aria-label={label}>
           {rows.map((row) => (
             <div key={row.key} role="listitem" className="chat-view-table__card">

@@ -1,5 +1,7 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { LintFinding } from './model'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export function LintFindings({ findings }: { findings: LintFinding[] }) {
   if (findings.length === 0)
@@ -16,7 +18,11 @@ export function LintFindings({ findings }: { findings: LintFinding[] }) {
             {finding.severity}
           </Badge>
           <span className="tw:flex-1">{finding.message}</span>
-          {finding.doc_url && <Link href={finding.doc_url}>Guideline</Link>}
+          {finding.doc_url && (
+            <AppLink href={finding.doc_url} external className={TEXT_LINK}>
+              Guideline
+            </AppLink>
+          )}
         </li>
       ))}
     </ul>

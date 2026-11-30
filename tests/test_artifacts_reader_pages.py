@@ -862,10 +862,13 @@ def test_clicking_a_thread_scrolls_the_document_to_its_passage():
 
 def test_review_helper_never_reads_a_credential():
     """It runs in an opaque origin and has nothing to read, and it must not
-    start trying: no cookie access, no storage, no fetch."""
+    start trying: no cookie access, no storage, one credential-free fetch."""
     js = _code(STATIC / "review-helper.js")
-    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest"):
+    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "XMLHttpRequest"):
         assert forbidden not in js, f"review-helper.js must not touch {forbidden}"
+    assert js.count("fetch(") == 1
+    assert 'fetch("/p/" + encodeURIComponent(SIMILAR_SHARE) + "/similar"' in js
+    assert 'credentials: "omit"' in js
 
 
 def test_review_js_validates_messages_and_checks_the_source_window():
@@ -1514,6 +1517,48 @@ def test_menu_tail_offers_sharing_only_to_an_owner(monkeypatch):
 
     view_as_owner = ReaderContext(artifact=pub, actor=owner.actor, level="owner", user=owner.user, read_only=True)
     assert "data-sharing" not in artifacts_reader._menu_tail(view_as_owner, _chat_request()).decode()
+@pytest.mark.parametrize(
+    ("switch_on", "level", "read_only", "signed_in", "page", "offered"),
+    [
+        pytest.param(True, "read", False, True, None, True, id="granted_reader"),
+        pytest.param(False, "read", False, True, None, False, id="better_search_off"),
+        pytest.param(True, None, False, True, None, False, id="public_link_without_grant"),
+        pytest.param(True, "read", True, True, None, False, id="view_as"),
+        pytest.param(True, "read", False, False, None, False, id="anonymous"),
+        pytest.param(True, "read", False, True, {"id": "pg_1", "title": "P"}, False, id="page"),
+    ],
+)
+def test_menu_tail_offers_nearby_only_to_a_granted_reader_on_the_home(
+    monkeypatch, switch_on, level, read_only, signed_in, page, offered
+):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: level)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on and name == "better_search")
+    ctx = _granted_reader_ctx()
+    ctx.read_only = read_only
+    if not signed_in:
+        ctx.actor = None
+        ctx.user = None
+    tag = artifacts_reader._menu_tail(ctx, _chat_request(), page=page).decode()
+    assert ("data-nearby" in tag) is offered
+    if offered:
+        assert f'data-nearby="{origin}/artifacts/pub_1?view=connections#pd-nearby"' in tag
+
+
+def test_menu_tail_drops_nearby_when_the_author_hid_it(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "better_search")
+    ctx = _granted_reader_ctx()
+    ctx.artifact["reader_menu_hidden"] = ["nearby"]
+    assert "data-nearby" not in artifacts_reader._menu_tail(ctx, _chat_request()).decode()
 
 
 def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):

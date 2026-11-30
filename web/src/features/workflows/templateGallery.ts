@@ -3,8 +3,10 @@ import { emptyDraft } from './definitionCheck'
 import { countSteps, summarizeSteps, triggerText } from './present'
 import type { WorkflowTemplate, WorkflowTemplateDetail } from './types'
 
-const TITLE_MAX = 80
+const TITLE_MAX = 60
 const NAME_MAX = 63
+const GIVEN_NAME =
+  /\b(?:name[d]?(?:\s+(?:it|the\s+workflow|this\s+workflow))?|call(?:ed)?(?:\s+it)?|title[d]?)\s*[:=]?\s*(?:["“'`]([^"”'`\n]{1,63})["”'`]|([a-z0-9]+(?:[-_][a-z0-9]+)+))/i
 
 export interface NewDraft {
   title: string
@@ -12,12 +14,21 @@ export interface NewDraft {
   ask: string
 }
 
-function titleFrom(text: string): string {
-  const line = text.split('\n', 1)[0]!.trim()
-  if (Array.from(line).length <= TITLE_MAX) return line
-  const cut = Array.from(line).slice(0, TITLE_MAX).join('')
+function shortened(text: string): string {
+  const letters = Array.from(text)
+  if (letters.length <= TITLE_MAX) return text
+  const cut = letters.slice(0, TITLE_MAX).join('')
   const space = cut.lastIndexOf(' ')
   return `${(space > TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+}
+
+export function titleFrom(text: string): string {
+  const given = GIVEN_NAME.exec(text)
+  const name = (given?.[1] ?? given?.[2] ?? '').trim()
+  if (name !== '') return name
+  const first = text.trim().split('\n', 1)[0]!.trim()
+  const summary = first.split(/(?<=[.!?])\s|[:;—]\s/, 1)[0]!.replace(/[.:;,\s]+$/, '')
+  return shortened(summary === '' ? first : summary)
 }
 
 export function workflowName(title: string): string {

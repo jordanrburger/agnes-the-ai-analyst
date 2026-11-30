@@ -26,6 +26,7 @@ class UserPreference(Base):
     recent_opens_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     google_chat_notifications: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("true"), nullable=False)
     question_offers: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("true"), nullable=False)
+    decision_offers: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("true"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -67,3 +68,16 @@ class UserAgentApprovalLevel(Base):
             "level IN ('ask', 'except_critical', 'everything')", name="ck_user_agent_approval_levels_level"
         ),
     )
+
+
+class UserAgentAdminTools(Base):
+    __tablename__ = "user_agent_admin_tools"
+
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    agent_id: Mapped[str] = mapped_column(String, ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (PrimaryKeyConstraint("user_id", "agent_id", name="pk_user_agent_admin_tools"),)

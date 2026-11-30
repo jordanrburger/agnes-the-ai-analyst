@@ -28,26 +28,6 @@ describe('OverflowMenu', () => {
     expect(onSelect).toHaveBeenCalled()
   })
 
-  it('reads a group of choices as radio items, with the chosen one checked', async () => {
-    const onSelect = vi.fn()
-    render(
-      <OverflowMenu
-        label="More actions for Sales orders"
-        items={[
-          { label: '1×', heading: 'Speed', checked: true, onSelect: vi.fn() },
-          { label: '1.5×', checked: false, onSelect },
-        ]}
-      />,
-    )
-    await open()
-    expect(await screen.findByRole('menuitemradio', { name: '1×' })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    )
-    await userEvent.click(screen.getByRole('menuitemradio', { name: '1.5×' }))
-    expect(onSelect).toHaveBeenCalled()
-  })
-
   it('renders nothing without items', () => {
     const { container } = render(<OverflowMenu label="More" items={[]} />)
     expect(container).toBeEmptyDOMElement()

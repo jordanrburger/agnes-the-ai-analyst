@@ -33,6 +33,7 @@ from typing import Literal
 
 from src.db import _get_data_dir
 from src.ingest.convert import ConversionError, MissingConversionDependency, convert_office_to_pdf
+from src.pdfium_lock import PDFIUM_LOCK
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +49,6 @@ KEY_RE = re.compile(r"^[0-9a-f]{64}$")
 # Failures of the host, not of the deck: published nowhere, so the next
 # request after the host recovers renders the deck again.
 TRANSIENT_ERROR_CLASSES = frozenset({"missing_dependency", "timeout", "memory_kill", "worker_crash"})
-# PDFium is not thread-safe (see ``src/ingest/scan_ocr.py``): one rasteriser
-# per process at a time, whichever render thread holds it.
-_PDFIUM_LOCK = threading.Lock()
 
 RenderStatus = Literal["ready", "failed"]
 
@@ -113,7 +111,7 @@ def slide_path(key: str, n: int) -> Path | None:
 def _pdf_to_pngs(pdf_path: Path, out_dir: Path) -> tuple[list[RenderedSlide], int]:
     import pypdfium2 as pdfium  # the `extraction` extra
 
-    with _PDFIUM_LOCK:
+    with PDFIUM_LOCK:
         return _rasterise(pdfium, pdf_path, out_dir)
 
 

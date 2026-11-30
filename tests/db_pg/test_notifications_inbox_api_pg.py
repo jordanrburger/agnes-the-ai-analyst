@@ -93,6 +93,7 @@ def test_list_returns_only_the_callers_items_with_a_reason(env):
         "resolution",
         "resolved_by_you",
         "needs_you",
+        "upkeep",
         "deadline",
     }
 
@@ -351,31 +352,31 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
     assert isinstance(first, int) and before <= first <= after
     assert counts == {
         "count": 3,
-        "needs_you": 2,
-        "needs_you_new": 2,
-        "needs_you_badge": 2,
+        "needs_you": 1,
+        "needs_you_new": 1,
+        "needs_you_badge": 1,
+        "needs_fixing": 1,
         "updates_unread": 1,
-    }
+        "agents_need_you": 0,
+    }, "the admin queue item is workspace upkeep: listed, counted apart"
     assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
     counts = c.get(f"{_BASE}/unread-count", headers=h).json()
     assert counts.pop("needs_you_new_as_of") >= first
     assert counts == {
         "count": 3,
-        "needs_you": 2,
+        "needs_you": 1,
         "needs_you_new": 0,
         "needs_you_badge": 0,
+        "needs_fixing": 1,
         "updates_unread": 1,
+        "agents_need_you": 0,
     }
 
 
 @pytest.mark.pg_only
-@pytest.mark.parametrize("switch", ["home_dashboard", "agents_inbox_next"])
-def test_home_or_the_agents_inbox_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch, switch):
-    from app import switches
+def test_the_unread_count_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch):
     from app.services import admin_dashboard
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == switch or real(name))
     monkeypatch.setattr(admin_dashboard, "_cache_value", None)
     monkeypatch.setattr(admin_dashboard, "resolve_needs_fixing", lambda **_: pytest.fail("poll ran the checks"))
     c, h = env["c"], env["analyst_h"]
@@ -615,7 +616,7 @@ def test_a_monitoring_item_the_caller_can_no_longer_read_shows_no_stored_text(en
 
 
 @pytest.mark.pg_only
-def test_the_badge_leaves_out_only_the_row_that_sums_up_a_queue(env):
+def test_admin_queues_never_reach_the_badge_however_big(env):
     import sqlalchemy as sa
 
     from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
@@ -641,9 +642,10 @@ def test_the_badge_leaves_out_only_the_row_that_sums_up_a_queue(env):
         target_id="r1",
     )
     first = counts()
-    assert (first["needs_you"], first["needs_you_new"], first["needs_you_badge"]) == (650, 3, 2)
+    assert (first["needs_you"], first["needs_you_new"], first["needs_you_badge"]) == (1, 1, 1)
+    assert first["needs_fixing"] == 2, "a 648-item queue and a one-item queue: one row each"
 
     assert env["c"].post(f"{_BASE}/seen", headers=env["admin_h"]).status_code == 204
     env["repo"].upsert_rolling(user_id=env["admin"]["id"], rearm=True, **roll_up)
     again = counts()
-    assert (again["needs_you"], again["needs_you_new"], again["needs_you_badge"]) == (650, 1, 0)
+    assert (again["needs_you"], again["needs_you_new"], again["needs_you_badge"]) == (1, 0, 0)

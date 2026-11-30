@@ -364,7 +364,12 @@ def test_brokered_rows_are_broker_whatever_kind_the_route_claims():
     assert apply_broker_replay_attribution("cli", None) == ("cli", None)
 
 
-def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env):
+def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
+
     tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
 
     r = _replay_via_broker(broker_app, tok, "GET", "/api/me")

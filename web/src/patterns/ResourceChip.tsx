@@ -80,7 +80,7 @@ const TINTED = new Set<KindGlyphName>(
   Object.entries(GLYPH)
     .filter(([kind]) => !UNTINTED.has(kind as ResourceKind))
     .map(([, glyph]) => glyph)
-    .concat('library', 'recipe'),
+    .concat('library', 'recipe', 'page'),
 )
 
 const GLYPH_SIZE = { sm: 14, md: 16 } as const
@@ -155,7 +155,9 @@ function ResourceChipBase({
         size={size}
         neutral={neutral && state === 'ok'}
       />
-      <span className="resource-chip__name">{name}</span>
+      <span className="resource-chip__name" title={title || stateLabel ? undefined : name}>
+        {name}
+      </span>
       {actsAs ? (
         <>
           <span className="resource-chip__as" aria-hidden="true">
@@ -192,7 +194,15 @@ function ResourceChipBase({
   if (!stateLabel) return chip
   return (
     <TooltipProvider>
-      <Tooltip tooltip={stateLabel} triggerAsChild>
+      <Tooltip
+        tooltip={
+          <>
+            <span className="tw:block tw:font-semibold">{name}</span>
+            {stateLabel}
+          </>
+        }
+        triggerAsChild
+      >
         {chip}
       </Tooltip>
     </TooltipProvider>

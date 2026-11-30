@@ -63,9 +63,9 @@ once**, **Allow for session** or **Deny**. Denying is always safe.
 **Keep conversations in order** · Admin turns on [chat] — **Chats** lets you search,
 pin, rename, archive and delete them.
 
-**Let the chat remember your preferences** · Admin turns on [chat_user_memory] — The chat may
-propose a note such as "answer in Czech"; nothing is kept until you press
-**Save**, and **Settings › Memory** lists every note.
+**Let the chat remember your preferences** · Available [chat_user_memory] — The chat saves
+a note such as "answer in Czech" and shows it under the answer, where you can undo or edit
+it. **Settings › My memory** lists every note and lets you choose to be asked first.
 
 **Ask from Slack** · Admin turns on — Once the Agnes app is installed in Slack,
 link your account and ask in a direct message, with `/agnes` or by mentioning

@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { pageOpens } from '../../routeGate'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -41,7 +42,7 @@ export const Route = createFileRoute('/memory/items')({
 })
 
 function ReceivedItemsRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => receivedMemoryApi(api), [api])
   const queryClient = useQueryClient()
   const search = Route.useSearch()
@@ -89,7 +90,13 @@ function ReceivedItemsRoute() {
 
   return (
     <IndexPage<ReceivedItem>
-      header={{ eyebrow: 'Memory', title: 'Items you receive', count: counts.used }}
+      header={{
+        title: 'Company memory I get',
+        count: counts.used,
+        back: pageOpens(bootstrap, '/settings/memory')
+          ? { href: '/settings/memory', label: 'My memory' }
+          : undefined,
+      }}
       intro="These are the facts about your organisation that Agnes uses when it answers you."
       views={
         <ViewTabs

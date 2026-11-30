@@ -154,6 +154,7 @@ class ProviderBoundExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         with llm_context(named_provider=self.named_provider):
             return self._inner.extract_json(
@@ -165,4 +166,5 @@ class ProviderBoundExtractor:
                 timeout_s=timeout_s,
                 max_attempts=max_attempts,
                 before_attempt=before_attempt,
+                **({"disable_thinking": True} if disable_thinking else {}),
             )

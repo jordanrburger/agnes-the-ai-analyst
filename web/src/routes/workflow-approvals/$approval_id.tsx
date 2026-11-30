@@ -11,7 +11,7 @@ import { APPROVAL_KEY } from '../../features/workflows/keys'
 import { humanize } from '../../features/workflows/present'
 import type { WorkflowApprovalDetail } from '../../features/workflows/types'
 import { useApprovalDecision } from '../../features/workflows/useApprovalDecision'
-import { AppLink, DetailPage, Note, StateView } from '../../patterns'
+import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/workflow-approvals/$approval_id')({
   component: WorkflowApprovalRoute,
@@ -36,6 +36,13 @@ function Closed({ approval }: { approval: WorkflowApprovalDetail }) {
     return (
       <Note tone="neutral" heading="Rejected">
         It was not sent.
+      </Note>
+    )
+  }
+  if (approval.state === 'escalated') {
+    return (
+      <Note tone="neutral" heading="Handed to a person">
+        A person decides instead of the approving agent. Nothing is sent until they approve.
       </Note>
     )
   }
@@ -115,7 +122,7 @@ function WorkflowApprovalRoute() {
         },
       ]}
       loading="Loading approval…"
-      failed={<StateView state="failed" message="Failed to load this approval. Try again." />}
+      failed={<LoadFailed what="this approval" query={query} />}
       notFound={
         <StateView
           state="not_found"

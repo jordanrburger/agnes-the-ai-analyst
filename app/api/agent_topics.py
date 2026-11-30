@@ -226,15 +226,6 @@ def signal_cancelled_task_runs(topic_session_id: str) -> None:
         )
 
 
-def _cancel_exchanges(session_id: str) -> None:
-    from src.agent_exchanges.service import cancel_for_closed_topic
-
-    try:
-        cancel_for_closed_topic(session_id)
-    except Exception:
-        logger.warning("agent exchange: cancelling the questions of closed topic %s failed", session_id, exc_info=True)
-
-
 def update_topic_for(request: Request, session_id: str, *, title: str | None, closed: bool | None):
     from app.api.chat import turn_status
 
@@ -250,7 +241,6 @@ def update_topic_for(request: Request, session_id: str, *, title: str | None, cl
         )
         if closed:
             signal_cancelled_task_runs(session_id)
-            _cancel_exchanges(session_id)
         return updated
     except TopicNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "thread_not_found"}) from exc
@@ -270,7 +260,6 @@ def close_topic_for(request: Request, session_id: str):
             session_id, turn_in_flight=lambda: turn_status(manager, repo, session_id).in_flight
         )
         signal_cancelled_task_runs(session_id)
-        _cancel_exchanges(session_id)
         return closed
     except TopicNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "thread_not_found"}) from exc
@@ -325,7 +314,7 @@ def _brokered_mcp_session_id(request: Request) -> str | None:
     return None
 
 
-def require_posting_session(request: Request, user=Depends(get_current_user)) -> tuple[str, str, str]:
+def require_reporting_session(request: Request, user=Depends(get_current_user)) -> tuple[str, str, str]:
     if isinstance(user, AgentPrincipal):
         if not user.caller_user_id or not user.caller_email:
             raise HTTPException(status_code=403, detail={"code": "post_requires_resolved_caller"})
@@ -338,10 +327,19 @@ def require_posting_session(request: Request, user=Depends(get_current_user)) ->
     return session_id, user["id"], user["email"]
 
 
+def require_posting_session(request: Request, user=Depends(get_current_user)) -> tuple[str, str, str]:
+    principal = require_reporting_session(request, user)
+    from src.source_access.outside_text import REFUSAL_CODE, REFUSAL_MESSAGE, session_id_is_outside_text
+
+    if session_id_is_outside_text(principal[0]):
+        raise HTTPException(status_code=403, detail={"code": REFUSAL_CODE, "hint": REFUSAL_MESSAGE})
+    return principal
+
+
 @router.post("/agent-posts", response_model=AgentPostOut)
 def create_agent_post(
     body: AgentPostBody,
-    principal: tuple[str, str, str] = Depends(require_posting_session),
+    principal: tuple[str, str, str] = Depends(require_reporting_session),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering. A run that holds a task (`task_continue`) posts only its result, with `final: true`: it goes to the task's topic, needs at least one source, ends the task, and a repeat from the same run returns the same message with `replayed: true` (`409 task_run_posts_result_only` for anything else, `409 post_final_requires_task` for `final` from a run without a task, `422 post_final_requires_sources`)."""

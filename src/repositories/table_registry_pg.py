@@ -312,6 +312,10 @@ class TableRegistryPgRepository:
             sa.text("DELETE FROM resource_grants WHERE resource_type = 'table' AND resource_id = ANY(:ids)"),
             {"ids": list(table_ids)},
         ).rowcount
+        conn.execute(
+            sa.text("DELETE FROM table_profiles WHERE table_id = ANY(:ids)"),
+            {"ids": list(table_ids)},
+        )
         return {
             "package_memberships_removed": int(memberships or 0),
             "grants_revoked": int(grants or 0),

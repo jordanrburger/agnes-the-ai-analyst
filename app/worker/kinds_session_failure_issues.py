@@ -311,14 +311,12 @@ def _mirror_report(row: dict[str, Any], *, base_url: str) -> None:
     from app.services.issue_notifier import notify_issue_filed
     from app.services.support_sender import deliver_report
 
-    if super_admin_mode():
-        return
-
-    try:
-        if notify_issue_filed(row, public_base_url=base_url):
-            issue_reports_repo().mark_webhook_delivered(row["id"])
-    except Exception:
-        logger.exception("operator mirror failed for issue %s", row["id"])
+    if not super_admin_mode():
+        try:
+            if notify_issue_filed(row, public_base_url=base_url):
+                issue_reports_repo().mark_webhook_delivered(row["id"])
+        except Exception:
+            logger.exception("operator mirror failed for issue %s", row["id"])
     try:
         deliver_report(row["id"])
     except Exception:

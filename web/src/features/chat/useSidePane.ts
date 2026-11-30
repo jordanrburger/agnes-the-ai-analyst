@@ -5,6 +5,7 @@ export type SidePaneKind =
   | 'artifact'
   | 'deck'
   | 'citation'
+  | 'document'
   | 'app'
   | 'agent'
   | 'run'

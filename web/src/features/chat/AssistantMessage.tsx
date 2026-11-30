@@ -1,10 +1,9 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatSuggestions, ChatThinking, useLookNext } from '../../patterns'
-import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
-import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
+import { isMessageCall } from './messageCall'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
@@ -34,7 +33,8 @@ import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ConversationalAgentsClient } from '../conversational-agents/api'
-import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
+import { settingsChangeIdsOf, settingsChangeOf, withdrawnChangeOf } from './settingsChangeResult'
+import { WithdrawnChangeSync } from '../settings-changes/WithdrawnChangeSync'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
 import { SetupChoices } from './SetupChoices'
@@ -43,7 +43,11 @@ import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import type { PackageAccessClient } from '../package-access/api'
 import { PackageAccessOfferCard } from '../package-access/PackageAccessOfferCard'
-import { packageAccessCardOf } from '../package-access/packageAccessCardResult'
+import {
+  allQueryAccessOffers,
+  packageAccessCardOf,
+} from '../package-access/packageAccessCardResult'
+import { QueryAccessOfferCard } from '../package-access/QueryAccessOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
@@ -53,8 +57,11 @@ import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
-import { DocumentResults } from './DocumentResults'
-import { documentLinks } from './foundDocuments'
+import { DocumentResults, documentSearchText, searchAgainMessage } from './DocumentResults'
+import { withDocumentSearch } from './documentSearch'
+import type { DocumentPreview } from './documentPreview'
+import { chosenFilesContext, type FoundDocument } from './foundDocuments'
+import { referToRow } from './genui/viewState'
 import { notConnectedTarget, tableMarkdown } from './toolText'
 import { ANSWER_COMPONENTS } from './AnswerLink'
 import { answerExtras, settledExtras, type AnswerExtra } from './answerTables'
@@ -70,8 +77,10 @@ import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutA
 import { stripTrailerFences } from './trailerFences'
 import { heldKeys, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
+import { bubbleTarget } from './bubbleActions'
+import { ReactableBubble } from './ReactableBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
-import { viewShowsFigures } from './genui/fence'
+import { answerPieces, viewShowsFigures } from './genui/fence'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -93,6 +102,7 @@ export interface Suggest {
   disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
+  onResend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
   onFocus?: () => void
 }
@@ -113,6 +123,8 @@ export const AssistantMessage = ({
   onFeedback,
   onAskAgain,
   question,
+  asked: askedText = '',
+  replyAfter = '',
   decisions,
   decisionHandlers,
   suggest,
@@ -127,6 +139,7 @@ export const AssistantMessage = ({
   chatId,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
@@ -135,6 +148,7 @@ export const AssistantMessage = ({
   canFix = false,
   resultOnly = false,
   viewAsk,
+  exchangeAt,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -143,6 +157,8 @@ export const AssistantMessage = ({
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
+  asked?: string
+  replyAfter?: string
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
@@ -157,6 +173,7 @@ export const AssistantMessage = ({
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome: PinToHome | undefined
@@ -165,6 +182,7 @@ export const AssistantMessage = ({
   canFix?: boolean
   resultOnly?: boolean
   viewAsk?: ViewAsk
+  exchangeAt?: (toolUseId: string) => ReactNode
 }) => {
   const next = useLookNext()
   const body = useRef<HTMLDivElement>(null)
@@ -183,25 +201,33 @@ export const AssistantMessage = ({
       onAsk: viewSend,
       onFocusComposer: viewFocus,
       askBlockedReason: viewBlocked,
+      replied: replyAfter,
     }),
-    [chatId, message.id, viewSend, viewFocus, viewBlocked],
+    [chatId, message.id, viewSend, viewFocus, viewBlocked, replyAfter],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const all = segmentsOf(message.parts).filter(
-    (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
-  )
+  const all = segmentsOf(message.parts)
   const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
     const parsed = segmentsOf(message.parts)
-    return live
-      ? settledExtras(parsed)
-      : answerExtras(
-          parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
-          messageText(message.parts),
-        )
+    if (live) return settledExtras(parsed)
+    const stepSegments = parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : []))
+    return withDocumentSearch(
+      answerExtras(stepSegments, messageText(message.parts)),
+      stepSegments,
+      true,
+    )
   }, [next, live, message.id, message.parts])
-  const updates = updateKeys(segments)
+  const exchangeOnly = (segment: (typeof segments)[number]) =>
+    segment.kind === 'steps' && segment.parts.every(isMessageCall)
+  const updates = updateKeys(segments.filter((segment) => !exchangeOnly(segment)))
+  const progressSteps = segments.reduce(
+    (last, segment, index) => (segment.kind === 'steps' && !exchangeOnly(segment) ? index : last),
+    -1,
+  )
+  const firstDecision = segments.findIndex((segment) => segment.kind === 'decision')
+  const progressEnd = firstDecision === -1 ? progressSteps : Math.min(progressSteps, firstDecision)
   const held = live ? heldKeys(segments) : NOTHING_HELD
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
@@ -266,7 +292,7 @@ export const AssistantMessage = ({
           if (segment.kind !== 'steps') return []
           return (extras.get(segment.key) ?? []).map((extra) =>
             extra.kind === 'documents'
-              ? documentLinks(extra.documents)
+              ? documentSearchText(extra.search)
               : extra.kind === 'table'
                 ? tableMarkdown(extra.table.columns, extra.table.rows)
                 : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()}${extra.labels.length > 0 ? `, ${extra.labels.join(', ')}` : ''} (${extra.source.toLowerCase()})`,
@@ -321,10 +347,29 @@ export const AssistantMessage = ({
         processSteps.some((step) => step.tool_use_id === part.tool_use_id),
       ),
   )
+  const askAboutFiles = viewFocus
+    ? (chosen: readonly FoundDocument[]) => {
+        referToRow(chatId ?? null, chosenFilesContext(chosen))
+        viewFocus()
+      }
+    : undefined
+  const documentErrorShown = [...extras.values()]
+    .flat()
+    .some(
+      (extra) =>
+        extra.kind === 'documents' &&
+        (extra.search.outcome?.kind === 'failed' || extra.search.outcome?.kind === 'partial'),
+    )
   const processBlock = (
     <>
       {processSteps.length > 0 && !message.id.startsWith('local-') && (
-        <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
+        <StepRun
+          parts={processSteps}
+          live={live}
+          recovered={recovered}
+          failed={failed}
+          quietDocumentErrors={documentErrorShown}
+        />
       )}
     </>
   )
@@ -357,12 +402,31 @@ export const AssistantMessage = ({
     }
     if (segment.kind === 'steps') {
       const shown = extras.get(segment.key)
-      if (!shown) return null
+      const rows = index >= progressEnd ? exchanges[index] : undefined
+      if (!shown) return rows?.length ? <Fragment key={segment.key}>{rows}</Fragment> : null
       return (
         <Fragment key={segment.key}>
+          {rows}
           {shown.map((extra) => {
             if (extra.kind === 'documents')
-              return <DocumentResults key={extra.key} documents={extra.documents} />
+              return (
+                <DocumentResults
+                  key={extra.key}
+                  search={extra.search}
+                  onAskAbout={askAboutFiles}
+                  onRetry={
+                    suggest?.onResend
+                      ? () => suggest.onResend?.(searchAgainMessage(askedText))
+                      : undefined
+                  }
+                  retryDisabledReason={
+                    suggest?.disabled ? (suggest.disabledReason ?? ASK_AGAIN_WAITS) : undefined
+                  }
+                  onPreview={documentPreview?.open}
+                  previewing={documentPreview?.current ?? null}
+                  anchor={`${message.id}/${extra.key}`}
+                />
+              )
             if (extra.kind === 'table')
               return (
                 <AnswerDataTable
@@ -394,50 +458,95 @@ export const AssistantMessage = ({
         <ViewHostProvider key={segment.key} host={viewHost}>
           <AnswerCardBody
             card={card}
-            text={linkArtifactIds(segment.text, claims)}
+            text={segment.text}
+            linkText={(raw) => linkArtifactIds(raw, claims)}
             chooser={identity.name}
             claims={claims}
             citations={citations}
             anchor={message.id}
             tile={!viewed}
+            turnId={message.id.startsWith('local-') ? undefined : message.turnId}
           />
         </ViewHostProvider>
       )
     }
+    const markdown = linkBulletSources(
+      live ? segment.text : linkArtifactIds(segment.text, claims),
+      [],
+    ).markdown
+    const streaming = live && index === segments.length - 1
+    const pieces = answerPieces(markdown)
+    const rawPieces = answerPieces(segment.text)
+    const reactable = !message.id.startsWith('local-')
     return (
       <ViewHostProvider key={segment.key} host={viewHost}>
-        <TextBubble>
-          <div data-answer-text>
-            <AnswerMarkdown
-              text={
-                linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
-                  .markdown
-              }
-              streaming={live && index === segments.length - 1}
-              rawSvg
-              components={ANSWER_COMPONENTS}
-            />
-          </div>
-        </TextBubble>
+        <div data-answer-text className="tw:flex tw:flex-col tw:gap-3">
+          {pieces.map((piece, at) => {
+            const body = (
+              <AnswerMarkdown
+                text={piece.text}
+                streaming={streaming && at === pieces.length - 1}
+                rawSvg
+                components={ANSWER_COMPONENTS}
+              />
+            )
+            const settled = reactable && !(streaming && at === pieces.length - 1)
+            const raw = rawPieces.length === pieces.length ? rawPieces[at] : undefined
+            return piece.kind === 'view' ? (
+              <div key={at}>{body}</div>
+            ) : (
+              <ReactableBubble
+                key={at}
+                target={
+                  settled && raw?.kind === 'prose'
+                    ? bubbleTarget(message.turnId, raw.text, piece.text)
+                    : null
+                }
+              >
+                <TextBubble>{body}</TextBubble>
+              </ReactableBubble>
+            )
+          })}
+        </div>
       </ViewHostProvider>
     )
   }
   const status = live ? liveStatus(processSteps, held.size > 0) : null
-  if (!shows && apps.length === 0) return null
+  const exchanges = exchangeAt
+    ? segments.map((segment) =>
+        segment.kind === 'steps'
+          ? segment.parts.flatMap((part) => {
+              const row = exchangeAt(part.tool_use_id)
+              return row ? [<Fragment key={`exchange-${part.tool_use_id}`}>{row}</Fragment>] : []
+            })
+          : [],
+      )
+    : []
+  if (!shows && apps.length === 0 && !exchanges.some((rows) => rows.length > 0)) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
-      {segments.map((segment) =>
-        segment.kind === 'text' && updates.has(segment.key) ? (
+      {segments.map((segment, index) =>
+        segment.kind === 'steps' ? (
+          index < progressEnd ? (
+            exchanges[index]
+          ) : null
+        ) : segment.kind === 'text' && updates.has(segment.key) ? (
           <MessageBubble key={`update-${segment.key}`} variant="assistant">
-            <TextBubble>
-              <div data-answer-text data-answer-update>
-                <AnswerMarkdown
-                  text={segment.text}
-                  streaming={false}
-                  components={ANSWER_COMPONENTS}
-                />
-              </div>
-            </TextBubble>
+            <ReactableBubble
+              target={
+                message.id.startsWith('local-') ? null : bubbleTarget(message.turnId, segment.text)
+              }
+            >
+              <TextBubble>
+                <div data-answer-text data-answer-update>
+                  <AnswerMarkdown
+                    text={segment.text}
+                    streaming={false}
+                    components={ANSWER_COMPONENTS}
+                  />
+                </div>
+              </TextBubble>
+            </ReactableBubble>
           </MessageBubble>
         ) : null,
       )}
@@ -464,8 +573,7 @@ export const AssistantMessage = ({
               chipFiles.length === 0 &&
               !card &&
               !message.producerRunId) ||
-            message.id.startsWith('local-') ||
-            message.agentHandoff?.permission ? undefined : (
+            message.id.startsWith('local-') ? undefined : (
               <AnswerFooter
                 createdAt={message.createdAt}
                 copyText={copyText}
@@ -571,6 +679,10 @@ export const AssistantMessage = ({
                     ]
                   : []
               })}
+            {packageAccess &&
+              allQueryAccessOffers(steps).map(({ key, offer }) => (
+                <QueryAccessOfferCard key={key} offer={offer} client={packageAccess} />
+              ))}
             {workflowRunCards &&
               steps.flatMap((part) => {
                 const card = runCardOf(part)
@@ -625,8 +737,16 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         client={settingsChanges}
                         changeId={changeId}
+                        live={live}
                       />,
                     ]
+                  : []
+              })}
+            {settingsChanges &&
+              steps.flatMap((part) => {
+                const changeId = withdrawnChangeOf(part)
+                return changeId
+                  ? [<WithdrawnChangeSync key={part.tool_use_id} changeId={changeId} />]
                   : []
               })}
             {fileChips && chipFiles.length > 0 && (
@@ -647,19 +767,6 @@ export const AssistantMessage = ({
                 question={message.agentQuestion}
                 client={decisionHandlers.client}
                 identity={identity}
-              />
-            )}
-            {message.agentHandoff?.permission && (
-              <HandoffPermissionCard
-                handoffId={message.agentHandoff.handoff_id}
-                permission={message.agentHandoff.permission}
-                api={decisionHandlers.client.handoffs}
-              />
-            )}
-            {message.agentHandoff?.chain && (
-              <HandoffChainLine
-                chain={message.agentHandoff.chain}
-                api={decisionHandlers.client.handoffs}
               />
             )}
           </div>

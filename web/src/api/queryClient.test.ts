@@ -31,31 +31,17 @@ describe('mutation-feedback default', () => {
     expect(error).not.toHaveBeenCalled()
   })
 
-  it('says a declared success only while the rollout switch is on', async () => {
+  it('says a declared success, and nothing for in-place or undeclared', async () => {
     const said = 'Declared success'
-    const declared = {
-      mutationFn: () => Promise.resolve({ status: 'ok' }),
-      meta: { success: said },
-    }
     success.mockClear()
-    await run(declared)
-    expect(success).not.toHaveBeenCalled()
-    vi.stubGlobal('document', {
-      getElementById: () => ({
-        textContent: JSON.stringify({ switches: { mutation_success_toast: true } }),
-      }),
+    await run({ mutationFn: () => Promise.resolve({ status: 'ok' }), meta: { success: said } })
+    await run({ mutationFn: () => Promise.resolve(1), meta: { success: { inPlace: true } } })
+    await run({ mutationFn: () => Promise.resolve(1) })
+    await run({
+      mutationFn: () => Promise.resolve({ status: 'ok' }),
+      meta: { success: (data: unknown) => `from ${(data as { status: string }).status}` },
     })
-    try {
-      await run(declared)
-      await run({ mutationFn: () => Promise.resolve(1), meta: { success: { inPlace: true } } })
-      await run({
-        mutationFn: () => Promise.resolve({ status: 'ok' }),
-        meta: { success: (data: unknown) => `from ${(data as { status: string }).status}` },
-      })
-      expect(success.mock.calls).toEqual([[said], ['from ok']])
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    expect(success.mock.calls).toEqual([[said], ['from ok']])
   })
 })
 

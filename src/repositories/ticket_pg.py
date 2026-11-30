@@ -8,11 +8,10 @@ from __future__ import annotations
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
 
-from src.repositories.ticket import SWEEP_EXEMPT_SCOPES
 from sqlalchemy.engine import Connection, Engine
 
 
@@ -43,12 +42,7 @@ def _insert_ticket(conn: Connection, session_id: str, scope: str, ttl_seconds: i
 
 
 def _revoke_session_tickets(conn: Connection, session_id: str) -> None:
-    conn.execute(
-        sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :session_id AND scope NOT IN :exempt").bindparams(
-            sa.bindparam("exempt", expanding=True)
-        ),
-        {"session_id": session_id, "exempt": sorted(SWEEP_EXEMPT_SCOPES)},
-    )
+    conn.execute(sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :session_id"), {"session_id": session_id})
 
 
 class TicketPgRepository:
@@ -61,19 +55,6 @@ class TicketPgRepository:
         the bearer value), mirroring PAT/setup-token hygiene."""
         with self._engine.begin() as conn:
             return _insert_ticket(conn, session_id, scope, ttl_seconds)
-
-    def rotate_session_scopes(self, session_id: str, scopes: Sequence[str], ttl_seconds: int = 3600) -> Dict[str, str]:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-                {"key": f"chat_broker_tickets:{session_id}"},
-            )
-            if scopes:
-                conn.execute(
-                    sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :session_id AND scope = ANY(:scopes)"),
-                    {"session_id": session_id, "scopes": list(scopes)},
-                )
-            return {scope: _insert_ticket(conn, session_id, scope, ttl_seconds) for scope in scopes}
 
     def resolve(self, token: str) -> Optional[Dict[str, Any]]:
         """Return ``{"session_id", "scope", "expires_at"}`` if ``token`` exists
@@ -103,23 +84,12 @@ class TicketPgRepository:
             )
 
     def revoke_session(self, session_id: str) -> None:
-        """Sweep the session's egress tickets, leaving the long-lived
-        credentials in ``SWEEP_EXEMPT_SCOPES`` alone — see the DuckDB sibling
-        for why."""
         with self._engine.begin() as conn:
             _revoke_session_tickets(conn, session_id)
 
-    def revoke_session_scopes(self, session_id: str, scopes: Sequence[str]) -> None:
-        """Revoke only the session's tickets in ``scopes``. See the DuckDB
-        sibling's docstring for why a scope-blind sweep is wrong for callers
-        that mix a long-lived session credential with rotating egress tickets.
-
-        An empty ``scopes`` deletes nothing — fail safe.
-        """
-        if not scopes:
-            return
+    def purge_expired(self, session_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :session_id AND scope = ANY(:scopes)"),
-                {"session_id": session_id, "scopes": list(scopes)},
+                sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :session_id AND expires_at <= :now"),
+                {"session_id": session_id, "now": datetime.now(timezone.utc)},
             )

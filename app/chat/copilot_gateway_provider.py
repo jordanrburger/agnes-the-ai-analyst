@@ -6,9 +6,9 @@ from typing import Any, Literal
 
 @dataclass(frozen=True)
 class SessionRuntimeBinding:
-    kind: Literal["docker", "kai-agent", "copilot-gateway"]
+    kind: Literal["docker", "copilot-gateway"]
     provider: Any
-    credential_policy: Literal["native", "kai", "copilot-gateway"]
+    credential_policy: Literal["native", "copilot-gateway"]
     requires_verified_retirement: bool
 
 

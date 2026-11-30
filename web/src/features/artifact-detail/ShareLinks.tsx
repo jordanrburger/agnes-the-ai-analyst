@@ -1,6 +1,7 @@
-import { Link } from '@keboola/design'
 import { CopyValue } from '../../patterns'
 import type { ShareLink } from './model'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const LABEL: Record<string, string> = {
   reader: 'Reader',
@@ -17,7 +18,9 @@ export function ShareLinks({ links }: { links: ShareLink[] }) {
           <div className="tw:min-w-0 tw:flex-1">
             <CopyValue label={`${LABEL[link.label] ?? link.label} link`} value={link.url} />
           </div>
-          <Link href={link.url}>Open</Link>
+          <AppLink href={link.url} external className={TEXT_LINK}>
+            Open
+          </AppLink>
         </div>
       ))}
     </div>

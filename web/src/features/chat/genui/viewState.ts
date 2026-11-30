@@ -131,6 +131,8 @@ export const useViewValues = (key: string, registration: ViewRegistration) => {
   return { values: shown, set }
 }
 
+export const currentValues = (key: string): ViewValues => entries.get(key)?.values ?? EMPTY
+
 export interface PendingView {
   title: string
   state: string

@@ -42,7 +42,7 @@ def _read_json(path: Path, what: str) -> Any:
         return json_lib.loads(decode_user_text(path))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
 
 def _read_text(path: Path, what: str) -> str:
@@ -50,7 +50,7 @@ def _read_text(path: Path, what: str) -> str:
         return read_user_text(path)
     except OSError as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
 
 def _ref(query_id: str) -> str:
@@ -129,6 +129,8 @@ def show_query(
     if check:
         reason = f" ({check['reason']})" if check.get("reason") else ""
         typer.echo(f"Daily check:     {check['health']}{reason}, last run {check.get('last_check_at') or 'never'}")
+        if check.get("inputs_changed"):
+            typer.echo(f"Inputs changed since certification: {', '.join(check['inputs_changed'])}")
     typer.echo("Parameters:")
     typer.echo(json_lib.dumps(data["parameters"], indent=2))
     if data.get("inputs"):
@@ -357,6 +359,8 @@ def run_query(
             f"Input {meta['name']}: {meta['row_count']} rows in {meta['pages']} page(s), fetched {meta['fetched_at']}",
             err=True,
         )
+        if meta.get("missing_columns"):
+            typer.echo(f"Input {meta['name']}: no row had {', '.join(meta['missing_columns'])}", err=True)
     scope_note = row_scope_note(data.get("row_scope"))
     if scope_note:
         typer.echo(scope_note, err=True)

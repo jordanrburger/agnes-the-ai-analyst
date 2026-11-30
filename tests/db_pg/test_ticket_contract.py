@@ -142,111 +142,32 @@ def test_revoke_session_invalidates_all_tickets_for_session(repo):
     assert repo.resolve(other) is not None
 
 
-def test_revoke_session_spares_long_lived_credentials(repo):
-    """The lifecycle sweep must not kill a credential its holder cannot replace.
+def test_purge_expired_drops_only_the_sessions_expired_tickets(repo):
+    expired = repo.mint("chat_5", "main", ttl_seconds=-1)
+    live = repo.mint("chat_5", "main")
+    other_expired = repo.mint("chat_6", "main", ttl_seconds=-1)
+    repo.purge_expired("chat_5")
 
-    Every `revoke_session` caller is a sandbox-lifecycle sweep (runner spawn /
-    stop / respawn / resume, Slack session reset) meaning "retire the tickets
-    that relay held". The embedded engine's `kai_session` credential is not
-    that: it is minted once per session and its holder has no channel to be
-    handed a new one — and the engine's chat row is an ordinary `chat_sessions`
-    row, so a user opening that conversation in web chat spawned a native
-    runner whose sweep killed the engine's session for good. Found by Devin
-    Review on PR #1235.
-    """
-    credential = repo.mint("chat_sweep", "kai_session")
-    main = repo.mint("chat_sweep", "main")
-    mcp = repo.mint("chat_sweep", "mcp")
+    def rows(session_id):
+        if hasattr(repo, "conn"):
+            return repo.conn.execute(
+                "SELECT count(*) FROM chat_broker_tickets WHERE session_id = ?", [session_id]
+            ).fetchone()[0]
+        import sqlalchemy as sa
 
-    repo.revoke_session("chat_sweep")
+        with repo._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT count(*) FROM chat_broker_tickets WHERE session_id = :s"), {"s": session_id}
+            ).scalar()
 
-    assert repo.resolve(main) is None, "egress tickets are what the sweep is for"
-    assert repo.resolve(mcp) is None
-    assert repo.resolve(credential) is not None, "a long-lived credential must survive the sweep"
-
-    # Exempt from the SWEEP, not from revocation: asked explicitly, it goes.
-    repo.revoke_session_scopes("chat_sweep", ["kai_session"])
-    assert repo.resolve(credential) is None
+    assert repo.resolve(expired) is None
+    assert repo.resolve(live) is not None
+    assert rows("chat_5") == 1
+    assert rows("chat_6") == 1
+    assert repo.resolve(other_expired) is None
 
 
 def test_revoke_session_unknown_session_is_idempotent(repo):
     bystander = repo.mint("chat_bystander", "main")
     repo.revoke_session("never-existed")
     assert repo.resolve(bystander) is not None
-
-
-def test_revoke_session_scopes_spares_other_scopes(repo):
-    """The scope-limited sweep is what lets a caller rotate short-lived egress
-    tickets while keeping a long-lived session credential in another scope
-    (``app/api/kai.py``) — a scope-blind sweep would delete the credential the
-    caller authenticated with."""
-    credential = repo.mint("chat_5", "kai_session")
-    llm = repo.mint("chat_5", "main")
-    mcp = repo.mint("chat_5", "mcp")
-
-    repo.revoke_session_scopes("chat_5", ["main", "mcp"])
-
-    assert repo.resolve(llm) is None
-    assert repo.resolve(mcp) is None
-    # the credential in the untouched scope survives
-    assert repo.resolve(credential) is not None
-
-
-def test_revoke_session_scopes_is_session_scoped(repo):
-    mine = repo.mint("chat_6", "main")
-    theirs = repo.mint("chat_7", "main")
-    repo.revoke_session_scopes("chat_6", ["main"])
-    assert repo.resolve(mine) is None
-    assert repo.resolve(theirs) is not None
-
-
-def test_revoke_session_scopes_empty_deletes_nothing(repo):
-    """Fail safe: an empty scope list must not degrade to "match everything"."""
-    tok = repo.mint("chat_8", "main")
-    repo.revoke_session_scopes("chat_8", [])
-    assert repo.resolve(tok) is not None
-
-
-def test_revoke_session_scopes_unknown_is_idempotent(repo):
-    bystander = repo.mint("chat_bystander", "main")
-    repo.revoke_session_scopes("never-existed", ["main"])
-    assert repo.resolve(bystander) is not None
-
-
-def test_rotate_session_scopes_retires_previous_set_and_spares_other_scopes(repo):
-    credential = repo.mint("chat_rot", "kai_session")
-    first = repo.rotate_session_scopes("chat_rot", ["llm", "kai_mcp"], ttl_seconds=3600)
-    second = repo.rotate_session_scopes("chat_rot", ["llm", "kai_mcp"], ttl_seconds=3600)
-
-    assert set(second) == {"llm", "kai_mcp"}
-    assert all(repo.resolve(token) is None for token in first.values())
-    assert all(repo.resolve(token)["scope"] == scope for scope, token in second.items())
-    assert repo.resolve(credential) is not None
-
-
-def test_concurrent_rotations_leave_exactly_one_live_set(repo):
-    import threading
-
-    rounds = 8
-    barrier = threading.Barrier(rounds)
-    results: list[dict[str, str]] = []
-    errors: list[BaseException] = []
-
-    def rotate() -> None:
-        barrier.wait()
-        try:
-            results.append(repo.rotate_session_scopes("chat_race", ["llm", "kai_mcp", "kai_otlp"], ttl_seconds=3600))
-        except BaseException as exc:
-            errors.append(exc)
-
-    threads = [threading.Thread(target=rotate) for _ in range(rounds)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-    assert not errors
-    live_sets = [tickets for tickets in results if any(repo.resolve(token) for token in tickets.values())]
-    assert len(results) == rounds
-    assert len(live_sets) == 1
-    assert all(repo.resolve(token) is not None for token in live_sets[0].values())

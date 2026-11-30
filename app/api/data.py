@@ -372,7 +372,7 @@ async def download_table(
         _assert_distributable(table_id)
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
         # Same reasoning as `check-access`: a registry read that fails leaves
         # this gate uncleared, and the bytes stay put until it can be read.
         # (Devin Review on #1265.)
@@ -383,7 +383,7 @@ async def download_table(
                 "code": "distribution_check_unavailable",
                 "hint": "Could not read the table registry to check whether this table is distributed. Retry.",
             },
-        )
+        ) from exc
 
     data_dir = _get_data_dir()
     extracts_dir = data_dir / "extracts"

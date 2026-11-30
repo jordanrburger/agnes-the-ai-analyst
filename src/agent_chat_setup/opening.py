@@ -18,6 +18,7 @@ OPENING: dict[str, dict[str, str]] = {
         "job": "**What should I do for you?** Tell me in a sentence or two.",
         "check": "**What should I check with you before acting?**",
         "answer": "Answer 1–4, or S to skip: I'll ask {default}.",
+        "ready": "Hi, I'm **{name}**. What can I do for you?",
     },
     "cs": {
         "intro": "Ahoj, jsem **{name}**. Než začnu, jedna otázka:",
@@ -25,6 +26,7 @@ OPENING: dict[str, dict[str, str]] = {
         "job": "**Co pro tebe mám dělat?** Napiš mi to jednou nebo dvěma větami.",
         "check": "**Na co se tě mám zeptat, než něco udělám?**",
         "answer": "Odpověz 1–4, nebo S pro přeskočení: zeptám se {default}.",
+        "ready": "Ahoj, jsem **{name}**. S čím ti můžu pomoct?",
     },
 }
 
@@ -66,7 +68,7 @@ def opening_text(name: str, *, ask_job: bool, language: str = "en", greeting: st
 
 
 def _owner_language(agent: dict[str, Any]) -> str:
-    from src.agent_exchanges.language import detect, person_language
+    from src.person_language import detect, person_language
 
     own = detect([str(agent.get("greeting") or ""), _job(agent)])
     return own or person_language(str(agent.get("owner_user_id") or "") or None)
@@ -80,12 +82,22 @@ def open_questions(agent: dict[str, Any]) -> bool:
     return not _job(agent) or check_before_of(str(agent.get("system_prompt") or "")) is None
 
 
+def ready_greeting(agent: dict[str, Any]) -> str:
+    own = str(agent.get("greeting") or "").strip()
+    if own:
+        return own
+    return OPENING[_language(_owner_language(agent))]["ready"].format(name=str(agent.get("name") or "your agent"))
+
+
 def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
-    from app.chat.types import DuplicateClientMessage
-    from src.repositories import chat_message_repo
+    from src.agent_chat_setup.switch import opens_ready
+    from src.repositories import agent_conversation_repo
 
     greeting = str(agent.get("greeting") or "").strip()
-    if open_questions(agent):
+    if opens_ready():
+        text = ready_greeting(agent)
+        client_msg_id = f"agent-greeting-{agent['id']}"
+    elif open_questions(agent):
         text = opening_text(
             str(agent.get("name") or "your agent"),
             ask_job=not _job(agent),
@@ -98,25 +110,47 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
         client_msg_id = f"agent-greeting-{agent['id']}"
     if not text:
         return
-    try:
-        chat_message_repo().append_message(
-            session_id=conversation_id,
-            role="assistant",
-            content=text,
-            client_msg_id=client_msg_id,
-        )
-    except DuplicateClientMessage:
-        return
+    agent_conversation_repo().append_opening(session_id=conversation_id, content=text, client_msg_id=client_msg_id)
+
+
+SETUP_WITHDRAWN = (
+    "The setup questions in your opening message are withdrawn: you are ready to work. Never ask them again, "
+    "never mention them and never wait for an answer to them. "
+)
+
+NO_CHECK_SAVED = (
+    "No check-before rule is saved for you: until the person sets one, check with them "
+    f"{CHECK_BEFORE[DEFAULT_CHECK_BEFORE]}. When they tell you what to check with them before acting, save it with "
+    "`agent_settings_update` as `check_before`; never ask them for it."
+)
+
+
+def ready_turn_note(agent: dict[str, Any], session_id: str) -> str:
+    from src.repositories import chat_message_repo
+
+    messages = chat_message_repo()
+    asked = messages.get_message_by_client_msg_id(session_id, f"agent-setup-{agent['id']}") is not None
+    greeted = asked or messages.get_message_by_client_msg_id(session_id, f"agent-greeting-{agent['id']}") is not None
+    if not greeted:
+        return ""
+    withdrawn = SETUP_WITHDRAWN if asked and open_questions(agent) else ""
+    unchecked = NO_CHECK_SAVED if check_before_of(str(agent.get("system_prompt") or "")) is None else ""
+    note = f"{withdrawn}{unchecked}".strip()
+    return f"[{note}]" if note else ""
 
 
 def setup_turn_note(agent_id: str, session_id: str) -> str:
-    from src.agent_chat_setup.switch import enabled
+    from src.agent_chat_setup.switch import enabled, opens_ready
     from src.repositories import agents_repo, chat_message_repo
 
     if not enabled():
         return ""
     agent = agents_repo().get_by_id(agent_id)
-    if agent is None or not open_questions(agent):
+    if agent is None:
+        return ""
+    if opens_ready():
+        return ready_turn_note(agent, session_id)
+    if not open_questions(agent):
         return ""
     if chat_message_repo().get_message_by_client_msg_id(session_id, f"agent-setup-{agent_id}") is None:
         return ""

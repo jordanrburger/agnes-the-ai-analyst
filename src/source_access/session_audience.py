@@ -308,6 +308,29 @@ def repository_touched_ids(session_ids: list[str]) -> set[str]:
         return set(wanted)
 
 
+def private_ids(session_ids: list[str]) -> set[str]:
+    wanted = [sid for sid in dict.fromkeys(session_ids) if sid]
+    if not wanted:
+        return set()
+    from src.repositories import chat_session_repo, use_pg
+
+    if not use_pg():
+        return set()
+    try:
+        return set(chat_session_repo().private_ids(wanted))
+    except Exception:  # noqa: BLE001
+        logger.warning("session audience: could not read which sessions are private")
+        return set(wanted)
+
+
+def withheld_from_admins_ids(session_ids: list[str]) -> set[str]:
+    return repository_touched_ids(session_ids) | private_ids(session_ids)
+
+
+def withheld_from_admins(session_id: str | None) -> bool:
+    return repository_touched(session_id) or is_private(session_id)
+
+
 def mark_repository_touched(session_ids: list[str]) -> None:
     wanted = [sid for sid in dict.fromkeys(session_ids) if sid]
     if not wanted:

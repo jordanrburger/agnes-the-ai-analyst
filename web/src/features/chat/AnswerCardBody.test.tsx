@@ -73,6 +73,13 @@ describe('AnswerCardBody', () => {
     }
   })
 
+  it('shows each change once, without repeating the arrow the chip draws', () => {
+    renderBody(ANSWER, HEADLINE)
+    const tile = within(screen.getByRole('article'))
+    expect(tile.getByText('6% vs Q2')).toBeInTheDocument()
+    expect(tile.queryByText(/↑/)).not.toBeInTheDocument()
+  })
+
   it('opens the claim a bullet cites and drops a citation with no claim', async () => {
     const onOpen = renderBody(ANSWER, HEADLINE)
 

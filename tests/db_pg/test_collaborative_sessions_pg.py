@@ -18,7 +18,6 @@ def channels_on(monkeypatch):
     on = ("agent_conversations", "chat_channels", "channel_shared_context")
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
 
 
 def _session_with_bob(world) -> dict:

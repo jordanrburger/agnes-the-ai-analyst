@@ -38,11 +38,12 @@ Your admin decides who gets access to what. To ask for more data, see
 | Claude Code and Codex sessions as they happen | Sent live by the client once you run `agnes telemetry enable` or an administrator sets it up on your machine | [Activity center](/me/activity), Sessions view; admins in Sessions, or only people with Transcript access (see below) |
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
+| Your usage on a Claude Enterprise seat: counts per day and product, never the text | Anthropic's reports, only on instances that connect Claude Enterprise | [Activity center](/me/activity), when the data package is shared with you; admins, and anyone the table's row rule lets read your rows, who also see your name and figures on the Claude Enterprise (seat) leaderboard when the leaderboard is on |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | A shadow run of an agent run: its answer and how it compared with the real answer | Only when an admin turns on shadow runs, which repeat some read-only runs of agents on tools only on other models; see [Running an agent without a sandbox](/documentation/agents#running-an-agent-without-a-sandbox) | Not shown to people; admins |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
-| How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, written once a day to a Storage bucket the operator chose, an account id only beside a person's spend and daily spend cap refusals, never email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
+| How the instance as a whole runs, as totals per day, the setting of each feature switch, plus a few lists of recent calls and sessions with opaque ids, written once a day to a Storage bucket the operator chose, an account id only beside a person's spend, recent model calls and daily spend cap refusals, never email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
 
 ### Claude Code sessions and `agnes push`
 
@@ -154,12 +155,12 @@ be erased or not checked yet, never its scores.
 
 #### When your workspace's export policy is off
 
-When your administrator has turned on *Apply the workspace export policy to
-telemetry*, `"session_content_export": false` also reaches live session
-telemetry. A session started in that workspace is marked private as it starts,
-so the server erases its content and keeps what arrives later without it. Your
-usage still counts, which also keeps you within any telemetry requirement your
-group has. The session gets no analysis and no memory signals.
+When your workspace policy sets `"session_content_export": false`, live
+telemetry marks a session private as it starts. The server erases its content
+and keeps what arrives later without it. Your usage still counts, which also
+keeps you within any telemetry requirement your group has. The session gets no
+analysis and no memory signals. Agnes servers support this policy; `agnes
+update` installs the workspace hook that applies it.
 
 What this does not do:
 
@@ -176,8 +177,8 @@ What this does not do:
   but only once you have trusted the {{ brand }} hooks; until then nothing is
   marked.
 - **It starts with the next session.** A session already running stays as it
-  is; use `/agnes-private` for that one. After your administrator turns this on,
-  your workspace picks it up on its next `agnes update`.
+  is; use `/agnes-private` for that one. The workspace hook is installed or
+  refreshed on the next `agnes update`.
 - **If the server can't be reached when the session starts,** the session is
   still on your private list and `agnes push` and `agnes update` keep telling the
   server. Until one gets through, any content that reached the server stays there.
@@ -301,7 +302,7 @@ Otherwise, other people can't open your conversations.
 
 Some organizations turn on super admin mode, so that the people who run
 {{ brand }} are not automatically the people who may read what colleagues typed
-into it. The Admin role is then called Content admin, and there are two rights
+into it. The Admin role is then called Content admin, and there are three rights
 that only a **super admin** can hand out:
 
 - **Transcript access** to read other people's conversations and what is
@@ -309,8 +310,13 @@ that only a **super admin** can hand out:
   agent runs, opening {{ brand }} as another person).
 - **Audit log access** to read the audit trail of everyone, except the entries
   recording what went into a person's own memory, which only that person sees.
+- **Full data access** to read every row of a table that has a row policy and
+  every document, whatever the policy or the SharePoint permission says. Nobody
+  holds it without a grant, not even a super admin. A Content admin without it
+  reads rows like anyone else does, filtered by the table's row policy, and
+  documents by their own SharePoint permissions.
 
-A Content admin without them still sees how {{ brand }} is used (sessions,
+A Content admin without the first two still sees how {{ brand }} is used (sessions,
 tokens, cost, tools, adoption), and everyone still reads their own audit
 entries. Your private artifacts, collections, uploaded files, data apps,
 private skills and agents are then opened only by you, the people you share
@@ -370,10 +376,10 @@ admins'. A session you marked private with `/agnes-private` (Codex:
 
 ## Your conversations and shared knowledge
 
-When your admin has turned on corporate memory, session analysis notes the
+When your admin has turned on company memory, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
-that other analysts draw on, but only after an admin or a domain curator
+that other analysts draw on, but only after an admin or a domain owner
 reviews and approves them; the reviewer sees the short quote from your
 conversation that supports the proposal. Sessions your tools send as live telemetry are
 analysed the same way as uploaded ones. A session marked private with

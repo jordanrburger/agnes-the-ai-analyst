@@ -276,6 +276,15 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
         report.append({"stage": name, "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
 
 
+def _step_open_items() -> None:
+    from cli.commands.open_items import refresh_cache
+
+    try:
+        refresh_cache()
+    except Exception:  # noqa: BLE001
+        return
+
+
 def _step_server_features() -> None:
     from cli.lib.server_features import refresh_server_features
 
@@ -1159,7 +1168,7 @@ def update(
             typer.echo("agnes update — convergence report:")
             for step in report:
                 typer.echo(f"  [{step['status']}] {step['stage']}: {step['detail']}")
-        raise typer.Exit(0)
+        raise typer.Exit(0) from exc
 
     with acquire_path_or_skip(lock_file) as lock, blip_retries():
         if lock is None:
@@ -1282,6 +1291,7 @@ def update(
         # cwd writes) and also when workspace is None.
         _run_step("global", lambda: _step_global(report=report, quiet=step_quiet), report)
         _run_step("telemetry", lambda: _step_telemetry(report=report), report)
+        _run_step("open-items", _step_open_items, report)
 
         entry = {
             "started": started,

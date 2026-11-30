@@ -66,6 +66,8 @@ def insert_message_on(
     turn_id: Optional[str],
     client_msg_id: Optional[str],
     spend_usd: Optional[float] = None,
+    sender_agent_id: Optional[str] = None,
+    sender_session_id: Optional[str] = None,
 ) -> None:
     conn.execute(
         sa.text(
@@ -73,12 +75,12 @@ def insert_message_on(
             "(id, session_id, role, content, tool_calls, parts, tokens_in, "
             "tokens_out, cache_read_tokens, cache_creation_tokens, "
             "llm_calls, llm_duration_ms, llm_ttfb_ms, spend_usd, "
-            "model, sender_email, turn_id, client_msg_id, created_at) "
+            "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at) "
             "VALUES (:id, :session_id, :role, :content, "
             "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
             ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
             ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, :spend_usd, "
-            ":model, :sender_email, :turn_id, :client_msg_id, :created_at)"
+            ":model, :sender_email, :turn_id, :client_msg_id, :sender_agent_id, :sender_session_id, :created_at)"
         ),
         {
             "id": msg_id,
@@ -99,6 +101,8 @@ def insert_message_on(
             "sender_email": sender_email,
             "turn_id": turn_id,
             "client_msg_id": client_msg_id,
+            "sender_agent_id": sender_agent_id,
+            "sender_session_id": sender_session_id,
             "created_at": now,
         },
     )
@@ -134,6 +138,8 @@ class ChatMessagePgRepository:
         turn_id: Optional[str] = None,
         client_msg_id: Optional[str] = None,
         spend_usd: Optional[float] = None,
+        sender_agent_id: Optional[str] = None,
+        sender_session_id: Optional[str] = None,
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
         now = datetime.now(timezone.utc)
@@ -158,6 +164,8 @@ class ChatMessagePgRepository:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
                 spend_usd=spend_usd,
+                sender_agent_id=sender_agent_id,
+                sender_session_id=sender_session_id,
             )
         except sa.exc.IntegrityError as exc:
             # The partial unique index of migration 0133: this submit id
@@ -184,6 +192,8 @@ class ChatMessagePgRepository:
             sender_email=sender_email,
             turn_id=turn_id,
             client_msg_id=client_msg_id,
+            sender_agent_id=sender_agent_id,
+            sender_session_id=sender_session_id,
             created_at=now,
         )
 
@@ -209,6 +219,8 @@ class ChatMessagePgRepository:
         turn_id: Optional[str],
         client_msg_id: Optional[str],
         spend_usd: Optional[float],
+        sender_agent_id: Optional[str] = None,
+        sender_session_id: Optional[str] = None,
     ) -> None:
         with self._engine.begin() as conn:
             if role == "user":
@@ -234,6 +246,8 @@ class ChatMessagePgRepository:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
                 spend_usd=spend_usd,
+                sender_agent_id=sender_agent_id,
+                sender_session_id=sender_session_id,
             )
 
     @staticmethod
@@ -311,7 +325,7 @@ class ChatMessagePgRepository:
                 "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                 "tokens_out, cache_read_tokens, cache_creation_tokens, "
                 "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
+                "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
                 "WHERE session_id = :session_id"
             )
             params: dict = {"session_id": session_id}
@@ -349,6 +363,8 @@ class ChatMessagePgRepository:
                 sender_email=r["sender_email"],
                 turn_id=r["turn_id"],
                 client_msg_id=r["client_msg_id"],
+                sender_agent_id=r["sender_agent_id"],
+                sender_session_id=r["sender_session_id"],
                 created_at=r["created_at"],
             )
             for r in rows
@@ -369,7 +385,7 @@ class ChatMessagePgRepository:
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
                         "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
                         "WHERE session_id = :session_id ORDER BY created_at DESC LIMIT :limit"
                     ),
                     {"session_id": session_id, "limit": limit},
@@ -396,10 +412,25 @@ class ChatMessagePgRepository:
                 sender_email=r["sender_email"],
                 turn_id=r["turn_id"],
                 client_msg_id=r["client_msg_id"],
+                sender_agent_id=r["sender_agent_id"],
+                sender_session_id=r["sender_session_id"],
                 created_at=r["created_at"],
             )
             for r in rows
         ]
+
+    def count_agent_messages_since(self, session_id: str, since: datetime) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM chat_messages WHERE session_id = :session_id "
+                        "AND sender_agent_id IS NOT NULL AND created_at >= :since"
+                    ),
+                    {"session_id": session_id, "since": since},
+                ).scalar()
+                or 0
+            )
 
     def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
         """The user row a web submit landed as, or ``None`` while it has not
@@ -413,7 +444,7 @@ class ChatMessagePgRepository:
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
                         "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
                         "WHERE session_id = :session_id AND client_msg_id = :client_msg_id LIMIT 1"
                     ),
                     {"session_id": session_id, "client_msg_id": client_msg_id},
@@ -441,6 +472,8 @@ class ChatMessagePgRepository:
             sender_email=r["sender_email"],
             turn_id=r["turn_id"],
             client_msg_id=r["client_msg_id"],
+            sender_agent_id=r["sender_agent_id"],
+            sender_session_id=r["sender_session_id"],
             created_at=r["created_at"],
         )
 
@@ -788,7 +821,7 @@ class ChatMessagePgRepository:
                     sa.text(
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
                         "cache_read_tokens, cache_creation_tokens, llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
                         "WHERE session_id = :session_id AND turn_id = :turn_id AND role = 'assistant' "
                         "ORDER BY created_at DESC, id DESC LIMIT 1"
                     ),
@@ -817,6 +850,8 @@ class ChatMessagePgRepository:
             sender_email=r["sender_email"],
             turn_id=r["turn_id"],
             client_msg_id=r["client_msg_id"],
+            sender_agent_id=r["sender_agent_id"],
+            sender_session_id=r["sender_session_id"],
             created_at=r["created_at"],
         )
 
@@ -909,7 +944,7 @@ class ChatMessagePgRepository:
                     sa.text(
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
-                        "model, sender_email, turn_id, client_msg_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
                         "WHERE session_id = ANY(:session_ids) ORDER BY session_id ASC, created_at ASC"
                     ),
                     {"session_ids": list(session_ids)},
@@ -935,6 +970,8 @@ class ChatMessagePgRepository:
                     sender_email=r["sender_email"],
                     turn_id=r["turn_id"],
                     client_msg_id=r["client_msg_id"],
+                    sender_agent_id=r["sender_agent_id"],
+                    sender_session_id=r["sender_session_id"],
                     created_at=r["created_at"],
                 )
             )

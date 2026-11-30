@@ -6,7 +6,6 @@ import binascii
 import contextlib
 import contextvars
 import io
-import json
 import logging
 import math
 from collections import Counter
@@ -340,35 +339,6 @@ def with_image_summary(text: str, outcome: ImageOutcome, *, tool_name: str = "")
         "the model. Narrow the request (a smaller page, a section, specific ids) to see the rest.]"
     )
     return (text[: max(0, room - len(note))] + note + summary)[:cap]
-
-
-def without_image_data_in_text(text: str) -> str:
-    if not text.lstrip().startswith(("{", "[")):
-        return text
-    try:
-        parsed = json.loads(text)
-        if not isinstance(parsed, (dict, list)):
-            return text
-        stripped = without_image_data(parsed)
-        if stripped == parsed:
-            return text
-        return json.dumps(stripped, ensure_ascii=False)
-    except RecursionError:
-        return UNCHECKABLE_OUTPUT
-    except ValueError:
-        return text
-
-
-UNCHECKABLE_OUTPUT = "[tool output omitted: too deeply nested to check for image data]"
-
-
-def scrub_tool_output(output: Any) -> Any:
-    if isinstance(output, str):
-        return without_image_data_in_text(output)
-    try:
-        return without_image_data(output)
-    except RecursionError:
-        return UNCHECKABLE_OUTPUT
 
 
 def _is_image_block(value: Mapping[str, Any]) -> bool:

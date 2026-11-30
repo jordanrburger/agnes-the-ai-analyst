@@ -15,7 +15,7 @@ from app.auth.access import require_wallet_spending_enabled
 from app.auth.dependencies import is_person_token_payload, get_current_user, is_local_dev_mode
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_binding import request_chat_session_id
-from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
+from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, DataAppViewerPrincipal
 from src.repositories import chat_session_repo, wallet_finance_repo
 from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilter
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
@@ -103,7 +103,7 @@ def _refuse(code: str, message: str) -> HTTPException:
 
 
 def resolve_history_scope(request: Request, user: Any) -> HistoryScope:
-    if isinstance(user, DataAppViewerPrincipal):
+    if isinstance(user, DataAppViewerPrincipal | ChannelAnswerPrincipal):
         raise _refuse("wallet_history_not_available", "This credential cannot read purchase history.")
     if agent_id_from_request(request):
         raise _refuse(
@@ -158,7 +158,9 @@ REDACTED_SEGMENT = "…"
 def _looks_like_secret(segment: str) -> bool:
     if _SECRET_PREFIX.match(segment):
         return True
-    return bool(_SECRET_CHARS.match(segment)) and any(c.isalpha() for c in segment) and any(c.isdigit() for c in segment)
+    return (
+        bool(_SECRET_CHARS.match(segment)) and any(c.isalpha() for c in segment) and any(c.isdigit() for c in segment)
+    )
 
 
 def _redact_path(path: str) -> str:
@@ -246,9 +248,7 @@ def list_my_purchases(
     effective_agent = scope.agent_id or agent_id
     since, until = _utc(since), _utc(until)
     if since is not None and until is not None and since >= until:
-        raise HTTPException(
-            status_code=422, detail={"code": "invalid_query", "message": "since must be before until."}
-        )
+        raise HTTPException(status_code=422, detail={"code": "invalid_query", "message": "since must be before until."})
     states = tuple(sorted(set(status)))
     applied = {
         "scope": scope.view["kind"],
@@ -286,7 +286,12 @@ def list_my_purchases(
         },
         "next_cursor": next_cursor,
         "last_page": next_cursor is None,
-        "applied_filters": {"agent_id": effective_agent, "status": list(states) or None, "since": since, "until": until},
+        "applied_filters": {
+            "agent_id": effective_agent,
+            "status": list(states) or None,
+            "since": since,
+            "until": until,
+        },
         "untrusted_fields": UNTRUSTED_FIELDS,
         "as_of": history.as_of,
     }

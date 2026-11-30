@@ -37,8 +37,9 @@ def idempotency_key(offer_id: str) -> str:
     return f"run-card:{offer_id}"
 
 
-def workflow_path(artifact_id: str) -> str:
-    return f"/workflows/{quote(artifact_id, safe='')}"
+def workflow_path(artifact_id: str, instance: bool = False) -> str:
+    home = "/admin/service-workflows" if instance else "/workflows"
+    return f"{home}/{quote(artifact_id, safe='')}"
 
 
 def _one_line(text: Any) -> str | None:
@@ -142,16 +143,20 @@ def _no_start(owner_name: str | None, deputy: bool) -> tuple[str, str]:
     return "not_owner", f"Only its owner starts a run, and its Editors start a test run.{ask}"
 
 
-def _run_ref(row: dict[str, Any] | None, person_id: str, artifact_id: str, opens: bool) -> dict[str, Any] | None:
+def _run_ref(
+    row: dict[str, Any] | None, person_id: str, artifact_id: str, opens: bool, instance: bool
+) -> dict[str, Any] | None:
     if row is None or row.get("initiator_user_id") != person_id:
         return None
-    path = workflow_path(artifact_id)
-    href = f"{path}?tab=runs&run={quote(str(row['id']), safe='')}" if opens else f"{path}/form"
+    run = quote(str(row["id"]), safe="")
+    href = (
+        f"{workflow_path(artifact_id, instance)}?tab=runs&run={run}" if opens else f"{workflow_path(artifact_id)}/form"
+    )
     return {"id": row["id"], "mode": row["mode"], "state": row["state"], "href": href}
 
 
 def _started(
-    offer_id: str, activation_ids: list[str], artifact_id: str, person_id: str, opens: bool
+    offer_id: str, activation_ids: list[str], artifact_id: str, person_id: str, opens: bool, instance: bool
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     from src.repositories import workflow_activations_repo, workflow_runs_repo
 
@@ -168,9 +173,14 @@ def _started(
             person_id,
             artifact_id,
             opens,
+            instance,
         )
         test = test or _run_ref(
-            repo.find_latest_by_trigger_family(activation_id, "manual", f"test:{key}"), person_id, artifact_id, opens
+            repo.find_latest_by_trigger_family(activation_id, "manual", f"test:{key}"),
+            person_id,
+            artifact_id,
+            opens,
+            instance,
         )
     return live, test
 
@@ -224,7 +234,9 @@ def card(
         test_reason = test_reason or refusal[1]
     opens = deputy or (person_level is not None and at_least(person_level, "manage"))
     offered = [value for value in (activation_id, (activation or {}).get("id")) if value]
-    started_live, started_test = _started(offer, offered, artifact_id, person_id, opens) if offer_id else (None, None)
+    started_live, started_test = (
+        _started(offer, offered, artifact_id, person_id, opens, instance) if offer_id else (None, None)
+    )
     path = workflow_path(artifact_id)
     usd = (definition.get("budget") or {}).get("usd") if reads else None
     to_form = declares and (submitter or person_id == owner_id)
@@ -245,7 +257,7 @@ def card(
         "refusal": None if refusal is None else {"code": refusal[0], "message": refusal[1]},
         "started_live": started_live,
         "started_test": started_test,
-        "href": f"{path}/form" if to_form else path,
+        "href": f"{path}/form" if to_form else workflow_path(artifact_id, instance),
         "expires_at": expires_at,
         "expired": moment >= expires_at,
     }

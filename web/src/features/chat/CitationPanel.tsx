@@ -1,5 +1,5 @@
-import { Button, Link } from '@keboola/design'
-import { ArrowLeft, ExternalLink } from '@keboola/design/icons'
+import { Button } from '@keboola/design'
+import { ArrowLeft } from '@keboola/design/icons'
 import { useEffect } from 'react'
 import { StateView } from '../../patterns'
 import { SidePanel } from '../../patterns/SidePanel'
@@ -9,6 +9,8 @@ import { CitationBody } from './CitationBody'
 import { httpHref, readableRef } from './sources'
 import type { PreviewTarget } from './sessionFiles'
 import type { CitationPane } from './useCitationPane'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const DENIED = 'It is outside what you have access to.'
 
@@ -45,16 +47,14 @@ export const CitationPanel = ({
     href || source ? (
       <div className="tw:flex tw:flex-wrap tw:gap-4">
         {href && (
-          <Link href={href} target="_blank" rel="noopener">
+          <AppLink href={href} external className={TEXT_LINK}>
             {citation?.href_label || 'Open the full page'}
-            <ExternalLink aria-hidden size={14} />
-          </Link>
+          </AppLink>
         )}
         {source && (
-          <Link href={source} target="_blank" rel="noopener noreferrer">
+          <AppLink href={source} external className={TEXT_LINK}>
             Open in source
-            <ExternalLink aria-hidden size={14} />
-          </Link>
+          </AppLink>
         )}
       </div>
     ) : undefined

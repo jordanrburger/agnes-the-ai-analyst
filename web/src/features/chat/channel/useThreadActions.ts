@@ -49,16 +49,16 @@ export const useThreadActions = ({
 
   const post = useMutation({
     mutationFn: (text: string) => client.post(thread.id, text),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const stopTurn = useMutation({
     mutationFn: (turnId: string) => client.stop(turnId),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const update = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.updateThread(thread.id, body),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
 
   const earlier = useMutation({
@@ -67,7 +67,7 @@ export const useThreadActions = ({
       const after = Math.max(0, upto - PAGE)
       return client.messages(thread.id, after, upto - after)
     },
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
 
   const loadEarlier = async (firstSeq: number): Promise<void> => {

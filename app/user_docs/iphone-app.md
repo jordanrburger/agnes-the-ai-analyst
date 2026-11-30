@@ -86,6 +86,23 @@ you open it. A link to an artifact opens in the app for the server it
 belongs to, switching to it if needed; a link the app cannot place opens in
 Safari.
 
+### Links tapped in other apps
+
+If your server is set up for it, a link to an artifact (an address with `/p/`)
+that you tap in another app, for example in Mail or a chat, opens the artifact
+here, on its Page, version, section or comment. A link with campaign tags
+(`utm_…`), and a link you open by typing it in the browser, stays in the browser.
+
+- If a sheet is open in the app, or switching servers would drop a message you
+  have not sent, the app asks first: **Open**, **Open in Browser** or **Not now**.
+- If you are not signed in to the server of the link, choose **Open in Browser**
+  or **Sign in**. After you sign in the artifact opens, within 10 minutes; if you cancel, it does not.
+- If you do not have access, the link opens in the browser. Without a connection
+  the app says so and offers **Try again**.
+- When the app has sent an artifact to the browser, the next link to it within two
+  minutes also goes to the browser, once, so that signing in there does not bring you back here.
+- To always use the browser for such links, hold one and choose to open it in Safari.
+
 If you used the app before this version, you stay signed in to your server
 and keep its notifications after the update.
 

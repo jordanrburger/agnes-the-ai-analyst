@@ -30,6 +30,8 @@
   var waiting = [];
   var inflight = new Map();
   var subscribed = false;
+  var dataFingerprint = null;
+  var TICKING_FIELDS = { stale_seconds: true, auto_refresh_due: true };
   var listening = false;
   var expiryTimer = null;
   var expiryAt = 0;
@@ -64,9 +66,9 @@
     "agnes-table th.agnes-num,agnes-table td.agnes-num{text-align:right;font-variant-numeric:tabular-nums}",
     ".agnes-chart-box{position:relative;height:var(--agnes-chart-height,320px);width:100%;max-width:100%;min-width:0;overflow:hidden}",
     ".agnes-chart-box canvas{max-width:100%}",
-    "agnes-provenance dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:.2rem .8rem}",
+    "agnes-provenance dl{margin:0;display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);gap:.2rem .8rem}",
     "agnes-provenance dt{color:var(--agnes-muted,var(--ds-muted,#667085))}",
-    "agnes-provenance dd{margin:0}",
+    "agnes-provenance dd{margin:0;overflow-wrap:anywhere}",
     "agnes-action{display:inline-block;margin:0 1rem 1rem 0}",
     ".agnes-action-link{display:inline-block;padding:.45rem .9rem;border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));font:inherit;font-weight:600;text-decoration:none;color:var(--agnes-text,var(--ds-text,inherit))}"
   ].join("\n");
@@ -257,6 +259,14 @@
     if (!body || !Array.isArray(body.columns)) {
       return { ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null, reason: "Data unavailable" };
     }
+    if (body.columns.length === 0 && !(body.row_count > 0) && !(Array.isArray(body.rows) && body.rows.length) && typeof body.last_error === "string" && body.last_error) {
+      var withheld = /^[a-z0-9_]+$/.test(body.last_error) ? body.last_error.replace(/_/g, " ") : body.last_error;
+      return {
+        ok: false, columns: [], rows: [], truncated: false,
+        verification: body.verification || null, refreshedAt: body.refreshed_at || null,
+        reason: withheld.charAt(0).toUpperCase() + withheld.slice(1)
+      };
+    }
     return {
       echo: body.filters_echo || null,
       resultId: body.filters_echo ? body.result_id || null : null,
@@ -432,13 +442,34 @@
     }, Math.min(expires - Date.now() + 250, MAX_TIMEOUT_MS));
   }
 
+  function fingerprint(freshness) {
+    var state = freshness || {};
+    var queries = (state.queries || []).map(function (query) {
+      var stable = {};
+      Object.keys(query || {}).forEach(function (field) {
+        if (!TICKING_FIELDS[field]) { stable[field] = query[field]; }
+      });
+      return stable;
+    });
+    return JSON.stringify([state.mode || null, state.held || null, !!state.numbers, !!state.disconnected, queries]);
+  }
+
   function subscribe() {
     if (subscribed) { return; }
     subscribed = true;
     window.Agnes.components = window.AgnesComponents;
     var initial = true;
-    window.Agnes.onData(function () {
+    window.Agnes.onData(function (freshness, reason) {
+      var next = fingerprint(freshness);
+      var changed = next !== dataFingerprint;
+      dataFingerprint = next;
       if (initial) { return; }
+      if (!changed && reason === "sync") {
+        registry.slice().forEach(function (el) {
+          if (el._failed) { el.update(); }
+        });
+        return;
+      }
       inflight = new Map();
       refreshAll();
     });
@@ -603,8 +634,10 @@
           }));
         }).then(function (results) {
           if (self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
+          var shown = queryNames(self);
           self._rendered = true;
           self._results = results;
+          self._failed = results.some(function (result, i) { return !!shown[i] && !result.ok; });
           self._waitingKey = null;
           self._shownKey = key;
           self._shownSelection = requested;
@@ -806,6 +839,12 @@
     }
     row("Data as of", formatTime(verification && verification.data_as_of ? verification.data_as_of : result.refreshedAt));
     row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
+    var missing = [];
+    var missingColumns = (verification && verification.missing_columns) || {};
+    Object.keys(missingColumns).forEach(function (input) {
+      missingColumns[input].forEach(function (column) { missing.push(input + "." + column); });
+    });
+    if (missing.length) { row("Input columns missing in every row", missing.join(", ")); }
     if (verification && isVerifiedStatus(verification.status)) {
       if (verification.metric_name) { row("Metric", verification.metric_name); }
       if (verification.approved_by_email) { row("Approved by", verification.approved_by_email); }

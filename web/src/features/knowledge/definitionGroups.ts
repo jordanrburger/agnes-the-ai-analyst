@@ -22,21 +22,21 @@ export type DefinitionGroupKey = 'metric' | 'term' | 'query' | 'model'
 const KIND_LABELS: Record<DefinitionGroupKey, string> = {
   metric: 'Metrics',
   term: 'Terms',
-  query: 'Ready answers',
+  query: 'Certified queries',
   model: 'Semantic models',
 }
 
 const KIND_HINTS: Record<string, string> = {
   Metrics: 'Numbers and how they are calculated.',
   Terms: 'What words mean at your company.',
-  'Ready answers': 'Common questions with an agreed answer.',
+  'Certified queries': 'Common questions with a checked answer agents reuse as is.',
   'Semantic models': 'Where definitions come from: tables, joins and rules.',
 }
 
 export const KIND_SINGULAR: Record<DefinitionGroupKey, string> = {
   metric: 'Metric',
   term: 'Term',
-  query: 'Ready answer',
+  query: 'Certified query',
   model: 'Model',
 }
 
@@ -55,6 +55,8 @@ const KIND_TONES: Record<DefinitionGroupKey, string> = {
 }
 
 const NOT_REVIEWED = REVIEW_WORDS.not_reviewed
+export const definitionKind = (kind: string) => (kind === 'Ready answer' ? 'Certified query' : kind)
+
 export const NEEDS_MY_ACTION = 'Needs you'
 const STATUS_HINTS: Record<string, string> = {
   [NEEDS_MY_ACTION]: 'Waiting on you.',
@@ -162,7 +164,7 @@ export const DEFINITION_GROUPINGS: readonly IndexGrouping<KnowledgeDefinitionRow
     order: Object.values(KIND_LABELS),
     head: (label) => ({ hint: KIND_HINTS[label] }),
   },
-  { id: 'area', label: 'Subject', groupOf: (row) => row.area ?? 'No subject' },
+  { id: 'area', label: 'Category', groupOf: (row) => row.area ?? 'No category' },
   { id: 'model', label: 'Model', groupOf: (row) => row.modelName ?? 'No model' },
   { id: 'owner', label: 'Owner', groupOf: (row) => row.owner ?? 'No owner' },
   { id: 'none', label: 'No grouping' },
@@ -188,7 +190,7 @@ export const DEFINITION_FACETS: readonly Facet<KnowledgeDefinitionRow>[] = [
     order: Object.values(KIND_SINGULAR),
   },
   { key: 'status', label: 'Status', values: (row) => [statusLabel(row)], order: STATUS_ORDER },
-  { key: 'area', label: 'Subject', values: (row) => (row.area ? [row.area] : []) },
+  { key: 'area', label: 'Category', values: (row) => (row.area ? [row.area] : []) },
   { key: 'owner', label: 'Owner', values: (row) => (row.owner ? [row.owner] : []) },
 ]
 

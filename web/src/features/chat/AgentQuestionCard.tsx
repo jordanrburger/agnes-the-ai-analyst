@@ -1,14 +1,7 @@
 import { Button, ButtonInline, Textarea } from '@keboola/design'
 import { MessageCircleIcon } from '@keboola/design/icons'
 import { useState } from 'react'
-import {
-  ChatCard,
-  ChatCardActions,
-  ChatCardHead,
-  ChatOption,
-  MarginNote,
-  MarkBadge,
-} from '../../patterns'
+import { ChatCard, ChatCardActions, ChatCardHead, MarginNote, MarkBadge } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { errorCode, errorStatus, type ChatApi } from './api'
 import {
@@ -35,18 +28,13 @@ export const AgentQuestionCard = ({
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const exchange = current.state === 'open' ? current.exchange : null
   const send = () => {
     const answer = text.trim()
     if (!answer) {
       setError('Write your answer first.')
       return
     }
-    submit(exchange ? `${exchange.edit_prefix}${answer}` : answer)
-  }
-  const edit = () => {
-    setText(exchange?.edit_text ?? '')
-    setWriting(true)
+    submit(answer)
   }
   const submit = (answer: string) => {
     setBusy(true)
@@ -115,33 +103,11 @@ export const AgentQuestionCard = ({
           />
           <ChatCardActions>
             <ButtonInline color="link" onClick={() => setWriting(false)} disabled={busy}>
-              {exchange ? exchange.labels.btn_cancel : 'Cancel'}
+              Cancel
             </ButtonInline>
             <Button size="small" onClick={send} disabled={busy}>
-              {exchange ? exchange.labels.btn_send_edited : 'Send answer'}
+              Send answer
             </Button>
-          </ChatCardActions>
-        </>
-      ) : exchange ? (
-        <>
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            {exchange.choices.map((choice) => (
-              <ChatOption
-                key={choice.answer}
-                label={choice.label}
-                text={choice.text}
-                disabled={busy}
-                onClick={() => submit(choice.answer)}
-              />
-            ))}
-          </div>
-          <ChatCardActions>
-            <ButtonInline color="link" onClick={edit} disabled={busy}>
-              {exchange.labels.btn_edit}
-            </ButtonInline>
-            <ButtonInline color="link" onClick={() => submit('decline')} disabled={busy}>
-              {exchange.labels.btn_decline}
-            </ButtonInline>
           </ChatCardActions>
         </>
       ) : (

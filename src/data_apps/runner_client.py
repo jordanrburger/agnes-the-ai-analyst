@@ -54,6 +54,11 @@ def plain_text_line(text: object, limit: int = RUNNER_DETAIL_MAX_CHARS) -> str:
     return line
 
 
+def comes_back_on_wake(status: dict) -> bool:
+    container = status.get("container")
+    return container == "absent" or (container == "stopped" and status.get("stopped_cleanly") is True)
+
+
 class RunnerUnavailable(RuntimeError):
     pass
 

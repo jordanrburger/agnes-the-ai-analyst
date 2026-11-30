@@ -170,6 +170,14 @@ class AgnesTransportError(Exception):
         self.logfile_path = logfile_path
 
 
+class AdminChangeWaiting(AgnesTransportError):
+    exit_code = 2
+
+    def __init__(self, message: str, request_id: str) -> None:
+        super().__init__(message)
+        self.request_id = request_id
+
+
 class AgnesMaintenanceError(AgnesTransportError):
     def __init__(self, method: str | None, resp: Any):
         super().__init__(maintenance.friendly_message(method, resp))
@@ -659,7 +667,22 @@ def _request(
         raise _translate_transport_error(exc, context=f"{method} {path}", timeout_s=timeout) from exc
     if maintenance.is_maintenance_response(resp):
         raise AgnesMaintenanceError(method, resp)
-    return resp
+    return _wait_for_held_change(path, resp)
+
+
+def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
+    from cli import admin_change_wait
+
+    if admin_change_wait.is_wait_path(path):
+        return resp
+    request_id = admin_change_wait.pending_request_id(resp)
+    if request_id is None:
+        return resp
+    raise AdminChangeWaiting(
+        "The change waits for the person on a card in the chat and has not run. Do not run the command again. "
+        + admin_change_wait.keep_waiting_hint(request_id),
+        request_id,
+    )
 
 
 def api_get(
@@ -745,7 +768,7 @@ _ERROR_DETAIL_TEXT_CAP = 300
 
 
 def error_detail(resp: httpx.Response) -> str:
-    """Human-readable error out of an HTTP error response. Never raises.
+    """Human-readable error out of an HTTP error response.
 
     The app returns FastAPI-style ``{"detail": ...}`` JSON, but the body
     that actually reaches the CLI can be anything — an HTML 403/404 from a
@@ -755,6 +778,10 @@ def error_detail(resp: httpx.Response) -> str:
     """
     if maintenance.is_maintenance_response(resp):
         return maintenance.friendly_message(None, resp)
+    if resp.status_code == 401:
+        from cli.auth_errors import classify_401, response_request
+
+        raise classify_401({"detail": error_detail_object(resp)}, request=response_request(resp))
     try:
         body = resp.json()
     except Exception:

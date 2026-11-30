@@ -10,16 +10,19 @@ import {
 } from '@keboola/design'
 import { Globe, Lock, Search, User, Users } from '@keboola/design/icons'
 import { useId, useState } from 'react'
+import type { ApiClient } from '../../api/client'
 import { ListRow, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import {
   AfterSaving,
+  AllowDataNote,
   BlockedNote,
   CheckFailedNote,
   LeftOutNote,
   OutcomeText,
 } from '../share-dialog/OutcomeNotes'
 import { AccessRow } from './AccessRow'
+import { DataDecisions, RevokeDataButton } from './DataDecisions'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import type { UseArtifactSharing } from './useArtifactSharing'
 import { useChoiceOrientation } from './useChoiceOrientation'
@@ -28,11 +31,13 @@ import { AccessEndField, endedAccess } from './AccessEndField'
 import { FOREIGN_END_REASON } from './sharing'
 
 export function SharingEditor({
+  api,
   sharing,
   ownerLabel,
   brand = 'this instance',
   summaryInEditor = false,
 }: {
+  api: ApiClient
   sharing: UseArtifactSharing
   ownerLabel?: string
   brand?: string
@@ -70,11 +75,17 @@ export function SharingEditor({
   )
   return (
     <div className="tw:flex tw:flex-col tw:gap-6 tw:text-sm">
+      <DataDecisions api={api} sharing={sharing} />
       {summaryInEditor && <SharingSummary sharing={sharing} />}
       <>
         <LeftOutNote people={sharing.leftOut} onDismiss={sharing.dismissLeftOut} />
         <BlockedNote check={sharing.check} linkPending={sharing.linkPending} linkFirst />
         <CheckFailedNote check={sharing.check} />
+        <AllowDataNote
+          count={sharing.waitingCount}
+          saveFirst={sharing.linkUnsaved}
+          onAllow={sharing.startAllowing}
+        />
       </>
       {!sharing.canShare && (
         <p className="tw:m-0 tw:text-muted-foreground">
@@ -287,6 +298,7 @@ export function SharingEditor({
                         }
                       />
                     )}
+                    <RevokeDataButton sharing={sharing} grant={grant} />
                     <Select
                       aria-label={`Role for ${grant.name}`}
                       items={[

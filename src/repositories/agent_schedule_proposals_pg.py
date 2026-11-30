@@ -12,10 +12,13 @@ from src.repositories.agent_schedules_pg import ScheduleConflict, delete_on, ins
 
 _COLUMNS = (
     "id, agent_id, owner_user_id, session_id, name, schedule, timezone, prompt, status, schedule_id, "
-    "action, target_schedule_id, expected_revision, before, created_at, expires_at, decided_at"
+    "action, target_schedule_id, expected_revision, before, applied_revision, applied_in_turn, undone_at, "
+    "created_at, expires_at, decided_at"
 )
 RETRY_WINDOW = timedelta(minutes=2)
 LENIENT_ACTIONS = frozenset({"pause", "delete"})
+INVERSE_ACTION = {"create": "delete", "update": "update", "pause": "resume", "resume": "pause", "delete": "create"}
+TERM_COLUMNS = ("name", "schedule", "timezone", "prompt")
 
 
 class ProposalRefusal(Exception):
@@ -47,7 +50,9 @@ def agent_owned_on(conn: Any, agent_id: str, owner_user_id: str) -> bool:
     return row is not None and row["deleted_at"] is None and str(row["owner_user_id"]) == str(owner_user_id)
 
 
-def agent_block_reason_on(conn: Any, agent_id: str, owner_user_id: str, action: str = "create") -> str | None:
+def agent_block_reason_on(
+    conn: Any, agent_id: str, owner_user_id: str, action: str = "create", default_allowed: bool = False
+) -> str | None:
     row = (
         conn.execute(
             sa.text("SELECT owner_user_id, status, is_default, deleted_at FROM agents WHERE id = :a"),
@@ -60,7 +65,7 @@ def agent_block_reason_on(conn: Any, agent_id: str, owner_user_id: str, action: 
         return "agent_not_found"
     if action in LENIENT_ACTIONS:
         return None
-    if row["is_default"]:
+    if row["is_default"] and not default_allowed:
         return "default_agent"
     if (row["status"] or "") == "draft":
         return "agent_is_draft"
@@ -69,13 +74,85 @@ def agent_block_reason_on(conn: Any, agent_id: str, owner_user_id: str, action: 
     return None
 
 
+def _lock_proposals_on(conn: Any, agent_id: str, owner_user_id: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+        {"k": f"agent-schedule-proposals:{agent_id}:{owner_user_id}"},
+    )
+
+
+def _supersede_on(
+    conn: Any, agent_id: str, owner_user_id: str, target_schedule_id: str | None, name: str, now: datetime
+) -> None:
+    if target_schedule_id is not None:
+        conn.execute(
+            sa.text(
+                "UPDATE agent_schedule_proposals SET status = 'superseded', decided_at = :now "
+                "WHERE agent_id = :a AND owner_user_id = :o AND status = 'pending' "
+                "AND target_schedule_id = :target"
+            ),
+            {"now": now, "a": agent_id, "o": owner_user_id, "target": target_schedule_id},
+        )
+        return
+    conn.execute(
+        sa.text(
+            "UPDATE agent_schedule_proposals SET status = 'superseded', decided_at = :now "
+            "WHERE agent_id = :a AND owner_user_id = :o AND status = 'pending' "
+            "AND action = 'create' AND name = :name"
+        ),
+        {"now": now, "a": agent_id, "o": owner_user_id, "name": name},
+    )
+
+
+def _insert_on(conn: Any, fields: dict[str, Any], now: datetime) -> dict[str, Any]:
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO agent_schedule_proposals
+              (id, agent_id, owner_user_id, session_id, name, schedule, timezone, prompt,
+               status, action, target_schedule_id, expected_revision, before, created_at, expires_at)
+            VALUES
+              (:id, :agent_id, :owner_user_id, :session_id, :name, :schedule, :timezone, :prompt,
+               'pending', :action, :target, :revision, CAST(:before AS JSONB), :now, :expires_at)
+            """
+        ),
+        {
+            **fields,
+            "before": json.dumps(fields["before"]) if fields["before"] is not None else None,
+            "now": now,
+        },
+    )
+    row = (
+        conn.execute(sa.text(f"SELECT {_COLUMNS} FROM agent_schedule_proposals WHERE id = :id"), {"id": fields["id"]})
+        .mappings()
+        .first()
+    )
+    decoded = _decode(row, now)
+    assert decoded is not None
+    return decoded
+
+
+def _revision_on(conn: Any, schedule_id: str) -> int:
+    return int(
+        conn.execute(
+            sa.text("SELECT config_revision FROM agent_schedules WHERE id = :id"), {"id": schedule_id}
+        ).scalar_one()
+    )
+
+
+def _conflict_code(exc: ScheduleConflict) -> str:
+    return "schedule_name_taken" if exc.code == "name_taken" else "schedule_changed"
+
+
 class AgentScheduleProposalsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def agent_block_reason(self, agent_id: str, owner_user_id: str, action: str = "create") -> str | None:
+    def agent_block_reason(
+        self, agent_id: str, owner_user_id: str, action: str = "create", default_allowed: bool = False
+    ) -> str | None:
         with self._engine.connect() as conn:
-            return agent_block_reason_on(conn, agent_id, owner_user_id, action)
+            return agent_block_reason_on(conn, agent_id, owner_user_id, action, default_allowed)
 
     def create(
         self,
@@ -96,11 +173,23 @@ class AgentScheduleProposalsPgRepository:
         before: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(UTC)
+        fields = {
+            "id": id,
+            "agent_id": agent_id,
+            "owner_user_id": owner_user_id,
+            "session_id": session_id,
+            "name": name,
+            "schedule": schedule,
+            "timezone": timezone,
+            "prompt": prompt,
+            "action": action,
+            "target": target_schedule_id,
+            "revision": expected_revision,
+            "before": before,
+            "expires_at": expires_at,
+        }
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
-                {"k": f"agent-schedule-proposals:{agent_id}:{owner_user_id}"},
-            )
+            _lock_proposals_on(conn, agent_id, owner_user_id)
             same = (
                 conn.execute(
                     sa.text(
@@ -133,24 +222,7 @@ class AgentScheduleProposalsPgRepository:
                 decoded_same = _decode(same, now)
                 assert decoded_same is not None
                 return decoded_same, True
-            if target_schedule_id is not None:
-                conn.execute(
-                    sa.text(
-                        "UPDATE agent_schedule_proposals SET status = 'superseded', decided_at = :now "
-                        "WHERE agent_id = :a AND owner_user_id = :o AND status = 'pending' "
-                        "AND target_schedule_id = :target"
-                    ),
-                    {"now": now, "a": agent_id, "o": owner_user_id, "target": target_schedule_id},
-                )
-            else:
-                conn.execute(
-                    sa.text(
-                        "UPDATE agent_schedule_proposals SET status = 'superseded', decided_at = :now "
-                        "WHERE agent_id = :a AND owner_user_id = :o AND status = 'pending' "
-                        "AND action = 'create' AND name = :name"
-                    ),
-                    {"now": now, "a": agent_id, "o": owner_user_id, "name": name},
-                )
+            _supersede_on(conn, agent_id, owner_user_id, target_schedule_id, name, now)
             pending = conn.execute(
                 sa.text(
                     "SELECT COUNT(*) FROM agent_schedule_proposals "
@@ -160,42 +232,50 @@ class AgentScheduleProposalsPgRepository:
             ).scalar_one()
             if int(pending) >= max_pending:
                 raise ProposalRefusal("too_many_pending_proposals", 429)
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO agent_schedule_proposals
-                      (id, agent_id, owner_user_id, session_id, name, schedule, timezone, prompt,
-                       status, action, target_schedule_id, expected_revision, before, created_at, expires_at)
-                    VALUES
-                      (:id, :agent_id, :owner_user_id, :session_id, :name, :schedule, :timezone, :prompt,
-                       'pending', :action, :target, :revision, CAST(:before AS JSONB), :now, :expires_at)
-                    """
-                ),
-                {
-                    "id": id,
-                    "agent_id": agent_id,
-                    "owner_user_id": owner_user_id,
-                    "session_id": session_id,
-                    "name": name,
-                    "schedule": schedule,
-                    "timezone": timezone,
-                    "prompt": prompt,
-                    "action": action,
-                    "target": target_schedule_id,
-                    "revision": expected_revision,
-                    "before": json.dumps(before) if before is not None else None,
-                    "now": now,
-                    "expires_at": expires_at,
-                },
-            )
-            row = (
-                conn.execute(sa.text(f"SELECT {_COLUMNS} FROM agent_schedule_proposals WHERE id = :id"), {"id": id})
-                .mappings()
-                .first()
-            )
-        decoded = _decode(row, now)
-        assert decoded is not None
-        return decoded, False
+            return _insert_on(conn, fields, now), False
+
+    def create_applied(
+        self,
+        *,
+        id: str,
+        agent_id: str,
+        owner_user_id: str,
+        session_id: str,
+        name: str,
+        schedule: str,
+        timezone: str,
+        prompt: str,
+        expires_at: datetime,
+        cap: int,
+        schedule_id: str,
+        default_allowed: bool = False,
+        action: str = "create",
+        target_schedule_id: str | None = None,
+        expected_revision: int | None = None,
+        before: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        fields = {
+            "id": id,
+            "agent_id": agent_id,
+            "owner_user_id": owner_user_id,
+            "session_id": session_id,
+            "name": name,
+            "schedule": schedule,
+            "timezone": timezone,
+            "prompt": prompt,
+            "action": action,
+            "target": target_schedule_id,
+            "revision": expected_revision,
+            "before": before,
+            "expires_at": expires_at,
+        }
+        with self._engine.begin() as conn:
+            _lock_proposals_on(conn, agent_id, owner_user_id)
+            _supersede_on(conn, agent_id, owner_user_id, target_schedule_id, name, now)
+            proposal = _insert_on(conn, fields, now)
+            applied_id, revision = self._apply_on(conn, proposal, owner_user_id, cap, schedule_id, default_allowed, now)
+            return self._stamp(conn, id, "applied", now, applied_id, revision, in_turn=True)
 
     def list_recent(self, agent_id: str, owner_user_id: str, limit: int = 10) -> list[dict[str, Any]]:
         now = datetime.now(UTC)
@@ -267,13 +347,30 @@ class AgentScheduleProposalsPgRepository:
             raise ProposalRefusal("proposal_not_found", 404)
         return proposal
 
-    def _stamp(self, conn: Any, id: str, status: str, now: datetime, schedule_id: str | None = None) -> dict[str, Any]:
+    def _stamp(
+        self,
+        conn: Any,
+        id: str,
+        status: str,
+        now: datetime,
+        schedule_id: str | None = None,
+        revision: int | None = None,
+        in_turn: bool = False,
+    ) -> dict[str, Any]:
         conn.execute(
             sa.text(
-                "UPDATE agent_schedule_proposals SET status = :status, schedule_id = :schedule_id, decided_at = :now "
+                "UPDATE agent_schedule_proposals SET status = :status, schedule_id = :schedule_id, decided_at = :now, "
+                "applied_revision = :revision, applied_in_turn = :in_turn "
                 "WHERE id = :id"
             ),
-            {"status": status, "schedule_id": schedule_id, "now": now, "id": id},
+            {
+                "status": status,
+                "schedule_id": schedule_id,
+                "now": now,
+                "id": id,
+                "revision": revision,
+                "in_turn": in_turn,
+            },
         )
         row = (
             conn.execute(sa.text(f"SELECT {_COLUMNS} FROM agent_schedule_proposals WHERE id = :id"), {"id": id})
@@ -290,17 +387,19 @@ class AgentScheduleProposalsPgRepository:
             proposal = self._lock_owned(conn, id, owner_user_id, now)
             if proposal["status"] in ("declined", "superseded"):
                 return proposal
-            if proposal["status"] == "applied":
+            if proposal["status"] in ("applied", "undone"):
                 raise ProposalRefusal("proposal_already_applied")
             if proposal["status"] == "expired":
                 raise ProposalRefusal("proposal_expired")
             return self._stamp(conn, id, "declined", now)
 
-    def confirm(self, id: str, owner_user_id: str, cap: int, schedule_id: str) -> tuple[dict[str, Any], bool]:
+    def confirm(
+        self, id: str, owner_user_id: str, cap: int, schedule_id: str, default_allowed: bool = False
+    ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
             proposal = self._lock_owned(conn, id, owner_user_id, now)
-            if proposal["status"] == "applied":
+            if proposal["status"] in ("applied", "undone"):
                 if not agent_owned_on(conn, proposal["agent_id"], owner_user_id):
                     raise ProposalRefusal("agent_not_found", 404)
                 return proposal, False
@@ -310,35 +409,133 @@ class AgentScheduleProposalsPgRepository:
                 raise ProposalRefusal("proposal_expired")
             if proposal["status"] == "superseded":
                 raise ProposalRefusal("proposal_superseded")
-            action = proposal["action"]
+            applied_id, revision = self._apply_on(conn, proposal, owner_user_id, cap, schedule_id, default_allowed, now)
+            return self._stamp(conn, id, "applied", now, applied_id, revision), True
+
+    def undo(
+        self, id: str, owner_user_id: str, cap: int, schedule_id: str, default_allowed: bool = False
+    ) -> tuple[dict[str, Any], bool]:
+        now = datetime.now(UTC)
+        with self._engine.begin() as conn:
+            proposal = self._lock_owned(conn, id, owner_user_id, now)
+            if proposal["status"] == "undone":
+                if not agent_owned_on(conn, proposal["agent_id"], owner_user_id):
+                    raise ProposalRefusal("agent_not_found", 404)
+                return proposal, False
+            if proposal["status"] != "applied" or proposal.get("applied_revision") is None:
+                raise ProposalRefusal("proposal_not_undoable")
             lock_agent_shared_on(conn, proposal["agent_id"])
-            blocked = agent_block_reason_on(conn, proposal["agent_id"], owner_user_id, action)
+            inverse = INVERSE_ACTION[proposal["action"]]
+            blocked = agent_block_reason_on(conn, proposal["agent_id"], owner_user_id, inverse, default_allowed)
             if blocked is not None:
                 raise ProposalRefusal(blocked, 404 if blocked == "agent_not_found" else 409)
-            if action == "create":
-                outcome = insert_within_cap_on(
-                    conn,
-                    cap,
-                    id=schedule_id,
-                    agent_id=proposal["agent_id"],
-                    name=proposal["name"],
-                    schedule=proposal["schedule"],
-                    prompt=proposal["prompt"],
-                    timezone=proposal["timezone"],
-                )
-                if outcome == "limit":
-                    raise ProposalRefusal("schedule_limit", 400)
-                if outcome == "name_taken":
-                    raise ProposalRefusal("schedule_name_taken", 409)
-                return self._stamp(conn, id, "applied", now, schedule_id), True
-            target = proposal["target_schedule_id"]
-            expected = proposal["expected_revision"]
             try:
-                self._apply_to_target(conn, proposal, target, expected, now)
+                restored = self._invert_on(conn, proposal, cap, schedule_id, now)
             except ScheduleConflict as exc:
-                code = "schedule_name_taken" if exc.code == "name_taken" else "schedule_changed"
-                raise ProposalRefusal(code, 409) from exc
-            return self._stamp(conn, id, "applied", now, target), True
+                raise ProposalRefusal(_conflict_code(exc), 409) from exc
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_schedule_proposals SET status = 'undone', undone_at = :now, schedule_id = :sid "
+                    "WHERE id = :id"
+                ),
+                {"now": now, "sid": restored, "id": id},
+            )
+            row = (
+                conn.execute(sa.text(f"SELECT {_COLUMNS} FROM agent_schedule_proposals WHERE id = :id"), {"id": id})
+                .mappings()
+                .first()
+            )
+            decoded = _decode(row, now)
+            assert decoded is not None
+            return decoded, True
+
+    def _invert_on(self, conn: Any, proposal: dict[str, Any], cap: int, schedule_id: str, now: datetime) -> str | None:
+        action = proposal["action"]
+        target = proposal["schedule_id"]
+        revision = proposal["applied_revision"]
+        before = proposal.get("before") or {}
+        zone = before["stored_timezone"] if "stored_timezone" in before else before.get("timezone")
+        if action == "create":
+            delete_on(conn, target, revision)
+            return str(target)
+        if action == "pause":
+            update_on(conn, target, {"enabled": True}, reanchor_at=now, expected_revision=revision)
+        elif action == "resume":
+            update_on(conn, target, {"enabled": False}, expected_revision=revision)
+        elif action == "update":
+            update_on(
+                conn,
+                target,
+                {**{column: before[column] for column in TERM_COLUMNS}, "timezone": zone},
+                reanchor_on_cadence_change=True,
+                expected_revision=revision,
+            )
+        if action != "delete":
+            if "home_session_id" in before:
+                conn.execute(
+                    sa.text("UPDATE agent_schedules SET home_session_id = :home WHERE id = :id"),
+                    {"home": before["home_session_id"], "id": target},
+                )
+            return str(target)
+        outcome = insert_within_cap_on(
+            conn,
+            cap,
+            id=schedule_id,
+            agent_id=proposal["agent_id"],
+            name=before["name"],
+            schedule=before["schedule"],
+            prompt=before["prompt"],
+            enabled=bool(before.get("enabled", True)),
+            response_format=before.get("response_format"),
+            timezone=zone,
+            home_session_id=before.get("home_session_id"),
+        )
+        if outcome == "limit":
+            raise ProposalRefusal("schedule_limit", 400)
+        if outcome == "name_taken":
+            raise ScheduleConflict("name_taken")
+        return schedule_id
+
+    def _apply_on(
+        self,
+        conn: Any,
+        proposal: dict[str, Any],
+        owner_user_id: str,
+        cap: int,
+        schedule_id: str,
+        default_allowed: bool,
+        now: datetime,
+    ) -> tuple[str, int]:
+        action = proposal["action"]
+        lock_agent_shared_on(conn, proposal["agent_id"])
+        blocked = agent_block_reason_on(conn, proposal["agent_id"], owner_user_id, action, default_allowed)
+        if blocked is not None:
+            raise ProposalRefusal(blocked, 404 if blocked == "agent_not_found" else 409)
+        if action == "create":
+            outcome = insert_within_cap_on(
+                conn,
+                cap,
+                id=schedule_id,
+                agent_id=proposal["agent_id"],
+                name=proposal["name"],
+                schedule=proposal["schedule"],
+                prompt=proposal["prompt"],
+                timezone=proposal["timezone"],
+            )
+            if outcome == "limit":
+                raise ProposalRefusal("schedule_limit", 400)
+            if outcome == "name_taken":
+                raise ProposalRefusal("schedule_name_taken", 409)
+            return schedule_id, _revision_on(conn, schedule_id)
+        target = proposal["target_schedule_id"]
+        expected = proposal["expected_revision"]
+        try:
+            self._apply_to_target(conn, proposal, target, expected, now)
+        except ScheduleConflict as exc:
+            raise ProposalRefusal(_conflict_code(exc), 409) from exc
+        if action == "delete":
+            return str(target), int(expected)
+        return str(target), _revision_on(conn, str(target))
 
     def _apply_to_target(
         self, conn: Any, proposal: dict[str, Any], target: str | None, expected: int | None, now: datetime
@@ -349,6 +546,7 @@ class AgentScheduleProposalsPgRepository:
         if owner is None or owner[0] != proposal["agent_id"]:
             raise ScheduleConflict("schedule_changed")
         action = proposal["action"]
+        self._keep_for_undo_on(conn, proposal["id"], target)
         if action == "delete":
             delete_on(conn, target, expected)
         elif action == "pause":
@@ -368,3 +566,28 @@ class AgentScheduleProposalsPgRepository:
                 reanchor_on_cadence_change=True,
                 expected_revision=expected,
             )
+
+    def _keep_for_undo_on(self, conn: Any, proposal_id: str, target: str) -> None:
+        held = (
+            conn.execute(
+                sa.text("SELECT response_format, home_session_id, timezone FROM agent_schedules WHERE id = :id"),
+                {"id": target},
+            )
+            .mappings()
+            .first()
+        )
+        if held is None:
+            return
+        fmt = held["response_format"]
+        extra = {
+            "response_format": json.loads(fmt) if isinstance(fmt, str) else fmt,
+            "home_session_id": held["home_session_id"],
+            "stored_timezone": held["timezone"],
+        }
+        conn.execute(
+            sa.text(
+                "UPDATE agent_schedule_proposals SET before = COALESCE(before, '{}'::jsonb) || CAST(:extra AS JSONB) "
+                "WHERE id = :id"
+            ),
+            {"extra": json.dumps(extra), "id": proposal_id},
+        )

@@ -1,4 +1,4 @@
-import { useLocation, useRouteContext } from '@tanstack/react-router'
+import { useLocation, useRouteContext, useRouterState } from '@tanstack/react-router'
 import {
   useCallback,
   useEffect,
@@ -216,13 +216,23 @@ export function AppRail({ nav }: { nav: Nav }) {
 
   useEffect(() => {
     setNavOpen(false)
-    if (adminPage) return
+  }, [pathname, searchStr])
+
+  const shown = useRouterState({ select: (state) => state.resolvedLocation })
+  const leaving = useRouteContext({
+    from: '__root__',
+    select: (context) => context.gate?.state === 'leave',
+  })
+  const shownUrl = shown ? shown.pathname + shown.searchStr : null
+  const shownAdmin = shown ? isAdminPage(nav, railPlace(shown.pathname, shown.searchStr)) : true
+  useEffect(() => {
+    if (!shownUrl || leaving || shownAdmin) return
     try {
-      sessionStorage.setItem(LAST_APP_URL_KEY, pathname + searchStr)
+      sessionStorage.setItem(LAST_APP_URL_KEY, shownUrl)
     } catch {
       return
     }
-  }, [pathname, searchStr, adminPage])
+  }, [shownUrl, leaving, shownAdmin])
 
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 1024px)')
@@ -569,6 +579,15 @@ export function AppRail({ nav }: { nav: Nav }) {
         ) : (
           <>
             <div className="rail-nav rail-nav-top">
+              {can.home_dashboard ? (
+                <Row
+                  id="nav-home"
+                  href="/dashboard"
+                  on={is('home')}
+                  icon={icon('home', is('home'))}
+                  label="Home"
+                />
+              ) : null}
               {can.can_chat ? (
                 <Row
                   id="new-chat"
@@ -591,15 +610,6 @@ export function AppRail({ nav }: { nav: Nav }) {
               {askUnified ? searchRow : null}
               {lookNext ? null : inboxRow}
               {askUnified ? null : searchRow}
-              {can.home_dashboard ? (
-                <Row
-                  id="nav-home"
-                  href="/dashboard"
-                  on={is('home')}
-                  icon={icon('home', is('home'))}
-                  label="Home"
-                />
-              ) : null}
               {lookNext ? inboxRow : null}
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
@@ -705,7 +715,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {knowledge ? (
                 <Row
                   id="nav-knowledge"
-                  href="/knowledge"
+                  href={can.brain_pages ? '/artifacts?origin=brain' : '/knowledge'}
                   on={is('knowledge')}
                   icon={icon('library', is('knowledge'))}
                   label="Brain"

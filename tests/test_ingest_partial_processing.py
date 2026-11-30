@@ -156,9 +156,14 @@ def test_damaged_pdf_is_reported_as_damaged(tmp_path, no_docling):
     assert "neither is available" not in str(exc.value)
 
 
-def test_scanned_pdf_upload_is_rejected_with_the_real_cause(e2e_env, tmp_path, no_docling):
+def test_scanned_pdf_upload_is_rejected_with_the_real_cause_when_scan_ocr_is_off(
+    e2e_env, tmp_path, monkeypatch, no_docling
+):
+    from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_files_repo
+
+    monkeypatch.setattr(scan_ocr, "scan_ocr_enabled", lambda: False)
 
     corpus_id = _new_corpus("scan-pdf")
     file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
@@ -168,14 +173,20 @@ def test_scanned_pdf_upload_is_rejected_with_the_real_cause(e2e_env, tmp_path, n
     assert "neither is available" not in reason
 
 
+def _write_instance_config(text: str) -> None:
+    import os
+
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(text)
+
+
 def _enable_upload_scan_ocr() -> None:
     import os
 
     state = Path(os.environ["DATA_DIR"]) / "state"
     state.mkdir(parents=True, exist_ok=True)
-    (state / "instance.yaml").write_text(
-        "features:\n  library_upload_scan_ocr: true\nextraction:\n  scan_ocr:\n    enabled: true\n"
-    )
+    (state / "instance.yaml").write_text("extraction:\n  scan_ocr:\n    enabled: true\n")
 
 
 def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
@@ -196,6 +207,114 @@ def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, t
     assert calls == ["scan.pdf"]
     assert _detail(file_id)["scan_ocr"] is True
     assert any("Invoice 2026-17" in text for text in corpus_chunks_repo().list_text_for_file(file_id))
+
+
+def test_scanned_pdf_upload_is_transcribed_with_a_model_credential_and_no_setting(
+    e2e_env, tmp_path, monkeypatch, no_docling
+):
+    from src.ingest import scan_ocr
+    from src.ingest.runner import ingest_file
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    calls = []
+    monkeypatch.setattr(
+        scan_ocr,
+        "transcribe_upload_scan",
+        lambda path, *, source_path=None: calls.append(source_path) or "Invoice 2026-17 total due 4200 EUR",
+    )
+    corpus_id = _new_corpus("scan-pdf-default")
+    file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
+    assert ingest_file(file_id) == "indexed"
+    assert calls == ["scan.pdf"]
+
+
+@pytest.mark.parametrize(("key", "shown"), [("", False), ("test-key-not-real", True)])
+def test_the_settings_page_shows_scan_ocr_as_it_runs_when_nothing_is_set(e2e_env, monkeypatch, key, shown):
+    from app.api.admin import _feature_flags_inventory
+
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+
+    (row,) = [r for r in _feature_flags_inventory() if r["name"] == "scan_ocr"]
+
+    assert (row["effective"], row["source"]) == (shown, "default")
+
+
+@pytest.mark.parametrize(
+    ("provider", "variable", "on"),
+    [
+        ("openai_compat", "LLM_API_KEY", False),
+        ("openai_compat", "ANTHROPIC_API_KEY", False),
+        ("anthropic", "LLM_API_KEY", True),
+        ("", "LLM_API_KEY", False),
+        ("", "ANTHROPIC_API_KEY", True),
+    ],
+)
+def test_scan_ocr_is_on_by_default_only_with_a_key_that_belongs_to_the_model_provider(
+    e2e_env, monkeypatch, provider, variable, on
+):
+    from app.instance_config import reset_cache
+    from src.ingest import scan_ocr
+
+    for name in ("ANTHROPIC_API_KEY", "LLM_API_KEY", "ANTHROPIC_VERTEX_PROJECT_ID", "CLAUDE_CODE_USE_VERTEX"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(variable, "test-key-not-real")
+    _write_instance_config(f"ai:\n  provider: '{provider}'\n" if provider else "ai: {}\n")
+    reset_cache()
+
+    assert scan_ocr.scan_ocr_enabled() is on
+
+
+def test_saving_the_toggle_decides_what_happens_to_the_next_scanned_upload(
+    seeded_app, tmp_path, monkeypatch, no_docling
+):
+    from src.ingest import scan_ocr
+    from src.ingest.runner import ingest_file
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(
+        scan_ocr, "transcribe_upload_scan", lambda path, *, source_path=None: "Invoice 2026-17 total due 4200 EUR"
+    )
+    client, admin = seeded_app["client"], {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    for number, (enabled, outcome) in enumerate([(False, "rejected"), (True, "indexed")]):
+        saved = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"extraction": {"scan_ocr": {"enabled": enabled}}}},
+            headers=admin,
+        )
+        assert saved.status_code == 200, saved.text
+        corpus_id = _new_corpus(f"scan-toggle-{number}")
+        assert ingest_file(_add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))) == outcome
+
+
+def test_a_forked_child_gets_a_free_pdfium_lock_while_the_parent_holds_it():
+    import os
+    import signal
+    import threading
+
+    from src.pdfium_lock import PDFIUM_LOCK
+
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with PDFIUM_LOCK:
+            held.set()
+            release.wait(30)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    assert held.wait(10)
+    try:
+        pid = os.fork()
+        if pid == 0:
+            signal.alarm(5)
+            with PDFIUM_LOCK:
+                os._exit(0)
+        _, status = os.waitpid(pid, 0)
+    finally:
+        release.set()
+        thread.join()
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
 
 def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monkeypatch, no_docling):

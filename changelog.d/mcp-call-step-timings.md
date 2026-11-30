@@ -1,0 +1,2 @@
+### Added
+- **MCP call rows in Activity show where the time went.** Each `mcp.passthrough_call` row now carries per-step milliseconds (`gate_ms`, `queue_ms`, `credential_ms`, `session_ms` with `session_new`, `call_ms`, `list_tools_ms`, `schema_wait_ms`, `schema_ms`, `normalize_ms`, `follower_wait_ms`, `thread_cpu_ms`), a key present only when its step ran, and each live-data fetch run logs `mcp run sessions closed` with its session count and close and run times.

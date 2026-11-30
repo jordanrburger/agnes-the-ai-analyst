@@ -20,26 +20,21 @@ export interface NeedsYouTiming {
 export type NeedsYouList = DayGroup & {
   counts: NeedCounts
   agentsFailed?: boolean
+  inboxFailed?: boolean
   inboxTotal?: number
+  fixing?: number
 }
 
 export function needsYouTotal(group: NeedsYouList, counts: BellCounts | undefined): number {
-  if (!counts) return group.counts.agent + group.counts.signal + group.counts.inbox
-  return (
-    counts.needs_you +
-    (counts.agents_need_you ?? group.counts.agent) +
-    (counts.admin_signals ?? group.counts.signal)
-  )
+  if (!counts) return group.counts.agent + group.counts.inbox
+  return counts.needs_you + (counts.agents_need_you ?? group.counts.agent)
 }
 
 export function useNeedsYou(
   api: ApiClient,
   isAdmin: boolean,
   timing: NeedsYouTiming = {},
-  {
-    agents: withAgents = true,
-    agentProfiles = true,
-  }: { agents?: boolean; agentProfiles?: boolean } = {},
+  { agentProfiles = true }: { agentProfiles?: boolean } = {},
 ) {
   const inbox = useMemo(() => notificationsApi(api), [api])
   const home = useMemo(() => homeDashboardApi(api), [api])
@@ -51,8 +46,8 @@ export function useNeedsYou(
     ...timing,
   })
   const counts = useQuery({ queryKey: COUNTS_KEY, queryFn: inbox.unreadCount, ...timing })
-  const agentsOn = withAgents && agentProfiles
-  const agentsOff = withAgents && !agentProfiles
+  const agentsOn = agentProfiles
+  const agentsOff = !agentProfiles
   const agents = useQuery({ queryKey: AGENTS_KEY, queryFn: home.agents, enabled: agentsOn })
   const schedules = useQuery({
     queryKey: SCHEDULES_KEY,
@@ -62,7 +57,8 @@ export function useNeedsYou(
   const signals = useQuery({
     queryKey: SIGNALS_KEY,
     queryFn: home.signals,
-    enabled: isAdmin && withAgents,
+    enabled: isAdmin,
+    ...timing,
   })
   const items = useMemo(
     () => notifications.data?.pages.flatMap((page) => page.items),
@@ -75,7 +71,12 @@ export function useNeedsYou(
     inbox: notifications.isError ? [] : items,
     signals: isAdmin && !signals.isError ? signals.data : [],
   }
-  const group: NeedsYouList = { ...needsYouGroup(summary), inboxTotal: counts.data?.needs_you }
+  const group: NeedsYouList = {
+    ...needsYouGroup(summary),
+    inboxFailed: notifications.isError,
+    inboxTotal: counts.data?.needs_you,
+    fixing: counts.data?.needs_fixing ?? undefined,
+  }
   const settled = group.state === 'ready' && (!isAdmin || !signals.isPending)
   const total = needsYouTotal(group, counts.data)
   const failed = [notifications, agents, ...(isAdmin ? [signals] : [])].some(
@@ -84,13 +85,13 @@ export function useNeedsYou(
   const bell = counts.data
   const fetchedAt = counts.dataUpdatedAt
   useEffect(() => {
-    if (!withAgents || !bell || !settled) return
+    if (!bell || !settled) return
     syncRailBadge({
       needs_you: total,
       needs_you_new: bell.needs_you_new,
       updates_unread: bell.updates_unread,
     })
-  }, [withAgents, bell, settled, total, fetchedAt])
+  }, [bell, settled, total, fetchedAt])
   return {
     notifications,
     counts,
@@ -98,6 +99,7 @@ export function useNeedsYou(
     group,
     total: settled ? total : undefined,
     failed,
+    signalsFailed: isAdmin && (signals.isError || signals.failureCount > 0),
     retryAgents: () => {
       if (!agentsOn) return
       void agents.refetch()
@@ -105,6 +107,9 @@ export function useNeedsYou(
     },
     retrySchedules: () => {
       if (agentsOn) void schedules.refetch()
+    },
+    retryInbox: () => {
+      void notifications.refetch()
     },
   }
 }

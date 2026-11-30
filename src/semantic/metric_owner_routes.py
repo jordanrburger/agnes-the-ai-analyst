@@ -24,10 +24,11 @@ def live_owners() -> dict[str, str]:
     users = users_repo()
     owners: dict[str, str] = {}
     people: dict[str, bool] = {}
-    for row in memoized_read(("metric_owners_all",), lambda: metric_owners_repo().list_all()):
+    owners_repo = metric_owners_repo()
+    for row in memoized_read(("metric_owners_all",), owners_repo.list_all, on=owners_repo):
         user_id = row["owner_user_id"]
         if user_id not in people:
-            user = memoized_read(("user_row", user_id), partial(users.get_by_id, user_id))
+            user = memoized_read(("user_row", user_id), partial(users.get_by_id, user_id), tables=("users",), on=users)
             people[user_id] = bool(user) and user.get("active", True) is not False and is_person(user)
         if people[user_id]:
             owners[row["metric_id"]] = user_id

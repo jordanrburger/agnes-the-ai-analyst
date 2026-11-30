@@ -8,7 +8,7 @@ to showcase what notifications can look like.
 import os
 import random
 import tempfile
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
@@ -42,7 +42,7 @@ def generate_test_report(username: str) -> tuple[str, str]:
     rng = random.Random(42)
 
     # Generate fake data - 14 days of revenue
-    today = datetime.now()
+    today = datetime.now(UTC)
     dates = [today - timedelta(days=i) for i in range(13, -1, -1)]
     base_revenue = 52000
     revenues = [base_revenue + rng.gauss(0, 5000) + i * 300 for i, _ in enumerate(dates)]
@@ -234,7 +234,7 @@ def generate_test_report(username: str) -> tuple[str, str]:
     # Save
     chart_path = os.path.join(
         tempfile.gettempdir(),
-        f"notify_test_{username}_{datetime.now():%Y%m%d%H%M%S}.png",
+        f"notify_test_{username}_{datetime.now(UTC):%Y%m%d%H%M%S}.png",
     )
     fig.savefig(chart_path, dpi=180, bbox_inches="tight", facecolor=COLOR_BG)
     plt.close(fig)

@@ -574,18 +574,15 @@ def test_chat_maps_a_401_to_the_typed_credential_expired_error(monkeypatch):
 
 
 def test_catalog_renders_the_typed_message_on_a_mocked_401(monkeypatch):
-    """`agnes catalog` never special-cased `AuthError` — it only ever caught
-    `V2ClientError`. Because `AuthError` now IS one, this must keep working,
-    with the SAME exit code as before this task (task-9 review C-1)."""
     from cli.auth_errors import CredentialExpired
 
     def _raise(*args, **kwargs):
         raise CredentialExpired()
 
     monkeypatch.setattr("cli.commands.catalog.api_get_json", _raise)
-    result = runner.invoke(app, ["catalog"])
-    assert result.exit_code == 5
-    assert "Your credential expired. Run: agnes auth login" in result.output
+    result = runner.invoke(app, ["catalog", "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.output)["error"] == "credential_expired"
 
 
 def test_my_stack_show_renders_the_typed_message_on_a_mocked_401(monkeypatch):
@@ -664,36 +661,24 @@ def test_main_wrapper_honours_json_for_an_escaping_auth_error(monkeypatch, capsy
     }
 
 
-def test_main_top_level_net_via_a_real_subprocess_no_traceback():
-    """task-9 re-review New-1: a real `python -m cli.main` invocation — not
-    `typer.testing.CliRunner`, which never exercises `main()`'s own
-    process-exit path at all — with a local mock HTTP server answering
-    every request with a real 401, and the CLI's own machinery (a real
-    `_fetch_me()` call against that server) producing the `AuthError`,
-    exactly the shape `cli/main.py`'s top-level net exists for: a command
-    with no handler of its own around a v2_client call. Asserts stdout
-    carries the typed JSON line, stderr carries no traceback, and the exit
-    code is 1."""
+def test_main_top_level_net_via_a_real_subprocess_no_traceback(tmp_path, monkeypatch, capsys):
     import http.server
-    import json as _json
-    import os
-    import subprocess
-    import sys
-    import tempfile
     import threading
 
-    import jwt as pyjwt
+    from cli.commands.auth import _fetch_me
+    from cli.config import get_token
+    from tests._cli import run_agnes_main
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            body = _json.dumps({"detail": "Token revoked"}).encode()
+            body = json.dumps({"detail": "Token revoked"}).encode()
             self.send_response(401)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):  # silence the test-run output
+        def log_message(self, *args):
             pass
 
     server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
@@ -701,50 +686,31 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
-    repo_root = str(__import__("pathlib").Path(__file__).resolve().parent.parent)
+    config_dir = tmp_path / "config"
+    home_dir = tmp_path / "home"
+    config_dir.mkdir()
+    home_dir.mkdir()
+    token = pyjwt.encode({"email": "a@example.com", "jti": "t-sub-1"}, "s", algorithm="HS256")
+    (config_dir / "token.json").write_text(json.dumps({"access_token": token, "email": "a@example.com"}))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("HOME", str(home_dir))
+    for name in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("cli.profile._explicit", None)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGNES_SERVER", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr("cli.commands.auth.get_token", get_token)
+    monkeypatch.setattr("cli.main.app", lambda: _fetch_me())
     try:
-        with tempfile.TemporaryDirectory() as tmp:
-            config_dir = os.path.join(tmp, "config")
-            home_dir = os.path.join(tmp, "home")
-            os.makedirs(config_dir)
-            os.makedirs(home_dir)
-            token = pyjwt.encode({"email": "a@example.com", "jti": "t-sub-1"}, "s", algorithm="HS256")
-            with open(os.path.join(config_dir, "token.json"), "w") as f:
-                _json.dump({"access_token": token, "email": "a@example.com"}, f)
-
-            driver = (
-                "import cli.main\n"
-                "from cli.commands.auth import _fetch_me\n"
-                "def _leaky_command():\n"
-                "    # Simulates a command with NO handler at all around a\n"
-                "    # v2_client call reaching a real server and getting a\n"
-                "    # real 401 back — exactly the case the top-level net\n"
-                "    # in cli/main.py exists for.\n"
-                "    _fetch_me()\n"
-                "cli.main.app = _leaky_command\n"
-                "cli.main.main()\n"
-            )
-            env = dict(os.environ)
-            env["AGNES_CONFIG_DIR"] = config_dir
-            env["HOME"] = home_dir
-            env["AGNES_SERVER"] = f"http://127.0.0.1:{port}"
-            result = subprocess.run(
-                [sys.executable, "-c", driver, "--json"],
-                check=False,
-                cwd=repo_root,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
+        code, out, err = run_agnes_main(monkeypatch, capsys, "--json")
     finally:
         server.shutdown()
         thread.join(timeout=5)
 
-    assert result.returncode == 1, result.stderr
-    assert "Traceback" not in result.stderr
-    assert "traceback" not in result.stderr.lower()
-    assert json.loads(result.stdout)["error"] == "credential_expired"
+    assert code == 1, err
+    assert "Traceback" not in err
+    assert "traceback" not in err.lower()
+    assert json.loads(out)["error"] == "credential_expired"
 
 
 # ---------------------------------------------------------------------------

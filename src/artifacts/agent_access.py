@@ -560,10 +560,10 @@ def read_query(
         if snapshot is None and compute and not own_sign_in:
             if getattr(parsed, "fetches", None) or certified_entries.manifest_reads_inputs(parsed):
                 refreshed = live.refresh_viewer(
-                    artifact, viewer=viewer, http_request=http_request, include_fetches=False
+                    artifact, viewer=viewer, http_request=http_request, include_fetches=False, join_running=False
                 )
             else:
-                refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
+                refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request, join_running=False)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")

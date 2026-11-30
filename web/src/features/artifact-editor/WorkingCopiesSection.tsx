@@ -11,6 +11,7 @@ import { toast } from '../../patterns/toast'
 import { discardBody, pagesNoun } from './documentPages'
 import { workingCopyApi, workingCopyKey } from '../agnes-panel/workingCopy'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const VISIBLE = 5
 
@@ -110,9 +111,15 @@ export function WorkingCopiesSection({
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [term, setTerm] = useState('')
   const list = useMyWorkingCopies(client)
+  const all = (list.data?.pages.flatMap((page) => page.data) ?? []).filter(
+    (row) => row.access_lost || hasUnpublishedChanges(row),
+  )
+  const { term, setTerm, committed } = useUrlSearchTerm('copies_q', {
+    enabled: !compact,
+    count: list.isSuccess && !list.hasNextPage ? all.length : undefined,
+  })
+  const [expanded, setExpanded] = useState(committed !== '')
   const remove = useMutation({
     mutationFn: (row: WorkingCopySummary) =>
       row.kind === 'html' && row.artifact_id
@@ -124,11 +131,8 @@ export function WorkingCopiesSection({
       if (row.artifact_id)
         void queryClient.invalidateQueries({ queryKey: workingCopyKey(row.artifact_id) })
     },
-    meta: { errorShownInline: true },
+    meta: { success: 'Unpublished changes discarded.', errorShownInline: true },
   })
-  const all = (list.data?.pages.flatMap((page) => page.data) ?? []).filter(
-    (row) => row.access_lost || hasUnpublishedChanges(row),
-  )
   if (all.length === 0) return null
   const filtering = term.trim() !== ''
   const rows = filtering
@@ -137,7 +141,9 @@ export function WorkingCopiesSection({
   const shown = showAll || filtering ? rows : rows.slice(0, VISIBLE)
   const listBody = (
     <div id="working-copies-list" hidden={!expanded && !compact} style={{ padding: '4px 0 6px' }}>
-      {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
+      {(all.length > QUICK_FILTER_THRESHOLD ||
+        list.hasNextPage ||
+        (term !== '' && all.length > 0)) && (
         <div className="tw:m-0 tw:mb-2">
           <ListSearch
             count={all.length}

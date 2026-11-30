@@ -6,6 +6,7 @@ import { useLogoPlate } from './logoPlate'
 import { MetricTile, type MetricTileState } from './MetricTile'
 import { Iridescence } from './motion'
 import { useMotionEnv } from './motion/motionEnv'
+import { useMarquee } from './motion/useMarquee'
 import { ResourceChip } from './ResourceChip'
 import { SkeletonBlock } from './PageSkeleton'
 import './SignInPage.css'
@@ -231,8 +232,12 @@ function WorkCards() {
   )
 }
 
+const SHOWCASE_LOOP_MS = 22_000
+
 function SignInShowcase() {
   const { dark } = useMotionEnv()
+  const track = useRef<HTMLDivElement | null>(null)
+  useMarquee(track, SHOWCASE_LOOP_MS)
   return (
     <aside className="sign-in-showcase" aria-hidden="true">
       <Iridescence
@@ -244,7 +249,7 @@ function SignInShowcase() {
         sheen={0.2}
       />
       <div className="sign-in-showcase__window">
-        <div className="sign-in-showcase__track">
+        <div ref={track} className="sign-in-showcase__track">
           <div className="sign-in-showcase__set">
             <WorkCards />
           </div>

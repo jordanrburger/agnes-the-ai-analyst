@@ -696,6 +696,20 @@ def test_expiry_webhook_whose_settings_changed_since_is_dropped(repo, queued_exp
     assert posted == []
 
 
+def test_a_queued_webhook_is_not_sent_once_the_owner_is_deactivated(repo, queued_expiry_hook, monkeypatch):
+    from app.worker.kinds import _run_artifact_webhook_deliver
+    from src.repositories.users_pg import UsersPgRepository
+
+    payload, posted = queued_expiry_hook
+    sendable = _FakeArtifactWebhooksRepo().get("awh_1")
+    monkeypatch.setattr(_FakeArtifactWebhooksRepo, "get", lambda self, wid: {**sendable, "artifact_id": "p1"})
+    monkeypatch.setattr("src.repositories.users_repo", lambda: UsersPgRepository(repo.engine))
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = false WHERE id = 'owner'"))
+    _run_artifact_webhook_deliver(payload)
+    assert posted == []
+
+
 def test_each_recipient_gets_an_inbox_notice_even_when_email_fails(repo, svc, sent, monkeypatch):
     inbox: list[tuple[str, dict]] = []
     monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: inbox.append((user, payload)))

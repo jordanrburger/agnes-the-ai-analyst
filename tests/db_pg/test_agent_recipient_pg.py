@@ -360,7 +360,7 @@ def test_reach_links_only_what_the_caller_can_open_and_flags_their_own_sign_in(
             "name": "Linear",
             "href": "/connections/s1",
             "state": "not_connected",
-            "fix_href": "/library?view=connections&sel=mcp_source%3As1",
+            "fix_href": "/settings/connections?source=s1",
         },
         {
             "type": "connection",

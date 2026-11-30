@@ -32,13 +32,14 @@ PERSONAL = "personal"
 MATCH_TOPIC = "topic"
 MATCH_EMBEDDING = "embedding"
 MATCH_LEXICAL = "lexical"
-SAME_TOPIC_EMBEDDING = 0.62
 SAME_TOPIC_LEXICAL = 0.3
 CANDIDATE_LIMIT = 200
 ANSWER_MAX = 2000
 OUTCOME_ANSWERED = "answered"
 OUTCOME_NOT_ME = "not_me"
 OUTCOME_DISMISSED = "dismissed"
+DECISION_WEB = "web"
+DECISION_SURFACES = (DECISION_WEB, "claude_code")
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,16 @@ def _excluded_keys(history: Sequence[Mapping[str, Any]], now: datetime) -> tuple
     return excluded, len(recent)
 
 
+def _decision_cards_since(user_id: str, since: datetime) -> int:
+    from src.repositories import decision_offers_repo
+
+    return sum(
+        1
+        for row in decision_offers_repo().history(user_id)
+        if row["surface"] in DECISION_SURFACES and row["offered_at"] >= since and not row.get("asked_by")
+    )
+
+
 def question_is_offerable(question: OpenQuestion, people: People | None = None) -> bool:
     subjects = [wording.subject for wording in question.wordings] or [question.subject]
     return (
@@ -150,7 +161,7 @@ def eligible_for(
     user_id = str(user["id"])
     now = now or datetime.now(UTC)
     excluded, asked = _excluded_keys(memory_question_asks_repo().history(user_id), now)
-    if asked >= WEEKLY_ASKS:
+    if asked + _decision_cards_since(user_id, now - WINDOW) >= WEEKLY_ASKS:
         return []
     directory = _directory()
     people = load_people()
@@ -164,21 +175,24 @@ def eligible_for(
     ]
 
 
-_VECTORS: dict[str, list[float]] = {}
+_VECTORS: dict[tuple[str, str], list[float]] = {}
 _VECTORS_LOCK = threading.Lock()
 
 
 def _vectors(texts: list[str], embed: Embedder) -> list[list[float]] | None:
+    from src.ingest.embeddings import builtin_model_key
+
+    model = builtin_model_key()
     with _VECTORS_LOCK:
-        missing = [text for text in dict.fromkeys(texts) if text not in _VECTORS]
+        missing = [text for text in dict.fromkeys(texts) if (model, text) not in _VECTORS]
     if missing:
         found = embed(missing)
         if found is None or len(found) != len(missing):
             return None
         with _VECTORS_LOCK:
-            _VECTORS.update({text: list(vector) for text, vector in zip(missing, found, strict=True)})
+            _VECTORS.update({(model, text): list(vector) for text, vector in zip(missing, found, strict=True)})
     with _VECTORS_LOCK:
-        return [_VECTORS[text] for text in texts]
+        return [_VECTORS[(model, text)] for text in texts]
 
 
 def _dot(a: Sequence[float], b: Sequence[float]) -> float:
@@ -204,7 +218,9 @@ def match(
         if query and subjects is not None:
             scored = [(_dot(query[0], vector), question) for vector, question in zip(subjects, candidates, strict=True)]
             best = max(scored, key=lambda pair: pair[0])
-            return (best[1], MATCH_EMBEDDING) if best[0] >= SAME_TOPIC_EMBEDDING else None
+            from src.ingest.embeddings import builtin_same_topic_cosine
+
+            return (best[1], MATCH_EMBEDDING) if best[0] >= builtin_same_topic_cosine() else None
     lexical = max(((lexical_score(text, q.subject), q) for q in candidates), key=lambda pair: pair[0])
     return (lexical[1], MATCH_LEXICAL) if lexical[0] >= SAME_TOPIC_LEXICAL else None
 
@@ -259,6 +275,10 @@ def offer_after_turn(
     existing = memory_question_asks_repo().for_chat(chat_id)
     if existing is not None:
         return _visible(existing, user)
+    from src.repositories import decision_offers_repo
+
+    if decision_offers_repo().for_conversation(DECISION_WEB, chat_id) is not None:
+        return None
     user_id = str(user["id"])
     if not wants_offers(user):
         return None

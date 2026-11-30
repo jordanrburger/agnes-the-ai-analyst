@@ -1,4 +1,4 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
@@ -34,6 +34,7 @@ import {
 import { reviewFacts, reviewNote } from '../agents-list/review'
 import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
 import { autonomyKey, type Autonomy } from './useAutonomy'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 interface CancelState {
   busy?: boolean
@@ -65,7 +66,11 @@ function RunDetailView({ autonomy, run }: { autonomy: Autonomy; run: Run }) {
               tone={outcome.result === 'success' ? 'ready' : 'failed'}
               label={`${outcome.kind} · ${outcome.result}`}
             />
-            {outcome.url && <Link href={outcome.url}>{outcome.url}</Link>}
+            {outcome.url && (
+              <AppLink href={outcome.url} external className={TEXT_LINK}>
+                {outcome.url}
+              </AppLink>
+            )}
             {outcome.recorded_at && (
               <span className="tw:text-muted-foreground">
                 recorded {formatTimestamp(outcome.recorded_at)}

@@ -184,7 +184,11 @@ _QUEUES: dict[str, _Queue] = {
         since="u.deactivated_at",
         waiting=ORPHAN_PREDICATE,
         display="a.name AS what, u.email AS owner",
-        state="'open' AS state, NULL AS actor, NULL AS actor_id",
+        state=(
+            "CASE WHEN a.deleted_at IS NOT NULL THEN 'deleted' "
+            f"WHEN u.deactivated_at IS NULL OR ({ORPHAN_PREDICATE}) THEN 'open' ELSE 'not_built' END AS state, "
+            "NULL AS actor, NULL AS actor_id"
+        ),
     ),
 }
 

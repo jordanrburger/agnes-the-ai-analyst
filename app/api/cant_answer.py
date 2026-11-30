@@ -155,13 +155,15 @@ class DataRequestList(BaseModel):
 
 
 def _reporter(user: Any) -> tuple[str, str | None]:
-    from app.auth.session_principal import AgentPrincipal, ChannelPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, ChannelPrincipal
     from src.service_accounts import is_person
 
     if isinstance(user, dict) and user.get("id") and is_person(user):
         return str(user["id"]), user.get("email")
     if isinstance(user, AgentPrincipal) and user.caller_user_id:
         return user.caller_user_id, user.caller_email
+    if isinstance(user, ChannelAnswerPrincipal) and len(user.participant_user_ids) == 1:
+        return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
     if isinstance(user, ChannelPrincipal) and user.actor_user_id:
         return user.actor_user_id, None
     raise _refuse(403, "needs_person", "A Can't-Answer Report is filed for a person; this call acts for none.")

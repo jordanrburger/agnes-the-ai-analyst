@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChatApi, QuestionOffer } from './api'
 import type { TranscriptItem } from './model'
 
@@ -31,7 +31,7 @@ export const useQuestionOffer = ({
   waiting: boolean
   items: readonly TranscriptItem[]
   client: Pick<ChatApi, 'questionOffer' | 'askQuestionOffer'>
-}): QuestionOffer | null => {
+}): { offer: QuestionOffer | null; noneFor: string | null } => {
   const queryClient = useQueryClient()
   const on = enabled && chatId !== null
   const offer = useQuery({
@@ -44,6 +44,7 @@ export const useQuestionOffer = ({
   })
   const sawTurn = useRef<{ chatId: string | null; live: boolean }>({ chatId, live: false })
   const asked = useRef<string | null>(null)
+  const [none, setNone] = useState<{ chatId: string; turnId: string } | null>(null)
   const finished = lastAnsweredTurn(items)
   useEffect(() => {
     if (sawTurn.current.chatId !== chatId) sawTurn.current = { chatId, live: false }
@@ -52,11 +53,21 @@ export const useQuestionOffer = ({
     if (waiting || !finished || offer.data || asked.current === finished) return
     asked.current = finished
     const id = chatId
+    const turnId = finished
     void client
-      .askQuestionOffer(id, finished)
-      .then((made) => queryClient.setQueryData(questionOfferKey(id), made))
-      .catch(() => undefined)
+      .askQuestionOffer(id, turnId)
+      .then((made) => {
+        queryClient.setQueryData(questionOfferKey(id), made)
+        return made
+      })
+      .catch(() => null)
+      .then((made) => {
+        if (!made) setNone({ chatId: id, turnId })
+      })
   }, [on, turnInFlight, waiting, finished, offer.data, chatId, client, queryClient])
   const shown = offer.data
-  return on && !turnInFlight && shown && shown.turn_id === finished ? shown : null
+  return {
+    offer: on && !turnInFlight && shown && shown.turn_id === finished ? shown : null,
+    noneFor: none && none.chatId === chatId ? none.turnId : null,
+  }
 }

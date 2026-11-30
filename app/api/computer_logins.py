@@ -13,28 +13,22 @@ from app.api.computers import (
     _reader,
     owned_computer,
     require_computer_browser_enabled,
+    require_computer_browser_on,
     require_computers_enabled,
 )
 from app.auth.human_witnessed import deny_non_human
 from src.computers import logins, screens
 from src.computers import service as computers_service
-from src.computers.config import logins_enabled, screens_enabled
 from src.computers.errors import ComputerError
 
 router = APIRouter(tags=["computers"])
 
 
-def require_computer_logins_enabled() -> None:
-    if not logins_enabled():
-        raise HTTPException(status_code=404, detail="computer_logins_disabled")
-
-
 _OWNER_GATES = [
     Depends(require_computers_enabled),
     Depends(require_computer_browser_enabled),
-    Depends(require_computer_logins_enabled),
 ]
-_EXTENSION_GATES = [Depends(require_computer_logins_enabled)]
+_EXTENSION_GATES = [Depends(require_computer_browser_on)]
 
 
 @contextmanager
@@ -171,9 +165,7 @@ async def fill_login(
             raise ComputerError(
                 403, "not_this_sessions_computer", "A conversation fills logins only on its own computer."
             )
-        profile = ""
-        if screens_enabled():
-            profile = await asyncio.to_thread(screens.profile_for_session, session_id)
+        profile = await asyncio.to_thread(screens.profile_for_session, session_id)
         return await logins.fill(computer, user_id, session_id, body.site, body.login_id, profile)
 
 

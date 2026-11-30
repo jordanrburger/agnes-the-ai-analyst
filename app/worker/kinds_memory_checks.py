@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 from collections.abc import Iterable, Mapping, Sequence
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.autopilot import autopilot_on
+from src.session_analysis.skill_checks import checked_target_kinds
 from app.worker.registry import Deferred, job_max_attempts
 from src.repositories import jobs_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -63,6 +65,8 @@ def enqueue_memory_checks(proposals: Sequence[Mapping]) -> dict | None:
 def run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     if get_memory_config() is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
+    if autopilot_on() and not checked_target_kinds():
+        return {"status": "skipped", "reason": "brain_autopilot on"}
     try:
         _require_postgres()
     except RequiresPostgresBackend:

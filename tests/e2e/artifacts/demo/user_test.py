@@ -1851,7 +1851,7 @@ def run(args: argparse.Namespace) -> int:
     if not plan_path.is_file():
         raise SystemExit("pass --plan <checklist.html> or set AGNES_DEMO_PLAN")
     plan = load_plan(plan_path)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else plan_path.parent / "auto-user-test" / stamp
     out.mkdir(parents=True, exist_ok=True)
     only = [s.strip() for s in args.only.split(",")] if args.only else None

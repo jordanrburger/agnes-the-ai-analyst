@@ -33,4 +33,5 @@ export interface OAuthDiscoveryDetail {
   issuer: string
   redirectUri: string
   scopes: string
+  agentClient: boolean
 }

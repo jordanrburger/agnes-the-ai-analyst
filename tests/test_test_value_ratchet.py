@@ -425,6 +425,17 @@ _FIX = {
 }
 
 
+PROCESS_BOUNDARIES = {
+    "tests/test_usage_reset_all_batching.py": (
+        "a reset over 200k rows must not crash the process; the batching itself has an in-process test"
+    ),
+    "tests/test_orchestrator_ducklake.py": "measures the peak memory of an ingest under a 200 MB DuckLake budget, isolated in its own process",
+    "tests/test_auto_upgrade_role_split.py": "runs the bash harness of the upgrade script",
+    "tests/test_overlay_write_lock.py": "lock contention between two processes",
+    "tests/test_feature_coverage.py": "runs pytest itself with the trace plugin loaded",
+}
+
+
 def _grown(category: str) -> str:
     allowed = frozen()[category]
     grown = {rel: ids for rel, ids in detect()[category].items() if len(ids) > allowed.get(rel, 0)}
@@ -455,4 +466,12 @@ def test_frozen_counts_match_the_suite():
     assert not loose, (
         f"Lower these counts in {FROZEN_PATH.name} to what the suite has now, so a fixed test "
         "cannot be replaced by a new one:\n" + "\n".join(f"  - {item}" for item in loose)
+    )
+
+
+def test_process_boundaries_still_start_a_process():
+    starting = detect()["subprocess_call"]
+    stale = sorted(rel for rel in PROCESS_BOUNDARIES if rel not in starting)
+    assert not stale, "These files no longer start a process; remove them from PROCESS_BOUNDARIES:\n" + "\n".join(
+        f"  - {rel}" for rel in stale
     )

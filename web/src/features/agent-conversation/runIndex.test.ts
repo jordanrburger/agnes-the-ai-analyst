@@ -82,7 +82,14 @@ describe('run index', () => {
     expect(runHeadline(run('a', { headline: '**2 high-priority tickets**, see snake_case' }))).toBe(
       '2 high-priority tickets, see snake_case',
     )
-    expect(runHeadline(run('a', { headline: '**2 high-priority…' }))).toBe('2 high-priority…')
+    expect(runHeadline(run('a', { headline: 'glob:**/*.csv and **2 high…' }))).toBe(
+      'glob:**/*.csv and **2 high…',
+    )
+    expect(runHeadline(run('a', { headline: 'Read reports/*.csv…' }))).toBe('Read reports/*.csv…')
+    expect(runHeadline(run('a', { headline: 'Missing <invoice-id> in \\*row\\*' }))).toBe(
+      'Missing <invoice-id> in *row*',
+    )
+    expect(runHeadline(run('a', { headline: '- [ ] Export invoices' }))).toBe('[ ] Export invoices')
     expect(runHeadline(run('a', { headline: 'Check sales__daily and my_table, __now__' }))).toBe(
       'Check sales__daily and my_table, now',
     )

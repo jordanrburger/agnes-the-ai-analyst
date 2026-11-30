@@ -22,7 +22,7 @@ def _from_user_dict(user: dict) -> HumanCaller | None:
 
 def resolve_human_caller(principal: object) -> HumanCaller | None:
     if isinstance(principal, AgentPrincipal):
-        if not principal.caller_user_id:
+        if principal.channel_answer or not principal.caller_user_id:
             return None
         return HumanCaller(
             user_id=principal.caller_user_id,

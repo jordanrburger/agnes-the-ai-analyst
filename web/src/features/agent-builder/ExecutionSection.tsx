@@ -1,6 +1,8 @@
 import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { Note, StateView } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
+import { RaiseBudgetDialog } from '../budget/RaiseBudgetDialog'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { ChipField } from './ChipField'
 import {
@@ -93,6 +95,9 @@ export function ExecutionSection({
 }) {
   const execution = autonomy.execution
   const ids = { runtime: useId(), review: useId(), template: useId() }
+  const [raising, setRaising] = useState(false)
+  const stops = execution.data?.budget_stops
+  const agentId = autonomy.target?.id ?? null
   const failure = execution.error ? loadFailure(execution.error) : null
   const data = execution.data
   const form = execution.form
@@ -133,7 +138,8 @@ export function ExecutionSection({
             ? 'Runtime, answer review, sandbox'
             : 'Runtime, sandbox'
           : 'Sandbox'}{' '}
-        image, extra network egress and per-run limits — always inside the bounds your admin sets.
+        image, extra network egress for workflow steps and per-run limits — always inside the bounds
+        your admin sets.
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -214,12 +220,12 @@ export function ExecutionSection({
           )}
           {policy.allowed_egress_hosts.length ? (
             <ChipField
-              label="Extra egress hosts — kai engine only"
+              label="Extra egress hosts — workflow steps only"
               values={form.hosts}
               draft={form.hostsDraft}
               placeholder="e.g. api.github.com"
               busy={execution.busy}
-              help={`Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
+              help={`A workflow step of this agent may reach only these hosts. Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
               onChange={(hosts, hostsDraft) => execution.setForm({ ...form, hosts, hostsDraft })}
             />
           ) : (
@@ -243,8 +249,8 @@ export function ExecutionSection({
             unit="seconds"
             hint={
               toolsRuntime
-                ? 'Per tool call on the kai engine and on tools only; a per-turn allowance on the native runner.'
-                : 'Per tool call on the kai engine; a per-turn allowance on the native runner.'
+                ? 'Per tool call on tools only; a per-turn allowance in the sandbox.'
+                : 'A per-turn allowance in the sandbox.'
             }
             disabled={execution.busy}
             onChange={(value) => set('toolTimeout', value)}
@@ -258,6 +264,16 @@ export function ExecutionSection({
             disabled={execution.busy}
             onChange={(value) => set('budget', value)}
           />
+          {stops && stops.count > 0 && agentId && (
+            <Note
+              tone="warn"
+              heading={`${pluralize(stops.count, 'run')} stopped at a budget in the last ${pluralize(stops.days, 'day')}`}
+              actions={[{ label: 'Raise budget', onClick: () => setRaising(true) }]}
+            >
+              Each stopped because its next answer would have cost more than what was left of the
+              budget.
+            </Note>
+          )}
           <NumberField
             label="Run duration"
             value={form.runMinutes}
@@ -308,6 +324,16 @@ export function ExecutionSection({
             </span>
           )}
         </>
+      )}
+      {agentId && (
+        <RaiseBudgetDialog
+          api={autonomy.api}
+          open={raising}
+          onClose={() => setRaising(false)}
+          stop={null}
+          agentId={agentId}
+          agentDirty={execution.dirty}
+        />
       )}
     </BuilderSection>
   )

@@ -89,7 +89,7 @@ const memorySide = (row: KnowledgeMemoryRow): TopicSide => ({
   id: row.item.id,
   title: row.title,
   statement: row.statement,
-  label: 'Learned',
+  label: 'Company memory',
   mark: row.mark,
 })
 

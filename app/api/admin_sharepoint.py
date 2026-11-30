@@ -190,6 +190,10 @@ from app.api.admin_sharepoint_models import (
     ScopeRemovalOut,
 )
 
+from app.api._plain_name import plain_name
+from app.api.sharepoint_named_collection import collection_slug as _slugify
+from app.api.sharepoint_named_collection import create_named_collection as _create_named_collection
+from app.api.sharepoint_named_collection import named_collection_name as _named_collection_name
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
@@ -448,7 +452,7 @@ class CloneConnectionBody(BaseModel):
     credential references, site/host discovery bookkeeping) is copied from
     the source (see :func:`clone_connection`)."""
 
-    name: str = Field(..., min_length=1)
+    name: str
 
 
 class ConsolidateTargetSpec(BaseModel):
@@ -1113,10 +1117,6 @@ def no_group_warning(group_ids: List[str]) -> bool:
     return len(group_ids) == 0
 
 
-def _slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:80].strip("-") or "sharepoint"
-
-
 def _create_scope_collection(*, connection_name: str, display_path: str, source_scope_id: str, created_by: str) -> str:
     """Create the collection a freshly confirmed scope maps to.
 
@@ -1140,37 +1140,6 @@ def _create_scope_collection(*, connection_name: str, display_path: str, source_
             raise
         suffix = hashlib.sha256(source_scope_id.encode()).hexdigest()[:8]
         return repo.create(name=name, slug=f"{slug}-{suffix}", description=description, created_by=created_by)
-
-
-def _create_named_collection(*, name: str, created_by: str, connection_name: str | None = None) -> str:
-    """Mint the ONE shared collection ``bulk_add_scopes`` routes every scope
-    it creates THIS call into (``BulkScopeBody.collection``) — same repo
-    call :func:`_create_scope_collection` makes, just keyed on an
-    admin-typed name instead of a folder path. A slug collision falls back
-    to a RANDOM (not deterministic) suffix: unlike a per-path scope
-    collection, there is no stable per-call id to derive one from, and this
-    is a one-shot mint, never retried against the same slug.
-
-    The description names the source the same way a per-scope collection's
-    does ("SharePoint · <connection>") — an admin-typed name like
-    ``00_Customers`` says nothing about where its files come from, and a
-    collection whose description is blank left the agent reading it with no
-    hint that it IS the SharePoint mirror (TEAG-21). The structured
-    ``source`` every read surface derives from the scope pointer
-    (``src/collection_sources.py``) is the authority; this is the
-    human-readable echo of it."""
-    repo = file_corpora_repo()
-    slug = _slugify(name)
-    description = f"SharePoint · {connection_name.strip()}" if (connection_name or "").strip() else None
-    try:
-        return repo.create(name=name, slug=slug, description=description, created_by=created_by)
-    except Exception as exc:  # noqa: BLE001 — DuckDB ConstraintException / PG IntegrityError, message-sniffed elsewhere too
-        err = str(exc).lower()
-        if "unique" not in err and "duplicate" not in err and "constraint" not in err:
-            raise
-        return repo.create(
-            name=name, slug=f"{slug}-{secrets.token_hex(4)}", description=description, created_by=created_by
-        )
 
 
 def _readopted_scope_collection_id(tombstone: Any) -> Optional[str]:
@@ -2246,6 +2215,7 @@ async def bulk_add_scopes(
                 "message": "collection_id and collection are mutually exclusive — pass at most one.",
             },
         )
+    collection_name = _named_collection_name(body.collection.name) if body.collection else None
 
     paths = [p.strip() for p in body.paths if p and p.strip()]
     if not paths:
@@ -2260,9 +2230,9 @@ async def bulk_add_scopes(
         if target is None:
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         target_collection_id = body.collection_id
-    elif body.collection:
+    elif collection_name is not None:
         target_collection_id = _create_named_collection(
-            name=body.collection.name, created_by=user.get("id"), connection_name=row.get("name")
+            name=collection_name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
     if body.drive_id:
@@ -2594,12 +2564,11 @@ async def clone_connection(
     ``secret_copied`` reports whether a vault row existed to copy (``False``
     is not an error — it just means the source's credential comes from an
     env var, which every clone already resolves on its own). ``404`` for an
-    unknown/non-SharePoint connection id; ``409 connection_name_exists`` if
-    ``name`` is already taken (same rule as ``POST
-    /api/admin/source-connections``).
+    unknown/non-SharePoint connection id; ``name`` follows the rule of ``POST
+    /api/admin/source-connections`` (``409 connection_name_exists`` if taken).
     """
     row = _sharepoint_connection_or_404(connection_id)
-
+    body = body.model_copy(update={"name": plain_name(body.name)})
     repo = source_connections_repo()
     if repo.get_by_name(body.name) is not None:
         raise HTTPException(status_code=409, detail="connection_name_exists")
@@ -2808,6 +2777,7 @@ async def consolidate_collections(
             status_code=400,
             detail={"error": "target_required", "message": "pass exactly one of target_collection_id or target."},
         )
+    target_name = _named_collection_name(body.target.name) if body.target else None
 
     if body.include_split_siblings:
         family_ids = [fid for fid in _split_family_connection_ids(row) if fid != connection_id]
@@ -2834,9 +2804,9 @@ async def consolidate_collections(
         prospective_sources = [cid for cid in scope_collection_ids if cid != body.target_collection_id]
         target_ref = _collection_ref(target)
     else:
-        assert body.target is not None  # mutual-exclusivity check above
+        assert target_name is not None
         prospective_sources = scope_collection_ids
-        target_ref = {"id": None, "name": body.target.name, "slug": None}
+        target_ref = {"id": None, "name": target_name, "slug": None}
 
     if not prospective_sources:
         raise HTTPException(
@@ -2917,9 +2887,9 @@ async def consolidate_collections(
     if body.target_collection_id:
         target_id = body.target_collection_id
     else:
-        assert body.target is not None
+        assert target_name is not None
         target_id = _create_named_collection(
-            name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
+            name=target_name, created_by=user.get("id"), connection_name=row.get("name")
         )
     target = corpora.get(target_id)
     source_ids = prospective_sources
@@ -3119,7 +3089,7 @@ def _resolve_split_target_collection_ref(
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         return _collection_ref(target)
     if target_name:
-        return {"id": None, "name": target_name, "slug": None}
+        return {"id": None, "name": _named_collection_name(target_name), "slug": None}
 
     scopes_with_collection = [s for s in _scopes(row) if s.get("collection_id")]
     if len(scopes_with_collection) == 1:
@@ -3754,6 +3724,7 @@ async def merge_split_connections(
                 "message": "target must carry exactly one of collection_id or name.",
             },
         )
+    target_name = _named_collection_name(body.target.name) if body.target.name else None
 
     if body.all_split_siblings:
         sibling_rows = _all_split_siblings(row)
@@ -3850,7 +3821,7 @@ async def merge_split_connections(
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         target_ref = _collection_ref(target_collection)
     else:
-        target_ref = {"id": None, "name": body.target.name, "slug": None}
+        target_ref = {"id": None, "name": target_name, "slug": None}
 
     state_diagnostics = merge_repo.plan(target_id=connection_id, sibling_ids=sibling_ids)
 
@@ -3893,8 +3864,9 @@ async def merge_split_connections(
     if body.target.collection_id:
         target_collection_id = body.target.collection_id
     else:
+        assert target_name is not None
         target_collection_id = _create_named_collection(
-            name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
+            name=target_name, created_by=user.get("id"), connection_name=row.get("name")
         )
 
     consolidation_summary: Dict[str, Any] = {}
@@ -3912,13 +3884,9 @@ async def merge_split_connections(
 
     state_diagnostics = merge_repo.apply(target_id=connection_id, sibling_ids=sibling_ids)
 
-    extraction_runs_repository = extraction_runs_repo()
-    runs_repointed: Dict[str, int] = {
-        sibling["id"]: extraction_runs_repository.repoint_connection(
-            from_connection_id=sibling["id"], to_connection_id=connection_id
-        )
-        for sibling in sibling_rows
-    }
+    runs_repointed: Dict[str, int] = extraction_runs_repo().repoint_connections(
+        [sibling["id"] for sibling in sibling_rows], connection_id
+    )
 
     merged_scopes = list(_scopes(row))
     for scope in merged_scopes:

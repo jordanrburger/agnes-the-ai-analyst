@@ -431,19 +431,19 @@ def ask_usage(
                 schema_name="usage_ask_response",
                 system=system_prompt(dialect),
             )
-    except LLMAuthError:
-        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is invalid")
-    except LLMRateLimitError:
-        raise HTTPException(status_code=503, detail="LLM rate limit — try again in a moment")
-    except LLMTimeoutError:
-        raise HTTPException(status_code=503, detail="LLM timeout — try again")
-    except LLMRefusalError:
-        raise HTTPException(status_code=400, detail="LLM refused the request (probably an unsafe question)")
-    except LLMFormatError:
-        raise HTTPException(status_code=502, detail="LLM returned non-JSON output — try rephrasing")
+    except LLMAuthError as exc:
+        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY is invalid") from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(status_code=503, detail="LLM rate limit — try again in a moment") from exc
+    except LLMTimeoutError as exc:
+        raise HTTPException(status_code=503, detail="LLM timeout — try again") from exc
+    except LLMRefusalError as exc:
+        raise HTTPException(status_code=400, detail="LLM refused the request (probably an unsafe question)") from exc
+    except LLMFormatError as exc:
+        raise HTTPException(status_code=502, detail="LLM returned non-JSON output — try rephrasing") from exc
     except Exception as e:
         logger.exception("usage.ask LLM call failed")
-        raise HTTPException(status_code=502, detail=f"LLM call failed: {e}")
+        raise HTTPException(status_code=502, detail=f"LLM call failed: {e}") from e
     llm_ms = int((time.monotonic() - t0) * 1000)
 
     sql = llm_out.get("sql") or ""
@@ -510,7 +510,7 @@ def ask_usage(
             raise HTTPException(
                 status_code=400, detail=f"SQL execution timed out after {_ASK_TIMEOUT_MS // 1000} s"
             ) from None
-        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}")
+        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}") from e
     exec_ms = int((time.monotonic() - exec_t0) * 1000)
     truncated = len(rows) > _ASK_ROW_CAP
     row_dicts = [
@@ -586,7 +586,7 @@ def reprocess_usage(
         counts["marketplace_item_window"] = reset["marketplace_item_window"]
     except Exception as e:
         logger.exception("reprocess failed")
-        raise HTTPException(status_code=500, detail=f"reprocess failed: {e}")
+        raise HTTPException(status_code=500, detail=f"reprocess failed: {e}") from e
 
     # Full rebuild (since_day=None) immediately re-establishes a consistent
     # rollup state — #728. Right after reset_all, usage_events is empty (the
@@ -665,7 +665,7 @@ def prune_usage(
         after = usage_repo().count_events()
     except Exception as e:
         logger.exception("prune failed")
-        raise HTTPException(status_code=500, detail=f"prune failed: {e}")
+        raise HTTPException(status_code=500, detail=f"prune failed: {e}") from e
     # Stopped at the cap, so there may be more: the next run continues. Never true on Postgres, which has no cap.
     capped = limit is not None and deleted >= limit
     if capped:
@@ -1564,8 +1564,8 @@ def llm_calls(
     if before:
         try:
             before_dt = datetime.fromisoformat(before.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid before: {before}")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"invalid before: {before}") from exc
 
     viewer = audit_viewer_id(admin)
     rows = repo.list_calls(

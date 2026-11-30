@@ -13,8 +13,7 @@ from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
-from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
-from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
+from src.models.sharing_rules import AgentExchangePolicy
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
 from src.models.render import ArtifactPreview, RenderEvidence, RenderJob
@@ -87,6 +86,7 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_admin_changes import ChatAdminChange, ChatOutsideContent, ChatOutsideValue
 from src.models.chat_channels import (
     ChatChannel,
     ChatChannelArtifactGrant,
@@ -110,6 +110,7 @@ from src.models.chat_channels import (
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_card_facts import ChatCardFact
+from src.models.chat_reactions import ChatMessageReaction
 from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -123,10 +124,12 @@ from src.models.client_sessions import (
     TelemetryBatch,
 )
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
-from src.models.company_decisions import CompanyDecision
+from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
+from src.models.agent_flags import AgentFlag
 from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -141,6 +144,7 @@ from src.models.knowledge_repositories import (
     KnowledgeRepositoryFile,
     KnowledgeRepositoryLink,
 )
+from src.models.search_index import SearchDocument, SearchVector
 from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.knowledge_repository_share_stops import KnowledgeRepositoryShareStop
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
@@ -149,7 +153,7 @@ from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
-from src.models.extraction import ExtractionRun
+from src.models.extraction import ExtractionRun, ExtractionRunDay
 from src.models.extraction_conditions import ExtractionCondition
 from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
@@ -195,6 +199,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.data_package_quality_reports import DataPackageQualityReport
+from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
 from src.models.monitoring import (
@@ -382,9 +387,11 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
+from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
-from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.user_preferences import UserAgentAdminTools, UserAgentApprovalLevel, UserPreference
+from src.models.daily_budget_topups import DailyBudgetTopup
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceExtension,
@@ -486,13 +493,8 @@ __all__ = [
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
-    "AgentChannel",
     "AgentCredential",
-    "AgentExchange",
     "AgentExchangePolicy",
-    "AgentHandoff",
-    "AgentHandoffPermission",
-    "AgentThreadWatch",
     "AgentExecutionProfile",
     "Computer",
     "ComputerAssignment",
@@ -566,9 +568,13 @@ __all__ = [
     "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
+    "ChatAdminChange",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
+    "ChatMessageReaction",
+    "ChatOutsideContent",
+    "ChatOutsideValue",
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
@@ -601,6 +607,7 @@ __all__ = [
     "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
+    "DecisionOffer",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",
@@ -608,12 +615,18 @@ __all__ = [
     "CorpusFileSource",
     "Correction",
     "DataApp",
+    "AgentFlag",
     "DataAppCollaborator",
+    "DataAppSignal",
+    "DataAppSignalFollow",
+    "DataAppSignalReport",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",
     "KnowledgeRepositoryLink",
     "KnowledgeRepositoryLease",
+    "SearchDocument",
+    "SearchVector",
     "KnowledgeRepositoryShareStop",
     "DataAppDeployment",
     "DataAppFile",
@@ -635,6 +648,7 @@ __all__ = [
     "ExtractionCondition",
     "ExtractionCoverage",
     "ExtractionRun",
+    "ExtractionRunDay",
     "Node",
     "NodeAlias",
     "NodeAliasFileSource",
@@ -673,6 +687,12 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "DataPackageQualityReport",
+    "BrainArea",
+    "BrainAssignment",
+    "BrainCommentLink",
+    "BrainPageState",
+    "BrainRestructure",
+    "BrainTopic",
     "HomePin",
     "NavPin",
     "MonitoringDeliveryReceipt",
@@ -869,8 +889,11 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserAgentAdminTools",
     "UserAgentApprovalLevel",
+    "UserAgentListing",
     "UserPreference",
+    "DailyBudgetTopup",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
     "AgentVoiceExtension",

@@ -80,10 +80,12 @@ Body in Markdown. No H1 — the title is rendered from front matter.
   path — `Open [Library](/library)` — which works everywhere. "From the
   account menu" is fine: every layout has one. The test rejects *sidebar*,
   *the rail*, *top bar*, *top-right* and similar.
-- **Links must be live.** An in-app link must be a signed-in page in
-  `app/web/router.py`, an admin-nav destination, or `/privacy`; a docs link
-  must name an existing slug (and an existing heading, if it has `#anchor`).
-  Retired browse URLs redirect into `/library` — link `/library`.
+- **Links must be live for the reader.** An in-app link must be a destination
+  `tests/test_user_docs.py::test_in_app_links_point_at_live_pages` accepts, and reachable by
+  the page's audience: a page members read names an admin-only destination in
+  plain text, and a feature-gated destination has its row in `GATED_PATHS`. A
+  docs link names an existing slug (and an existing heading, if it has `#anchor`),
+  or the generated API reference `/documentation/api`. Retired browse URLs redirect into `/library` — link `/library`.
 - **Placeholders:** `{{ brand }}` (the instance's short brand name) and
   `{{ server_url }}` (its URL, for shell examples). Nothing else.
 - **Nothing customer-specific.** These files ship to every customer.

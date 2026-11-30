@@ -41,7 +41,7 @@ HELP = "active (not resolved) | open | awaiting_customer | resolved | all"
 FALLBACK = "open"
 
 
-def get(fetch: Any, path: str, status: str, limit: int) -> Any:
+def get(fetch: Any, path: str, status: str, limit: int, search: str | None = None) -> Any:
     """GET a list route narrowed by `status`, tolerating an older instance.
 
     `fetch` is the caller's own `api_get`, passed in rather than imported, so
@@ -52,7 +52,7 @@ def get(fetch: Any, path: str, status: str, limit: int) -> Any:
     into `open` would answer a question the instance cannot answer with a
     plausible wrong list and exit 0.
     """
-    narrowed = _params(status, limit)
+    narrowed = _params(status, limit, search)
     resp = fetch(path, params=narrowed)
     # The `400` is tested here as well as inside `refuses_the_token` so that a
     # successful list never parses its own body twice: the caller parses it
@@ -79,9 +79,11 @@ def refuses_the_token(status_code: int, body: Any) -> bool:
     return isinstance(detail, dict) and detail.get("error") == "invalid_status"
 
 
-def _params(status: str, limit: int) -> dict[str, Any]:
+def _params(status: str, limit: int, search: str | None = None) -> dict[str, Any]:
     """Query parameters for a list route. `all` is the absence of a filter."""
     narrowed: dict[str, Any] = {"limit": limit}
+    if search and search.strip():
+        narrowed["q"] = search.strip()
     if status != "all":
         narrowed["status"] = status
     return narrowed

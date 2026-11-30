@@ -54,6 +54,9 @@ A few things on the new-chat page are worth knowing:
   {{ brand }}** on an artifact open its one conversation here, with the
   document docked beside it (**Show beside chat** brings it back, or shows
   another artifact you can read; see [Artifacts](/documentation/artifacts)).
+  Where Nearby artifacts is turned on, its **Nearby artifacts** tab lists
+  other artifacts that cover a similar topic; see
+  [Find nearby artifacts](/documentation/artifact-nearby).
   Every write in it asks for your approval; it closes when the artifact's
   chat is turned off or its pinned agent changes, and **New conversation**
   starts over. It says what it is about ("Discussing: …") and, while it is
@@ -116,14 +119,16 @@ correctness review, and keeps that review's conclusion before returning to
 routine work. If that escalation is unavailable, the conclusion is marked
 unverified.
 
-With the Copilot engine enabled, eligible new private web chats, agent
-conversations and topics with an agent you own use a lightweight conversation.
-These conversations keep the smaller model throughout an answer, including
-follow-up questions; they do not switch
-to a stronger tier within that answer. An explicitly chosen agent model takes
-precedence. You can keep working in the same lightweight conversation past
-one hour, including while an answer is in progress. Shared conversations and
-unattended work use their existing model selection.
+With the Copilot engine enabled, every conversation without an explicitly
+chosen model uses automatic model choice, including new private web chats,
+agent conversations and topics. A conversation stays on one fixed model
+instead when its agent has a chosen model, when you chose a model for the
+conversation, or when your administrator set one model for all conversations
+to a model from a named provider. A conversation that earlier stayed on the
+smaller model switches to automatic model choice with your next message and
+keeps its history. You can keep working in the same conversation past one
+hour, including while an answer is in progress. Unattended work uses its
+existing model selection.
 
 With the Copilot engine enabled, the assistant can hand a piece of work to a
 subagent, as it does on the default engine, including the agents the plugins
@@ -431,7 +436,7 @@ kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
-When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for as long as {{ brand }} is away, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice changes to say so; when it came back as a new version, the same notice says so and offers Reload, so you don't get a second message about the update. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If {{ brand }} answers again but the conversation still cannot reconnect within two minutes, the notice is replaced by one that offers Reload. Anything you click while {{ brand }} is away says once that it didn't go through because {{ brand }} isn't answering, and that you can try again in a minute.
 
 ### Stopping an answer
 
@@ -554,12 +559,20 @@ An answer that cites nothing shows no row, unless it shows a table, a chart or a
 Every answer keeps a quiet row of actions in view:
 
 - **Copy** copies the answer.
-- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+- **Ask again** stays on the latest answer.
 - **Save as artifact** opens the new artifact form with the answer, titled with your question.
 - **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
 - **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
 
-With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+With the new look, Copy, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+
+### Reacting to a message and replying to it
+
+Every message bubble of {{ brand }} or an agent can take a reaction or a reply, the way a messaging app does. Hover a bubble and three quiet buttons appear beside it: **React**, **Reply** and **⋯**. Right-click the bubble to open the same menu at once (select text first if you want your browser's own menu to copy it). On a touch screen the **⋯** stays in view.
+
+- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. When the agent is not busy, it considers a new reaction straight away (the chat shows **Considering your 👍…** for a moment). If the message offered or asked something, a 👍 is your yes: react 👍 to "Shall I build an artifact from this?" and the agent builds it. Any other reaction, such as a 👎, gets no reply; the agent keeps it in mind, so a 👍 tells it you agree with that message and a 👎 that you don't. A reaction you add while the agent is working reaches it at the start of its next turn. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
+- **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
+- **Copy** copies the text of that one bubble.
 
 ### Pointing at a table, artifact or person
 
@@ -613,15 +626,17 @@ them first.
 
 ## Attaching files
 
-Click **+** next to the message box to add a file:
+Click **+** next to the message box. The top group adds something to this
+message; the bottom group sets something up:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
-| Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
-| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
-| Previous upload | Reuse a file you already uploaded in another conversation. | — |
+| Upload files | Data exports (CSV, Parquet, Excel), screenshots, PDFs, Word, PowerPoint, text and Markdown files. Pick several at once; each lands in the conversation the same way as dropping it on the message box. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB each |
+| From another chat | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
+| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. | 20 MB |
+| Skill, agent or plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
+| Connections | See which services {{ brand }} can use for you, and connect more. In an agent's conversation it reads **Connect a service** and connects one to that agent. Only where connections are turned on. | — |
 
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
@@ -648,9 +663,15 @@ Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
   is listed under `uploads/` in that conversation's **Files** panel (on the
-  Agents page, the agent panel's **Files** tab). To use
-  it in another conversation, pick it from **Previous upload** instead of
+  Agents page, the agent panel's **Outputs** card). To use
+  it in another conversation, pick it from **From another chat** instead of
   uploading it again.
+- A PNG, JPEG, WebP or GIF image in the conversation's own files shows a
+  small preview in the **Files** panel, in **Outputs** and in **From
+  another chat**, so a screenshot can be told apart without reading its
+  name. In **From another chat**, click a preview to see the image at full
+  size before you pick it. An animated image, and an image the preview
+  cannot be made for, shows the file icon instead.
 - With the Copilot engine enabled, the assistant looks at an attached image,
   and at the chart images of an artifact region you select, the same way it
   does on the default engine. A model your administrator added from another
@@ -660,39 +681,14 @@ Good to know:
   when you start a new chat from that empty conversation, and when you switch
   agent before sending. It is only left behind if you open a conversation that
   already exists.
-- A large PDF, Word or PowerPoint file attached to a conversation that is
-  already running reaches the assistant as its extracted text rather than the
-  original file. Images, charts and layout in the document are not included,
-  and the assistant says so. Start a new conversation if you need it to see
-  the original. A very large document arrives in numbered parts over several
-  automatic turns — you don't need to send anything to keep it going, and
-  you'll see a short progress note as each part lands. A document too large
-  to finish this way after many parts stops with the remainder undelivered;
-  you see a note saying delivery stopped and the assistant is told so. A document with no readable text (a scan, a
-  password-protected or damaged file) cannot be delivered this way, and the
-  assistant is told why. When several large documents arrive in one message,
-  the extra ones reach the assistant with a later message.
-- A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
-  you send in the middle of a conversation, and that cannot be read directly or
-  has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
-  `.potx`), is converted to PDF by {{ brand }} in the background; smaller
-  files are sent to the assistant as they are. Your original is never changed.
-  The assistant receives the text of the PDF with your next message once the
-  conversion has finished, so send another message when the file in your sent
-  message says Converted to PDF. That label, and the one in the attachment
-  picker, shows the state of each file: Converting to PDF, Converted to PDF, or a
-  note that the conversion failed, was refused or is unavailable. A document whose contents expand to an unusually large size, or
-  that links to pictures or files stored elsewhere, is refused, and Excel files
-  are not converted. On a server that cannot run the conversion without network
-  access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
-  are tried again later; ask your administrator. When conversion does not
-  happen, the assistant is told the file could not be read. An administrator can
-  turn the conversion off or change its limits in Instance settings.
+- A file you attach to a conversation that is already running is saved in
+  the conversation's workspace under `uploads/`, and the assistant opens it
+  there with its own tools. Your original is never changed.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
   same conversation again replaces that conversation's file. If you pick a
-  **Previous upload** whose name a conversation already uses for a different
+  file **From another chat** whose name a conversation already uses for a different
   file, it is not added; upload it again under another name to keep both.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
@@ -710,7 +706,7 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 - **In the answer:** text, tables, charts and diagrams appear directly in
   the conversation. A diagram can be expanded, its source copied, or
-  downloaded as an SVG image. Where your administrator has turned on
+  downloaded as an SVG image. Unless your administrator has turned off
   full-screen diagrams, the diagram's toolbar (it shows when you point at
   the diagram) offers **Open full screen** instead: the diagram fills the
   screen, fitted to it, and **Zoom in**, **Zoom out** and **Fit to view**
@@ -813,7 +809,7 @@ in two places:
   **Open comments**, **Show beside chat** where available, and the file
   actions (**Preview**, **Download**, **Save to Library**, **Publish as
   artifact**). Past six entries a filter appears at the top. On the Agents
-  page the same artifacts head the agent panel's **Files** tab, above the
+  page the same artifacts head the agent panel's **Outputs** card, above the
   conversation's files and the files from its runs.
 
 Both only ever show an artifact you are allowed to open; otherwise nothing
@@ -858,9 +854,13 @@ questions there too:
    `/agnes-status` shows your active sessions with a link to the web chat.
 4. **In channels.** In channels your admin has enabled, mention the app in
    a message to get an answer in the thread. Everyone in the channel can read
-   the answer. When a channel is connected to an agent, the agent answers,
-   using your own access; each person who mentions it in a thread gets their
-   own conversation with it.
+   the answer, so a channel answer uses only data that you can read and that
+   everyone on your instance can read. Data limited to certain people, such
+   as a table with a row policy or a SharePoint collection read by document
+   permission, is not used there; the app offers to answer in a direct
+   message instead. When a channel is connected to an agent, the agent
+   answers with the data it is allowed to use, under the same rule; each
+   person who mentions it in a thread gets their own conversation with it.
 
 ### Answers as cards in Slack
 

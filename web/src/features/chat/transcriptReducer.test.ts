@@ -670,6 +670,29 @@ describe('transcript reducer', () => {
     },
   )
 
+  it('keeps a reaction turn that stays silent out of the transcript and names the reaction while it decides', () => {
+    const deciding = run([
+      frame({ type: 'assistant_message', content: 'Shall I build it?', turn_id: 'a' }),
+      frame({ type: 'done', turn_id: 'a' }),
+      frame({ type: 'activity', kind: 'reaction', emoji: '👎' }),
+      frame({ type: 'activity', kind: 'thinking' }),
+    ])
+    expect(deciding.activity).toEqual({ kind: 'reaction', tool: null, emoji: '👎' })
+    const dropped = run([frame({ type: 'activity', kind: 'reaction', emoji: null })], deciding)
+    expect(dropped.activity).toBeNull()
+    expect(dropped.turnInFlight).toBe(false)
+    const state = run(
+      [
+        frame({ type: 'assistant_message', content: '', parts: [], turn_id: 'b' }),
+        frame({ type: 'done', turn_id: 'b' }),
+      ],
+      deciding,
+    )
+    expect(messages(state).map((m) => m.parts)).toEqual([
+      [{ type: 'text', text: 'Shall I build it?' }],
+    ])
+  })
+
   it('drops an answer cut short by a follow-up and keeps only the merged answer', () => {
     const state = run([
       frame({ type: 'token', text: 'half an answer', turn_id: 'a' }),
@@ -1154,6 +1177,26 @@ describe('transcript reducer', () => {
     expect(notices(state)).toHaveLength(2)
   })
 
+  it('offers to ask again under an answer a restart interrupted, but not under a timed-out question', () => {
+    const marker = (reason: string) => ({
+      id: `a-${reason}`,
+      role: 'assistant' as const,
+      content: 'half an answer',
+      tool_calls: [{ interrupted: true, reason }],
+    })
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [marker('server_restarting'), marker('human_input_timeout')],
+      },
+    ])
+    expect(notices(state).map((n) => [n.text.split(' ')[0], n.reask === true])).toEqual([
+      ['The', true],
+      [expect.any(String), false],
+    ])
+  })
+
   it('shows the stopped notice after the partial answer it belongs to', () => {
     const state = run([
       {
@@ -1415,5 +1458,91 @@ describe('transcript reducer', () => {
       m.parts.filter((p) => p.type === 'decision' && p.requestId === 'r1'),
     )
     expect(cards).toHaveLength(1)
+  })
+
+  it('adds a pending admin change decision for a request frame and settles it on a resolved frame', () => {
+    const asked = run([
+      frame({
+        type: 'admin_change_request',
+        request_id: 'c1',
+        digest: 'sha256:abc',
+        preview: { summary: 'Register the table orders.', why: ['Needs a look.'] },
+        turn_id: 't1',
+      }),
+    ])
+    expect(asked.decisions.c1).toMatchObject({
+      kind: 'admin_change',
+      decision: null,
+      digest: 'sha256:abc',
+      askReason: ['Needs a look.'],
+    })
+    const settled = transcriptReducer(
+      asked,
+      frame({ type: 'admin_change_resolved', request_id: 'c1', state: 'declined' }),
+    )
+    expect(settled.decisions.c1).toMatchObject({ kind: 'admin_change', decision: 'declined' })
+  })
+
+  it('adds a done item for a done frame once', () => {
+    const done = frame({
+      type: 'admin_change_done',
+      request_id: 'c2',
+      summary: 'Create the data app.',
+      status: 200,
+      failed: false,
+    })
+    const state = run([done, done])
+    expect(state.items.filter((i) => i.kind === 'admin_change_done')).toEqual([
+      {
+        kind: 'admin_change_done',
+        requestId: 'c2',
+        summary: 'Create the data app.',
+        status: 200,
+        failed: false,
+        turnId: undefined,
+      },
+    ])
+  })
+
+  it('sets the outside content state from an outside_content frame', () => {
+    const state = run([
+      frame({
+        type: 'outside_content',
+        tainted: true,
+        sources: [{ source_kind: 'web', source_label: 'example.com', first_seen_at: 'now' }],
+      }),
+    ])
+    expect(state.outsideContent.tainted).toBe(true)
+    expect(state.outsideContent.sources).toEqual([
+      { kind: 'web', label: 'example.com', firstSeenAt: 'now' },
+    ])
+  })
+})
+
+describe('a clear at the length limit', () => {
+  it('sits above the message being sent and leaves its turn running', () => {
+    const sent = run([{ type: 'send', clientMsgId: 'c1', text: 'Add a step', at: 'now' }])
+    const cleared = run(
+      [frame({ type: 'context_cleared', message_id: 'auto', reason: 'length_limit' })],
+      sent,
+    )
+    expect(cleared.items[0]).toEqual({
+      kind: 'cleared',
+      cleared: { id: 'auto', reason: 'length_limit' },
+    })
+    expect(cleared.items.slice(1)).toEqual(sent.items)
+    expect({ ...cleared, items: sent.items }).toEqual(sent)
+  })
+})
+
+describe('a clear acknowledged and echoed to the tab', () => {
+  it('leaves only its divider, never a /clear message', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'c1', text: '/clear', at: 'now' },
+      frame({ type: 'user_message_ack', client_msg_id: 'c1', message_id: 'marker' }),
+      frame({ type: 'context_cleared', message_id: 'marker', client_msg_id: 'c1' }),
+      frame({ type: 'user_msg', content: '/clear', message_id: 'marker', client_msg_id: 'c1' }),
+    ])
+    expect(state.items.map((item) => item.kind)).toEqual(['cleared'])
   })
 })

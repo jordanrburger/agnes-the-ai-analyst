@@ -1,0 +1,2 @@
+### Changed
+- **Deploying over a live app asks first and names what ships.** Redeploy and Deploy the latest code on an app that already has a live version open a confirmation: either the live commit going out again, or the new commits since the live one with their messages and authors, plus a note that the app restarts. The deploy then ships exactly the commit it named, even if more code lands in the meantime. An app that clones an external Git repository asks too and says it deploys whatever is on its branch. A first deploy, a draft deploy and Start stay one click.

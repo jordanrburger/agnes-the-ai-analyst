@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from app import support_config
+from app.switches import switch_value
 
 _ENV = (
     "AGNES_SUPPORT_INTAKE_URL",
@@ -78,7 +79,14 @@ def test_support_is_editable_with_its_known_fields(seeded_app):
     body = _get(seeded_app)
     assert "support" in body["editable_sections"]
     fields = body["known_fields"]["support"]
-    assert set(fields) == {"intake_url", "cutover_at", "retry_interval", "inbound", "pull_interval"}
+    assert set(fields) == {
+        "intake_url",
+        "cutover_at",
+        "retry_interval",
+        "inbound",
+        "pull_interval",
+        "session_analysis_reports",
+    }
     assert fields["retry_interval"]["kind"] == "int"
     assert fields["retry_interval"]["default"] == support_config.DEFAULT_RETRY_INTERVAL_SECONDS
     assert (fields["inbound"]["default"], fields["pull_interval"]["default"]) == ("push", 300)
@@ -92,6 +100,7 @@ def test_a_save_is_read_on_the_next_call_without_a_restart(seeded_app):
         "retry_interval": 600,
         "inbound": "pull",
         "pull_interval": 120,
+        "session_analysis_reports": "send",
     }
     r = seeded_app["client"].post(
         "/api/admin/server-config",
@@ -100,6 +109,7 @@ def test_a_save_is_read_on_the_next_call_without_a_restart(seeded_app):
     )
     assert r.status_code == 200, r.text
     assert support_config.pull_interval_seconds() == 120
+    assert switch_value("support_session_analysis_reports") == "send"
     assert _overlay(seeded_app)["support"]["inbound"] == "pull"
     assert support_config.intake_url() == "https://intake.example.com/reports"
     assert support_config.cutover_at() is not None
@@ -191,7 +201,8 @@ def test_a_retry_interval_between_whole_minutes_is_refused(seeded_app, value):
 
 
 @pytest.mark.parametrize(
-    ("key", "value"), [("inbound", "poll"), ("pull_interval", 59), ("pull_interval", 90)]
+    ("key", "value"),
+    [("inbound", "poll"), ("pull_interval", 59), ("pull_interval", 90), ("session_analysis_reports", "always")],
 )
 def test_an_unusable_pull_setting_is_refused(seeded_app, key, value):
     r = _post(seeded_app, {key: value})

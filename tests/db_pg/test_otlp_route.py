@@ -23,7 +23,10 @@ def otlp_client(tmp_path, monkeypatch, pg_engine):
 @pytest.fixture
 def telemetry_token(otlp_client):
     return mint_pat(
-        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
     ).token
 
 
@@ -295,7 +298,8 @@ def store_first(monkeypatch):
     from src.session_telemetry import inbox
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "otlp_store_first" or real(name))
+    pinned = {"otlp_store_first": True, "otlp_grouped_drain": False}
+    monkeypatch.setattr(switches, "switch_value", lambda name: pinned[name] if name in pinned else real(name))
     monkeypatch.setattr(inbox, "_FULL_CHECK_SECONDS", 0)
 
 
@@ -346,6 +350,16 @@ def test_store_first_answers_after_one_insert_and_the_drain_stores_what_the_dire
     stored, direct = _shape("s-stored"), _shape("s-direct")
     assert stored == direct and stored[0] == "analyst1" and stored[1]
     assert _count(pg_engine, "telemetry_batches") == 2
+
+
+def test_store_first_refuses_a_gzip_batch_over_the_inflated_size_limit(
+    otlp_client, telemetry_token, store_first, pg_engine
+):
+    bomb = gzip.compress(b"\x00" * (9 * 1024 * 1024))
+    response = _post(otlp_client, "logs", bomb, telemetry_token, **{"Content-Encoding": "gzip"})
+
+    assert response.status_code == 413
+    assert _inbox(pg_engine) == []
 
 
 def test_store_first_refuses_with_a_one_second_retry_only_while_the_inbox_is_full(
@@ -607,9 +621,11 @@ def test_the_grouped_drain_stores_what_the_one_by_one_drain_stores(
     other = mint_pat("admin1", "admin@test.com", CreateTokenRequest(name="other", expires_in_days=30)).token
     grouped = {"on": False}
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: name == "otlp_grouped_drain" and grouped["on"] or real(name)
-    )
+
+    def switch_value(name):
+        return grouped["on"] if name == "otlp_grouped_drain" else real(name)
+
+    monkeypatch.setattr(switches, "switch_value", switch_value)
     repo = client_sessions_repo()
 
     def send(prefix):

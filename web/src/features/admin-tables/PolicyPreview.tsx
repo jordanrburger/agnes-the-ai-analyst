@@ -53,11 +53,11 @@ export function PolicyPreview({
   const single = useMutation({
     mutationFn: (persona: NonNullable<ReturnType<typeof personaOf>>) =>
       client.preview(tableId, sql, persona),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const all = useMutation({
     mutationFn: () => client.previewGroups(tableId, sql),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const run = () => {
     const persona = personaOf(email, groups)

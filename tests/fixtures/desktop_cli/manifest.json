@@ -1863,6 +1863,42 @@
         }
       ]
     },
+    "profileList": {
+      "parser": "CLIProfileList",
+      "rows": "profiles",
+      "fields": [
+        {
+          "path": "active",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "profiles",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "profiles[].email",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "profiles[].name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "profiles[].server",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "profiles[].signed_in",
+          "type": "boolean",
+          "required": false
+        }
+      ]
+    },
     "search": {
       "parser": "parseSearch",
       "rows": "results",
@@ -2226,6 +2262,18 @@
         "--json"
       ],
       "call": "status",
+      "min_items": 1
+    },
+    {
+      "name": "profile_list",
+      "phase": "empty",
+      "file": "profile_list.json",
+      "argv": [
+        "profile",
+        "list",
+        "--json"
+      ],
+      "call": "profileList",
       "min_items": 1
     },
     {

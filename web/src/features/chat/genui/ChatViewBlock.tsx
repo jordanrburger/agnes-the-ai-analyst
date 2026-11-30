@@ -109,13 +109,15 @@ import {
   scheduleDefault,
   tabValue,
   valueOf,
+  withReplies,
 } from './viewModel'
 import {
+  currentValues,
   markViewContextSent,
   referToRow,
-  useViewValues,
   type ViewValue,
   type ViewValues,
+  useViewValues,
 } from './viewState'
 
 interface Ctx {
@@ -124,7 +126,7 @@ interface Ctx {
   set: (key: string, value: ViewValue) => void
   host: ViewHost | null
   now: Date
-  ask: ((text: string) => void) | undefined
+  ask: ((text: string, omit?: string) => void) | undefined
   refer: ((row: { title: string; state: string }) => void) | undefined
   expanded: boolean
 }
@@ -255,7 +257,8 @@ function ActionButton({ action, ctx }: { action: ViewAction; ctx: Ctx }) {
       : hasUnfilled(prompt)
         ? 'Pick an option first'
         : undefined
-  const sent = sentPrompts(ctx.values).includes(prompt)
+  const sent =
+    sentPrompts(ctx.values).includes(prompt) || repliesOf(ctx.host?.replied).includes(plain(prompt))
   return (
     <Tooltip
       tooltip={reason ?? (sent ? 'Sent' : `Sends: ${prompt}`)}
@@ -517,6 +520,13 @@ const exportName = (title: string | undefined) =>
 
 const SENT_KEY = '__sent'
 
+const REPLY_SEP = '\u0000'
+
+const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+const repliesOf = (replied: string | undefined): string[] =>
+  replied ? replied.split(REPLY_SEP).map(plain) : []
+
 const sentPrompts = (values: ViewValues): readonly string[] => {
   const sent = values[SENT_KEY]
   return Array.isArray(sent) ? sent : []
@@ -713,33 +723,35 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
       }))}
       scroll={false}
       cardSort={
-        <ChatViewControl label="Sort by">
-          <Select
-            aria-label="Sort rows by"
-            items={[
-              { value: NO_SORT, label: 'As listed' },
-              ...block.columns.map((column) => ({
-                value: column.key,
-                label: column.label ?? column.key,
-              })),
-            ]}
-            value={sort?.key ?? NO_SORT}
-            onValueChange={(next: string | null) => {
-              setSort(!next || next === NO_SORT ? null : { key: next, dir: sort?.dir ?? 'asc' })
-              setPage(0)
-            }}
-          />
-          {sort && (
-            <Button
-              variant="invisible"
-              size="icon-xs"
-              aria-label={sort.dir === 'asc' ? 'Sort descending' : 'Sort ascending'}
-              onClick={() => setSort({ key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
-            >
-              {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
-            </Button>
-          )}
-        </ChatViewControl>
+        block.rows.length < 2 ? undefined : (
+          <ChatViewControl label="Sort by">
+            <Select
+              aria-label="Sort rows by"
+              items={[
+                { value: NO_SORT, label: 'As listed' },
+                ...block.columns.map((column) => ({
+                  value: column.key,
+                  label: column.label ?? column.key,
+                })),
+              ]}
+              value={sort?.key ?? NO_SORT}
+              onValueChange={(next: string | null) => {
+                setSort(!next || next === NO_SORT ? null : { key: next, dir: sort?.dir ?? 'asc' })
+                setPage(0)
+              }}
+            />
+            {sort && (
+              <Button
+                variant="invisible"
+                size="icon-xs"
+                aria-label={sort.dir === 'asc' ? 'Sort descending' : 'Sort ascending'}
+                onClick={() => setSort({ key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
+              >
+                {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
+              </Button>
+            )}
+          </ChatViewControl>
+        )
       }
       sort={sort}
       onSort={(key) => {
@@ -1001,8 +1013,8 @@ function ProgressView({ block }: { block: ProgressBlock }) {
 }
 
 function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
-  const picked = comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const choose = block.choose
+  const picked = comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const ask = ctx.ask
   const criteria = block.criteria ?? []
   return (
@@ -1043,7 +1055,7 @@ function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
               )
               ctx.set(block.id, id)
               ctx.set(SENT_KEY, [...sentPrompts(ctx.values), text])
-              ask(text)
+              ask(text, block.id)
             }
           : undefined
       }
@@ -1410,8 +1422,13 @@ function ParsedView({ view, dropped, viewKey }: { view: View; dropped: number; v
   })
   const onAsk = host?.onAsk
   const ask = onAsk
-    ? (text: string) => {
-        const state = describe(values)
+    ? (text: string, omit?: string) => {
+        const latest = currentValues(viewKey)
+        const state = describe(
+          omit
+            ? Object.fromEntries(Object.entries(latest).filter(([key]) => key !== omit))
+            : latest,
+        )
         if (!state.trim()) markViewContextSent(host?.chatId ?? null)
         onAsk(withViewContext(text, { title: view.title ?? 'the answer', state }))
       }
@@ -1423,7 +1440,12 @@ function ParsedView({ view, dropped, viewKey }: { view: View; dropped: number; v
         focusComposer()
       }
     : undefined
-  const ctx: Ctx = { view, values, set, host, now, ask, refer, expanded: false }
+  const replied = host?.replied
+  const shown = useMemo(
+    () => withReplies(view, values, repliesOf(replied), now),
+    [view, values, replied, now],
+  )
+  const ctx: Ctx = { view, values: shown, set, host, now, ask, refer, expanded: false }
   return (
     <ChatView
       label={view.title ?? 'Answer view'}

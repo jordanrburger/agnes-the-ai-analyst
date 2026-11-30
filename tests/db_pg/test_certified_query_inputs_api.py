@@ -474,9 +474,22 @@ def test_certify_and_the_check_fetch_a_keyed_input_as_the_owner_and_join_it(env,
     detail = client.get(f"/api/certified-queries/{query['id']}", headers=_h(admin_token)).json()
     assert detail["check"]["next_sweep_at"] is not None
 
-    with _upstream(KEYED_ANSWER):
+    mark = certified_queries_repo().get_certification(cert_id)["input_fingerprints"]["crm_mrr"]
+    assert (mark["row_count"], len(mark["rows_sha256"]), mark["fetched_at"][-1]) == (2, 64, "Z")
+    reordered = {"series": {"total": dict(reversed(KEYED_ANSWER["series"]["total"].items()))}}
+    with _upstream(reordered):
         assert checks.run_check(cert_id)["status"] == "ok"
-    assert certified_queries_repo().get_check(cert_id)["detail"] == {"inputs": {"crm_mrr": {"rows": 2, "pages": 1}}}
+    entry = certified_queries_repo().get_check(cert_id)["detail"]["inputs"]["crm_mrr"]
+    assert entry["fetched_at"].endswith("Z")
+    assert {k: v for k, v in entry.items() if k != "fetched_at"} == {
+        "rows": 2,
+        "pages": 1,
+        "rows_sha256": mark["rows_sha256"],
+        "changed": False,
+    }
+    detail = client.get(f"/api/certified-queries/{query['id']}", headers=_h(admin_token)).json()
+    assert detail["reference"]["input_fingerprints"] == {"crm_mrr": mark}
+    assert detail["check"]["inputs_changed"] == []
     assert (via, "check") in {(p.get("via"), p.get("run_kind")) for p in _audit_params("mcp.passthrough_call")}
     assert artifacts_repo().read_counter(BUDGET_SCOPE, via, _budget_day()) == 2
 
@@ -530,6 +543,7 @@ def _limits(**limits):
 
 def _rate_limited(monkeypatch):
     _tool(rate_limit_pm=1)
+    _set_instance(monkeypatch, "artifacts", "limits", {"query_timeout_s": 5})
 
 
 def _tool(**fields) -> None:
@@ -609,6 +623,67 @@ def test_each_failed_or_partial_input_refuses_certification_with_its_code(
         from src.repositories import certified_queries_repo
 
         assert certified_queries_repo().newest_active_certifications([query["id"]]) == {}
+
+
+def test_a_grant_revoked_between_two_pages_of_one_input_stops_the_fetch(env, analytics_subs):
+    from unittest.mock import AsyncMock
+
+    from src.repositories import per_user_secrets_repo, tool_registry_repo, user_groups_repo
+
+    client, admin_token, _ = env
+    per_user_secrets_repo().upsert("src_crm", "analyst1", "analyst-token")
+    paged = _keyed_input(paging={"cursor_arg": "after", "next_cursor_path": "next"}, max_pages=3)
+    query = _owned(client, admin_token, owner="analyst@test.com", sql=KEYED_SQL, inputs=[paged])
+    readers = user_groups_repo().get_by_name("crm-readers")["id"]
+
+    async def first_page_then_revoke(*_args, **_kwargs):
+        tool_registry_repo().remove_grant("src_crm.get_mrr", readers)
+        return _result({**KEYED_ANSWER, "next": "page-2"})
+
+    upstream = AsyncMock(side_effect=first_page_then_revoke)
+    with _upstream(call=upstream):
+        refused = _certify(client, admin_token, query, rows=KEYED_ROWS)
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["input"], detail["fetch_kind"]) == ("input_forbidden", "crm_mrr", "forbidden")
+    assert upstream.await_count == 1
+
+
+def test_inside_one_viewer_refresh_a_login_removed_between_pages_stops_the_fetch_and_every_page_is_audited(
+    env, analytics_subs
+):
+    from unittest.mock import AsyncMock
+
+    from src.refresh_auth_cache import refresh_scope
+    from src.repositories import certified_queries_repo, per_user_secrets_repo, users_repo
+    from src.semantic import certified_query as binder
+    from src.semantic import certified_query_inputs as query_inputs
+    from src.semantic.certified_query import CertifiedQueryError
+
+    client, admin_token, _ = env
+    per_user_secrets_repo().upsert("src_crm", "analyst1", "analyst-token")
+    paged = _keyed_input(paging={"cursor_arg": "after", "next_cursor_path": "next"}, max_pages=3)
+    created = _owned(client, admin_token, owner="analyst@test.com", sql=KEYED_SQL, inputs=[paged])
+    query = certified_queries_repo().get(created["id"])
+    specs = binder.normalize_parameters(query["parameters"])
+    values = binder.bind(query["sql"], specs, REFERENCE, query_inputs.bound_names(query["inputs"], specs)).values
+    reader = users_repo().get_by_id("analyst1")
+    calls: list[int] = []
+
+    async def second_page_drops_the_login(*_args, **_kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            per_user_secrets_repo().delete("src_crm", "analyst1")
+        month = f"2026-0{len(calls)}"
+        page = {"series": {"total": {month: {"movements": {"Net New": {"accounts": 1}}}}}}
+        return _result({**page, "next": f"page-{len(calls) + 1}"})
+
+    upstream = AsyncMock(side_effect=second_page_drops_the_login)
+    with _upstream(call=upstream), refresh_scope(reader), pytest.raises(CertifiedQueryError) as refused:
+        query_inputs.fetch(query, specs, values, reader, query_inputs.RUN_ARTIFACT)
+    assert (refused.value.code, len(calls)) == (query_inputs.INPUT_NEEDS_CONNECTION, 2)
+    via = f"certified_query:{query['id']}"
+    assert len([p for p in _audit_params("mcp.passthrough_call") if p.get("via") == via]) == 2
 
 
 def test_a_check_never_calls_a_tool_for_a_definition_changed_by_a_new_owner(env, analytics_subs, monkeypatch):
@@ -721,7 +796,9 @@ def test_a_non_owner_runs_a_query_with_their_own_login_alike_on_rest_cli_and_mcp
     assert answers[0]["rows"] == KEYED_ROWS
     assert (answers[0]["truncated"], answers[0]["certification"]["state"]) == (False, "certified")
     assert (answers[0]["source"], answers[0]["row_scope"]) == ("server", None)
-    assert answers[0]["inputs_meta"] == [{"name": "crm_mrr", "row_count": 2, "pages": 1, "complete": True}]
+    assert answers[0]["inputs_meta"] == [
+        {"name": "crm_mrr", "row_count": 2, "pages": 1, "complete": True, "missing_columns": []}
+    ]
 
     assert upstream.await_count == 3
     assert {(c.kwargs["caller_user_id"], c.kwargs["reader_credential_only"]) for c in upstream.await_args_list} == {
@@ -817,3 +894,154 @@ def test_a_run_filtered_by_an_access_policy_says_so_on_rest_cli_and_mcp(env, ana
     assert row_scope_note(body["row_scope"]) in text.stderr
     mcp = _mcp_call(monkeypatch, client, analyst_token, "certified_query_run", query_id="plain", params={"n": 0})
     assert mcp["row_scope"] == body["row_scope"]
+
+
+def test_a_check_names_the_inputs_that_changed_alike_on_rest_cli_and_mcp(env, analytics_subs, monkeypatch):
+    client, admin_token, _ = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
+    with _upstream(KEYED_ANSWER):
+        assert _certify(client, admin_token, query, rows=KEYED_ROWS).status_code == 200
+    from src.repositories import certified_queries_repo
+    from src.semantic import certified_query_checks as checks
+
+    cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
+    moved = {
+        "series": {"total": {**KEYED_ANSWER["series"]["total"], "2026-02": {"movements": {"Net New": {"accounts": 6}}}}}
+    }
+    with _upstream(moved):
+        assert checks.run_check(cert_id)["status"] == "mismatch"
+    stored = certified_queries_repo().get_check(cert_id)["detail"]
+    assert (stored["kind"], stored["inputs"]["crm_mrr"]["changed"]) == ("cells", True)
+
+    rest = client.get(f"/api/certified-queries/{query['slug']}", headers=_h(admin_token)).json()
+    assert (rest["check"]["status"], rest["check"]["inputs_changed"]) == ("mismatch", ["crm_mrr"])
+    assert _mcp_get(monkeypatch, client, admin_token, query["slug"])["check"]["inputs_changed"] == ["crm_mrr"]
+    from cli.main import app as cli_app
+    from tests._cli import CliRunner
+    from tests.test_cli_api_parity import _patch_cli_to_testclient
+
+    _patch_cli_to_testclient(monkeypatch, ["cli.commands.certified_query"], client, admin_token)
+    shown = CliRunner().invoke(cli_app, ["certified-query", "show", query["slug"]])
+    assert shown.exit_code == 0, shown.output
+    assert "Inputs changed since certification: crm_mrr" in shown.output
+
+    plain = _owned(
+        client,
+        admin_token,
+        slug="plain",
+        sql="SELECT amount FROM subs WHERE amount > $n",
+        parameters=PARAMS[:1],
+        inputs=[],
+    )
+    body = {
+        "reference_params": {"n": 250},
+        "expected_result": {"columns": ["amount"], "rows": [[300]]},
+        "expected_definition_hash": plain["definition_hash"],
+    }
+    certified = client.put(f"/api/certified-queries/{plain['id']}/certification", json=body, headers=_h(admin_token))
+    assert certified.status_code == 200, certified.text
+    assert certified.json()["reference"]["input_fingerprints"] is None
+    assert certified.json()["check"]["inputs_changed"] is None
+
+
+MONEY_SQL = "SELECT sum(mrr) AS total FROM crm_mrr WHERE mrr > $n"
+
+
+def _money_input() -> dict:
+    return _input(key_column="month", columns=[{"name": "mrr", "path": "mrr", "type": "DECIMAL(18,2)"}])
+
+
+def test_a_sum_over_a_decimal_input_certifies_against_a_decimal_string_with_no_tolerance(env, analytics_subs):
+    client, admin_token, _ = env
+    query = _owned(client, admin_token, sql=MONEY_SQL, inputs=[_money_input()])
+    answer = {"series": {"total": {f"2026-{month:02d}": {"mrr": "0.10"} for month in range(1, 11)}}}
+    with _upstream(answer):
+        certified = _certify(client, admin_token, query, rows=[["1.00"]], columns=("total",))
+    assert certified.status_code == 200, certified.text
+    with _upstream(answer):
+        wrong = _certify(client, admin_token, query, rows=[["1.01"]], columns=("total",))
+    assert (wrong.status_code, wrong.json()["detail"]["code"]) == (422, "reference_mismatch")
+    with _upstream({"series": {"total": {"2026-01": {"mrr": "0.105"}}}}):
+        refused = _certify(client, admin_token, query, rows=[["0.10"]], columns=("total",))
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "input_type_mismatch")
+    saved = _create(
+        client,
+        admin_token,
+        slug="bad",
+        sql=MONEY_SQL,
+        inputs=[{**_money_input(), "columns": [{"name": "mrr", "path": "mrr", "type": "DECIMAL(39,2)"}]}],
+    )
+    assert (saved.status_code, saved.json()["detail"]["code"]) == (422, "input_spec_invalid")
+
+
+def test_a_declared_column_missing_in_every_row_fails_certify_and_is_named_by_a_check_and_a_run(
+    env, analytics_subs, monkeypatch
+):
+    client, admin_token, _ = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
+    renamed = {
+        "series": {"total": {month: {"movements": {"Net New": {"customers": 3}}} for month in ("2026-01", "2026-02")}}
+    }
+    with _upstream(renamed):
+        refused = _certify(client, admin_token, query, rows=KEYED_ROWS)
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["input"], detail["column"]) == ("input_column_missing", "crm_mrr", "new_accounts")
+    assert "new_accounts" in detail["message"]
+
+    with _upstream({"series": {"total": {}}}):
+        empty = _certify(client, admin_token, query, rows=[])
+    assert empty.status_code == 200, empty.text
+    nulls = {
+        "series": {"total": {month: {"movements": {"Net New": {"accounts": None}}} for month in ("2026-01", "2026-02")}}
+    }
+    with _upstream(nulls):
+        certified = _certify(client, admin_token, query, rows=[["2026-01", 100, None], ["2026-02", 200, None]])
+    assert certified.status_code == 200, certified.text
+
+    from src.repositories import certified_queries_repo
+    from src.semantic import certified_query_checks as checks
+
+    cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
+    with _upstream(renamed):
+        assert checks.run_check(cert_id)["status"] == "error"
+        ran = _run(client, admin_token, query["slug"])
+    stored = certified_queries_repo().get_check(cert_id)["detail"]
+    assert (stored["reason"], stored["input"], stored["column"]) == ("input_column_missing", "crm_mrr", "new_accounts")
+    assert ran.status_code == 200, ran.text
+    assert ran.json()["rows"] == [["2026-01", 100, None], ["2026-02", 200, None]]
+    assert [meta["missing_columns"] for meta in ran.json()["inputs_meta"]] == [["new_accounts"]]
+
+    from cli.main import app as cli_app
+    from tests._cli import CliRunner
+    from tests.test_cli_api_parity import _patch_cli_to_testclient
+
+    _patch_cli_to_testclient(monkeypatch, ["cli.commands.certified_query"], client, admin_token)
+    args = ["certified-query", "run", query["slug"], "--param", "n=0", "--param", "date_from=2026-01-01"]
+    with _upstream(renamed):
+        text = CliRunner().invoke(cli_app, args)
+    assert text.exit_code == 0, text.output
+    assert "Input crm_mrr: no row had new_accounts" in text.output
+
+
+def test_a_zero_hashes_alike_whatever_its_sign():
+    from decimal import Decimal
+
+    from src.query_inputs import InputRelation
+    from src.semantic.certified_query_inputs import rows_sha256
+
+    columns = (("amount", "DECIMAL(18,2)"), ("ratio", "DOUBLE"))
+    plain = InputRelation(columns=columns, rows=((Decimal("0.00"), 0.0),))
+    signed = InputRelation(columns=columns, rows=((Decimal("-0.00"), -0.0),))
+    other = InputRelation(columns=columns, rows=((Decimal("-0.01"), 0.0),))
+    assert rows_sha256(plain) == rows_sha256(signed) != rows_sha256(other)
+
+
+def test_text_with_a_broken_character_has_a_fingerprint():
+    from dataclasses import replace
+
+    from src.query_inputs import InputRelation
+    from src.semantic.certified_query_inputs import rows_sha256
+
+    broken = InputRelation(columns=(("name", "VARCHAR"),), rows=(("caf\ud83d",),))
+    assert rows_sha256(broken) != rows_sha256(replace(broken, rows=(("caf",),)))

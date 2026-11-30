@@ -19,7 +19,9 @@ class ReportRefused(Exception):
         self.code = code
 
 
-def report_item(item: Mapping, *, user_id: str, note: str) -> dict:
+def report_item(
+    item: Mapping, *, user_id: str, note: str, capture_id: str | None = None, source_ref: str | None = None
+) -> dict:
     from app.worker.kinds_corporate_memory import enqueue_direct_improvement
     from src.repositories import memory_signals_repo
 
@@ -36,7 +38,8 @@ def report_item(item: Mapping, *, user_id: str, note: str) -> dict:
             statement=prepared.statement,
             pii_findings=prepared.pii_findings,
             confirmed_by_user=True,
-            capture_id=uuid.uuid4().hex,
+            capture_id=capture_id or uuid.uuid4().hex,
+            source_ref=source_ref,
             signal_kind=REPORT_SIGNAL_KIND,
         )
     except DirectCapReached as exc:

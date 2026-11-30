@@ -8,10 +8,12 @@ requires: agent_workflows
 
 ## What the designer is
 
-The designer is a chat that belongs to one [workflow](/documentation/workflows). On the
-workflow's Diagram tab you open it with **Ask the designer**, or from any tab
-with **Ask the designer** in the page's ⋯ menu. It is docked at the bottom of the page, under the diagram, and
-stays there while you work: opening a step's panel never moves or hides it.
+The designer is a chat that belongs to one [workflow](/documentation/workflows). On
+every tab of the workflow's page (Diagram, Runs, Waiting for you, Versions and
+Settings) you open it with **Ask the designer**, or with **Ask the
+designer** in the page's ⋯ menu. It keeps the same conversation when you switch
+tabs. It is docked at the bottom of the page, under the tab, and stays there
+while you work: opening a step's panel never moves or hides it.
 **Dock the designer on the right** in its header moves it beside the page, which
 gets narrower instead of being covered, and the step's panel then opens left of
 it; **Dock the designer at the bottom** moves it back. Drag its edge to make it
@@ -25,34 +27,82 @@ you have open. While you edit a step (its panel open on the newest version, not
 on a run or an older version), its header shows **About:** and the step's
 title. A message that names no step, or says "this step", is about that one.
 Clear the chip with its × to ask about the whole workflow instead; it comes back
-when you open another step. Opening a step only tells the designer where you
-are; it never makes the designer change anything by itself. It starts with
-three suggestions:
+when you open another step. On the other tabs the header shows what you have
+open instead: **About: run …** with the run's state when a run is open on the
+Runs tab, **About: runs**, **About: version N** on Versions, and so on. A question that names nothing, such as "what
+happened?", is about that; clear the chip to ask about the whole workflow.
+Opening a step or a run only tells the designer where you are; it never makes
+the designer change anything by itself. It starts with four suggestions:
 
 - **Explain what this workflow does** sends the question at once.
 - **Is it ready to activate?** asks the designer to check the latest saved
   version and say what blocks it.
+- **What happened in a run?** asks about the run you have open, or the latest
+  one: which step stopped it, why, and what you can do.
 - **Add a step after ...** puts an unfinished sentence in the message box and
   selects the part to replace. It is not sent until you finish it and send it.
 
-**New conversation** in the window's header starts a fresh conversation with
-the designer. When the designer's conversation can no longer continue, for
-example after an update, a new one is started for you.
-**Show earlier conversation** in the header shows the previous conversation to
-read; it cannot continue, and **Back to the current conversation** returns to
-the one you work in. Only the most recent earlier conversation is kept to
-read.
+You have one conversation with the designer for each workflow. **Start over**
+in the window's header makes the designer forget it: a **Context cleared** line
+is drawn, the designer no longer sees the messages above it, and the messages
+stay in the window to read (**Show earlier messages** under the line shows
+them again). While it clears, the window says "Clearing the context…"
+and nothing else is added to it. It is offered once you have said something since the last start,
+and not while the designer is still answering. A long conversation is compacted
+by itself as it grows. When it reaches its length limit, the designer starts
+over by itself, and the line says so; tell it again what still matters. When
+the conversation can no longer continue at all, for example after an update, a
+new one is started for you. If the designer cannot open because you already
+have as many chats running as you can at once, it says so; choose **Try again**
+once one of them has finished.
 
 You need edit access to the workflow to open the designer. Only the owner can
 activate a version.
 
-Opened from the Diagram tab, the designer does not save. It changes your
-unsaved copy of the workflow, the same one you change by hand in the diagram:
-each change appears in the diagram at once, the cards it changed are marked for
-a moment, and **Undo** takes the whole change back. You save it with **Save as
-a new version** when you are happy with it. In a step's panel, **Ask the
-designer** opens the designer with a message about that step in the message
-box; it is not sent until you finish it and send it.
+The designer does not save. It changes your unsaved copy of the workflow, the
+same one you change by hand in the diagram: each change appears in the diagram
+at once, the cards it changed are marked for a moment, and **Undo** takes the
+whole change back. When it proposes a change while you are on another tab, the
+page opens the Diagram tab and puts the change there. You save it with **Save
+as a new version** when you are happy with it. A link that names a step opens
+the designer with a message about that step in the message box; it is not sent
+until you finish it and send it.
+
+## While it works
+
+While the designer answers, the window says in words what it is doing:
+**Reading the workflow**, **Reading the workflow language**, **Drafting the
+change**, **Checking the change**, **Checking what blocks activation**, with how
+long the current step has taken and how many steps it has taken so far. A small
+change, such as renaming steps or pointing a step at another table, usually takes
+well under a minute; building a whole workflow from a description takes longer.
+
+## When the page reloads
+
+A reload, in the same browser tab, keeps your work:
+
+- Your unsaved changes come back, with a note that they are back. The designer's
+  changes stay among them, so **Undo** still takes back the designer's last change.
+- When the designer was open, it opens again. An answer it was still writing goes
+  on where it was, and the change it proposes still reaches the diagram, once.
+- When the answer could not go on, for example because Agnes was updated while it
+  was working, the window shows what the designer wrote before it stopped and
+  says so, with **Ask again** to send your message once more. A change it had
+  already put in the diagram stays there.
+
+Saving, **Discard** and leaving the workflow's page clear the unsaved changes as
+before; closing the tab clears them too.
+
+## Asking what happened in a run
+
+Ask the designer about a run from any tab, for example "what happened with this
+run?" with the run open on the Runs tab, or "what's going on with this job?".
+It reads the workflow's runs with your rights: their steps, what each action
+sent and each approval, with its decision and the reason it gives. When an
+approving agent could not answer, for example, it says so and what you can do
+about it. It only reads: it never stops, reruns or settles a run. For a service
+workflow it cannot read the runs itself, so it answers from what the page shows
+you about the run you have open.
 
 A new workflow from **Workflows → New workflow** opens empty in the diagram
 with the designer, and what you typed is its first message. The designer builds
@@ -74,6 +124,28 @@ change a service workflow in the diagram or as YAML.
 
 In other chats, the designer saves versions itself, after you approve it as
 described below.
+
+## Roles and approvals
+
+The designer binds a role only in one of the forms the editor accepts:
+`lead:<unit>`, `manager:<email>` or `responsible:<topic>`. When you name a job
+title such as CFO, it binds the person if it knows who it is, or asks you.
+
+A step that changes something outside {{ brand }} needs an approval. When a
+person must OK what gets published or sent, the designer puts that person's
+approval on the step that does it, so they approve the exact content in one
+click. It does not add a separate person step that approves something not yet
+produced. A person step stays for a real decision that changes the path, such as
+"approve the price fix: yes or no" before drafting; a step after it still
+carries its own approval when its content is new to that person. When you ask
+it to "ask me to approve it" and nothing is written outside, the person step it
+adds answers with a yes or no and an optional note, so the person gets
+**Approve** and **Reject** instead of a text field.
+
+When you name the workflow ("call it Weekly report"), the designer renames it
+and the name at the top of the page follows as soon as the rename is saved. A
+rename asks for your confirmation like any other change of an artifact's
+settings; asking for the name it already has changes nothing.
 
 ## What you approve
 

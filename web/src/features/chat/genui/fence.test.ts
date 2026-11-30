@@ -1,11 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { fencedViewOf, hasOpenView, splitViews, viewKeyOf, viewShowsFigures } from './fence'
+import {
+  answerPieces,
+  fencedViewOf,
+  hasOpenView,
+  splitViews,
+  viewKeyOf,
+  viewShowsFigures,
+} from './fence'
 import { withPlainViews } from './plain'
 
 const body = '{"blocks":[{"type":"note","text":"Hi"}]}'
 const answer = `Lead.\n\n\`\`\`agnes-view\n${body}\n\`\`\`\n\nAfter.`
 
 describe('view fences', () => {
+  it('splits an answer into prose and views, a streaming view included', () => {
+    expect(answerPieces(answer).map((piece) => piece.kind)).toEqual(['prose', 'view', 'prose'])
+    const streaming = answerPieces('Lead.\n\n```agnes-view\n{"blocks": [')
+    expect(streaming.map((piece) => piece.kind)).toEqual(['prose', 'view'])
+    expect(streaming[1]?.text.startsWith('```agnes-view')).toBe(true)
+    expect(answerPieces('Just prose.').map((piece) => piece.kind)).toEqual(['prose'])
+    const trailer = `${answer.replace('After.', '')}\`\`\`next_actions\n- Next\n\`\`\``
+    expect(answerPieces(trailer).map((piece) => piece.kind)).toEqual(['prose', 'view'])
+    expect(answerPieces('Lead.\n\n```next_actions\n- half').map((piece) => piece.kind)).toEqual([
+      'prose',
+    ])
+  })
+
   it('knows when a drawn view shows figures', () => {
     const metrics = '{"blocks":[{"type":"metrics","items":[{"label":"Revenue","value":1}]}]}'
     expect(viewShowsFigures(`Lead.\n\n\`\`\`agnes-view\n${metrics}\n\`\`\``)).toBe(true)

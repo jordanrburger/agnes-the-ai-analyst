@@ -254,29 +254,34 @@ def _patch_google_discovery(monkeypatch, as_metadata=_GOOGLE_AS_METADATA):
     monkeypatch.setattr(oc, "discover_as_metadata", _fake_discover_as)
 
 
-def test_register_google_resource_uses_the_instance_google_sign_in_client(seeded_app, monkeypatch):
+@pytest.mark.parametrize("sign_in_configured", [True, False], ids=["with_google_sign_in", "without_google_sign_in"])
+def test_register_google_resource_asks_for_an_agent_client_with_the_form_filled(
+    seeded_app, monkeypatch, sign_in_configured
+):
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "signin-client.apps.googleusercontent.com")
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "signin-secret")
+    if sign_in_configured:
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "signin-client.apps.googleusercontent.com")
+        monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "signin-secret")
+    else:
+        monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+        monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
     source_id = _seed_oauth_source("src_google_cal", url="https://calendarmcp.googleapis.com/mcp/v1")
     _patch_google_discovery(monkeypatch)
 
     r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["client_id"] == "signin-client.apps.googleusercontent.com"
-    assert body["google_sign_in_client"] is True
-    assert body["redirect_uri"] == "https://agnes.example.com/api/mcp/oauth-client/callback"
-    assert body["scopes"] == " ".join(_GOOGLE_SCOPES)
+    assert r.status_code == 502
+    detail = r.json()["detail"]
+    assert detail["manual_client"] is True
+    assert detail["agent_client"] is True
+    assert detail["scopes"] == " ".join(_GOOGLE_SCOPES)
+    assert detail["token_endpoint"] == "https://oauth2.googleapis.com/token"
+    assert detail["redirect_uri"] == "https://agnes.example.com/api/mcp/oauth-client/callback"
 
-    from connectors.mcp.google_oauth import client_secret_for
     from src.repositories.mcp_source_oauth_clients import MCPSourceOAuthClientRepository
 
     conn = get_system_db()
-    row = MCPSourceOAuthClientRepository(conn).get(source_id)
+    assert MCPSourceOAuthClientRepository(conn).get(source_id) is None
     conn.close()
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "rotated-secret")
-    assert client_secret_for(row) == "rotated-secret"
 
 
 @pytest.mark.parametrize(
@@ -290,37 +295,16 @@ def test_register_google_resource_uses_the_instance_google_sign_in_client(seeded
     ],
     ids=["foreign_resource", "foreign_token_endpoint"],
 )
-def test_register_never_lends_the_google_sign_in_client_outside_google(seeded_app, monkeypatch, url, as_metadata):
+def test_register_outside_google_offers_the_plain_manual_form(seeded_app, monkeypatch, url, as_metadata):
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "signin-client.apps.googleusercontent.com")
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "signin-secret")
     source_id = _seed_oauth_source("src_fake_google", url=url)
     _patch_google_discovery(monkeypatch, as_metadata)
 
     r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
     assert r.status_code == 502
-    assert r.json()["detail"]["manual_client"] is True
-
-    from src.repositories.mcp_source_oauth_clients import MCPSourceOAuthClientRepository
-
-    conn = get_system_db()
-    assert MCPSourceOAuthClientRepository(conn).get(source_id) is None
-    conn.close()
-
-
-def test_register_google_resource_without_google_sign_in_offers_the_form_with_scopes(seeded_app, monkeypatch):
-    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
-    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
-    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
-    source_id = _seed_oauth_source("src_google_nosignin", url="https://calendarmcp.googleapis.com/mcp/v1")
-    _patch_google_discovery(monkeypatch)
-
-    r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
-    assert r.status_code == 502
     detail = r.json()["detail"]
     assert detail["manual_client"] is True
-    assert detail["scopes"] == " ".join(_GOOGLE_SCOPES)
-    assert detail["token_endpoint"] == "https://oauth2.googleapis.com/token"
+    assert detail["agent_client"] is False
 
 
 def test_register_idempotent_revokes_old_registration(seeded_app, monkeypatch):

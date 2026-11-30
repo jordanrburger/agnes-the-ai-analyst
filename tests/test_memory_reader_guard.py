@@ -99,6 +99,7 @@ WRITES = {
     "repoint_decision",
     "request_recheck",
     "requeue_for_evaluation",
+    "reopen_rejected",
     "requeue_with_payload",
     "drop_payload_key",
     "pin_private",
@@ -134,6 +135,8 @@ WRITES = {
     "lock_holders",
     "hold_direct_cap",
     "lock_signal",
+    "lock_live_evidence",
+    "withdraw_unconsumed",
     "claim_note",
 }
 

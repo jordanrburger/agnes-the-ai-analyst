@@ -55,7 +55,7 @@ There are two ways:
 | A spreadsheet, CSV or JSON file with data | Upload it to a collection too; it becomes a **table** | You get answers by querying it, not by text search. See [Spreadsheets and CSV files as tables](/documentation/finding-data#spreadsheets-and-csv-files-as-tables) |
 | Data that a system already keeps (a CRM, a data warehouse, Keboola) | A **data package**: an admin registers the tables | An exported file is right on the day you export it and wrong a month later, and {{ brand }} cites it with the same confidence either way |
 | A file for one question in one chat | **Attach it to the chat** | It is for that conversation; see [Files in a chat](#files-in-a-chat) |
-| A rule, a definition or a fact the whole organization should know | **Corporate memory** | See [Corporate memory](/documentation/corporate-memory) |
+| A rule, a definition or a fact the whole organization should know | **Company memory** | See [Company memory](/documentation/corporate-memory) |
 
 To decide between a collection and a data package, ask: *when this changes,
 who updates it in {{ brand }}?* If a person does, use a collection. If a
@@ -120,9 +120,10 @@ crawl's own rules; see
 - **Size:** up to 100 MB per uploaded file, 20 MB for a file attached in a
   chat.
 - **Scanned PDFs:** an uploaded PDF that contains only page images has no
-  text to search. When an admin has turned on scan OCR for uploads, an AI
-  model reads the pages and the file is indexed; if reading fails, the file
-  shows **Needs review** with the reason. Otherwise the file is rejected: run
+  text to search. Scan OCR is on by default when the instance has an AI model
+  credential: the model reads the pages and
+  the file is indexed; if reading fails, the file shows **Needs review** with
+  the reason. When an admin has turned scan OCR off, the file is rejected: run
   it through OCR first (most scanners and PDF tools can add a text layer).
 
 ## What indexing costs
@@ -134,7 +135,7 @@ the AI provider bills every call:
 | Step | Runs | What makes it cost more | Row in **LLM cost** |
 |---|---|---|---|
 | Transcribe images with AI | On by default | One call per image file, roughly a cent each at the default model: uploaded, attached in a chat, inside a ZIP file or from SharePoint. Pictures inside Word or PowerPoint files are not sent | `vision` |
-| Scan OCR | When an admin turns it on, for uploads or for SharePoint | One call per page of a scanned PDF, roughly a cent per page, up to 50 pages by default, and usually one short check of the first pages that can stop a document not worth reading | `ocr` |
+| Scan OCR | A PDF without a text layer, for uploads and for SharePoint, unless an admin turned it off; also an Office file that had to be converted to PDF and has no readable text | One call per page of a scanned PDF, roughly a tenth of a cent per page, up to 50 pages by default, and usually one short check of the first pages that can stop a document not worth reading | `ocr` |
 | Facts for the knowledge graph | When an admin turns it on | Every document read; a re-read shows its estimated cost first, see [what limits it](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it) | `extraction` |
 | Name detection by an AI model | When the server operator switches Anonymize to it | Every document in an anonymized folder, about $5 per 1,000 documents at the default model | `anonymization` |
 

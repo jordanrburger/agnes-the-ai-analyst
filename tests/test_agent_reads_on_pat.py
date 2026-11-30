@@ -104,6 +104,13 @@ def _mint_sandbox_shaped_token(user: dict, *, chat_session_id: str = "sess-1") -
     (app/auth/pat_resolver.py) stashes `credential_surface="stack"` for any
     session-shaped credential carrying `scope in ("chat", "mcp-oauth")` —
     not just PATs."""
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    if chat_session_repo().get_session(chat_session_id) is None:
+        chat_session_repo().create_session(
+            user_email=user["email"], surface=Surface.WEB, session_id=chat_session_id
+        )
     return create_access_token(
         user_id=user["id"],
         email=user["email"],

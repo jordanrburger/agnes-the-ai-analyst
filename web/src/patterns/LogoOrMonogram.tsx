@@ -6,6 +6,7 @@ export interface LogoOrMonogramProps {
   src?: string | null
   seed?: string
   size?: number
+  neutral?: boolean
 }
 
 const HUES = ['data', 'plugin', 'memory', 'library', 'recipe', 'skill', 'agent'] as const
@@ -35,7 +36,7 @@ const BOX = {
   borderRadius: 8,
 } as const
 
-export function LogoOrMonogram({ name, src, seed, size = 28 }: LogoOrMonogramProps) {
+export function LogoOrMonogram({ name, src, seed, size = 28, neutral }: LogoOrMonogramProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const { plate, onLoad } = useLogoPlate(src)
   if (src && failedSrc !== src) {
@@ -76,8 +77,9 @@ export function LogoOrMonogram({ name, src, seed, size = 28 }: LogoOrMonogramPro
         fontSize: size > 30 ? 13 : 11,
         fontWeight: 700,
         letterSpacing: '0.02em',
-        background: `var(--ds-kind-${hue}-soft)`,
-        color: monogramInk(hue),
+        background: neutral ? 'var(--ds-surface-sunken)' : `var(--ds-kind-${hue}-soft)`,
+        color: neutral ? 'var(--ds-text-secondary)' : monogramInk(hue),
+        ...(neutral && { borderRadius: 'var(--ds-radius-pill)', fontWeight: 600 }),
       }}
     >
       {monogram(name)}

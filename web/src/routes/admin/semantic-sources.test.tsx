@@ -87,7 +87,6 @@ function mount(overrides: Record<string, Handler> = {}, vaultToken = false) {
       ? {
           switches: {
             plugins_destination: false,
-            agents_inbox_next: false,
             semantic_source_vault_token: true,
           },
         }
@@ -130,7 +129,8 @@ describe('SemanticSourcesPage', () => {
     expect(screen.getByText('git')).toBeInTheDocument()
     expect(screen.getByText('connection')).toBeInTheDocument()
     expect(screen.getByText('snowflake_semantic')).toBeInTheDocument()
-    expect(within(rowOf('Finance models')).getByText('Enabled')).toBeInTheDocument()
+    expect(within(rowOf('Finance models')).queryByText('Enabled')).toBeNull()
+    expect(within(rowOf('Finance models')).queryByText('Synced')).toBeNull()
     expect(within(rowOf('Snowflake native')).getByText('Disabled')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '3 models' })).toHaveAttribute(
       'href',
@@ -178,6 +178,10 @@ describe('SemanticSourcesPage', () => {
       adapter: 'native',
       config: { repo_url: 'https://example.com/repo.git', glob: 'semantic/**/*.yaml' },
       enabled: true,
+      include_models: null,
+      exclude_models: [],
+      exclude_objects: {},
+      sync_interval_hours: 6,
     })
   })
 

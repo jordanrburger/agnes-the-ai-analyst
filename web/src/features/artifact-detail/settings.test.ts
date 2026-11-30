@@ -100,6 +100,16 @@ describe('artifact settings', () => {
     ).not.toHaveProperty('reader_menu_hidden')
   })
 
+  it('keeps a stored hidden shortcut that has no control on the form', () => {
+    expect(
+      readersBody(
+        { presentation: 'available', reader_menu: true, [`${MENU_FIELD}versions`]: true },
+        [item('versions')],
+        ['nearby'],
+      ).reader_menu_hidden,
+    ).toEqual(['nearby'])
+  })
+
   it('sends only the chat settings that changed', () => {
     const initial = chatValues(artifact({ chat_enabled: true }))
     expect(chatBody({ ...initial, chat_suggested_questions: 'Why?\n\nHow?' }, initial)).toEqual({

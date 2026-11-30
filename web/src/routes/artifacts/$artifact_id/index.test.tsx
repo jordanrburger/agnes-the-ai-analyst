@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { topicHref } from '../../../features/artifact-viewer/DetailsPanel'
+import { dayAndClock } from '../../../patterns'
 import { createAppRouter } from '../../../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -307,7 +308,7 @@ describe('artifact viewer', () => {
     await waitFor(() => expect(minted).toEqual([{ versions: [3], page_id: 'p1', purpose: 'view' }]))
     await waitFor(() =>
       expect(document.querySelector('iframe')?.getAttribute('src')).toBe(
-        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3&view=1',
+        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3&view=1&scheme=light',
       ),
     )
   })
@@ -368,7 +369,6 @@ describe('artifact viewer', () => {
       {},
       {
         plugins_destination: false,
-        agents_inbox_next: false,
         artifact_recently_opened: true,
       },
     )
@@ -394,7 +394,6 @@ describe('artifact viewer', () => {
       {},
       {
         plugins_destination: false,
-        agents_inbox_next: false,
         artifact_recently_opened: true,
       },
     )
@@ -866,7 +865,7 @@ describe('artifact viewer reading', () => {
     })
     await waitFor(() =>
       expect(frameSrc()).toBe(
-        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3',
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3&scheme=light',
       ),
     )
     expect(minted).toEqual([{ versions: [2], purpose: 'view' }])
@@ -876,7 +875,9 @@ describe('artifact viewer reading', () => {
     window.history.replaceState(null, '', '#q3-totals')
     mount('read')
     await waitFor(() =>
-      expect(frameSrc()).toBe('https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1#q3-totals'),
+      expect(frameSrc()).toBe(
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&scheme=light#q3-totals',
+      ),
     )
   })
 })
@@ -916,6 +917,7 @@ describe('artifact viewer parity with the reader', () => {
       has_fetches: false,
       refreshed_at: '2026-11-13T10:00:00Z',
       refusals: [],
+      missing_columns: [],
       ...over,
     }
   }
@@ -925,8 +927,23 @@ describe('artifact viewer parity with the reader', () => {
       json(
         dataStatus({
           refusals: [
-            { kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
+            { query: 'mrr', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
+            { query: 'churn', kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
             { kind: 'needs_connection', source: 'Ledger', source_id: 'https://evil.example.com' },
+            {
+              query: 'mrr',
+              kind: 'budget_exhausted',
+              source: 'Salesforce',
+              source_id: 'sfdc',
+              refreshed_at: '2026-11-13T10:00:00Z',
+            },
+            {
+              query: 'churn',
+              kind: 'budget_exhausted',
+              source: 'Salesforce',
+              source_id: 'sfdc',
+              refreshed_at: '2026-11-11T08:00:00Z',
+            },
           ],
         }),
       ),
@@ -936,7 +953,12 @@ describe('artifact viewer parity with the reader', () => {
       'href',
       '/settings/connections?source=sfdc',
     )
+    expect(screen.getAllByText('Connect Salesforce to see these numbers.')).toHaveLength(1)
     expect(screen.getByText('Connect Ledger to see these numbers.')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Daily limit reached/)).toHaveLength(1)
+    expect(screen.getByText(/^Daily limit reached/)).toHaveTextContent(
+      dayAndClock('2026-11-11T08:00:00Z'),
+    )
     expect(screen.queryByRole('link', { name: /^Connect Ledger/ })).not.toBeInTheDocument()
     const frame = await readingFrame()
     fromFrame(frame, {
@@ -947,6 +969,23 @@ describe('artifact viewer parity with the reader', () => {
     fromFrame(window, { type: 'pub-data-disconnected' })
     expect(screen.queryByText('Numbers verified by Finance')).not.toBeInTheDocument()
     expect(screen.queryByText('Live data disconnected.')).not.toBeInTheDocument()
+  })
+
+  it('names input columns missing in every row, unless the data is held', async () => {
+    const missing_columns = [
+      { query: 'mrr', column: 'sales.<b>amount' },
+      { query: 'churn', column: 'crm.amount' },
+    ]
+    let over: Record<string, unknown> = { missing_columns }
+    handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
+    expect(screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/)).toBeInTheDocument()
+    over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
+    cleanup()
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
+    expect(screen.queryByText('Some numbers are not verified.')).not.toBeInTheDocument()
   })
 
   it('shows a held version with Contact and Support, and the readers note only when returned', async () => {
@@ -1290,6 +1329,188 @@ describe('artifact viewer parity with the reader', () => {
     expect(screen.queryByRole('radio', { name: /^Comments/ })).not.toBeInTheDocument()
     fromFrame(frame, { type: 'pub-comment', exact: 'Revenue grew' })
     expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
+  })
+
+  function brainViewer(isBrain: boolean) {
+    return {
+      viewer: {
+        level: 'read',
+        is_admin: false,
+        may_start_chat: true,
+        last_read: null,
+        is_brain: isBrain,
+      },
+    }
+  }
+
+  function suggestionsAsked() {
+    const asked: string[] = []
+    handlers.set(`GET /api/brain-pages/pages/${ID}/suggestions`, () => {
+      asked.push(ID)
+      return json({
+        suggestions: [
+          {
+            proposal_id: 'pr1',
+            item_id: 'mem_1',
+            action: 'update',
+            proposed_statement: 'Revenue is booked quarterly.',
+            current_statement: 'Revenue is booked monthly.',
+            check_state: 'verified',
+          },
+        ],
+      })
+    })
+    return asked
+  }
+
+  function configsTo(frame: HTMLIFrameElement) {
+    const spy = vi.spyOn(frame.contentWindow!, 'postMessage')
+    return () =>
+      spy.mock.calls
+        .map(([message]) => message as { type?: string; suggest?: unknown })
+        .filter((message) => message.type === 'pub-config')
+  }
+
+  it('offers Suggest text and the Suggested changes panel on a Brain page', async () => {
+    const user = userEvent.setup()
+    const asked = suggestionsAsked()
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    const configs = configsTo(frame)
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() => expect(configs().at(-1)?.suggest).toBe(true))
+    await user.click(await screen.findByRole('button', { name: 'Review' }))
+    const panel = await screen.findByRole('complementary', { name: 'Suggested changes' })
+    expect(within(panel).getByText('Revenue is booked quarterly.')).toBeInTheDocument()
+    expect(asked).toContain(ID)
+    fromFrame(frame, { type: 'pub-comment', exact: 'EMEA grew', suggest: true })
+    expect(await screen.findByPlaceholderText('Comment on this passage…')).toHaveValue(
+      'Suggested text: ',
+    )
+  })
+
+  it('closes Suggested changes when its list can no longer be read', async () => {
+    const user = userEvent.setup()
+    suggestionsAsked()
+    const { queryClient } = mount('read', brainViewer(true))
+    await user.click(await screen.findByRole('button', { name: 'Review' }))
+    await screen.findByRole('complementary', { name: 'Suggested changes' })
+    handlers.set(`GET /api/brain-pages/pages/${ID}/suggestions`, () =>
+      json({ detail: 'down' }, 500),
+    )
+    await act(() => queryClient.invalidateQueries({ queryKey: ['brain-pages', 'suggestions', ID] }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('complementary', { name: 'Suggested changes' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(screen.queryByRole('radio', { name: /^Suggested changes/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+  })
+
+  it('offers neither Suggest text nor Suggested changes on other artifacts', async () => {
+    const asked = suggestionsAsked()
+    mount('read', brainViewer(false))
+    const frame = await readingFrame()
+    const configs = configsTo(frame)
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() => expect(configs().length).toBeGreaterThan(0))
+    expect(configs().every((config) => config.suggest !== true)).toBe(true)
+    fromFrame(frame, { type: 'pub-comment', exact: 'EMEA grew', suggest: true })
+    expect(await screen.findByPlaceholderText('Comment on this passage…')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument()
+    expect(asked).toEqual([])
+  })
+
+  const SENTENCE = 'bs_0123456789abcdef'
+
+  function cardAsked() {
+    const asked: string[] = []
+    handlers.set(`GET /api/brain-pages/pages/${ID}/sentences/${SENTENCE}`, (req) => {
+      asked.push(new URL(req.url).search)
+      return json({
+        sources: [
+          {
+            who: 'Nils Eriksen',
+            when: '2026-11-19T10:00:00Z',
+            their_words: 'All MRR is already in EUR.',
+            conversation_url: '/chat?session=s1',
+          },
+        ],
+        review_url: null,
+      })
+    })
+    return asked
+  }
+
+  it('opens the source of a sentence from its margin dot on a Brain page', async () => {
+    const user = userEvent.setup()
+    const asked = cardAsked()
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    act(() => {
+      frame.dispatchEvent(new Event('load'))
+    })
+    await settled()
+    await settled()
+    fromFrame(frame, { type: 'pub-bp-marks', marks: [{ sid: SENTENCE, top: 40 }], edge: 700 })
+    await user.click(await screen.findByRole('button', { name: 'Source of sentence 1' }))
+    const panel = await screen.findByRole('complementary', { name: 'Source' })
+    expect(await within(panel).findByText('From memory · 1 source')).toBeInTheDocument()
+    expect(within(panel).getByText('Open conversation')).toBeVisible()
+    expect(asked).toEqual(['?revision=2'])
+  })
+
+  it('asks a reading frame that is ready for its sentence marks again', async () => {
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    const spy = vi.spyOn(frame.contentWindow!, 'postMessage')
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() =>
+      expect(spy.mock.calls.map(([m]) => (m as { type?: string }).type)).toContain('pub-bp-report'),
+    )
+  })
+
+  it('never asks the frame of another artifact for sentence marks', async () => {
+    mount('read', brainViewer(false))
+    const frame = await readingFrame()
+    const spy = vi.spyOn(frame.contentWindow!, 'postMessage')
+    fromFrame(frame, { type: 'pub-ready' })
+    await waitFor(() =>
+      expect(spy.mock.calls.map(([m]) => (m as { type?: string }).type)).toContain('pub-config'),
+    )
+    expect(spy.mock.calls.map(([m]) => (m as { type?: string }).type)).not.toContain(
+      'pub-bp-report',
+    )
+  })
+
+  it('draws no dots for a non-Brain artifact', async () => {
+    mount('read', brainViewer(false))
+    const frame = await readingFrame()
+    act(() => {
+      frame.dispatchEvent(new Event('load'))
+    })
+    await settled()
+    fromFrame(frame, { type: 'pub-bp-marks', marks: [{ sid: SENTENCE, top: 40 }], edge: 700 })
+    await settled()
+    expect(screen.queryByRole('button', { name: /^Source of sentence/ })).toBeNull()
+  })
+
+  it('draws no dots from marks that are not well formed', async () => {
+    mount('read', brainViewer(true))
+    const frame = await readingFrame()
+    act(() => {
+      frame.dispatchEvent(new Event('load'))
+    })
+    await settled()
+    fromFrame(frame, { type: 'pub-bp-marks', marks: [{ sid: 'mem_1', top: 40 }] })
+    fromFrame(
+      frame,
+      { type: 'pub-bp-marks', marks: [{ sid: SENTENCE, top: 40 }] },
+      'https://x.example',
+    )
+    await settled()
+    expect(screen.queryByRole('button', { name: /^Source of sentence/ })).toBeNull()
   })
 
   it('lets a comment’s author and an Editor delete it, and copies its own link', async () => {

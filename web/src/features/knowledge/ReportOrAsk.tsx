@@ -66,7 +66,7 @@ function GoesTo({
   const text = loading
     ? 'Finding who it goes to…'
     : needsArea
-      ? 'Choose a subject to see who it goes to.'
+      ? 'Choose a domain to see who it goes to.'
       : role === SELF_OWNED_ROLE || (noOwner && names.length === 0)
         ? names.length > 0
           ? `You look after this. It goes to ${joinNames(names)}.`
@@ -146,7 +146,7 @@ export function ReportOrAskDialog({
     target === null || !route.isSuccess
       ? 'Finding who to send it to…'
       : needsArea && areaId === null
-        ? 'Pick a subject first.'
+        ? 'Pick a domain first.'
         : noteRequired && note.trim() === ''
           ? 'Say what’s wrong first.'
           : undefined
@@ -160,7 +160,7 @@ export function ReportOrAskDialog({
 
   const areaPicker: ReactNode = needsArea ? (
     <FormGroup>
-      <Label htmlFor="knowledge-report-area">Subject</Label>
+      <Label htmlFor="knowledge-report-area">Domain</Label>
       <Combobox<AreaOption>
         id="knowledge-report-area"
         items={areas.data ?? []}

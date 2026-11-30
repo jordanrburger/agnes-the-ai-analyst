@@ -19,7 +19,7 @@ import {
 } from '../../features/decisions/form'
 import { DECISIONS_PATH, decisionPath, type Decision } from '../../features/decisions/types'
 import { improvementApi } from '../../features/improvement/api'
-import { AppLink, Note, StateView, foldText } from '../../patterns'
+import { AppLink, LoadFailed, Note, StateView, foldText } from '../../patterns'
 import {
   decideRequestPath,
   decisionRequestsApi,
@@ -267,12 +267,14 @@ function NewDecisionRoute() {
       sections={(data) => [section(data)]}
       loading="Loading the decision form"
       failed={
-        <StateView
-          state="failed"
-          message={
-            superseding
-              ? 'The decision to supersede does not exist or you cannot see it.'
-              : 'Failed to load the decision form.'
+        <LoadFailed
+          what={superseding ? 'the decision to supersede' : 'the decision form'}
+          query={query}
+          notFound={
+            <StateView
+              state="not_found"
+              message="The decision to supersede does not exist or you cannot see it."
+            />
           }
         />
       }

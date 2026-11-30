@@ -371,7 +371,7 @@ def _validate_script_source(source: str) -> None:
     try:
         tree = ast.parse(source)
     except SyntaxError as e:
-        raise HTTPException(status_code=400, detail=f"Script syntax error: {e}")
+        raise HTTPException(status_code=400, detail=f"Script syntax error: {e}") from e
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

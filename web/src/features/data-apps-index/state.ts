@@ -9,8 +9,6 @@ export const HOSTING_HINTS: Record<string, string> = {
 }
 export const HOSTING_LABEL = 'Where it runs'
 export const hostingWord = (value: string): string => HOSTING_WORDS[value] ?? value
-export const SERVICE_APP = 'Service app'
-export const NOT_SERVICE_APP = 'Not a service app'
 
 export const VIEW_IDS = ['all', 'mine', 'shared', 'instance'] as const
 export type ViewId = (typeof VIEW_IDS)[number]
@@ -22,9 +20,11 @@ export interface AppsSearch {
   view?: Exclude<ViewId, 'all'>
   q?: string
   state?: string
-  type?: string
   hosting?: string
-  sort?: Exclude<SortId, 'deployed'>
+  owner?: string
+  type?: string
+  sort?: string
+  layout?: 'list'
   sel?: string
 }
 
@@ -39,7 +39,8 @@ export const VIEW_DESCRIPTIONS: Record<ViewId, string> = {
   all: 'Everything you can open: yours, and what others shared with you or with everyone.',
   mine: 'Apps you own or collaborate on, including the ones your agents built for you.',
   shared: 'Apps sent to you or to one of your groups.',
-  instance: 'Every app on this instance, including ones you see only because you are an admin.',
+  instance:
+    'Every app on this instance, including ones you see only because you are an admin. Service apps are in Admin › Apps.',
 }
 
 export const SORT_LABELS: Record<SortId, string> = {
@@ -51,7 +52,6 @@ export const SORT_LABELS: Record<SortId, string> = {
 const LEGACY_VIEWS: Record<string, Partial<AppsSearch>> = {
   hosted: { hosting: HOSTED },
   linked: { hosting: LINKED },
-  service: { type: SERVICE_APP },
 }
 
 export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
@@ -61,14 +61,13 @@ export function validateAppsSearch(raw: Record<string, unknown>): AppsSearch {
   const sort = raw.sort === 'name' || raw.sort === 'created' ? raw.sort : undefined
   const q = text(raw.q)
   const state = text(raw.state)
-  const type = legacy?.type ?? text(raw.type)
   const hosting = text(raw.hosting) ?? legacy?.hosting
   const sel = text(raw.sel)
   return {
     ...(view && { view }),
+    ...(raw.layout === 'list' && { layout: 'list' as const }),
     ...(q && { q }),
     ...(state && { state }),
-    ...(type && { type }),
     ...(hosting && { hosting }),
     ...(sort && { sort }),
     ...(sel && { sel }),
@@ -81,10 +80,6 @@ export function inView(view: ViewId, row: DataAppRow, userId: string): boolean {
   if (view === 'shared') return row.sent_to_me === true
   if (view === 'instance') return true
   return row.visible_as_admin !== true
-}
-
-export function appType(row: DataAppRow): string {
-  return row.service_account ? SERVICE_APP : NOT_SERVICE_APP
 }
 
 export function sortApps(rows: DataAppRow[], sort: SortId): DataAppRow[] {

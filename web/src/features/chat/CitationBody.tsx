@@ -1,4 +1,4 @@
-import { Badge, Button, ChatNotice, Link } from '@keboola/design'
+import { Badge, Button, ChatNotice } from '@keboola/design'
 import { Layers } from '@keboola/design/icons'
 import { Fragment } from 'react'
 import { CodeBlock } from '../../patterns'
@@ -17,6 +17,8 @@ import {
 import { safeHref } from './sources'
 import { CitationPreview } from './CitationPreview'
 import type { PreviewTarget } from './sessionFiles'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const MUTED = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
@@ -54,9 +56,9 @@ export const CitationBody = ({
             <Fragment key={model.slug}>
               {index > 0 && ' · '}
               {withReturn(model.href, chatId) ? (
-                <Link href={withReturn(model.href, chatId)} target="_blank" rel="noopener">
+                <AppLink href={withReturn(model.href, chatId)} external className={TEXT_LINK}>
                   {model.title}
-                </Link>
+                </AppLink>
               ) : (
                 <span>{model.title}</span>
               )}
@@ -85,9 +87,13 @@ export const CitationBody = ({
                     className="tw:flex tw:flex-col"
                   >
                     {withReturn(candidate.url, chatId) ? (
-                      <Link href={withReturn(candidate.url, chatId)} target="_blank" rel="noopener">
+                      <AppLink
+                        href={withReturn(candidate.url, chatId)}
+                        external
+                        className={TEXT_LINK}
+                      >
                         {candidate.title}
-                      </Link>
+                      </AppLink>
                     ) : (
                       <span>{candidate.title}</span>
                     )}

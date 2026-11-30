@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Budget,
+  bpReport,
   frameMessage,
   framePassage,
   navigateRequest,
   openHref,
   openRequest,
+  parseBpEdge,
+  parseBpMarks,
   samePageLink,
   postToFrame,
   spaceTrailFor,
@@ -208,5 +211,92 @@ describe('framePassage', () => {
         after: 0,
       }),
     ).toEqual({ exact: 'Vznikne tvrzení', prefix: 'Sonnet 5', suffix: 'Za' })
+  })
+})
+
+const SID = 'bs_0123456789abcdef'
+
+describe('parseBpMarks', () => {
+  it('takes well-formed sentence marks', () => {
+    expect(
+      parseBpMarks({
+        type: 'pub-bp-marks',
+        marks: [
+          { sid: SID, top: 40.5 },
+          { sid: SID, top: 0 },
+        ],
+      }),
+    ).toEqual([
+      { sid: SID, top: 40.5 },
+      { sid: SID, top: 0 },
+    ])
+  })
+
+  it('rejects marks with a bad sentence id', () => {
+    expect(parseBpMarks({ type: 'pub-bp-marks', marks: [{ sid: 'mem_1', top: 3 }] })).toBeNull()
+    expect(
+      parseBpMarks({ type: 'pub-bp-marks', marks: [{ sid: 'bs_0123456789ABCDEF', top: 3 }] }),
+    ).toBeNull()
+  })
+
+  it('rejects a position that is not a finite number at or below the top of the page', () => {
+    for (const top of [-1, Number.NaN, Number.POSITIVE_INFINITY, '40', null])
+      expect(parseBpMarks({ type: 'pub-bp-marks', marks: [{ sid: SID, top }] })).toBeNull()
+  })
+
+  it('rejects more than 2,000 marks, another message type and a missing list', () => {
+    const many = Array.from({ length: 2001 }, () => ({ sid: SID, top: 1 }))
+    expect(parseBpMarks({ type: 'pub-bp-marks', marks: many })).toBeNull()
+    expect(parseBpMarks({ type: 'pub-bp-marks', marks: many.slice(1) })).toHaveLength(2000)
+    expect(parseBpMarks({ type: 'pub-scroll', marks: [{ sid: SID, top: 1 }] })).toBeNull()
+    expect(parseBpMarks({ type: 'pub-bp-marks', marks: 'x' })).toBeNull()
+  })
+
+  it('keeps only the id and the position of a mark', () => {
+    expect(
+      parseBpMarks({ type: 'pub-bp-marks', marks: [{ sid: SID, top: 2, text: '<b>x</b>' }] }),
+    ).toEqual([{ sid: SID, top: 2 }])
+  })
+})
+
+describe('parseBpEdge', () => {
+  it('takes the right edge of the text column when it is a sane width', () => {
+    expect(parseBpEdge({ type: 'pub-bp-marks', edge: 812 })).toBe(812)
+    expect(parseBpEdge({ type: 'pub-bp-marks', edge: -4 })).toBeNull()
+    expect(parseBpEdge({ type: 'pub-bp-marks', edge: 1e9 })).toBeNull()
+    expect(parseBpEdge({ type: 'pub-bp-marks' })).toBeNull()
+  })
+})
+
+describe('bpReport', () => {
+  it('asks for marks with no sentences when the list has not loaded', () => {
+    expect(bpReport(null)).toEqual({ type: 'pub-bp-report' })
+  })
+
+  it('sends the sentences in order as sid and text', () => {
+    expect(
+      bpReport([
+        { id: SID, text: 'Revenue is booked monthly.' },
+        { id: 'bs_fedcba9876543210', text: 'Same.' },
+      ]),
+    ).toEqual({
+      type: 'pub-bp-report',
+      sentences: [
+        { sid: SID, text: 'Revenue is booked monthly.' },
+        { sid: 'bs_fedcba9876543210', text: 'Same.' },
+      ],
+    })
+  })
+
+  it('drops bad ids and empty text, cuts long text and keeps at most 2,000 sentences', () => {
+    const report = bpReport([
+      { id: 'mem_1', text: 'x' },
+      { id: SID, text: '' },
+      { id: SID, text: 'y'.repeat(2500) },
+      ...Array.from({ length: 2100 }, () => ({ id: SID, text: 'z' })),
+    ])
+    const sentences = report.sentences as { sid: string; text: string }[]
+    expect(sentences).toHaveLength(2000)
+    expect(sentences[0]).toEqual({ sid: SID, text: 'y'.repeat(2000) })
   })
 })

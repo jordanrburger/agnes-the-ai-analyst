@@ -58,6 +58,7 @@ export interface SaSearch {
   started?: StartedBy
   person?: string
   agent?: string
+  changes_q?: string
 }
 
 function text(raw: unknown): string | undefined {
@@ -120,6 +121,7 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
     started: oneOf(raw.started, STARTED_BY),
     person: text(raw.person),
     agent: text(raw.agent),
+    changes_q: text(raw.changes_q)?.slice(0, Q_MAX_LENGTH),
   }
   if (thread && !search.view) search.view = 'conversations'
   return Object.fromEntries(

@@ -345,3 +345,134 @@ def test_a_mapped_document_that_moves_onto_a_hand_upload_never_loses_its_chunks_
     assert result.failed["p1"].startswith("PathTaken")
     assert repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1") == mapped_id
     assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"
+
+
+def test_uploaded_and_synced_documents_share_one_index_and_never_cross_a_readers_collections(
+    pg_engine_at_head, monkeypatch, tmp_path
+):
+    import io
+
+    import src.repositories as factory
+    from app.auth.jwt import create_access_token
+    from src.ingest import retrieval
+
+    from ._parity_sweep_util import build_seeded_client
+
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    monkeypatch.setattr(retrieval, "embed_query", lambda _query: None)
+    client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
+    admin = {"Authorization": f"Bearer {token}"}
+    ids: dict[str, set[str]] = {}
+
+    def fill(name: str, how: str) -> str:
+        corpus_id = client.post("/api/collections", json={"name": name}, headers=admin).json()["id"]
+        body = f"# {name}\n\nThe zebra protocol governs {how} in {name}.".encode()
+        upload = client.post(
+            f"/api/collections/{corpus_id}/files",
+            files={"files": ("notes.md", io.BytesIO(body), "text/markdown")},
+            headers=admin,
+        )
+        assert upload.status_code == 201, upload.text
+        wiki = Wiki()
+        wiki.edit(_doc("p1", body.decode()))
+        assert sync_documents(wiki, corpus_id).failed == {}
+        ids[corpus_id] = {upload.json()[0]["file_id"], factory.corpus_file_sources_repo().resolve(corpus_id, "p1")}
+        assert len(ids[corpus_id]) == 2
+        return corpus_id
+
+    def reader(name: str, *granted: str) -> dict[str, str]:
+        factory.users_repo().create(id=name, email=f"{name}@test.com", name=name)
+        for corpus_id in granted:
+            group = factory.user_groups_repo().create(name=f"{name}-{corpus_id}", description="t", created_by="t")
+            factory.user_group_members_repo().add_member(name, group["id"], source="test")
+            grant = client.post(
+                "/api/admin/grants",
+                json={"group_id": group["id"], "resource_type": "collection", "resource_id": corpus_id},
+                headers=admin,
+            )
+            assert grant.status_code == 201, grant.text
+        return {"Authorization": f"Bearer {create_access_token(name, f'{name}@test.com')}"}
+
+    def found(headers: dict[str, str]) -> set[str]:
+        response = client.get("/api/collections/search", params={"q": "zebra protocol", "k": 20}, headers=headers)
+        assert response.status_code == 200, response.text
+        return {hit["file_id"] for hit in response.json()["results"]}
+
+    first, second = fill("Engineering", "uploads"), fill("Finance", "ledgers")
+
+    assert found(reader("eng", first)) == ids[first]
+    assert found(reader("fin", second)) == ids[second]
+    assert found(reader("both", first, second)) == ids[first] | ids[second]
+    assert found(reader("nobody")) == set()
+
+
+def test_the_sharepoint_ingestor_keeps_writing_the_rows_it_always_wrote(repos, monkeypatch):
+    import hashlib
+
+    from connectors.sharepoint import crawler, failure_class
+    from src.sharepoint_access.collection_fence import CollectionReleased
+
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    connections = repos.source_connections_repo()
+    connections.create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    ingestor = crawler._Ingestor()
+    files, chunks = repos.corpus_files_repo(), repos.corpus_chunks_repo()
+
+    def put(stable_id, text, *, path="ENG/a.md", at=None):
+        return ingestor.ingest(
+            collection_id=CORPUS_ID,
+            stable_id=stable_id,
+            path=path,
+            filename=path.rsplit("/", 1)[-1],
+            markdown=text,
+            source_sha256=hashlib.sha256(text.encode()).hexdigest(),
+            modified_at=at,
+        )
+
+    first, was_new = put("graph:a", "# A\n\nfirst text")
+    row = files.get(first)
+    assert (was_new, row["sp_origin"], row["processing_status"]) == (True, "sharepoint", "indexed")
+    assert put("graph:a", "# A\n\nfirst text") == (first, False)
+    assert put("graph:a", "# A\n\nsecond text") == (first, False)
+    assert "second text" in " ".join(chunks.list_text_for_file(first))
+
+    newer, older = EARLIER + timedelta(days=1), EARLIER
+    second, _ = put("graph:b", "# B\n\nnewer text", path="ENG/b.md", at=newer)
+    assert put("graph:b", "# B\n\nolder text", path="ENG/b.md", at=older) == (second, False)
+    assert "newer text" in " ".join(chunks.list_text_for_file(second))
+
+    holder, _ = put("graph:c", "# C\n\nholds the path", path="ENG/c.md")
+    taker, was_new = put("graph:d", "# D\n\ntakes the path", path="ENG/c.md")
+    assert (taker == holder, was_new, files.get(holder)["path"]) == (True, True, "ENG/c.md")
+
+    blank, was_new = put("graph:h", "  \n", path="ENG/h.md")
+    assert (was_new, files.get(blank)["processing_status"]) == (True, "needs_review")
+
+    def needs_review(file_id, **_):
+        files.set_status(file_id, status="needs_review")
+        return "needs_review"
+
+    monkeypatch.setattr("src.ingest.runner.ingest_file", needs_review)
+    third, was_new = put("graph:e", "# E\n\nneeds a look", path="ENG/e.md")
+    assert (was_new, files.get(third)["processing_status"]) == (True, "needs_review")
+
+    def reject(file_id, **_):
+        files.set_status(file_id, status="rejected", detail={"reason": "bad text", "database_bound": True})
+        return "rejected"
+
+    monkeypatch.setattr("src.ingest.runner.ingest_file", reject)
+    with pytest.raises(failure_class.IngestRejected, match="bad text") as raised:
+        put("graph:f", "# F\n\nrejected", path="ENG/f.md")
+    assert failure_class.ingest_error_class(raised.value) == failure_class.ERROR_CLASS_OTHER
+
+    assert ingestor.delete(CORPUS_ID, "graph:a") is True
+    assert (files.get(first), ingestor.delete(CORPUS_ID, "graph:a")) == (None, False)
+
+    connections.delete("conn-1")
+    with pytest.raises(CollectionReleased):
+        put("graph:g", "# G\n\nafter release", path="ENG/g.md")

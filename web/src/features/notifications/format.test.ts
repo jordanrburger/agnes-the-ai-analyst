@@ -44,7 +44,7 @@ describe('kindLabel', () => {
     expect(kindLabel({ kind: 'admin_queue', target_type: 'agent_share_requests' })).toBe(
       'Agent share',
     )
-    expect(kindLabel({ kind: 'admin_queue', target_type: 'memory_items' })).toBe('Corporate Memory')
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'memory_items' })).toBe('Company memory')
     expect(kindLabel({ kind: 'admin_queue', target_type: 'studio_suggestions' })).toBe(
       'Studio suggestion',
     )

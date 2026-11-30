@@ -858,3 +858,77 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
     assert assigned_at < read_at["at"], (
         "the assignment stamp must predate the vector read, or a concurrent re-embed in between can never be repaired"
     )
+
+
+@pytest.fixture
+def two_models(monkeypatch, pg_app, fake_embedder):
+    from src.ingest import embeddings as emb
+    from src.repositories import embedding_serving_repo, session_facet_embeddings_repo
+
+    def _embed(texts, model_key=None):
+        dim = 1024 if model_key == "bge-m3" else 384
+        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11), *([0.0] * (dim - 2))] for t in texts]
+
+    monkeypatch.setattr(worker, "embed_builtin_texts", _embed)
+    monkeypatch.setattr(emb, "TRANSITION_READY", True)
+    monkeypatch.setattr(emb, "_source_repos", lambda: [session_facet_embeddings_repo()])
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    monkeypatch.setattr(worker, "target_model_key", lambda: "bge-m3")
+    embedding_serving_repo().ensure("bge-small")
+    emb.reset_serving_cache()
+    yield emb
+    emb.reset_serving_cache()
+
+
+def test_the_serving_model_keeps_assigning_while_the_target_vectors_are_built(
+    monkeypatch, pg_app, clustering_on, two_models, seed_facets
+):
+    from src.ingest.embeddings import BUILTIN_MODELS
+    from src.repositories import embedding_serving_repo, session_facet_embeddings_repo
+
+    small, large = BUILTIN_MODELS["bge-small"][0], BUILTIN_MODELS["bge-m3"][0]
+    embeddings = session_facet_embeddings_repo()
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+
+    first = worker.run_assign({})
+    assert first["embedded"] == 2 and first["embedded_target"] == 2
+    assert worker.run_fit({})["status"] == "ok"
+    assert embeddings.stored_models() == {"bge-small", "bge-m3"}
+    assert embeddings.has_missing_embeddings("bge-m3") is False
+
+    seed_facets([("chat", "t3", "gamma")])
+    assert embeddings.has_missing_embeddings("bge-m3") is True
+    second = worker.run_assign({})
+    assert second["refit_enqueued"] is None
+    assert second["assigned"] == 1
+    assert second["embedded_target"] == 1
+    assert [len(r["embedding"]) for r in embeddings.load_for_version(1, small)] == [384, 384, 384]
+    assert [len(r["embedding"]) for r in embeddings.load_for_version(1, large)] == [1024, 1024, 1024]
+
+    assert two_models.promote_if_complete() is True
+    assert embedding_serving_repo().get() == "bge-m3"
+    monkeypatch.setattr(worker, "builtin_model_name", lambda: large)
+    third = worker.run_assign({})
+    assert third["refit_enqueued"] == "embedding_model_changed"
+    assert third["assigned"] == 0
+    assert embeddings.stored_models() == {"bge-m3"}
+
+
+def test_a_target_model_that_does_not_answer_leaves_the_serving_model_assigning(
+    monkeypatch, pg_app, clustering_on, two_models, seed_facets
+):
+    from src.repositories import session_facet_embeddings_repo
+
+    def _embed(texts, model_key=None):
+        if model_key == "bge-m3":
+            return None
+        return [[float(len(t) % 7), float(sum(map(ord, t)) % 11), *([0.0] * 382)] for t in texts]
+
+    monkeypatch.setattr(worker, "embed_builtin_texts", _embed)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+
+    result = worker.run_assign({})
+
+    assert result["embedded"] == 2
+    assert result["embedded_target"] == 0
+    assert session_facet_embeddings_repo().stored_models() == {"bge-small"}

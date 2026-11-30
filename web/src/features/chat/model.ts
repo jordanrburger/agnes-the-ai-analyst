@@ -7,7 +7,6 @@ export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
-export type AgentHandoff = components['schemas']['AgentHandoffCard']
 export type ConversationArtifact = components['schemas']['ConversationArtifact']
 export type MessageSources = components['schemas']['MessageSources']
 export type SourceClaim = components['schemas']['SourceClaim']
@@ -93,6 +92,7 @@ export interface ApprovalCard {
   sending: boolean
   submitted?: ApprovalChoice
   sessionAllowed?: boolean
+  alwaysAsks?: boolean
   durable?: boolean
 }
 
@@ -105,7 +105,44 @@ export interface QuestionCard {
   sending: boolean
 }
 
-export type DecisionCard = ApprovalCard | QuestionCard
+export type AdminChangeOutcome = 'approved' | 'executed' | 'failed' | 'declined' | 'expired'
+
+export interface AdminChangeDecisionCard {
+  kind: 'admin_change'
+  requestId: string
+  digest: string
+  expiresAt?: string
+  summary: string
+  category: string
+  askReason: string[]
+  authority: string
+  askedBy: string
+  method: string
+  path: string
+  query: string[][]
+  body: string | null
+  bodyFields: number
+  hiddenFields: number
+  bodyTruncated: boolean
+  identicalRanAt?: string
+  decision: AdminChangeOutcome | null
+  resultStatus?: number
+  stateReason?: string
+  sending: boolean
+}
+
+export type DecisionCard = ApprovalCard | QuestionCard | AdminChangeDecisionCard
+
+export interface OutsideSource {
+  kind: string
+  label: string
+  firstSeenAt?: string
+}
+
+export interface OutsideContentState {
+  tainted: boolean
+  sources: OutsideSource[]
+}
 
 export type DeliveryStatus = 'sending' | 'failed'
 
@@ -116,6 +153,7 @@ export interface ChatMessage {
   parts: MessagePart[]
   createdAt?: string
   senderEmail?: string
+  senderAgent?: { id: string; name: string }
   clientMsgId?: string
   producerRunId?: string
   attachedArtifacts?: readonly string[]
@@ -129,7 +167,6 @@ export interface ChatMessage {
   steering?: SteeringOutcome
   streaming?: boolean
   agentQuestion?: AgentQuestion
-  agentHandoff?: AgentHandoff
   standing?: readonly StoredStanding[]
   files?: readonly components['schemas']['MessageFile'][]
   sources?: MessageSources
@@ -142,6 +179,7 @@ export interface ChatNotice {
   details?: string
   resumable?: boolean
   retry?: boolean
+  reask?: boolean
   resendId?: string
   askAgainId?: string
   action?: { label: string; run: () => void }
@@ -151,18 +189,30 @@ export type TranscriptItem =
   | { kind: 'message'; message: ChatMessage }
   | { kind: 'notice'; notice: ChatNotice }
   | { kind: 'cleared'; cleared: ContextCleared }
+  | AdminChangeDoneItem
+
+export interface AdminChangeDoneItem {
+  kind: 'admin_change_done'
+  requestId: string
+  summary: string
+  status: number | null
+  failed: boolean
+  turnId?: string
+}
 
 export interface ContextCleared {
   id: string
   createdAt?: string
   clientMsgId?: string
+  reason?: 'length_limit'
 }
 
-export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'
+export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input' | 'reaction'
 
 export interface Activity {
   kind: ActivityKind
   tool: string | null
+  emoji?: string | null
 }
 
 export interface TranscriptState {
@@ -179,6 +229,7 @@ export interface TranscriptState {
   title: string | null
   readOnly: boolean
   decisions: Readonly<Record<string, DecisionCard>>
+  outsideContent: OutsideContentState
   liveStanding: readonly LiveStanding[]
   artifacts: readonly ConversationArtifact[]
   companionClosed: string | null
@@ -193,6 +244,7 @@ export const emptyTranscript: TranscriptState = {
   title: null,
   readOnly: false,
   decisions: {},
+  outsideContent: { tainted: false, sources: [] },
   liveStanding: [],
   artifacts: [],
   companionClosed: null,

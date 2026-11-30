@@ -50,7 +50,7 @@ const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
 
 const CURATOR_SUBTITLE =
-  'What people needed written down in the domains you curate, gathered from the conversations that ran into it. Admins answer or dismiss these questions; if you know an answer, send it to one of them.'
+  'What people needed written down in the domains you own, gathered from the conversations that ran into it. Admins answer or dismiss these questions; if you know an answer, send it to one of them.'
 
 type QuestionSearch = { view?: QuestionView; open?: string } & ListSearch
 
@@ -196,7 +196,7 @@ function QuestionsRoute() {
     onSuccess: (confirmed) => {
       setSelected(new Set())
       toast(
-        `Confirmed ${pluralize(confirmed, 'suggested domain')}. Their curators see these questions now.`,
+        `Confirmed ${pluralize(confirmed, 'suggested domain')}. Their domain owners see these questions now.`,
         'success',
       )
       return refresh()
@@ -325,7 +325,7 @@ function QuestionsRoute() {
         messages: {
           loading: 'Loading open questions',
           empty: readOnly
-            ? 'No open question in the domains you curate. Questions appear here when conversations run into something undecided in these domains.'
+            ? 'No open question in the domains you own. Questions appear here when conversations run into something undecided in these domains.'
             : view === 'open'
               ? 'No open question right now.'
               : view === 'not_question'

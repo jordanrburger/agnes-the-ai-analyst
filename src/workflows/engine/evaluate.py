@@ -305,21 +305,41 @@ def evaluates(expression: Any) -> bool:
     return True
 
 
+MAX_STORED_BYTES = 1_048_576
+NUL = "\x00"
+
+
 def reject_unstorable(value: Any, path: str = "$") -> str | None:
+    problem = _unstorable(value, path)
+    if problem is None and path == "$":
+        try:
+            size = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+        except (TypeError, ValueError):
+            return f"{path} cannot be stored as JSON text"
+        if size > MAX_STORED_BYTES:
+            return f"{path} is {size} bytes, more than the {MAX_STORED_BYTES} bytes a step can store"
+    return problem
+
+
+def _unstorable(value: Any, path: str) -> str | None:
     if isinstance(value, float) and not math.isfinite(value):
         return f"{path} is not a finite number"
     if isinstance(value, (bytes, bytearray, memoryview)):
         return f"{path} is binary"
+    if isinstance(value, str) and NUL in value:
+        return f"{path} contains a NUL character"
     if isinstance(value, Mapping):
         for key, item in value.items():
             if not isinstance(key, str):
                 return f"{path} has a key that is not text"
-            problem = reject_unstorable(item, f"{path}.{key}")
+            if NUL in key:
+                return f"{path} has a key with a NUL character"
+            problem = _unstorable(item, f"{path}.{key}")
             if problem:
                 return problem
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
-            problem = reject_unstorable(item, f"{path}[{index}]")
+            problem = _unstorable(item, f"{path}[{index}]")
             if problem:
                 return problem
     elif value is not None and not isinstance(value, (str, int, float, bool)):

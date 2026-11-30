@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 import sqlalchemy as sa
@@ -272,6 +273,54 @@ def test_a_backlog_in_one_source_leaves_the_other_its_share_of_the_cap(store, tm
     assert stats["store"]["processed"] == 1
     assert stats["processed"] - stats["store"]["processed"] == 1
     assert stats["capped"] == store_sessions + files - 2
+
+
+class _PairedExtractor(_Extractor):
+    def __init__(self) -> None:
+        super().__init__()
+        self.pair = threading.Barrier(2, timeout=10)
+        self.running = 0
+        self.peak = 0
+        self.lock = threading.Lock()
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        with self.lock:
+            self.running += 1
+            self.peak = max(self.peak, self.running)
+        try:
+            self.pair.wait()
+        finally:
+            with self.lock:
+                self.running -= 1
+        return super().extract_json(prompt, max_tokens, json_schema, schema_name, system, timeout_s=timeout_s)
+
+
+def test_uploaded_files_are_analysed_concurrently_up_to_max_concurrent(store, tmp_path, monkeypatch):
+    from app import instance_config
+    from services.session_processors.facets_store import run_facets_tick
+
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "1")
+    configured = instance_config.get_session_analysis_config
+    monkeypatch.setattr(instance_config, "get_session_analysis_config", lambda: {**configured(), "max_concurrent": 2})
+    for n in range(6):
+        turns = [
+            {
+                "type": "user",
+                "sessionId": f"upload-{n}",
+                "timestamp": "2026-10-04T08:00:00Z",
+                "message": {"role": "user", "content": f"compare churn for cohort {n}"},
+            }
+        ]
+        _write_file(tmp_path, f"upload-{n}.jsonl", turns)
+    extractor = _PairedExtractor()
+
+    stats = run_facets_tick(
+        None, _processor(extractor), max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions"
+    )
+
+    assert stats["processed"] == 6
+    assert extractor.peak == 2
+    assert len(_analyst_rows()) == 6
 
 
 def test_a_forged_upload_cannot_purge_the_facets_of_someone_elses_telemetry_session(store, tmp_path):

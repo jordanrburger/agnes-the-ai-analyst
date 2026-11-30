@@ -1,4 +1,4 @@
-import { FileSpreadsheet, FileText, History, Image, Puzzle } from '@keboola/design/icons'
+import { FileText, History, Paperclip, Puzzle, Table2 } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AskBar } from '../../patterns/AskBar'
@@ -19,37 +19,22 @@ const MAX_FILES = 8
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 
-const PICK_ACCEPT: Record<string, string> = {
-  data: '.csv,.tsv,.json,.parquet,.xlsx,.xls',
-  media: 'image/*,.pdf,.txt,.md,.doc,.docx,.ppt,.pptx,.json',
+const UPLOAD_ACCEPT =
+  '.csv,.tsv,.json,.parquet,.xlsx,.xls,image/*,.pdf,.txt,.md,.doc,.docx,.ppt,.pptx'
+
+interface Tool {
+  id: ChatTool | 'upload'
+  label: string
+  icon: ReactNode
+  startsGroup?: boolean
 }
 
-const TOOLS: { id: ChatTool; label: string; hint: string; icon: ReactNode }[] = [
-  {
-    id: 'data',
-    label: 'Data file',
-    hint: 'CSV, Parquet, Excel',
-    icon: <FileSpreadsheet size={16} />,
-  },
-  {
-    id: 'media',
-    label: 'Image or document',
-    hint: 'Or paste or drop one here',
-    icon: <Image size={16} />,
-  },
-  { id: 'artifact', label: 'Artifact', hint: 'A page you can read', icon: <FileText size={16} /> },
-  {
-    id: 'store',
-    label: 'Skill, agent or plugin',
-    hint: 'Lands in your Plugins',
-    icon: <Puzzle size={16} />,
-  },
-  {
-    id: 'existing',
-    label: 'Previous upload',
-    hint: 'From another conversation',
-    icon: <History size={16} />,
-  },
+const TOOLS: Tool[] = [
+  { id: 'upload', label: 'Upload files', icon: <Paperclip size={16} /> },
+  { id: 'existing', label: 'From another chat', icon: <History size={16} /> },
+  { id: 'artifact', label: 'Artifact', icon: <FileText size={16} /> },
+  { id: 'data', label: 'Spreadsheet to query', icon: <Table2 size={16} />, startsGroup: true },
+  { id: 'store', label: 'Skill, agent or plugin', icon: <Puzzle size={16} /> },
 ]
 
 export function Composer({
@@ -59,6 +44,7 @@ export function Composer({
   day,
   draft,
   preparation = null,
+  column = false,
 }: {
   brand: string
   client: ReturnType<typeof homeDashboardApi>
@@ -66,6 +52,7 @@ export function Composer({
   day?: DaySignals
   draft?: { text: string; caret: number; at: number } | null
   preparation?: ChatPreparation | null
+  column?: boolean
 }) {
   const [value, setValue] = useState('')
   const prepared = usePreparedChat(preparation)
@@ -161,6 +148,7 @@ export function Composer({
   return (
     <div ref={box} className="tw:contents">
       <AskBar
+        glowOnHover={column}
         label={`Ask ${brand}`}
         placeholder={`Ask ${brand} anything…`}
         value={value}
@@ -172,13 +160,20 @@ export function Composer({
         asking={asking}
         suggestions={shown ?? []}
         suggestionsLoading={shown ? 0 : PROMPTS_SHOWN}
-        addMenu={TOOLS.map((tool) => ({
-          id: tool.id,
-          label: tool.label,
-          hint: tool.hint,
-          icon: tool.icon,
-          accept: PICK_ACCEPT[tool.id],
-          onSelect: () => openChatTool(tool.id, value),
+        addMenu={TOOLS.map(({ id, label, icon, startsGroup }) => ({
+          id,
+          label,
+          icon,
+          startsGroup,
+          accept: id === 'upload' ? UPLOAD_ACCEPT : undefined,
+          onSelect: () => {
+            if (id !== 'upload')
+              openChatTool(
+                id,
+                value,
+                files.map((item) => item.file),
+              )
+          },
         }))}
         attachments={files.map((item) => ({
           id: item.id,

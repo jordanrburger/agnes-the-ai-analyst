@@ -1,0 +1,2 @@
+### Changed
+- **A page or section that fails to load now says what failed and offers Try again.** Across the web app, a failed load reads "Couldn't load <the thing>." with a readable reason and a Try again that reloads only that part; something that no longer exists shows a not-found message and something you can't open shows a no-access message, neither with Try again. Parts that drew their own loaders now show the shared loading placeholder, and pages that showed nothing when they failed now show the message.

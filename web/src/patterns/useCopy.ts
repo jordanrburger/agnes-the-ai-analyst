@@ -116,6 +116,34 @@ export function copyText(text: string, messages: CopyMessages = {}): Promise<boo
   return settle(writeClipboard(text), messages, text)
 }
 
+function writeLinkList(
+  links: readonly { href: string; title: string }[],
+  plain: string,
+): Promise<void> {
+  const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+  if (!clipboard || typeof ClipboardItem === 'undefined' || typeof clipboard.write !== 'function') {
+    return writeClipboard(plain)
+  }
+  const html = `<ul>${links.map((link) => `<li>${titledLinkHtml(link.href, link.title)}</li>`).join('')}</ul>`
+  try {
+    const item = new ClipboardItem({
+      'text/html': new Blob([html], { type: 'text/html' }),
+      'text/plain': new Blob([plain], { type: 'text/plain' }),
+    })
+    return clipboard.write([item]).catch(() => writeClipboard(plain))
+  } catch {
+    return writeClipboard(plain)
+  }
+}
+
+export function copyTitledLinks(
+  links: readonly { href: string; title: string }[],
+  plain: string,
+  messages: CopyMessages = {},
+): Promise<boolean> {
+  return settle(writeLinkList(links, plain), messages, plain)
+}
+
 export function copyTitledLink(
   href: string,
   title: string | null | undefined,

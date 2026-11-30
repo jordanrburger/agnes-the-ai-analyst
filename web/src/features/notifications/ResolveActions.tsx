@@ -127,6 +127,12 @@ export function NotificationResolve({
   return null
 }
 
+export function clearsAgentRow(fix: AgentFix, scheduleIds: string[]): boolean {
+  const settled = Boolean(fix.runId || fix.settles)
+  const others = scheduleIds.some((id) => id !== fix.scheduleId)
+  return settled && !others
+}
+
 export interface LeadResolveProps {
   api: ApiClient
   rowKey: string
@@ -155,7 +161,10 @@ export function LeadResolve({
           api={api}
           fix={{ ...fix, agentName: fix.agentName ?? name }}
           onFollow={onLeave}
-          onResolved={() => resolve.leave(rowKey)}
+          onResolved={() => {
+            if (clearsAgentRow(fix, scheduleIds)) resolve.leave(rowKey)
+          }}
+          onUndone={() => resolve.restore(rowKey)}
         />
       ) : (
         <Button asChild variant="secondary" size="small">

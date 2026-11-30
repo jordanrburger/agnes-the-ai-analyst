@@ -473,6 +473,10 @@
   margin-block: 0 8px;
 }
 
+.prose-view__inline-body--fill > div {
+  max-width: none;
+}
+
 .prose-view__inline-body > div > :last-child {
   margin-bottom: 0;
 }

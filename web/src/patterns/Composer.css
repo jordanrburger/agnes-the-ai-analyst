@@ -125,10 +125,11 @@
 }
 
 .composer__menu {
-  min-width: 300px;
+  min-width: 240px;
 }
 
 .composer__menu-item {
+  min-width: 280px;
   display: flex;
   align-items: flex-start;
   gap: 10px;

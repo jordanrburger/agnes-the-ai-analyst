@@ -30,6 +30,7 @@ export interface AskBarProps {
   attachments?: ComposerAttachment[]
   onFiles?: (files: File[]) => void
   onRemoveAttachment?: (id: string) => void
+  glowOnHover?: boolean
 }
 
 function PromptBody({ suggestion }: { suggestion: AskSuggestion }) {
@@ -63,6 +64,7 @@ export function AskBar({
   attachments = [],
   onFiles,
   onRemoveAttachment,
+  glowOnHover = false,
 }: AskBarProps) {
   const picker = useRef<HTMLInputElement | null>(null)
   const [accept, setAccept] = useState('')
@@ -94,6 +96,7 @@ export function AskBar({
       )}
       <Composer
         size="large"
+        glowOnHover={glowOnHover}
         lead={menu && menu.length > 0 ? undefined : <Sparkles size={18} />}
         addMenu={menu}
         addLabel="Add files or artifacts"

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { humanError } from '../../../api/errorMessages'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, LoadFailed } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import { memoryDomainApi } from '../../../features/memory-domain/api'
@@ -87,7 +87,7 @@ function MemoryDomainRoute() {
       aside={asideSections}
       stickyAside
       loading="Loading memory…"
-      failed={<StateView state="failed" message="Failed to load this memory domain." />}
+      failed={<LoadFailed what="this memory domain" query={query} />}
       notFound={<StateView state="not_found" message="This memory domain no longer exists." />}
     />
   )

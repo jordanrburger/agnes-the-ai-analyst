@@ -60,8 +60,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
-from app.chat.pdf_conversion import conversion_statuses
-from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, has_text_sidecar_extension
 from app.chat.workdir import (
     UPLOAD_STORAGE_BY_ID,
     UPLOADS_DIRNAME,
@@ -108,10 +106,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 MAX_CHAT_UPLOAD_BYTES: int = 20 * 1024 * 1024  # 20 MB
 
 _CHUNK_SIZE = 64 * 1024  # 64 KB read chunks
-
-# KB used in the delivery_warning wording — derived, never a literal, so a
-# future change to MAX_TURN_UPLOAD_BYTES cannot leave the message stale.
-_MID_CONVERSATION_CEILING_KB = MAX_TURN_UPLOAD_BYTES // 1024
 
 # What an upload may be — see src/chat_upload_types.py for why the allowlist
 # and the "does this qualify" decision live there rather than here: it is the
@@ -164,8 +158,7 @@ def _user_uploads_dir(email: str) -> Path:
 
     The path itself comes from ``app.chat.workdir`` because that module is
     what makes this directory REACHABLE — it symlinks it into every chat
-    session dir and the kai-agent provider delivers it into an engine
-    sandbox — so the writer and every reader must resolve one directory or an
+    session dir — so the writer and every reader must resolve one directory or an
     upload lands somewhere no agent can see. This function adds only the
     "ensure it exists" half, which is the writer's business alone.
     """
@@ -459,92 +452,6 @@ def _register_workspace_table(
     return columns_read_as_text
 
 
-def _engine_provider_active(request: Request, chat_id: str | None = None) -> bool:
-    """Whether the active ``chat.provider`` is the kai-agent engine.
-
-    Reads ``request.app.state.chat_config`` — the one instance ``app/main.py``
-    loads at startup and every provider-branching decision in the chat manager
-    reads (``getattr(config, "provider", "") != "kai-agent"``, e.g.
-    ``app/chat/manager.py``) — so this never re-derives the provider from a
-    second config path that could disagree with the one actually running
-    sessions. A harness that mounts this router without app state (as this
-    module's own tests do) falls back to re-reading the same overlay file the
-    real app loads from, mirroring ``app/api/chat.py::_chat_config_for_delivery``.
-    """
-    cfg = getattr(request.app.state, "chat_config", None)
-    if cfg is None:
-        from app.chat.config import load_chat_config
-        from app.secrets import _state_dir
-
-        cfg = load_chat_config(_state_dir() / "instance.yaml")
-    from app.api.chat_session_files import _files_source
-
-    repo = getattr(request.app.state, "chat_repo", None)
-    session = repo.get_session(chat_id) if repo is not None and chat_id else None
-    return _files_source(cfg, getattr(session, "sandbox_id", None)) == "engine"
-
-
-async def _mid_conversation_delivery_warning(
-    request: Request, size_bytes: int, chat_id: str | None, filename: str = ""
-) -> str | None:
-    """Warn the user, at upload time, when a file cannot ride an engine turn
-    into a sandbox that is ALREADY RUNNING for this conversation.
-
-    TEAG-95: on the kai-agent engine provider, a file already in the
-    workspace reaches a sandbox that is already running ONLY as a turn `file`
-    part, capped at `MAX_TURN_UPLOAD_BYTES` (`app/chat/sandbox_uploads.py`) —
-    a fresh sandbox instead pulls the whole workspace tarball (a much larger
-    budget), so the same file uploaded to start a NEW conversation ships
-    fine.
-
-    TEAG-213: the caller passes `chat_id` when it has one (a brand-new,
-    never-opened chat has none yet). Real liveness is checked via the
-    existing cross-process routing lease (`app.chat.routing.owner_of`) — the
-    same primitive `app/api/chat.py` already uses for cross-process kill
-    routing — rather than re-derived here: a chat can have message history
-    with no sandbox currently live (idle, or the runner exited), in which
-    case the next turn just spawns a fresh one and a large file is fine, so
-    "has this chat started" is not the same question as "is a sandbox live
-    for it right now". No lease (unclaimed, or the coordination backend is
-    unreachable) means no warning — a backend hiccup must never manufacture a
-    false one. The docker provider bind-mounts uploads live and is never
-    warned about.
-
-    Known gap (Devin Review): `prewarmSession` (`chat.js`) can have
-    `KaiEngineProvider.prepare` build a real engine sandbox for a chat that
-    has never had a turn — but that path is a direct HTTP call to the
-    engine and never claims a routing lease (`ChatManager._claim_routing_
-    lease` only runs from `_spawn_live`/`_resume_from_row`/`_takeover_
-    foreign_session`, i.e. once a turn actually starts or a WS attaches).
-    So a chat can have a genuinely live, prewarmed sandbox with
-    `routing.owner_of` still returning `None` — a large upload there gets no
-    warning even though the prewarmed process can't take it either. Closing
-    this needs prewarm itself to claim a lease (or a new, purpose-built
-    liveness record) — real follow-up work, not a small addition here.
-    """
-    if size_bytes <= MAX_TURN_UPLOAD_BYTES:
-        return None
-    if not chat_id:
-        return None
-    if not await asyncio.to_thread(_engine_provider_active, request, chat_id):
-        return None
-    from app.chat import routing
-
-    owner = await asyncio.to_thread(routing.owner_of, chat_id)
-    if owner is None:
-        return None
-    if has_text_sidecar_extension(filename):
-        return (
-            f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB, so this conversation's running sandbox "
-            "will receive its extracted text instead, in parts over several automatic turns up to a limit, "
-            "if the document has any. Images and charts are not included."
-        )
-    return (
-        f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB and can't reach "
-        "this conversation's running sandbox — start a new conversation to use it."
-    )
-
-
 # ---------------------------------------------------------------------------
 # Endpoint
 # ---------------------------------------------------------------------------
@@ -593,9 +500,8 @@ async def chat_upload(
         hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.
         artefact_slug: Slug of the Library copy saved for a document or image
             (null when none was saved).
-        delivery_warning: Set when the file is too large to reach an
-            already-running engine-backed sandbox mid-conversation (TEAG-95),
-            when it could not be scoped to this chat, or when a document or
+        delivery_warning: Set when the file could not be scoped to this
+            chat, or when a document or
             image was accepted for the chat but is a type the Library cannot
             store, so no Library copy was saved; null otherwise.
     """
@@ -825,7 +731,7 @@ async def chat_upload(
         )
 
         delivery_notes = [
-            visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id, safe_name),
+            visibility_warning,
             library_warning,
         ]
         delivery_warning = " ".join(note for note in delivery_notes if note) or None
@@ -870,7 +776,6 @@ class ChatUploadListItem(BaseModel):
     owner_chat_id: str | None
     visible_chat_ids: list[str]
     created_at: str | None = None
-    conversion: str | None = None
 
 
 class AttachUploadRequest(BaseModel):
@@ -976,7 +881,6 @@ async def list_chat_uploads(
     # list here — the picker should say the feature is unavailable, not
     # silently claim the caller has never uploaded anything.
     rows = chat_uploads_repo().list_for_user(user["email"])
-    conversions = conversion_statuses(user["email"], [str(row["id"]) for row in rows])
     return [
         ChatUploadListItem(
             id=row["id"],
@@ -984,7 +888,6 @@ async def list_chat_uploads(
             owner_chat_id=row.get("owner_chat_id"),
             visible_chat_ids=list(row.get("visible_chat_ids") or []),
             created_at=str(row["created_at"]) if row.get("created_at") else None,
-            conversion=conversions.get(str(row["id"])),
         )
         for row in rows
         # The metadata row can outlive the physical file (workspace cleanup,
@@ -1045,17 +948,8 @@ async def attach_chat_upload(
         upload_id,
         body.chat_id,
     )
-    # An attached file never rides a turn or a fresh-sandbox tarball build —
-    # both only ever run for a NEW upload — so a file too big for the
-    # per-turn cap has no delivery channel at all into an already-running
-    # engine sandbox, the same gap a fresh oversized upload already warns
-    # about (#2869, round 6).
-    delivery_warning = await _mid_conversation_delivery_warning(
-        request, upload_path.stat().st_size, body.chat_id, upload_path.name
-    )
     return AttachUploadResponse(
         id=updated["id"],
         filename=updated["filename"],
         visible_chat_ids=list(updated["visible_chat_ids"]),
-        delivery_warning=delivery_warning,
     )

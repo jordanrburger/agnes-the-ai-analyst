@@ -247,7 +247,7 @@ function SemanticLayerRoute() {
   return (
     <IndexPage
       header={{
-        title: 'Definitions',
+        title: 'Semantic layer',
         subtitle:
           'The words and numbers your organization has agreed on — what counts as revenue, what an active account is. Your agents answer with them.',
         back,
@@ -260,7 +260,7 @@ function SemanticLayerRoute() {
       tabs={
         <>
           <FilterTabs
-            label="Definitions"
+            label="Semantic layer"
             tabs={LAYER_TABS.map((t) => ({ value: t, label: tabLabels[t], count: counts?.[t] }))}
             value={tab}
             onChange={(value) => {

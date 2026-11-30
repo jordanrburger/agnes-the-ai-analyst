@@ -215,7 +215,7 @@ class FakeLive:
     def require_person_session(self, artifact, viewer, http_request):
         self.session_checks.append(http_request)
 
-    def refresh_viewer(self, artifact, *, viewer, http_request=None):
+    def refresh_viewer(self, artifact, *, viewer, http_request=None, join_running=True):
         self.refresh_calls.append(viewer)
         self.refresh_requests.append(http_request)
         return self.refresh_result or {"results": {}}

@@ -359,6 +359,81 @@ class TestFolderScoping:
         body = _search(seeded_app, tok, "statement of work", path_prefix="")
         assert [r["filename"] for r in body["results"]] == ["acme-sow.md"]
 
+    def _format_corpus(self, seeded_app, tok, name):
+        _make_collection_with_paths(
+            seeded_app,
+            tok,
+            name,
+            [
+                ("acme-sow.txt", "00_Customers/Acme/acme-sow.txt", "statement of work and fees"),
+                ("acme-notes.md", "00_Customers/Acme/acme-notes.md", "statement of work and fees"),
+                ("globex-sow.TXT", "00_Customers/Globex/globex-sow.TXT", "statement of work and fees"),
+                ("readme.md", "00_Customers/readme.md", "statement of work and fees"),
+            ],
+        )
+
+    def test_format_narrows_to_file_extensions(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats")
+
+        txt = _search(seeded_app, tok, "statement of work", format="txt")
+        assert {r["filename"] for r in txt["results"]} == {"acme-sow.txt", "globex-sow.TXT"}
+        assert txt["searched_in"]["formats"] == ["txt"]
+
+        none = _search(seeded_app, tok, "statement of work", format="pdf")
+        assert none["results"] == []
+        assert none["searched_in"]["formats"] == ["pdf"]
+
+        two = _search(seeded_app, tok, "statement of work", format=["txt", "md"])
+        assert {r["filename"] for r in two["results"]} == {
+            "acme-sow.txt",
+            "acme-notes.md",
+            "globex-sow.TXT",
+            "readme.md",
+        }
+
+    def test_format_is_case_insensitive(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats Case")
+
+        body = _search(seeded_app, tok, "statement of work", format=["TxT", ".MD"])
+        assert {r["filename"] for r in body["results"]} == {
+            "acme-sow.txt",
+            "acme-notes.md",
+            "globex-sow.TXT",
+            "readme.md",
+        }
+        assert body["searched_in"]["formats"] == ["txt", "md"]
+
+    def test_blank_format_is_not_a_filter(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats Blank")
+
+        body = _search(seeded_app, tok, "statement of work", format="")
+        assert len(body["results"]) == 4
+        assert body["searched_in"]["formats"] is None
+
+    def test_junk_format_is_rejected(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        client = seeded_app["client"]
+        for junk in ["pdf'; DROP TABLE x;--", "a/b", "waytoolongextension", "p%"]:
+            r = client.get("/api/collections/search", params={"q": "x", "format": junk}, headers=_auth(tok))
+            assert r.status_code == 422, (junk, r.text)
+        from app.api.collections import MAX_FORMATS
+
+        many = [f"e{i}" for i in range(MAX_FORMATS + 1)]
+        r = client.get("/api/collections/search", params={"q": "x", "format": many}, headers=_auth(tok))
+        assert r.status_code == 422
+
+    def test_format_combines_with_path_prefix(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats Prefix")
+
+        body = _search(seeded_app, tok, "statement of work", format="txt", path_prefix="00_Customers/Acme/")
+        assert {r["filename"] for r in body["results"]} == {"acme-sow.txt"}
+        assert body["searched_in"]["formats"] == ["txt"]
+        assert body["searched_in"]["path_prefix"] == "00_Customers/Acme/"
+
     def test_path_prefix_cannot_reach_a_collection_the_caller_cannot_see(self, seeded_app):
         """Scoping narrows; it never widens. The prefix is applied INSIDE the
         caller's granted corpus set, so naming another collection's folder
@@ -539,3 +614,74 @@ class TestFolderScopingForANonAdminCaller:
         # above is about the grant, not a mis-seeded fixture.
         as_admin = _search(seeded_app, admin, "statement of work", path_prefix="90_Confidential/")
         assert [r["filename"] for r in as_admin["results"]] == ["secret-sow.md"]
+
+
+class TestEmptyResultCountsCollectionsOnFirstSync:
+    def test_a_collection_with_nothing_indexed_yet_is_counted(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Syncing", "alpha bravo charlie")
+        for row in corpus_files_repo().list_for_corpus(col["id"]):
+            corpus_files_repo().set_status(row["id"], status="pending")
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
+        assert body["results"] == []
+        assert body.get("still_indexing") == 1
+        assert body.get("still_indexing_names") == ["Syncing"]
+        assert "first sync" in body["hint"]
+
+    def test_a_partly_indexed_collection_is_not_counted(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Mostly indexed", "alpha bravo charlie")
+        rows = corpus_files_repo().list_for_corpus(col["id"])
+        corpus_files_repo().set_status(rows[0]["id"], status="indexed")
+        up = seeded_app["client"].post(
+            f"/api/collections/{col['id']}/files",
+            files={"files": ("later.md", b"delta echo", "text/markdown")},
+            headers=_auth(tok),
+        )
+        assert up.status_code == 201, up.text
+        for row in corpus_files_repo().list_for_corpus(col["id"]):
+            if row["filename"] == "later.md":
+                corpus_files_repo().set_status(row["id"], status="pending")
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
+        assert "still_indexing" not in body
+
+    def test_images_that_cannot_be_read_do_not_count_as_indexing(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Scans only", "alpha bravo charlie")
+        for row in corpus_files_repo().list_for_corpus(col["id"]):
+            corpus_files_repo().set_status(
+                row["id"], status="pending", detail={"tier": 2, "kind": "image", "note": "disabled"}
+            )
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
+        assert "still_indexing" not in body
+
+
+class TestSearchSaysWhereItLooked:
+    def test_hits_carry_their_path_and_the_response_names_the_collections(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Deals", "riveronium compound notes")
+
+        body = _search(seeded_app, tok, "riveronium", corpus_id=col["id"])
+        assert body["results"]
+        assert all("path" in hit for hit in body["results"])
+        assert {hit["collection_slug"] for hit in body["results"]} == {col["slug"]}
+        assert {hit["collection_name"] for hit in body["results"]} == {"Deals"}
+        assert body["searched_in"]["count"] == 1
+        assert body["searched_in"]["names"] == ["Deals"]
+        assert body["searched_in"]["path_prefix"] is None
+
+    def test_an_empty_search_still_names_where_it_looked(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Finance", "alpha bravo")
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"], path_prefix="Q4/")
+        assert body["searched_in"] == {"count": 1, "names": ["Finance"], "path_prefix": "Q4/", "formats": None}

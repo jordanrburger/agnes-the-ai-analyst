@@ -1,7 +1,8 @@
-import { Link } from '@keboola/design'
 import { CodeBlock, FactList } from '../../patterns'
 import type { ApprovalPreview } from './approvalPreview'
 import { ApprovalPreviewCard } from './ApprovalPreviewCard'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const MUTED = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
@@ -27,9 +28,9 @@ export const ApprovalPreviewSummary = ({ preview }: { preview: ApprovalPreview }
     {preview.listing && <p className={MUTED}>{preview.listing}</p>}
     {preview.queriesNote && <p className={MUTED}>{preview.queriesNote}</p>}
     {preview.link && (
-      <Link href={preview.link.href} target="_blank" rel="noopener noreferrer">
+      <AppLink href={preview.link.href} external className={TEXT_LINK}>
         {preview.link.label}
-      </Link>
+      </AppLink>
     )}
   </div>
 )

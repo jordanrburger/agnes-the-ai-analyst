@@ -12,7 +12,12 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import _feature_gate, _get_row_or_404
 from app.auth.data_app_viewer import can_manage_data_app
-from app.auth.dependencies import get_current_user, reject_keboola_header_credential, require_person_credential
+from app.auth.dependencies import (
+    get_current_user,
+    reject_keboola_header_credential,
+    require_person_credential,
+    require_person_or_their_agent_surface,
+)
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 from src.audit_helpers import client_kind_from_user, log_safe
@@ -110,6 +115,9 @@ class AgentAccessStateOut(BaseModel):
     app: str
     enabled: bool
     status: str
+    next_step: str = Field(
+        default="", description="What to do to make the app readable by agents; empty once it is ready."
+    )
     problems: list[Any] = Field(default_factory=list)
     synced_at: str | None = None
     about: str = ""
@@ -266,8 +274,39 @@ def _views_error(exc: ViewsError) -> HTTPException:
     return HTTPException(status_code=status, detail={"error": exc.code, **exc.detail})
 
 
+APP_RETRY_AFTER_S = 30
+
+
+def _app_not_up_detail(was_sleeping: bool) -> dict[str, Any]:
+    if was_sleeping:
+        return {
+            "error": "app_waking",
+            "state": "sleeping",
+            "retry_after_seconds": APP_RETRY_AFTER_S,
+            "message": (
+                "The app was asleep and Agnes has just started it; it is not up yet. Tell the person that the app "
+                f"is waking up, then call the same action again in about {APP_RETRY_AFTER_S} seconds."
+            ),
+        }
+    return {
+        "error": "app_starting",
+        "state": "deploying",
+        "retry_after_seconds": APP_RETRY_AFTER_S,
+        "message": (
+            "The app is still starting. Tell the person that it is still starting, then call the same action again "
+            f"in about {APP_RETRY_AFTER_S} seconds. If it still answers app_starting after several minutes, tell the "
+            "person that its owner should look at the app."
+        ),
+    }
+
+
 def _access_error(exc: views_service.ViewAccessError) -> HTTPException:
     detail: Any = {"error": exc.code, **exc.detail} if exc.detail else exc.code
+    if exc.code == "app_not_running" and isinstance(detail, dict):
+        detail["message"] = (
+            f"The app is not running (state: {exc.detail.get('state')}). Agnes does not start it for a call in this "
+            "state. Tell the person that the app's owner has to start or deploy it; do not retry."
+        )
     return HTTPException(status_code=exc.status, detail=detail)
 
 
@@ -445,7 +484,8 @@ async def call_data_app_action(
         except views_service.ViewAccessError as exc:
             if exc.code != "app_not_running" or exc.detail.get("state") not in ("sleeping", "deploying"):
                 raise
-            if exc.detail.get("state") == "sleeping":
+            was_sleeping = exc.detail.get("state") == "sleeping"
+            if was_sleeping:
                 from app.api.data_apps_proxy import _trigger_wake
 
                 await _trigger_wake(row)
@@ -456,18 +496,15 @@ async def call_data_app_action(
                         user_id=caller_user_id,
                         action="data_app.agent_action_call",
                         resource=f"data_app:{slug}",
-                        params={**base_params, "refusal": "app_waking"},
+                        params={**base_params, "refusal": "app_waking" if was_sleeping else "app_starting"},
                         result="denied",
                         client_kind=client_kind,
                     )
                 )
                 raise HTTPException(
                     status_code=409,
-                    detail={
-                        "error": "app_waking",
-                        "message": "The app was asleep and is starting. Call the action again in about 30 seconds.",
-                    },
-                    headers={"Retry-After": "30"},
+                    detail=_app_not_up_detail(was_sleeping),
+                    headers={"Retry-After": str(APP_RETRY_AFTER_S)},
                 ) from exc
             row = await run_in_threadpool(_get_row_or_404, slug, user=user)
             await run_in_threadpool(_authorize, user, row)
@@ -728,6 +765,7 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
             "app": state["app"],
             "enabled": state["enabled"],
             "status": state["status"],
+            "next_step": "Only the app's owner or an Admin can make this app readable by agents; ask them to.",
             "problems": [],
             "synced_at": None,
             "about": "",
@@ -749,7 +787,7 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
     dependencies=[Depends(reject_keboola_header_credential)],
 )
 async def set_data_app_agent_access(
-    slug: str, payload: _AgentAccessBody, user: dict = Depends(require_person_credential)
+    slug: str, payload: _AgentAccessBody, user: dict = Depends(require_person_or_their_agent_surface)
 ):
     _gate()
     row = _get_row_or_404(slug, user=user)
@@ -791,7 +829,7 @@ async def set_data_app_agent_access(
     response_model_exclude_unset=True,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_person_credential)):
+async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_person_or_their_agent_surface)):
     _gate()
     row = _get_row_or_404(slug, user=user)
     actor = _authorize_manage(user, row)
@@ -817,6 +855,12 @@ async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_per
     )
     if not ok:
         raise HTTPException(
-            status_code=422, detail={"error": "agent_access_manifest_invalid", "problems": state["problems"]}
+            status_code=422,
+            detail={
+                "error": "agent_access_manifest_invalid",
+                "status": state["status"],
+                "next_step": views_service.next_step(state["app"], "needs_description"),
+                "problems": state["problems"],
+            },
         )
     return state

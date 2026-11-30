@@ -133,13 +133,13 @@ def test_quit_failing_after_250_stays_accepted(relay):
     assert _deliver().status == "accepted"
 
 
-def test_connection_failure_is_rejected_not_unknown(monkeypatch):
+def test_connection_failure_is_not_sent_not_unknown(monkeypatch):
     def refuse(*args, **kwargs):
         raise ConnectionRefusedError("no")
 
     monkeypatch.setenv("SMTP_HOST", "relay.invalid")
     monkeypatch.setattr(smtplib, "SMTP", refuse)
-    assert _deliver().status == "rejected"
+    assert _deliver().status == "not_sent"
 
 
 def test_display_name_cannot_carry_header_injection():

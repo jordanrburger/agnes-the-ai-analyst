@@ -120,7 +120,7 @@ def _seed_uploader(user_id: str) -> None:
     users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
 
 
-def _seed_collection(*, collection_id: str, created_by: str) -> str:
+def _seed_collection(*, collection_id: str, created_by: str, shared: bool = True) -> str:
     from src.repositories import file_corpora_repo
 
     with_id = file_corpora_repo()
@@ -136,7 +136,21 @@ def _seed_collection(*, collection_id: str, created_by: str) -> str:
             {"id": collection_id, "slug": collection_id, "name": collection_id, "by": created_by},
         )
     del with_id
+    if shared:
+        _share_with_an_empty_group(collection_id)
     return collection_id
+
+
+def _share_with_an_empty_group(collection_id: str) -> None:
+    import sqlalchemy as sa
+
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    try:
+        group = user_groups_repo().create(name=f"shared-{collection_id}", description="test", created_by="test-fixture")
+    except sa.exc.ProgrammingError:
+        return
+    resource_grants_repo().create(group["id"], "collection", collection_id, "test-fixture", "required")
 
 
 def _seed_corpus_file(*, corpus_id: str, file_id: str, sha256: str = "sha1") -> None:

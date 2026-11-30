@@ -213,19 +213,12 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         from app.resource_types import ResourceType
         from src.agent_scope_intersection import resolve_agent_authority
         from src.repositories import table_registry_repo
-        from src.sharepoint_access.disclosure import collection_reach_phrase, sharepoint_collections_in_reach
+        from src.source_access.channel_reach import document_mode_collections
+        from src.sharepoint_access.disclosure import sharepoint_collections_in_reach
 
-        # NAMES ONLY, and off the event loop. The sentence names the policied
-        # tables; it does not need the per-table row-count diagnosis the
-        # builder page shows (`table_policy_diagnosis` is a COUNT(*) through
-        # the policy relation, one per table), and running those here would
-        # have stalled every other Slack event behind a wide agent's first
-        # mention. The registry read and the authority resolve are still
-        # synchronous repository work, so they run in a worker thread the way
-        # `routing.owner_of` does above.
         agent_id = bound_agent.get("id")
 
-        def _policied_in_reach() -> tuple[list[str], list[dict[str, str]]]:
+        def _limited_in_reach() -> tuple[list[str], list[dict[str, str]]]:
             authority = resolve_agent_authority(agent_id)
             reach = authority.get(ResourceType.TABLE.value, frozenset())
             tables = (
@@ -237,23 +230,25 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
                 if reach
                 else []
             )
-            collections = sharepoint_collections_in_reach(authority.get(ResourceType.COLLECTION.value, frozenset()))
+            collection_ids = authority.get(ResourceType.COLLECTION.value, frozenset())
+            collections = sharepoint_collections_in_reach(document_mode_collections(frozenset(collection_ids)))
             return tables, collections
 
-        tables, collections = await asyncio.to_thread(_policied_in_reach)
+        tables, collections = await asyncio.to_thread(_limited_in_reach)
         if not tables and not collections:
             return
         parts = []
         if tables:
             parts.append(f"an access policy on {', '.join(tables)}")
         if collections:
-            names = ", ".join(c["name"] for c in collections)
-            parts.append(f"the SharePoint collections {names} ({collection_reach_phrase(collections[0]['documents'])})")
+            parts.append(f"the SharePoint collections {', '.join(c['name'] for c in collections)}")
+        named = f" This agent's data includes {' and '.join(parts)}."
         await send_thread_reply(
             channel,
             thread_ts,
-            f"Note: this agent's data includes {' and '.join(parts)} — "
-            "each answer uses the data access of the person who asked, and everyone in this channel can read it.",
+            "Note: everyone in this channel reads my answers, so I only use data that every person on this "
+            f"instance can read.{named} Data limited to certain people, or not shared with everyone, is not "
+            "used in a channel. Ask me in a direct message.",
         )
     except Exception:
         logger.exception("slack: could not post the policied-scope notice for channel %s", channel)

@@ -2,6 +2,7 @@ import { agentDisplayName, agentProblem, type AgentIndexRow } from './model'
 
 export interface ConversationActivity {
   agent_id: string
+  agent_slug?: string
   session_id?: string
   last_inbound_at?: string | null
   last_message_preview?: string | null

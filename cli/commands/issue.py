@@ -31,9 +31,10 @@ from cli import issue_status_filter
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
-from cli.issue_render import fit as _fit
+from cli.fixed_width import column_width, fixed_width_row
 from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
+from cli.issue_render import reporter_name
 from cli.query_hints import issue_not_found_hint
 
 issue_app = typer.Typer(help="Report a problem and follow your own reports", no_args_is_help=True)
@@ -223,10 +224,13 @@ def report(
 def list_issues(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title or message holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Your own issue reports, most recently active first."""
-    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit)
+    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit, search)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -236,7 +240,11 @@ def list_issues(
 
     rows = body.get("data", [])
     if not rows:
-        typer.echo('No issues yet. Report one with: agnes issue report "<what is wrong>"')
+        typer.echo(
+            "No reports match the search."
+            if search
+            else 'No issues yet. Report one with: agnes issue report "<what is wrong>"'
+        )
         return
 
     # TICKET and CATEGORY are both blank until the support tracker has the
@@ -244,12 +252,22 @@ def list_issues(
     # when triage classifies it. The KIND column these replaced was a
     # reporter's own guess, and since no client sends one any more it would
     # read `bug` on every row for ever.
-    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
-    for r in rows:
+    number_width = column_width(5, (r.get("number") for r in rows)) + 1
+    reply_labels = [_replies_label(r.get("comment_count", 0)) for r in rows]
+    widths = (number_width, 11, 17, 9, column_width(9, reply_labels), 5)
+    typer.echo(fixed_width_row(widths, "#", "TICKET", "CATEGORY", "STATUS", "REPLIES", "AGE", "TITLE"))
+    for r, replies in zip(rows, reply_labels, strict=True):
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('external_key'), 12):<12}"
-            f"{_fit(r.get('external_category'), 18):<18}{_fit(r.get('status'), 10):<10}"
-            f"{_replies_label(r.get('comment_count', 0)):<10}{_age(r.get('created_at')):<6}{r.get('title', '')}"
+            fixed_width_row(
+                widths,
+                f"#{r.get('number')}",
+                r.get("external_key"),
+                r.get("external_category"),
+                r.get("status"),
+                replies,
+                _age(r.get("created_at")),
+                r.get("title"),
+            )
         )
     truncated = body.get("truncated")
     if truncated:
@@ -328,14 +346,17 @@ def escalate(
 def list_assigned(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(100, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title, message or reporter holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Issue reports assigned to your teams, most recently active first."""
-    _list_queue(_ASSIGNED_PATH, status, limit, as_json, "Nothing is assigned to your teams.")
+    _list_queue(_ASSIGNED_PATH, status, limit, as_json, "Nothing is assigned to your teams.", search)
 
 
-def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -> None:
-    resp = issue_status_filter.get(api_get, path, status, limit)
+def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str, search: str | None = None) -> None:
+    resp = issue_status_filter.get(api_get, path, status, limit, search)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -344,16 +365,25 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -
         return
     rows = body.get("data", [])
     if not rows:
-        typer.echo(empty)
+        typer.echo("No reports match the search." if search else empty)
         return
     teamed = any(r.get("responder") for r in rows)
-    team_head = f"{'TEAM':<18}" if teamed else ""
-    typer.echo(f"{'#':<6} {'STATUS':<10}{team_head}{'REPORTER':<28}{'AGE':<6}TITLE")
+    number_width = column_width(5, (r.get("number") for r in rows)) + 1
+    widths = (number_width, 9, *((17,) if teamed else ()), 28, 5)
+    team_header = ("TEAM",) if teamed else ()
+    typer.echo(fixed_width_row(widths, "#", "STATUS", *team_header, "REPORTER", "AGE", "TITLE"))
     for r in rows:
-        team = f"{_fit((r.get('responder') or {}).get('name'), 18):<18}" if teamed else ""
+        team = ((r.get("responder") or {}).get("name"),) if teamed else ()
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}{team}"
-            f"{_fit(r.get('created_by_email'), 28):<28}{_age(r.get('created_at')):<6}{r.get('title', '')}"
+            fixed_width_row(
+                widths,
+                f"#{r.get('number')}",
+                r.get("status"),
+                *team,
+                reporter_name(r),
+                _age(r.get("created_at")),
+                r.get("title"),
+            )
         )
     truncated = body.get("truncated")
     if truncated:
@@ -464,10 +494,13 @@ def mark_duplicate(
 def list_shared(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title, message or reporter email holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Issue reports you take part in as a participant, most recently active first."""
-    _list_queue(_SHARED_PATH, status, limit, as_json, "Nobody has added you to a report yet.")
+    _list_queue(_SHARED_PATH, status, limit, as_json, "Nobody has added you to a report yet.", search)
 
 
 participants_app = typer.Typer(help="Participants in an issue report besides the reporter.", no_args_is_help=True)

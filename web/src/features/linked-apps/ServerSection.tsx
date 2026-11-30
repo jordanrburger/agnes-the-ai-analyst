@@ -1,9 +1,9 @@
 import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
-import { useState } from 'react'
 import { ListSearch, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Server } from './lister'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const NOUN = { one: 'server', other: 'servers' }
 
@@ -42,7 +42,7 @@ export function ServerSection({
   pending,
   onChoose,
 }: ServerSectionProps) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('servers_q', { count: servers?.length })
   const chosen = servers?.find((server) => server.id === chosenId)
   const body = () => {
     if (failed)
@@ -68,7 +68,7 @@ export function ServerSection({
         {servers.every((server) => !server.listerToolId) && (
           <Note tone="neutral">None of your connected servers can list apps.</Note>
         )}
-        {servers.length > 6 && (
+        {(servers.length > 6 || (term !== '' && servers.length > 0)) && (
           <ListSearch count={servers.length} noun={NOUN} value={term} onChange={setTerm} />
         )}
         {visible.length === 0 ? (

@@ -1,6 +1,6 @@
 # Written to be heard — writing style
 
-- Reference: `agnes/spoken@1`
+- Reference: `agnes/spoken@2`
 - Publisher: Agnes (built in)
 - Provenance: product release, built into Agnes
 - Written for: en
@@ -15,7 +15,7 @@ Let a listener follow the text when it is read aloud, without seeing the page. E
 
 ## When to use
 
-Artifacts people will listen to with Read aloud, briefings, updates and summaries meant to be heard on the go, and any text that should also work as a script.
+Artifacts people will hear read out by a person or a screen reader, briefings, updates and summaries meant to be heard on the go, and any text that should also work as a script.
 
 ## When not to use
 

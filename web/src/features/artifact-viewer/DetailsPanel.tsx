@@ -137,6 +137,7 @@ export function Summary({ ctx }: { ctx: DetailsContext }) {
       toast.success('Summary saved')
       setEditing(false)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', a.id] })
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(a.id) })
     },
     onError: (e) => {
       const rest = placeErrors(e, SUMMARY_FIELDS).rest

@@ -23,6 +23,11 @@ const TILE: Record<DraftKind, 'skill' | 'plugins'> = {
 
 const TONE: Record<DraftKind, string> = { skill: 'skill', plugin: 'plugin' }
 
+function draftMeta(draft: Draft): string {
+  const bundle = draft.kind === 'plugin' ? ' · bundle not saved, attach it again to publish' : ''
+  return `${DRAFT_LABELS[draft.kind]} · edited ${savedWhen(draft.savedAt)} · this browser only${bundle}`
+}
+
 const COLUMNS: Column<Draft>[] = [
   {
     id: 'name',
@@ -40,9 +45,11 @@ const COLUMNS: Column<Draft>[] = [
           >
             {draft.name || `Untitled ${DRAFT_LABELS[draft.kind].toLowerCase()}`}
           </AppLink>
-          <span className="tw:truncate tw:text-xs tw:text-muted-foreground">
-            {DRAFT_LABELS[draft.kind]} · edited {savedWhen(draft.savedAt)} · this browser only
-            {draft.kind === 'plugin' ? ' · bundle not saved, attach it again to publish' : ''}
+          <span
+            className="tw:truncate tw:text-xs tw:text-muted-foreground"
+            title={draftMeta(draft)}
+          >
+            {draftMeta(draft)}
           </span>
         </span>
       </div>

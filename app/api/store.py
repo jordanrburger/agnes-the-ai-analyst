@@ -180,6 +180,10 @@ def _published_name(name: str | None, meta: dict) -> str:
     return published
 
 
+def _published_description(description: str | None, meta: dict) -> str | None:
+    return description or meta.get("description")
+
+
 def _require_stored_plugin_name_fits(entity: dict) -> None:
     if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
         return
@@ -1311,8 +1315,8 @@ def _safe_zip_extract(zf: zipfile.ZipFile, dest: Path) -> None:
         target = (dest / member_path).resolve()
         try:
             target.relative_to(dest_resolved)
-        except ValueError:
-            raise HTTPException(status_code=422, detail="zip_unsafe_path")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="zip_unsafe_path") from exc
 
         # Decompression bomb. We sum declared sizes — these are advisory
         # (an attacker can lie) but mismatched values trip Python's own
@@ -1370,8 +1374,8 @@ def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path) -> in
             Path(tmp.name).unlink(missing_ok=True)
         try:
             text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            raise HTTPException(status_code=422, detail="skill_file_invalid")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(status_code=422, detail="skill_file_invalid") from exc
         fm = _parse_frontmatter(text)
         if not fm.get("name") or not fm.get("description"):
             # Nicer error than the generic downstream ``zip_missing_skill_md``.
@@ -1385,8 +1389,8 @@ def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path) -> in
     try:
         with zipfile.ZipFile(tmp.name, "r") as zf:
             _safe_zip_extract(zf, scratch)
-    except zipfile.BadZipFile:
-        raise HTTPException(status_code=422, detail="zip_invalid")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="zip_invalid") from exc
     finally:
         Path(tmp.name).unlink(missing_ok=True)
     return size
@@ -1562,8 +1566,8 @@ def _validate_and_extract_metadata(type_: str, extracted_root: Path) -> dict:
         pj = _require_plugin_json(extracted_root)
         try:
             data = json.loads(pj.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise HTTPException(status_code=422, detail="plugin_json_invalid")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="plugin_json_invalid") from exc
         if not isinstance(data, dict):
             raise HTTPException(status_code=422, detail="plugin_json_invalid")
         return {"name": data.get("name"), "description": data.get("description")}
@@ -1639,8 +1643,8 @@ def _bake_plugin_tree(
             raise HTTPException(status_code=422, detail="zip_missing_claude_plugin_json")
         try:
             data = json.loads(pj_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise HTTPException(status_code=422, detail="plugin_json_invalid")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="plugin_json_invalid") from exc
         if not isinstance(data, dict):
             raise HTTPException(status_code=422, detail="plugin_json_invalid")
         data["name"] = suffixed
@@ -2433,14 +2437,14 @@ async def get_entity_photo(
         raise HTTPException(status_code=404, detail="photo_not_found")
     try:
         _enforce_visibility(entity, user, conn)
-    except HTTPException:
+    except HTTPException as exc:
         installed_archive = (
             entity.get("visibility_status") == "archived"
             and not isinstance(user, PRINCIPAL_TYPES)
             and user_store_installs_repo().is_installed(user["id"], entity_id)
         )
         if not installed_archive:
-            raise HTTPException(status_code=404, detail="photo_not_found")
+            raise HTTPException(status_code=404, detail="photo_not_found") from exc
     abs_path = _entity_dir(entity_id) / entity["photo_path"]
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="photo_not_found")
@@ -2469,8 +2473,8 @@ async def get_entity_doc(
     abs_path = (docs_dir / filename).resolve()
     try:
         abs_path.relative_to(docs_dir)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="invalid_path")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid_path") from exc
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="doc_not_found")
     return FileResponse(abs_path, filename=filename)
@@ -2638,6 +2642,7 @@ def _lint_skill_standalone(
     *,
     plugin_dir: Path | None = None,
     exclude_id: str | None = None,
+    dryrun_user: dict | None = None,
 ) -> dict:
     """Lint one skill, building its own duplicate-recall corpus + craft caller.
 
@@ -2667,7 +2672,15 @@ def _lint_skill_standalone(
         exclude_id=exclude_id,
     )
     craft = default_craft_caller()
+    if dryrun_user is not None:
+        from src.store_guardrails import dryrun_review
+
+        craft = dryrun_review.craft_caller(craft, user_id=_dryrun_user_id(dryrun_user))
     return lint_skill(entity, skill_md, plugin_dir=plugin_dir, candidates=candidates, craft=craft)
+
+
+def _dryrun_user_id(user: dict) -> str:
+    return str(user.get("id") or user.get("email") or "")
 
 
 def _run_publish_lint(entity_id: str) -> None:
@@ -2708,6 +2721,38 @@ def _run_publish_lint(entity_id: str) -> None:
 # ---------------------------------------------------------------------------
 # Pre-submit dry-run — POST /api/store/entities/dryrun
 # ---------------------------------------------------------------------------
+
+
+def _dryrun_review(
+    plugin_dir: Path,
+    *,
+    type_: str,
+    name: str,
+    description: str | None,
+    user: dict,
+) -> dict:
+    from src.store_guardrails import dryrun_review
+
+    try:
+        return dryrun_review.review(
+            plugin_dir,
+            type_=type_,
+            name=name,
+            description=description,
+            api_key=default_api_key_loader(),
+            model=default_model_loader(),
+            user_id=_dryrun_user_id(user),
+        )
+    except dryrun_review.DryRunReviewLimited as limited:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "dryrun_review_rate_limited",
+                "message": "Too many automated reviews started before upload in the last hour. Try again later, or upload now.",
+                "retry_after_seconds": limited.retry_after_s,
+            },
+            headers={"Retry-After": str(limited.retry_after_s)},
+        ) from None
 
 
 @router.post("/entities/dryrun", response_model=DryRunResponse)
@@ -2760,19 +2805,21 @@ def dryrun_entity(
                 detail={"code": "plugin_name_too_long", "message": length_error},
             )
 
+        published_description = _published_description(description, meta)
+
         _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
             plugin_dir=plugin_dir,
             final_name=published_name,
             suffixed=published_name or "dryrun",
-            description=description,
+            description=published_description,
         )
 
         inline = run_inline_checks(
             plugin_dir,
             type_=type,
-            description=description,
+            description=published_description,
         )
 
         verdict: dict | None = None
@@ -2789,14 +2836,12 @@ def dryrun_entity(
         elif get_guardrails_enabled() and get_guardrails_llm_provider_ready():
             from src.store_guardrails import llm_review
 
-            verdict = llm_review.review_bundle(
+            verdict = _dryrun_review(
                 plugin_dir,
                 type_=type,
                 name=published_name,
-                version="",
-                description=description,
-                api_key=default_api_key_loader(),
-                model=default_model_loader(),
+                description=published_description,
+                user=user,
             )
             safe = llm_review.is_safe(verdict)
         else:
@@ -2826,11 +2871,12 @@ def dryrun_entity(
             skill_md_path = _find_skill_md(plugin_dir)
             if skill_md_path is not None:
                 skill_text = skill_md_path.read_text(encoding="utf-8", errors="replace")
-                lint_entity = {"name": published_name, "description": description, "type": type}
+                lint_entity = {"name": published_name, "description": published_description, "type": type}
                 lint_report = _lint_skill_standalone(
                     lint_entity,
                     skill_text,
                     plugin_dir=plugin_dir,
+                    dryrun_user=user,
                 )
 
         return DryRunResponse(
@@ -2980,6 +3026,7 @@ async def create_entity_from_markdown(
                     lint_entity,
                     text,
                     plugin_dir=plugin_dir,
+                    dryrun_user=user,
                 )
             # Optional LLM pre-check: runs when the caller sets include_llm=True
             # (the builder's "Save to Library" gate). Mirrors dryrun_entity's
@@ -2995,14 +3042,12 @@ async def create_entity_from_markdown(
                     from src.store_guardrails import llm_review
 
                     llm_verdict = await run_in_threadpool(
-                        llm_review.review_bundle,
+                        _dryrun_review,
                         plugin_dir,
                         type_=body.type,
                         name=name,
-                        version="",
                         description=body.description,
-                        api_key=default_api_key_loader(),
-                        model=default_model_loader(),
+                        user=user,
                     )
                     llm_safe = llm_review.is_safe(llm_verdict)
             # Mint a content-bound token for safe verdicts so the real submit
@@ -3709,8 +3754,8 @@ async def create_entity(
 
     try:
         username = sanitize_username(user["email"])
-    except (KeyError, ValueError):
-        raise HTTPException(status_code=400, detail="invalid_email")
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="invalid_email") from exc
 
     # Category: controlled taxonomy, matched case-insensitively and
     # persisted in canonical casing (listing filters compare exact strings).
@@ -3789,7 +3834,7 @@ async def create_entity(
                 status_code=400,
                 detail={"code": "plugin_name_too_long", "message": length_error},
             )
-        final_description = description or meta.get("description")
+        final_description = _published_description(description, meta)
 
         # v49: Title is user-supplied; pre-filled in the upload form by
         # JS humanize_name() with the same acronym dict the server uses,
@@ -4524,12 +4569,12 @@ async def _update_entity_locked(
                     new_suffix=new_suffix,
                     description=description if description is not None else entity.get("description"),
                 )
-            except Exception:
+            except Exception as exc:
                 logger.exception(
                     "rename_baked_tree failed during metadata-only edit for entity %s",
                     entity_id,
                 )
-                raise HTTPException(status_code=500, detail="rename_failed")
+                raise HTTPException(status_code=500, detail="rename_failed") from exc
         elif new_version_dir is not None:
             # Bundle change — defer live rename. Apply ONLY to the
             # staged version dir; live + frontmatter inside it stay
@@ -4544,7 +4589,7 @@ async def _update_entity_locked(
                     new_suffix=new_suffix,
                     description=description if description is not None else entity.get("description"),
                 )
-            except Exception:
+            except Exception as exc:
                 # Surface the failure rather than silently swallow —
                 # otherwise the version dir would carry stale slug
                 # and a future promotion would copy the wrong contents
@@ -4556,7 +4601,7 @@ async def _update_entity_locked(
                 raise HTTPException(
                     status_code=500,
                     detail="version_rename_failed",
-                )
+                ) from exc
 
     # Metadata-only column updates (name, description, category, photo,
     # video) — never bundle-derived (version / file_size) because the
@@ -5648,7 +5693,7 @@ async def _delete_entity_locked(
                 new_suffix=new_suffix,
                 description=entity.get("description"),
             )
-        except Exception:
+        except Exception as exc:
             # On-disk rename failure leaves the row pointing at a
             # stale slug. Revert the DB row so the system stays
             # consistent (operator can retry archive).
@@ -5672,7 +5717,7 @@ async def _delete_entity_locked(
             raise HTTPException(
                 status_code=500,
                 detail="archive_rename_failed",
-            )
+            ) from exc
     # v46: archived entity is filtered out of the next attribution preload
     # because the lookup query is `WHERE visibility_status='approved'`.
     _audit(
@@ -6354,8 +6399,8 @@ def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
     try:
         with zipfile.ZipFile(tmp.name, "r") as zf:
             _safe_zip_extract(zf, extract_root)
-    except zipfile.BadZipFile:
-        raise HTTPException(status_code=422, detail="zip_invalid")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="zip_invalid") from exc
     finally:
         Path(tmp.name).unlink(missing_ok=True)
 
@@ -6364,8 +6409,8 @@ def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
         raise HTTPException(status_code=422, detail="manifest_missing")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise HTTPException(status_code=422, detail="manifest_invalid")
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="manifest_invalid") from exc
     if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT_VERSION:
         raise HTTPException(
             status_code=422,

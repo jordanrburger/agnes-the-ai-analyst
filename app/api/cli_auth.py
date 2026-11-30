@@ -13,6 +13,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.api._plain_name import server_plain_name
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, require_person_credential, require_session_token
 from app.auth.jwt import create_access_token
@@ -346,7 +347,7 @@ async def exchange(
 
     user_id = claimed["user_id"]
     email = claimed["email"]
-    name = (payload.name or "Agnes CLI").strip()[:80] or "Agnes CLI"
+    name = server_plain_name(payload.name or "", 80) or "Agnes CLI"
 
     # Mint a PAT exactly as POST /auth/tokens does (typ=pat, jti=token_id,
     # token_hash for the defense-in-depth check in verify_token).

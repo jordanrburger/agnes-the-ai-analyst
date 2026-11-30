@@ -78,7 +78,7 @@ describe('screenSrc with the path already present', () => {
     const params = new URL(src, 'http://x.invalid').searchParams
     expect(params.getAll('path')).toEqual(['computers/c1/view/websockify'])
     expect(params.get('embedded')).toBe('1')
-    expect(params.has('view_only')).toBe(false)
+    expect(params.get('view_only')).toBe('0')
   })
 })
 

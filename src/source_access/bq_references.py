@@ -744,17 +744,17 @@ def classify_statement(
     refuse_pipe_syntax(user, sql)
     try:
         named = named_objects(sql, job_project=job_project, refuse_information_schema=refuse_information_schema)
-    except InformationSchemaReference:
+    except InformationSchemaReference as err:
         logger.info("service BigQuery statement refused: names INFORMATION_SCHEMA")
         raise SourceAccessRefusal(
             "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
-        )
-    except StatementTooLarge:
+        ) from err
+    except StatementTooLarge as err:
         logger.info("service BigQuery statement refused: larger than %d bytes", MAX_STATEMENT_BYTES)
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=TOO_LARGE_HINT, user_id=acting_user_id(user))
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=TOO_LARGE_HINT, user_id=acting_user_id(user)) from err
     except UnparseableStatement as exc:
         logger.info("service BigQuery statement refused: unparseable (%s)", exc)
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user))
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user)) from exc
     first = targets.classify_named(named.references)
     _refuse(user, first)
 

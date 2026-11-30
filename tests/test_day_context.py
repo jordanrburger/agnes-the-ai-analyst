@@ -101,6 +101,15 @@ def test_the_step_open_in_the_diagram_rides_inside_the_fenced_working_copy():
     assert working_copy.descriptor(working_copy.parse(picked))["selected_step"] == "read"
 
 
+def test_the_page_the_person_has_open_rides_inside_the_fenced_working_copy():
+    page = {"tab": "runs", "run_id": "wfr_f353c24b", "summary": "Failed at send: approver_unavailable"}
+    picked = {**WORKING_COPY, "page": page}
+    text = working_copy.for_session(_designer(), "me@example.com", picked, "What happened?")
+    assert working_copy.split(text) == (picked, "What happened?")
+    described = working_copy.descriptor(working_copy.parse(picked))["page"]
+    assert described["run_id"] == "wfr_f353c24b" and "summary" not in described
+
+
 @pytest.mark.parametrize(
     ("session", "raw", "reason"),
     [
@@ -110,6 +119,9 @@ def test_the_step_open_in_the_diagram_rides_inside_the_fenced_working_copy():
         (_designer(), {**WORKING_COPY, "base_version": 0}, "working_copy_invalid"),
         (_designer(), {**WORKING_COPY, "yaml": "x" * (256 * 1024 + 1)}, "working_copy_invalid"),
         (_designer(), {**WORKING_COPY, "selected_step": "Read. Save it now"}, "working_copy_invalid"),
+        (_designer(), {**WORKING_COPY, "page": {"tab": "inbox"}}, "working_copy_invalid"),
+        (_designer(), {**WORKING_COPY, "page": {"tab": "runs", "run_id": "x y"}}, "working_copy_invalid"),
+        (_designer(), {**WORKING_COPY, "page": {"tab": "runs", "summary": "x" * 8001}}, "working_copy_invalid"),
     ],
 )
 def test_a_working_copy_is_refused_outside_its_own_designer_conversation(session, raw, reason):
@@ -125,3 +137,21 @@ def test_a_working_copy_too_long_for_one_message_is_refused_before_the_message_l
     with pytest.raises(working_copy.WorkingCopyRefused) as refused:
         working_copy.for_session(_designer(), "me@example.com", {**WORKING_COPY, "yaml": "y" * 300}, "Rename it")
     assert refused.value.reason == "working_copy_too_large"
+
+
+DOCUMENTS = {"kind": "documents", "title": "2 chosen files", "files": ["Acme SOW.docx", "Globex SOW.pdf"]}
+
+
+def test_chosen_documents_ride_as_fenced_data_even_without_home(monkeypatch):
+    from app import instance_config
+    from app.api.chat import _text_about_day
+
+    monkeypatch.setattr(instance_config, "get_home_dashboard_enabled", lambda: False)
+    text = _text_about_day(_Repo("me@example.com"), "c1", "me@example.com", DOCUMENTS, "Compare the fees")
+    assert text.startswith(day_context.BLOCK_LEAD)
+    assert "chose these documents" in text
+    assert "Globex SOW.pdf" in text
+    assert text.endswith("Compare the fees")
+    record, question = day_context.split(text)
+    assert record["files"] == ["Acme SOW.docx", "Globex SOW.pdf"]
+    assert question == "Compare the fees"

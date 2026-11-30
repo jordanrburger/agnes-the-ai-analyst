@@ -66,7 +66,7 @@ export function DefaultRunDrawer({
   const runNow = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.runNow(slug, s.id),
     onSuccess: (_, s) => {
-      toast(`Started “${s.name}”. It shows up under Today as it goes.`, 'success')
+      toast(`Started “${s.name}”. It runs in the background.`, 'success')
       onChanged()
     },
     onError: (e: Error) => toast('Could not start the run: ' + humanError(e), 'error'),

@@ -365,6 +365,7 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
         <StatusMark
           tone={entry.page.status_label ? 'needs-you' : isConnected(entry) ? 'ready' : 'draft'}
           label={text}
+          quiet
         />
       ) : null
     },

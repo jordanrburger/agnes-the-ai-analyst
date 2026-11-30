@@ -46,7 +46,8 @@ class _FakeQuota:
 def _common_patches(monkeypatch, analytics):
     # Admin (allowed is None) → skip the per-view RBAC loop and its
     # information_schema query.
-    monkeypatch.setattr(query_module, "get_accessible_tables", lambda user, conn: None)
+    monkeypatch.setattr(query_module, "get_accessible_tables", lambda user, conn, **_: None)
+    monkeypatch.setattr("src.access_policy.is_admin_bypass", lambda user: True)
     monkeypatch.setattr(
         query_module,
         "get_analytics_db_readonly",

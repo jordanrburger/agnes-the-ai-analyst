@@ -19,14 +19,15 @@ import {
   keepForChat,
   readyAttachment,
   safeUploadName,
+  thumbnailable,
   type Attachment,
   type TakenAttachments,
   type UploadKind,
   type UploadRow,
 } from './attachments'
 import { requestErrorCopy } from './errorCopy'
+import { thumbHref } from './sessionFiles'
 import type { SignInExtras } from './signIn'
-import { pollDelay } from './uploadConversion'
 import { uploadsApi, type TableRequest, type UploadResult } from './uploadsApi'
 
 export interface ComposerAttachmentsOptions {
@@ -37,8 +38,6 @@ export interface ComposerAttachmentsOptions {
   ensureChat: () => Promise<string>
   currentChatId: () => string | null
 }
-
-const MAX_CONVERSION_POLLS = 60
 
 export type AttachExistingOutcome = 'attached' | 'elsewhere' | 'full'
 
@@ -71,8 +70,6 @@ export const useComposerAttachments = ({
   const [artifacts, setArtifacts] = useState<StagedArtifact[]>(boot.artifacts)
   const itemsRef = useRef(items)
   const artifactsRef = useRef(artifacts)
-  const polls = useRef(0)
-  const [retry, setRetry] = useState(0)
 
   const commitItems = useCallback((next: Attachment[]) => {
     itemsRef.current = next
@@ -101,31 +98,6 @@ export const useComposerAttachments = ({
     commitItems(kept)
     toast.warning('Attachments from the previous conversation were left behind.')
   }, [chatId, commitItems])
-
-  const pending = items.some((item) => item.conversion === 'pending' && item.uploadId)
-  useEffect(() => {
-    if (!pending) {
-      polls.current = 0
-      return
-    }
-    if (polls.current >= MAX_CONVERSION_POLLS) return
-    const timer = setTimeout(() => {
-      polls.current += 1
-      uploads.list().then(
-        (rows) => {
-          const byId = new Map(rows.map((row) => [row.id, row.conversion ?? null]))
-          commitItems(
-            itemsRef.current.map((item) => {
-              const next = item.uploadId ? byId.get(item.uploadId) : null
-              return next && next !== item.conversion ? { ...item, conversion: next } : item
-            }),
-          )
-        },
-        () => setRetry((count) => count + 1),
-      )
-    }, pollDelay(polls.current))
-    return () => clearTimeout(timer)
-  }, [pending, items, retry, uploads, commitItems])
 
   const failure = useCallback(
     (error: unknown, name: string) => {
@@ -194,7 +166,6 @@ export const useComposerAttachments = ({
           error: null,
           uploadId: null,
           uploadChatId: null,
-          conversion: null,
           deliveryWarning: null,
           previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
           settled: null,
@@ -260,8 +231,10 @@ export const useComposerAttachments = ({
           kind: kindFor(result.filename, ''),
           uploadId: result.id,
           uploadChatId: chat,
-          conversion: row.conversion ?? null,
           deliveryWarning: result.delivery_warning ?? null,
+          previewUrl: thumbnailable(result.filename)
+            ? thumbHref(chat, `uploads/${result.filename}`)
+            : null,
         }),
         ...itemsRef.current.filter((item) => item.id !== `att-existing-${result.id}`),
       ])

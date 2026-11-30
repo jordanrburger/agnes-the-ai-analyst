@@ -402,6 +402,6 @@ describe('reconciliation', () => {
     renderAt(PAGE, {
       [RECONCILIATION_API]: () => json({ detail: { code: 'boom' } }, 500),
     })
-    expect(await screen.findByText(/Failed to load the reconciliation/)).toBeInTheDocument()
+    expect(await screen.findByText(/Couldn't load the reconciliation\./)).toBeInTheDocument()
   })
 })

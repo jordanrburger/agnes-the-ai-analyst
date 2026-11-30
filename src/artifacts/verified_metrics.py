@@ -229,6 +229,7 @@ def _projection(
         "certified_by_email": None,
         "check_health": None,
         "last_check_at": None,
+        "missing_columns": None,
         "data_as_of": evidence.get("data_as_of"),
         "expires_at": evidence.get("expires_at"),
         "checked_at": now.isoformat(),

@@ -534,3 +534,15 @@ def _reconcile_locked(
         "missing": missing,
         "missing_assets": missing_assets,
     }
+
+
+def remove_read_aloud_files() -> dict:
+    import shutil
+
+    from app.utils import get_data_dir
+
+    root = get_data_dir() / "read_aloud"
+    if not root.exists():
+        return {}
+    shutil.rmtree(root, ignore_errors=True)
+    return {"read_aloud_removed": not root.exists()}

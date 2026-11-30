@@ -116,7 +116,7 @@ async def import_discovered_projects(
         summary = await run_in_threadpool(kprov.provision_selected, user, [str(pid) for pid in body.project_ids])
     except kprov.DiscoveryStateError as exc:
         status = 409 if exc.reason == "discovery_expired" else 400
-        raise HTTPException(status_code=status, detail={"error": exc.reason, "message": exc.detail})
+        raise HTTPException(status_code=status, detail={"error": exc.reason, "message": exc.detail}) from exc
     if summary.connections_needing_chat_tools or summary.semantic_sync_needed:
         background_tasks.add_task(kprov.finish_login_provisioning, summary)
     log_safe(

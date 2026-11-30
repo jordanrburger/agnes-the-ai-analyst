@@ -189,7 +189,10 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
     from app.auth.pat_resolver import TELEMETRY_SCOPE
 
     mint_pat(
-        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
     )
     policy = {"sections": {"session_telemetry": {"required_for_groups": ["contractors", "Nobody"]}}}
     assert admin_client.post("/api/admin/server-config", json=policy).status_code == 200
@@ -210,16 +213,11 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
 
 def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env, monkeypatch):
 
-    from app import switches
     from src.repositories import access_token_repo, audit_repo
 
     client, admin_token = env
     admin = {"Authorization": f"Bearer {admin_token}"}
     person = {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
-    assert client.get("/api/admin/telemetry/quiet", headers=admin).status_code == 404
-    assert client.get("/api/me/telemetry", headers=person).status_code == 404
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "quiet_telemetry" or real(name))
     tokens = access_token_repo()
     tokens.create(
         id="tel1", user_id="analyst1", name="telemetry laptop", token_hash="h1", prefix="p1", scopes="telemetry"

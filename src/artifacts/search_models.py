@@ -393,8 +393,7 @@ class EmbeddingsConfig:
 
     @property
     def fingerprint(self) -> str:
-        where = normalized_url(self.url) if self.url else BUILTIN
-        return "|".join((self.model, str(self.dimensions), where, self.revision))
+        return "|".join((self.model, str(self.dimensions), self.revision))
 
 
 def normalized_url(url: str) -> str:
@@ -432,19 +431,44 @@ def _positive_int(default: int, *keys: str) -> int:
     return value if value > 0 else default
 
 
-def _builtin_config() -> EmbeddingsConfig | None:
-    from src.ingest.embeddings import builtin_dimension, builtin_model_name, embedding_extra_installed
+def builtin_config_for(model_key: str) -> EmbeddingsConfig | None:
+    from src.ingest.embeddings import BUILTIN_MODELS, embedding_extra_installed
 
     if not embedding_extra_installed():
         return None
+    name, dimensions = BUILTIN_MODELS[model_key]
     return EmbeddingsConfig(
         url="",
-        model=builtin_model_name(),
-        dimensions=builtin_dimension(),
+        model=name,
+        dimensions=dimensions,
         timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
         batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
         revision=_text("embeddings", "model_revision"),
     )
+
+
+def _builtin_config() -> EmbeddingsConfig | None:
+    from src.ingest.embeddings import builtin_model_key
+
+    return builtin_config_for(builtin_model_key())
+
+
+def target_builtin_config() -> EmbeddingsConfig | None:
+    from src.ingest.embeddings import serving_model_key, target_model_key, transition_enabled
+
+    if not transition_enabled():
+        return None
+    target = target_model_key()
+    return None if target == serving_model_key() else builtin_config_for(target)
+
+
+def builtin_key_of_fingerprint(fingerprint: str) -> str | None:
+    from src.ingest.embeddings import BUILTIN_MODELS
+
+    parts = fingerprint.split("|")
+    if len(parts) < 2:
+        return None
+    return next((key for key, (name, dim) in BUILTIN_MODELS.items() if name == parts[0] and str(dim) == parts[1]), None)
 
 
 def half_set(part: str) -> bool:
@@ -750,10 +774,11 @@ def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[fl
     return vectors
 
 
-def _builtin_vectors(texts: list[str]) -> list[list[float]]:
-    from src.ingest.embeddings import embed_builtin_texts
+def _builtin_vectors(texts: list[str], model_name: str | None = None) -> list[list[float]]:
+    from src.ingest.embeddings import BUILTIN_MODELS, embed_builtin_texts
 
-    vectors = embed_builtin_texts(texts)
+    key = next((k for k, (name, _) in BUILTIN_MODELS.items() if name == model_name), None)
+    vectors = embed_builtin_texts(texts, key)
     if vectors is None:
         raise SearchModelError("the built-in embedding model is unavailable")
     return vectors
@@ -767,7 +792,7 @@ def embed(
     for start in range(0, len(texts), config.batch):
         batch = texts[start : start + config.batch]
         if config.builtin:
-            payload: Any = _builtin_vectors(batch)
+            payload: Any = _builtin_vectors(batch, config.model)
         else:
             end = time.monotonic() + budget
             payload = _post(
@@ -779,7 +804,7 @@ def embed(
 
 def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) -> list[float]:
     if config.builtin:
-        return _builtin_vectors([text])[0]
+        return _builtin_vectors([text], config.model)[0]
     return _checked(
         config.url,
         {"model": config.model, "input": [text]},

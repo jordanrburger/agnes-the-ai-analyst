@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ssl
 import secrets
 import sys
 import time
@@ -53,6 +54,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
+import certifi
 import httpx
 
 
@@ -164,16 +166,30 @@ class LoginPacer:
         self.stamps.append(time.monotonic())
 
 
+def tls_context() -> ssl.SSLContext:
+    cafile, capath = os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
+    if cafile:
+        return ssl.create_default_context(cafile=cafile)
+    if capath:
+        return ssl.create_default_context(capath=capath)
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 class AdminApi:
     """Thin admin REST client. Raises on unexpected status with the body."""
 
     def __init__(self, base_url: str, token: str, *, timeout: float = 30.0) -> None:
+        parsed = urlparse(base_url)
+        if parsed.scheme != "https" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise SystemExit("--base-url must use https for a remote host; the admin token is never sent in plain text")
         self.base_url = base_url.rstrip("/")
         self._client = httpx.Client(
             base_url=self.base_url,
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             timeout=timeout,
             follow_redirects=False,
+            trust_env=False,
+            verify=tls_context(),
         )
 
     def close(self) -> None:
@@ -372,6 +388,7 @@ def create_user_identity(
     email_domain: str,
     token_ttl_days: Optional[int],
     pacer: LoginPacer,
+    token_kind: str = "pat",
     staged: Optional[list] = None,
 ) -> Identity:
     slug = f"{prefix}-{idx:02d}"
@@ -419,6 +436,8 @@ def create_user_identity(
         headers={"Cookie": f"web_csrf={csrf}"},
         timeout=30.0,
         follow_redirects=False,
+        trust_env=False,
+        verify=tls_context(),
     )
     if signed_in.status_code == 429:
         raise SystemExit(f"web sign-in for {email} rate-limited (429) despite pacing — retry the run")
@@ -432,6 +451,8 @@ def create_user_identity(
         headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
         timeout=30.0,
         follow_redirects=False,
+        trust_env=False,
+        verify=tls_context(),
     )
     if confirm.status_code == 429:
         raise SystemExit(f"reset confirm for {email} rate-limited (429) despite pacing — retry the run")
@@ -444,12 +465,13 @@ def create_user_identity(
         raise SystemExit(f"/auth/token {email} -> {login_status}: {json.dumps(login_body)[:300]}")
 
     session_jwt = str(login_body["access_token"])
+    mint_json: dict[str, Any]
+    if token_kind == "telemetry":
+        mint_path, mint_json = "/auth/tokens/telemetry", {"device": f"loadtest-{slug}"}
+    else:
+        mint_path, mint_json = "/auth/tokens", {"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days}
     with AdminApi(api.base_url, session_jwt) as as_user:
-        mint_status, mint_body = as_user.request(
-            "POST",
-            "/auth/tokens",
-            json_body={"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days},
-        )
+        mint_status, mint_body = as_user.request("POST", mint_path, json_body=mint_json)
     if mint_status != 201:
         raise SystemExit(f"mint PAT for {email} -> {mint_status}: {json.dumps(mint_body)[:300]}")
 
@@ -460,6 +482,11 @@ def create_user_identity(
 
 
 def cmd_create(args: argparse.Namespace) -> int:
+    if args.token_kind == "telemetry" and args.identity_kind != "user":
+        raise SystemExit(
+            "--token-kind telemetry needs --identity-kind user: POST /auth/tokens/telemetry "
+            "takes a person's credential, never a service account's"
+        )
     state_path = Path(args.state)
     if state_path.exists():
         # --force may only overwrite a file with nothing left to tear down.
@@ -474,7 +501,7 @@ def cmd_create(args: argparse.Namespace) -> int:
             raise SystemExit(
                 f"{state_path} exists but could not be read ({exc!r:.120}). It may still own "
                 "identities, grants or a group. Refusing to overwrite — inspect it, or move it aside."
-            )
+            ) from exc
         owned = []
         if stale.identities:
             owned.append(f"{len(stale.identities)} identities")
@@ -522,6 +549,7 @@ def cmd_create(args: argparse.Namespace) -> int:
                         email_domain=args.email_domain,
                         token_ttl_days=args.token_ttl_days,
                         pacer=pacer,
+                        token_kind=args.token_kind,
                         staged=identities,
                     )
                 else:
@@ -728,6 +756,14 @@ def build_parser() -> argparse.ArgumentParser:
         "service accounts wherever they exist",
     )
     c.add_argument("--email-domain", default=DEFAULT_EMAIL_DOMAIN, help="--identity-kind user only")
+    c.add_argument(
+        "--token-kind",
+        choices=("pat", "telemetry"),
+        default="pat",
+        help="'telemetry' mints the token `agnes telemetry enable` uses (POST /auth/tokens/telemetry, "
+        "valid only on /api/otlp, no expiry): teardown only suspends it by deactivating the user, "
+        "teardown --purge-identities revokes it — --identity-kind user only, for scripts/stress/otlp_ingest.py",
+    )
     c.add_argument(
         "--grant",
         action="append",

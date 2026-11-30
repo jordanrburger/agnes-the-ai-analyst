@@ -1769,3 +1769,43 @@ def test_a_bash_call_the_cli_asks_about_again_passes_the_permission_callback(mon
         return await callback("Bash", {"command": "rm -rf build"}, None)
 
     assert isinstance(asyncio.run(_run()), mod.PermissionResultAllow)
+
+
+@pytest.mark.parametrize(
+    ("tool", "outside_verdict"),
+    [
+        ("WebFetch", "deny"),
+        ("WebSearch", "deny"),
+        ("mcp__othersrv__search", "deny"),
+        ("mcp__agnes-wallet__paid_fetch", "deny"),
+        ("mcp__agnes-wallet__apify_search_actors", "deny"),
+        ("mcp__agnes-foundation__post_to_conversation", None),
+        ("mcp__agnes-foundation__task_wait", None),
+        ("mcp__agnes-foundation__agent_settings_get", None),
+        ("mcp__agnes-foundation__my_schedule_set", "card"),
+    ],
+)
+@pytest.mark.parametrize("outside", [True, False])
+def test_a_run_started_by_outside_text_cannot_send_or_change_anything(
+    tmp_path, monkeypatch, tool, outside_verdict, outside
+):
+    if outside:
+        monkeypatch.setenv("AGNES_OUTSIDE_TEXT", "1")
+    else:
+        monkeypatch.delenv("AGNES_OUTSIDE_TEXT", raising=False)
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, tmp_path / "nope.py", timeout_seconds=0.2)
+        out = await gate.check({"tool_name": tool, "tool_input": {}}, "tu-1", {})
+        verdict = _decision_of(out)
+        if outside and outside_verdict == "deny":
+            assert verdict == "deny" and not emitted
+        elif outside and outside_verdict == "card":
+            assert emitted and emitted[0]["type"] == "approval_request"
+        elif not outside and tool.startswith("mcp__othersrv"):
+            assert emitted
+        else:
+            assert verdict is None and not emitted
+
+    asyncio.run(_run())

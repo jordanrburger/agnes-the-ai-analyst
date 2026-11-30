@@ -33,6 +33,7 @@ import { DecisionFormDialog } from './DecisionFormDialog'
 import { DecisionRow, decisionAnchor } from './DecisionRow'
 import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const DECISIONS_SHOWN = 25
 
@@ -71,7 +72,7 @@ export function DecisionsSection({
   const [drafts, setDrafts] = useState<{ version: number; drafts: DecisionDraft[] } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('decisions_q', { count: data.data.length })
   const [showAll, setShowAll] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
   const [reviewing, setReviewing] = useState<number | null>(null)
@@ -109,11 +110,13 @@ export function DecisionsSection({
     },
   })
   const load = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (decision: Decision) => client.decision(artifactId, decision.id),
     onSuccess: (decision) => setEditing(formFromDecision(decision)),
     onError: (error) => setProblem(`Could not load the decision: ${error.message}`),
   })
   const suggest = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (version: number) => client.suggestDecisions(artifactId, version),
     onSuccess: (result) => {
       setDrafts({ version: result.version, drafts: result.drafts })
@@ -169,7 +172,8 @@ export function DecisionsSection({
         >
           {(visible, state) => (
             <div className="tw:flex tw:flex-col">
-              {data.data.length > QUICK_FILTER_THRESHOLD && (
+              {(data.data.length > QUICK_FILTER_THRESHOLD ||
+                (term !== '' && data.data.length > 0)) && (
                 <ListSearch
                   count={data.data.length}
                   noun={{ one: 'decision', other: 'decisions' }}

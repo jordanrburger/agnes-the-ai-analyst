@@ -1,3 +1,4 @@
+import { announceScroll } from './useStickToBottom'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RunCardData, RunCardHandlers, RunCardItem } from '../agent-conversation/runCardModel'
@@ -32,6 +33,7 @@ export interface RunCards {
   views: RunCardView[]
   detail: Pick<RunCardView, 'card' | 'handlers'> | null
   showRun: (runId: string) => void
+  settled: boolean
 }
 
 const stopMessage = (error: unknown): { kind: 'info' | 'error'; text: string } => {
@@ -64,6 +66,7 @@ const useMinuteClock = (): number => {
 export const useRunCards = ({
   client,
   agentRef,
+  scheduleAgent = null,
   sessionId,
   live,
   admin,
@@ -76,9 +79,11 @@ export const useRunCards = ({
   onDetails,
   onMissing,
   onOpenConversation,
+  coveredRuns,
 }: {
   client: ReturnType<typeof chatApi>
   agentRef: string | null
+  scheduleAgent?: string | null
   sessionId: string | null
   live: boolean
   admin: boolean
@@ -91,6 +96,7 @@ export const useRunCards = ({
   onDetails: (runId: string) => void
   onMissing: (runId: string) => void
   onOpenConversation: (sessionId: string) => void
+  coveredRuns?: ReadonlySet<string>
 }): RunCards => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [collapsedDetail, setCollapsedDetail] = useState<string | null>(null)
@@ -204,12 +210,16 @@ export const useRunCards = ({
   const runAgain = useCallback(
     async (item: RunCardItem) => {
       const scheduleId = item.schedule_id
-      if (!agentRef || !scheduleId) return
+      if (!scheduleId) return
+      if (!scheduleAgent) {
+        toast.error('Could not start the run. Try again in a moment.')
+        return
+      }
       setWorking((current) =>
         new Map(current).set(scheduleId, { since: Date.now(), after: momentMs(item) }),
       )
       try {
-        await client.runNow(agentRef, scheduleId)
+        await client.runNow(scheduleAgent, scheduleId)
       } catch (error: unknown) {
         if (errorStatus(error) !== 409) {
           setWorking((current) => {
@@ -223,7 +233,7 @@ export const useRunCards = ({
       }
       void refetch()
     },
-    [agentRef, client, refetch],
+    [scheduleAgent, client, refetch],
   )
 
   const stop = useCallback(
@@ -276,22 +286,35 @@ export const useRunCards = ({
   useEffect(() => {
     if (!pulse) return
     let frame = 0
+    let grown: ResizeObserver | null = null
     const scroll = () => {
       const nodes = document.querySelectorAll<HTMLElement>('[data-run-ids]')
       const node = [...nodes].find((el) => (el.dataset.runIds ?? '').split(' ').includes(pulse))
       if (node) {
+        announceScroll(node)
         node.scrollIntoView({
           block: 'start',
           behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
             ? 'auto'
             : 'smooth',
         })
+        if (typeof ResizeObserver === 'undefined') return
+        let height = node.getBoundingClientRect().height
+        grown = new ResizeObserver(() => {
+          const next = node.getBoundingClientRect().height
+          if (Math.abs(next - height) < 1) return
+          height = next
+          announceScroll(node)
+          node.scrollIntoView({ block: 'start', behavior: 'auto' })
+        })
+        grown.observe(node)
       } else frame = window.requestAnimationFrame(scroll)
     }
     frame = window.requestAnimationFrame(scroll)
     const timer = window.setTimeout(() => setPulse(null), RUN_PULSE_MS)
     return () => {
       window.cancelAnimationFrame(frame)
+      grown?.disconnect()
       window.clearTimeout(timer)
     }
   }, [pulse])
@@ -304,7 +327,12 @@ export const useRunCards = ({
     const entry = entryHolding(entries, pendingRun)
     if (posted || (entry && query.isSuccess && !query.isFetching)) {
       setPendingRun(null)
-      if (entry && entry.runIds.length > 1 && (entry.type === 'quiet' || entry.type === 'failed')) {
+      const folded = entry && entry.runIds.length > 1
+      if (
+        entry &&
+        ((folded && (entry.type === 'quiet' || entry.type === 'failed')) ||
+          (!folded && entry.runIds.some((id) => coveredRuns?.has(id) === true)))
+      ) {
         setExpanded((current) => new Set(current).add(entry.key))
       }
       setPulse(pendingRun)
@@ -337,6 +365,7 @@ export const useRunCards = ({
   }, [
     pendingRun,
     agentRef,
+    coveredRuns,
     query.isSuccess,
     query.isError,
     query.isFetching,
@@ -380,6 +409,7 @@ export const useRunCards = ({
               stopping: stopping.has(last.run_id),
               live,
               admin,
+              covered: entry.runIds.some((id) => coveredRuns?.has(id) === true),
               now,
             },
             handlers: {
@@ -389,7 +419,20 @@ export const useRunCards = ({
           },
         ]
       }),
-    [entries, items, expanded, working, stopping, pulse, live, admin, now, handlers, toggle],
+    [
+      entries,
+      items,
+      expanded,
+      working,
+      stopping,
+      pulse,
+      live,
+      admin,
+      coveredRuns,
+      now,
+      handlers,
+      toggle,
+    ],
   )
 
   const detail = detailRun
@@ -408,5 +451,5 @@ export const useRunCards = ({
       }
     : null
 
-  return { views, detail, showRun }
+  return { views, detail, showRun, settled: agentRef === null || query.status !== 'pending' }
 }

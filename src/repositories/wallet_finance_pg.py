@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.wallet_pg import merchant_totals_in
+from src.term_search import all_terms
 from src.wallet.limits import day_bounds, month_bounds
 
 MAX_PAGE = 200
@@ -50,6 +51,17 @@ _DETAIL_COLUMNS = (
 
 
 _PURCHASE_STATES = frozenset({"reserved", "signed", "settled", "released", "refused"})
+_PURCHASE_SEARCH_FIELDS = (
+    "p.purpose",
+    "(SELECT concat_ws(' ', m.display_name, m.origin) FROM merchants m WHERE m.id = p.merchant_id)",
+    "(SELECT ag.name FROM agents ag WHERE ag.id = p.agent_id)",
+    "(SELECT concat_ws(' ', u.name, u.email) FROM users u WHERE u.id = p.funding_user_id)",
+)
+_MANDATE_SEARCH_FIELDS = (
+    "sm.task",
+    "(SELECT ag.name FROM agents ag WHERE ag.id = sm.agent_id)",
+    "(SELECT concat_ws(' ', u.name, u.email) FROM users u WHERE u.id = sm.funding_user_id)",
+)
 
 
 class InvalidFinanceQuery(ValueError):
@@ -71,6 +83,7 @@ class PurchaseFilter:
     states: tuple[str, ...] = ()
     since: datetime | None = None
     until: datetime | None = None
+    q: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,7 +146,8 @@ def _purchase_where(f: PurchaseFilter) -> tuple[list[str], dict[str, Any]]:
     if f.until is not None:
         clauses.append("p.reserved_at < :until")
         params["until"] = f.until
-    return clauses, params
+    terms, term_params = all_terms(_PURCHASE_SEARCH_FIELDS, f.q)
+    return clauses + terms, {**params, **term_params}
 
 
 def _where_sql(clauses: list[str]) -> str:
@@ -413,6 +427,7 @@ class MandateFilter:
     agent_id: str | None = None
     mandate_id: str | None = None
     mandate_ids: tuple[str, ...] | None = None
+    q: str | None = None
 
 
 @dataclass(frozen=True)
@@ -442,7 +457,8 @@ def _mandate_where(f: MandateFilter) -> tuple[list[str], dict[str, Any]]:
     if f.status is not None:
         clauses.append(f"{_EFFECTIVE_STATUS} = :status")
         params["status"] = f.status
-    return clauses, params
+    terms, term_params = all_terms(_MANDATE_SEARCH_FIELDS, f.q)
+    return clauses + terms, {**params, **term_params}
 
 
 def _window_params(now: datetime) -> dict[str, Any]:

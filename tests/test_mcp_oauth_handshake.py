@@ -2325,7 +2325,7 @@ def test_deactivated_user_connector_is_refused_and_cannot_refresh(seeded_app_fre
 
     import time as _time
 
-    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
     from app.auth.public_url import mcp_issuer_url
     from src.repositories import oauth_clients_repo
 
@@ -2344,7 +2344,7 @@ def test_deactivated_user_connector_is_refused_and_cannot_refresh(seeded_app_fre
     def _loads(token: str) -> bool:
         return asyncio.run(AgnesMCPOAuthProvider().load_access_token(token)) is not None
 
-    assert _loads(_stored(KAI_BROKER_CLIENT_ID, "agent-session:some-session")), (
+    assert _loads(_stored(NATIVE_SANDBOX_BROKER_CLIENT_ID, "agent-session:some-session")), (
         "a broker token whose subject is an agent session, not a user, must still load"
     )
     assert not _loads(_stored(reg["client_id"], "agent-session:some-session"))

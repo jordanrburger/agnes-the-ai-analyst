@@ -1,8 +1,17 @@
-import { ButtonInline, Skeleton } from '@keboola/design'
+import { ButtonInline } from '@keboola/design'
 import { LinkIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { AppLink, ListRow, clock, daysFrom, relativeAgo, shortDate, toDate } from '../../patterns'
+import {
+  AppLink,
+  ListRow,
+  StateView,
+  clock,
+  daysFrom,
+  relativeAgo,
+  shortDate,
+  toDate,
+} from '../../patterns'
 import { FactList, type Fact } from '../../patterns/FactList'
 import { ProseBlock } from '../../patterns/ProseView'
 import { ReadMore } from '../../patterns/ReadMore'
@@ -71,8 +80,12 @@ function statusFact(task: Task, detail: IssueDetail | undefined, now: Date): Fac
   }
 }
 
+function issueText(key: string, title?: string | null): string {
+  return title ? `${key} ${title}` : key
+}
+
 function issueLink(key: string, url: string | null | undefined, title?: string | null) {
-  const text = title ? `${key} ${title}` : key
+  const text = issueText(key, title)
   return url ? (
     <AppLink href={url} external className="landing-card__link">
       {text}
@@ -87,7 +100,15 @@ function blockers(detail: IssueDetail | undefined): ReactNode {
   return (
     <span className="tw:flex tw:flex-col tw:gap-0.5">
       {detail.blocked_by.map((ref) => (
-        <span key={ref.key} className="tw:truncate">
+        <span
+          key={ref.key}
+          className="tw:truncate"
+          title={
+            ref.status
+              ? `${issueText(ref.key, ref.title)} · ${ref.status}`
+              : issueText(ref.key, ref.title)
+          }
+        >
           {issueLink(ref.key, ref.url, ref.title)}
           {ref.status && <span className="tw:text-muted-foreground"> · {ref.status}</span>}
         </span>
@@ -196,16 +217,6 @@ function Comments({ detail, url, now }: { detail: IssueDetail; url?: string; now
   )
 }
 
-function Loading() {
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-2" aria-busy="true" aria-label="Loading from Linear">
-      <Skeleton className="tw:h-4 tw:w-1/2" />
-      <Skeleton className="tw:h-4 tw:w-full" />
-      <Skeleton className="tw:h-4 tw:w-4/5" />
-    </div>
-  )
-}
-
 export function IssueSections({
   client,
   item,
@@ -236,7 +247,7 @@ export function IssueSections({
       {brief}
       {query.isPending && (
         <SidePanelSection title="Latest comment">
-          <Loading />
+          <StateView state="loading" message="Loading from Linear…" />
         </SidePanelSection>
       )}
       {failed && (

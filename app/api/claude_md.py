@@ -54,7 +54,7 @@ _VALIDATION_STUB_CONTEXT = {
     "data_app_agent_access": {"enabled": True},
     "answer_card": {"enabled": True},
     "quick_choices": {"enabled": True},
-    "agent_chat_setup": {"enabled": True},
+    "agent_chat_setup": {"enabled": True, "opens_ready": True, "card_rails": ""},
     "chief_of_staff": {"enabled": True},
     "collections": {
         "entries": [
@@ -209,10 +209,10 @@ def get_welcome(
         content = render_claude_md(conn, user=user, server_url=effective_url, is_sandbox=False)
     except TemplateError as exc:
         logger.warning("render_claude_md failed (template error): %s", exc)
-        raise HTTPException(status_code=500, detail=f"Template render error: {exc}")
-    except Exception:
+        raise HTTPException(status_code=500, detail=f"Template render error: {exc}") from exc
+    except Exception as err:
         logger.exception("render_claude_md failed (unexpected)")
-        raise HTTPException(status_code=500, detail="Internal error rendering CLAUDE.md")
+        raise HTTPException(status_code=500, detail="Internal error rendering CLAUDE.md") from err
     return ClaudeMdResponse(content=content)
 
 
@@ -299,7 +299,7 @@ def admin_put_workspace_template(
         template = env.from_string(payload.content)
         template.render(**_VALIDATION_STUB_CONTEXT)
     except TemplateError as e:
-        raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
 
     try:
         template.render(**_VALIDATION_STUB_CONTEXT_ANON)
@@ -311,7 +311,7 @@ def admin_put_workspace_template(
                 "Wrap user-dependent expressions in {{% if user.is_admin %}}...{{% endif %}} "
                 "or ensure the template renders correctly for all users."
             ),
-        )
+        ) from e
 
     claude_md_template_repo().set(payload.content, updated_by=user["email"])
     return {"status": "ok"}
@@ -356,5 +356,5 @@ def admin_preview_workspace_template(
         ctx = build_claude_md_context(conn, user=user, server_url=str(request.base_url).rstrip("/"))
         rendered = template.render(**ctx)
     except TemplateError as e:
-        raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
     return ClaudeMdResponse(content=rendered)

@@ -9,6 +9,9 @@ final class WorkspaceModels: ObservableObject {
   let agentConversations: AgentConversationsModel
   let inbox: InboxModel
   let artifacts: ArtifactsModel
+  let artifactsHome: ArtifactsHomeModel
+  let reader: ArtifactReaderModel
+  let readerComments: ReaderCommentsModel
   let channels: ChannelsModel
   let channel: ChannelModel
 
@@ -20,6 +23,9 @@ final class WorkspaceModels: ObservableObject {
     agentConversations: AgentConversationsModel = AgentConversationsModel(),
     inbox: InboxModel = InboxModel(),
     artifacts: ArtifactsModel = ArtifactsModel(),
+    artifactsHome: ArtifactsHomeModel = ArtifactsHomeModel(),
+    reader: ArtifactReaderModel = ArtifactReaderModel(),
+    readerComments: ReaderCommentsModel = ReaderCommentsModel(),
     channels: ChannelsModel = ChannelsModel(),
     channel: ChannelModel = ChannelModel()
   ) {
@@ -30,6 +36,9 @@ final class WorkspaceModels: ObservableObject {
     self.agentConversations = agentConversations
     self.inbox = inbox
     self.artifacts = artifacts
+    self.artifactsHome = artifactsHome
+    self.reader = reader
+    self.readerComments = readerComments
     self.channels = channels
     self.channel = channel
   }

@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 
 import typer
 
+from cli.commands._win_deferred_update import output_tail
 from cli.config import _config_dir, get_server_url
 from cli.lib.hooks import maybe_refresh_claude_hooks
 from cli.lib.windows_install import (
@@ -667,6 +668,13 @@ def _staged_wheel_name(download_url: Optional[str], version: Optional[str]) -> s
     return f"agnes_the_ai_analyst-{_sanitize_version(version or 'unknown')}-py3-none-any.whl"
 
 
+def _staging_process_arg() -> str:
+    from cli.commands._win_deferred_update import own_start_time
+
+    started = own_start_time()
+    return f"{os.getpid()}:{started}" if started is not None else str(os.getpid())
+
+
 def _spawn_windows_deferred_update(
     info: UpdateInfo,
     prior_meta: dict,
@@ -715,7 +723,7 @@ def _spawn_windows_deferred_update(
     argv = [
         py,
         str(helper),
-        str(os.getpid()),
+        _staging_process_arg(),
         str(staged),
         info.latest,
         str(_config_dir()),
@@ -861,7 +869,7 @@ def _smoke_test_new_binary(install_method: str, expected_version: str, *, user: 
             # (and again by `record_outcome`), which can cut the marker out.
             if is_app_control_block(out.stderr):
                 return False, block_reason(str(binary))
-            return False, f"exit {out.returncode}: {out.stderr.strip()[:200]}"
+            return False, f"exit {out.returncode}: {output_tail(out.stderr, 120)}"
         # Use Version() equality (PEP 440-aware) so "0.40.0" doesn't match "0.40.10".
         from packaging.version import InvalidVersion, Version
 

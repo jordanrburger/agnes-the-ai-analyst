@@ -58,9 +58,12 @@ struct ConnectLinkSheet: View {
   private var title: String? {
     switch proposal {
     case .connect(let origin): Vocabulary.desktopConnectNewTitle(instance: origin.canonical)
-    case .signIn(let origin): Vocabulary.desktopConnectSignedOutTitle(instance: origin.canonical)
+    case .signIn(let origin), .signInServer(let origin, _):
+      Vocabulary.desktopConnectSignedOutTitle(instance: origin.canonical)
     case .switchServer(let details):
       Vocabulary.desktopConnectSwitchTitle(instance: details.origin.canonical)
+    case .addServer(let origin, _): Vocabulary.desktopConnectAddTitle(instance: origin.canonical)
+    case .switchToServer(let origin, _): Vocabulary.desktopConnectSwitchTitle(instance: origin.canonical)
     case .invalidLink, .cliUnavailable, .cliTooOld: nil
     }
   }
@@ -68,7 +71,10 @@ struct ConnectLinkSheet: View {
   private var message: String {
     switch proposal {
     case .connect(let origin): Vocabulary.desktopConnectNewBody(instance: origin.canonical)
-    case .signIn(let origin): Vocabulary.desktopConnectSignedOutBody(instance: origin.canonical)
+    case .signIn(let origin), .signInServer(let origin, _):
+      Vocabulary.desktopConnectSignedOutBody(instance: origin.canonical)
+    case .addServer(let origin, _): Vocabulary.desktopConnectAddBody(instance: origin.canonical)
+    case .switchToServer(let origin, _): Vocabulary.desktopConnectSwitchProfileBody(instance: origin.canonical)
     case .switchServer(let details):
       Vocabulary.desktopConnectSwitchBody(
         profile: details.profile, account: details.account, current: details.currentServer,
@@ -81,7 +87,9 @@ struct ConnectLinkSheet: View {
 
   private var confirmTitle: String? {
     switch proposal {
-    case .connect, .signIn: Vocabulary.accountSignIn
+    case .connect, .signIn, .signInServer: Vocabulary.accountSignIn
+    case .addServer(let origin, _): Vocabulary.desktopConnectAddButton(instance: origin.canonical)
+    case .switchToServer(let origin, _): Vocabulary.desktopConnectSwitchProfileButton(instance: origin.canonical)
     case .switchServer(let details):
       Vocabulary.desktopConnectSwitchButton(instance: details.origin.canonical)
     case .invalidLink, .cliUnavailable, .cliTooOld: nil

@@ -32,7 +32,6 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
-from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -61,6 +60,7 @@ from cli.commands.admin_teams import admin_teams_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
+from cli.commands.admin_daily_budget import admin_daily_budget_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.agent_connection import access_request_app
@@ -194,10 +194,11 @@ admin_app.add_typer(
     help="Configure and test product-event reporting.",
     rich_help_panel=_SECTION_MONITORING,
 )
+admin_user_app.add_typer(admin_daily_budget_app, name="daily-budget")
 admin_app.add_typer(
     admin_user_app,
     name="user",
-    help="Inspect or erase one user's personal memory or Personal Knowledge Repository.",
+    help="One person's memory, Personal Knowledge Repository or daily AI budget.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
@@ -248,12 +249,6 @@ admin_app.add_typer(
     name="jira-secret",
     help="Set the Jira connector's API token and webhook secret.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_DATA,
-)
-admin_app.add_typer(
-    admin_kai_app,
-    name="kai",
-    help="Configure the Kai agent engine: the E2B key and domain.",
-    rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(
     admin_access_requests_app,
@@ -854,7 +849,7 @@ def register_table(
             payload["where_filters"] = _json.loads(wf_text)
         except _json.JSONDecodeError as e:
             typer.echo(f"Error: --where-filters-json is not valid JSON: {e}", err=True)
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
 
     if dry_run:
         # Hits /precheck — no DB write, but for BQ does a real
@@ -2142,7 +2137,7 @@ def _fail_membership(resp) -> None:
     if resp.status_code == 403 and error_detail_object(resp) == "super_admin_required":
         typer.echo(
             "Refused: only a super admin changes the members of Content admin, Super admin and the groups that "
-            "hold transcript access or audit log access.",
+            "hold transcript access, audit log access or full data access.",
             err=True,
         )
         raise typer.Exit(1)
@@ -2152,7 +2147,7 @@ def _fail_membership(resp) -> None:
 _ACCOUNT_REFUSALS = {
     (403, "super_admin_required"): (
         "Refused: only a super admin changes a super admin's account or the account of someone who holds "
-        "transcript access or audit log access, sets another person's password, or prepares an account for an "
+        "transcript access, audit log access or full data access, sets another person's password, or prepares an account for an "
         "address listed in access.super_admins."
     ),
     (409, "link_needs_super_admin"): (
@@ -2433,7 +2428,7 @@ def group_add_member(
     """Add a user to a group (source='admin' — survives Google sync).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email}, **_owned_params(force))
     if resp.status_code != 201:
@@ -2450,7 +2445,7 @@ def group_remove_member(
     """Remove a user from a group (only admin-source rows can be removed this way).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
     resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}", **_owned_params(force))
@@ -2810,7 +2805,7 @@ def grant_batch(
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         typer.echo(f"{path} is not valid JSON: {exc}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from exc
     items = data.get("items") if isinstance(data, dict) else data
     if not isinstance(items, list) or not items:
         typer.echo("Expected a non-empty list of items, or an object with an 'items' list.", err=True)
@@ -3029,13 +3024,13 @@ def break_glass_grant_super_admin(
     user_id = _break_glass_account(users_repo(), email)
     try:
         added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
-    except SuperAdminGroupUnavailable:
+    except SuperAdminGroupUnavailable as exc:
         typer.echo(
             f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
             "Rename it, then retry.",
             err=True,
         )
-        raise typer.Exit(2)
+        raise typer.Exit(2) from exc
     if not added:
         typer.echo(f"{email} is already a super admin.")
         return

@@ -16,6 +16,7 @@ import { AppLink } from '../../patterns/AppLink'
 import type { HomeAgent, HomeApi, SetupCode } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
 import { Code, SectionHead } from './parts'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const AGENT_KEY = 'agnes.setupAgent'
 const FOLDER_KEY = 'agnes.setupFolder'
@@ -65,7 +66,7 @@ export function AgentSetup({
   })
   const [folder, setFolder] = useState(() => readStored(FOLDER_KEY) ?? defaultFolder)
   const [code, setCode] = useState<SetupCode | null>(null)
-  const [agentFilter, setAgentFilter] = useState('')
+  const { term: agentFilter, setTerm: setAgentFilter } = useUrlSearchTerm('agents_q')
   const [revealed, setRevealed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)

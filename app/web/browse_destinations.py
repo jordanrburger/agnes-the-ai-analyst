@@ -143,7 +143,7 @@ MEMORY = Destination(
         "and share it with a group, and it appears on this page for everyone in that group."
     ),
     # Admins see the one action that fills this page; a member sees the copy alone.
-    empty_actions=({"href": "/admin/improvement/items", "label": "Open corporate memory", "admin_only": True},),
+    empty_actions=({"href": "/admin/improvement/items", "label": "Open company memory", "admin_only": True},),
     default_view="grid",
 )
 

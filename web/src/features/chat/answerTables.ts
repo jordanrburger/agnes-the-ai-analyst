@@ -1,12 +1,14 @@
 import type { ToolPart } from './model'
 import type { Segment } from './segments'
-import { documentsOf, type FoundDocument } from './foundDocuments'
+import { withDocumentSearch, type DocumentSearch } from './documentSearch'
 import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
 import { splitViews } from './genui/fence'
 import { parseView, type ViewBlock } from './genui/schema'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
+import { isDataLookup } from './dataLookup'
+import { noAccessResultOf, restrictedResultOf } from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 export interface AnswerTable {
@@ -15,10 +17,6 @@ export interface AnswerTable {
   rows: readonly ResultRow[]
   truncated: boolean
 }
-
-const LOOKUP_TOOLS: ReadonlySet<string> = new Set(['query', 'artifact_query', 'crm_query'])
-
-const LOOKUP_COMMAND = /^\s*agnes\s+(query|snapshot\s+query)\b/
 
 const DOCUMENT_READERS: ReadonlySet<string> = new Set([
   'skill_read',
@@ -42,13 +40,6 @@ const readsDocument = (part: ToolPart) => {
   if (DOCUMENT_READERS.has(bare)) return true
   const command = typeof part.args.command === 'string' ? part.args.command : ''
   return bare === 'Bash' && FILE_PRINT.test(command)
-}
-
-export const isDataLookup = (part: ToolPart) => {
-  const bare = plainToolName(part.tool)
-  if (LOOKUP_TOOLS.has(bare)) return true
-  const command = typeof part.args.command === 'string' ? part.args.command : ''
-  return bare === 'Bash' && LOOKUP_COMMAND.test(command)
 }
 
 const SCHEMA_COLUMNS =
@@ -118,6 +109,15 @@ export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
   return { value: row[column] as number, column, labels }
 }
 
+const emptyOrZero = (rows: readonly ResultRow[]) =>
+  rows.every((row) => Object.values(row).every((cell) => cell === null || cell === 0))
+
+const zeroMeasures = (rows: readonly ResultRow[]) =>
+  rows.every((row) => {
+    const numbers = Object.values(row).filter((cell) => typeof cell === 'number')
+    return numbers.length > 0 && numbers.every((cell) => cell === 0)
+  })
+
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   if (part.state !== 'output-available' || readsDocument(part)) return null
   const lookup = isDataLookup(part)
@@ -130,6 +130,8 @@ export const answerTableOf = (part: ToolPart): AnswerTable | null => {
         : null
   if (!shape || shape.rows.length === 0) return null
   if (schemaShaped(shape.columns)) return null
+  if (noAccessResultOf(part) && zeroMeasures(shape.rows)) return null
+  if (restrictedResultOf(part) && emptyOrZero(shape.rows)) return null
   return {
     key: part.tool_use_id,
     columns: shape.columns,
@@ -198,6 +200,36 @@ const answerRows = (answer: string, need: number): string[][] => {
   ]
 }
 
+const figuresOf = (blocks: readonly ViewBlock[]): number[] =>
+  blocks.flatMap((block): number[] => {
+    if (block.type === 'tabs') return block.tabs.flatMap((tab) => figuresOf(tab.blocks))
+    if (block.type === 'section') return figuresOf(block.blocks)
+    if (block.type === 'metrics')
+      return block.items.flatMap((item) => (typeof item.value === 'number' ? [item.value] : []))
+    if (block.type === 'table')
+      return block.rows.flatMap((row) =>
+        block.columns.flatMap((column) => {
+          const value = row[column.key]
+          return typeof value === 'number' ? [value] : []
+        }),
+      )
+    if (block.type === 'chart')
+      return block.data.flatMap((row) =>
+        (block.kind === 'pie' ? block.series.slice(0, 1) : block.series).flatMap((key) => {
+          const value = row[key]
+          return typeof value === 'number' ? [value] : []
+        }),
+      )
+    return []
+  })
+
+const viewShows = (answer: string, value: number) =>
+  splitViews(answer).some(
+    (piece) =>
+      piece.kind === 'view' &&
+      figuresOf(parseView(piece.source)?.view.blocks ?? []).some((figure) => figure === value),
+  )
+
 export const writtenOut = (table: AnswerTable, answer: string) => {
   const heads = table.columns.slice(0, 3).map(words)
   const values = firstValues(table)
@@ -256,7 +288,7 @@ export const tableFileName = (part: ToolPart) =>
     .replace(/^-|-$/g, '') || 'agnes-table'
 
 export type AnswerExtra =
-  | { kind: 'documents'; key: string; documents: FoundDocument[] }
+  | { kind: 'documents'; key: string; search: DocumentSearch }
   | { kind: 'table'; key: string; table: AnswerTable; name: string; title: string }
   | {
       kind: 'number'
@@ -284,14 +316,10 @@ export const answerExtras = (
       const table = answerTableOf(part)
       return table ? [{ part, table }] : []
     })
-    const shown: AnswerExtra[] = segment.parts.flatMap((part) => {
-      const documents = documentsOf(part)
-      return documents.length > 0
-        ? [{ kind: 'documents' as const, key: part.tool_use_id, documents }]
-        : []
-    })
+    const shown: AnswerExtra[] = []
     for (const { part, table } of found) {
       const number = found.length === 1 && isDataLookup(part) ? keyNumberOf(table) : null
+      if (number && viewShows(answer, number.value)) continue
       if (number)
         shown.push({
           kind: 'number',
@@ -323,10 +351,14 @@ export const settledExtras = (segments: readonly Segment[]): Map<string, AnswerE
       ? [segment]
       : [],
   )
-  return new Map(
-    [...answerExtras(closed, '')].flatMap(([key, shown]) => {
-      const kept = shown.filter((extra) => extra.kind !== 'table')
-      return kept.length > 0 ? [[key, kept] as const] : []
-    }),
+  return withDocumentSearch(
+    new Map(
+      [...answerExtras(closed, '')].flatMap(([key, shown]) => {
+        const kept = shown.filter((extra) => extra.kind !== 'table')
+        return kept.length > 0 ? [[key, kept] as const] : []
+      }),
+    ),
+    closed,
+    false,
   )
 }

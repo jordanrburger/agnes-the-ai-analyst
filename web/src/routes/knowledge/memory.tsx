@@ -81,7 +81,7 @@ const columnsFor = (
 ): Column<KnowledgeMemoryRow>[] => [
   {
     id: 'name',
-    header: 'Learned',
+    header: 'Company memory',
     className: 'tw:w-full',
     cell: (row) => {
       const meta = metaLine(row)
@@ -100,7 +100,7 @@ const columnsFor = (
   },
   textColumn(
     'area',
-    'Subject',
+    'Domain',
     (row: KnowledgeMemoryRow) => row.areas.join(', ') || NO_AREA,
     WIDTH.kind,
     HIDE_BELOW.kind,
@@ -184,7 +184,7 @@ function KnowledgeMemoryRoute() {
         subtitle: (
           <>
             What Agnes picked up for the company and its groups. What it remembers only for you is
-            in <AppLink href="/settings/memory">Settings › Memory</AppLink>.
+            in <AppLink href="/settings/memory">Settings › My memory</AppLink>.
           </>
         ),
       }}

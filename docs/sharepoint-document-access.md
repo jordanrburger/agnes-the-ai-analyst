@@ -89,16 +89,21 @@ all processes.
 Some features, mostly those that build something new from many documents, do
 not yet follow each person's SharePoint permissions in every case:
 
-- **Owner-run triggers and schedules, Slack channel answers, memory learned
-  outside a web conversation, and continued chats** — #4063 "Security: data
-  access wider than the data's own rules (owner-run triggers, Slack channel
-  answers, admin bypass)". A trigger or schedule runs with the agent owner's
-  access. A Slack answer uses the access of the person who asked, and
-  everyone in the channel can read it. Knowledge from a session on an
-  analyst's laptop, a note written outside an Agnes conversation, and memory
-  items made before the document model have no record of the documents they
-  came from, so they are delivered as before. A continued chat still has the
-  earlier answers after the person lost access.
+- **Scheduled runs, memory learned outside a web conversation, and continued
+  chats** — #4063 "Security: data access wider than the data's own rules
+  (owner-run triggers, Slack channel answers, admin bypass)". A schedule and
+  **Run now** run with the agent owner's access and the approvals the owner
+  gave in advance, so a scheduled run that holds an approval for a write tool
+  can copy what the owner reads to a place others read. Knowledge from a
+  session on an analyst's laptop, a note written outside an Agnes
+  conversation, and memory items made before the document model have no
+  record of the documents they came from, so they are delivered as before. A
+  continued chat still has the earlier answers after the person lost access.
+  Two cases of #4063 are closed: a run started by an inbound trigger or an
+  artifact watch only reads and reports to its owner
+  ([`agents.md`](agents.md#runs-started-by-outside-text)), and a Slack or
+  Teams channel answer never uses a collection read in `document` mode. A
+  channel thread from before that rule keeps its earlier answers.
 - **Documents whose SharePoint origin is not proven** — #4670 "SharePoint
   Origin: GLOSSARY promises fail-closed for unproven origin, classifier marks
   only four cases". Such a document follows the collection rule only.
@@ -211,8 +216,17 @@ An Agnes admin reads SharePoint content the same way they read tables
 So an admin with no SharePoint access of their own loses SharePoint content
 **in web chat** after the switch, while the browser pages and previews still
 show it. This was seen in the dev rehearsal and is intended (N5): the chat
-agent never runs with the bypass. Non-admins are always filtered. The risk of
-the bypass is tracked for tables and SharePoint together in #4063.
+agent never runs with the bypass. Non-admins are always filtered.
+
+The bypass has three limits, the same as for tables. An admin who paused admin
+mode reads documents by their own SharePoint permissions for the length of the
+pause. With super admin mode on, the "all" rows of the table above hold only
+for a person granted the Full data access right
+([`RBAC.md`](RBAC.md#full-data-access)); every other admin reads by their own
+SharePoint permissions on every credential. And a read that uses the bypass is
+marked in its audit row (`params.admin_bypass`, naming the collections), in
+either mode. With super admin mode off, every member of `Admin` on a browser
+session or an `all`-surface PAT still reads every document.
 
 ## Freshness and latency
 

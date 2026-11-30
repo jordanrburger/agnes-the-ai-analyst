@@ -710,6 +710,11 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    off = {"quiet_telemetry", "telemetry_health", "diagram_full_screen", "semantic_source_vault_token"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name in off else real(name))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
@@ -892,7 +897,6 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from src.artifacts import spaces
 
     monkeypatch.setattr(spaces, "reader_enabled", lambda: reader_on)
-    monkeypatch.setattr("src.artifacts.read_aloud_engine.available", lambda: True)
     monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
@@ -908,7 +912,6 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "sheets": False,
-        "read_aloud": True,
         "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,
@@ -967,11 +970,13 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
     monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
+    monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: False)
     assert page_data.home_page_data(PLAIN_USER) == {
         "artifacts": False,
         "agents": True,
         "guided_add": False,
         "monitored_indicators": False,
+        "focus": False,
     }
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
@@ -1701,3 +1706,22 @@ def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None
     assert r.status_code == 302
     assert r.headers["location"] == "/chat"
     assert get("named-agent").status_code == 200
+
+
+@pytest.mark.parametrize(("focus", "expected"), [(True, "home"), (False, "home-classic")])
+def test_page_skeleton_matches_the_home_layout_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, focus: bool, expected: str
+) -> None:
+    skeletons = tmp_path / "page-skeleton.json"
+    skeletons.write_text(
+        json.dumps(
+            {
+                "routes": {"/dashboard": "home"},
+                "kinds": {"page": "page", "home": "home", "home-classic": "home-classic"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(spa, "PAGE_SKELETON_PATH", skeletons)
+    monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: focus)
+    assert str(spa.page_skeleton("/dashboard")) == expected

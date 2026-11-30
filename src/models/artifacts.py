@@ -1055,7 +1055,7 @@ class ArtifactSearchSection(Base):
     heading_path: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     section_text: Mapped[str] = mapped_column("text", Text, nullable=False)
     embedding: Mapped[Any] = mapped_column(SectionEmbedding(), nullable=True)
-    model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    model_fingerprint: Mapped[str] = mapped_column(Text, primary_key=True)
     index_stamp: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     template: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))

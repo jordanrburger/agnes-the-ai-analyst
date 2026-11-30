@@ -465,7 +465,7 @@ def _observation(indicator: dict, principal: Any) -> tuple[dict, dict]:
                 if not principal.personal_user_id:
                     raise MonitoringRefused("shared_value_unavailable")
                 viewer = _people(principal)[0]
-                live.refresh_viewer(artifact, viewer=viewer)
+                live.refresh_viewer(artifact, viewer=viewer, join_running=False)
             elif artifact.get("data_mode") != "shared":
                 raise MonitoringRefused("monitoring_live_value_unavailable")
             if artifact.get("data_mode") == "shared":

@@ -11,6 +11,7 @@ import type {
   SourceCredential,
 } from '../../features/my-connections/api'
 import { SIGN_IN_WORDS } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { createAppRouter } from '../../router'
 
 const PAGE = '/settings/connections'
@@ -198,30 +199,52 @@ describe('/settings/connections', () => {
     expect(within(connected).getByText('1')).toBeTruthy()
     const needsYou = screen.getByRole('link', { name: /Needs you/ })
     expect(within(needsYou).getByText('1')).toBeTruthy()
+    const keboola = await tile('Keboola projects')
+    expect(keboola.getByText(SIGN_IN_WORDS.expired)).toBeTruthy()
+    expect(keboola.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
     await userEvent.click(screen.getByRole('link', { name: 'Keboola projects' }))
     expect(await screen.findByRole('heading', { name: 'EU / AWS' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'US / AWS' })).toBeTruthy()
   })
 
-  it('marks only an expired sign-in on a card and offers its one action', async () => {
+  it('says Connected or Sign-in expired on a card and offers its one action', async () => {
     mount({
       sources: [
         source('jira', { has_secret: true, stored: true }),
         source('gh', { auth_kind: 'oauth', stored: true, attention: 'sign_in_again' }),
         source('wiki', { auth_kind: 'oauth' }),
         source('notes'),
+        source('kbc_eu', {
+          family: 'keboola',
+          family_label: 'EU / AWS',
+          has_secret: true,
+          stored: true,
+        }),
+        source('kbc_us', {
+          family: 'keboola',
+          family_label: 'US / AWS',
+          has_secret: true,
+          stored: true,
+        }),
       ],
     })
+    const keboola = await tile('Keboola projects')
+    expect(keboola.getByText(SIGN_IN_WORDS.connected)).toBeTruthy()
+    expect(keboola.getByText(pluralize(2, 'project'))).toBeTruthy()
+
     const jira = await tile('JIRA')
-    expect(jira.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
+    expect(jira.getByText(SIGN_IN_WORDS.connected)).toBeTruthy()
     expect(jira.queryByRole('button')).toBeNull()
 
     const gh = await tile('GH')
     expect(gh.getByText(SIGN_IN_WORDS.expired)).toBeTruthy()
     expect(hrefs(gh)).toContain('/api/mcp/sources/gh/oauth/authorize')
 
+    expect(gh.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
+
     const wiki = await tile('WIKI')
     expect(wiki.queryByText(SIGN_IN_WORDS.needed)).toBeNull()
+    expect(wiki.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
     expect(hrefs(wiki)).toContain('/api/mcp/sources/wiki/oauth/authorize')
 
     const notes = await tile('NOTES')

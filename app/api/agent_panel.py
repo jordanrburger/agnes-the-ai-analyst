@@ -36,7 +36,7 @@ router = APIRouter(
     dependencies=[Depends(require_agent_profiles_enabled), Depends(require_agent_panel_enabled)],
 )
 
-PanelTab = Literal["about", "schedules", "instructions", "handoffs"]
+PanelTab = Literal["about", "schedules", "instructions"]
 
 
 class PanelChannel(BaseModel):
@@ -100,15 +100,7 @@ def panel_tabs(relation: str, kind: str) -> list[PanelTab]:
         tabs.append("schedules")
     if relation in ("owner", "recipient") and kind != "default" and standing_settings.enabled() and use_pg():
         tabs.append("instructions")
-    if relation in ("owner", "recipient") and kind != "default" and handoff_chains_enabled():
-        tabs.append("handoffs")
     return tabs
-
-
-def handoff_chains_enabled() -> bool:
-    from src.agent_handoffs.settings import chains_enabled
-
-    return chains_enabled()
 
 
 @router.get("/{agent_id}/panel", response_model=AgentPanelOut, dependencies=[Depends(request_memo_scope)])

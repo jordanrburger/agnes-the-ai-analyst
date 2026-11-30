@@ -698,7 +698,7 @@ def _reconcile_compaction(source_dir: Path, view: str, *, strict: bool = False) 
             if str(data["merged"]) != merged:
                 raise ValueError("manifest names a different merged part than its filename")
             candidates = [str(c) for c in data["candidates"]]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError) as err:
             if not (table_dir / merged).exists():
                 # Never committed: the staged output (if any) is inert and the
                 # candidates are the only copy — drop the staging artefacts.
@@ -716,7 +716,7 @@ def _reconcile_compaction(source_dir: Path, view: str, *, strict: bool = False) 
                     view,
                 )
                 if strict:
-                    raise CompactionRecoveryError(view, manifest.name)
+                    raise CompactionRecoveryError(view, manifest.name) from err
                 continue
             logger.warning("data-app tables: repaired unreadable manifest %s from %s's metadata", manifest, merged)
             candidates = recovered

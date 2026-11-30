@@ -44,6 +44,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
@@ -231,10 +232,10 @@ def _encrypt(secret_value: str) -> bytes:
         raise _err(409, "vault_key_not_configured", "set AGNES_VAULT_KEY on the server before storing secrets")
     try:
         return encrypt_secret(secret_value)
-    except VaultKeyNotConfiguredError:
-        raise _err(409, "vault_key_not_configured", "set AGNES_VAULT_KEY on the server before storing secrets")
-    except RuntimeError:
-        raise _err(409, "vault_key_invalid", "AGNES_VAULT_KEY is set but is not a valid Fernet key")
+    except VaultKeyNotConfiguredError as exc:
+        raise _err(409, "vault_key_not_configured", "set AGNES_VAULT_KEY on the server before storing secrets") from exc
+    except RuntimeError as exc:
+        raise _err(409, "vault_key_invalid", "AGNES_VAULT_KEY is set but is not a valid Fernet key") from exc
 
 
 # -- request bodies ------------------------------------------------------------
@@ -384,8 +385,8 @@ async def create_trigger(
             created_by=user["id"],
             limit=MAX_TRIGGERS_PER_AGENT,
         )
-    except sa_exc.IntegrityError:
-        raise _err(409, "trigger_name_taken", f"trigger name '{name}' is already in use for this agent")
+    except sa_exc.IntegrityError as exc:
+        raise _err(409, "trigger_name_taken", f"trigger name '{name}' is already in use for this agent") from exc
     if not created:
         raise _err(400, "trigger_limit", f"agent already has the maximum of {MAX_TRIGGERS_PER_AGENT} triggers")
 
@@ -446,8 +447,8 @@ async def update_trigger(
     if updates:
         try:
             repo.update(trigger_id, **updates)
-        except sa_exc.IntegrityError:
-            raise _err(409, "trigger_name_taken", "trigger name is already in use for this agent")
+        except sa_exc.IntegrityError as exc:
+            raise _err(409, "trigger_name_taken", "trigger name is already in use for this agent") from exc
         log_safe(
             user_id=user["id"],
             action="agent_trigger.update",
@@ -562,6 +563,13 @@ def _reject(request: Request, trigger: dict[str, Any], reason: str) -> None:
     )
 
 
+def _refuse_deactivated_owner(request: Request, trigger: dict[str, Any], delivery_id: str, now: datetime) -> None:
+    repo = agent_triggers_repo()
+    repo.claim_delivery(trigger["id"], delivery_id, status="owner_deactivated", received_at=now)
+    repo.record_fire(trigger["id"], "owner_deactivated", at=now)
+    _reject(request, trigger, "agent_owner_deactivated")
+
+
 def _prune_old_deliveries(now: datetime) -> None:
     try:
         agent_triggers_repo().prune_deliveries(now - timedelta(days=core.DELIVERY_RETENTION_DAYS))
@@ -666,9 +674,9 @@ def _accept_persisted_job(
 def _lookup_persisted_job_or_503(trigger_id: str, delivery_id: str) -> dict[str, Any] | None:
     try:
         return _persisted_job(trigger_id, delivery_id)
-    except Exception:
+    except Exception as exc:
         logger.warning("agent_trigger %s: could not look up delivery %s's job", trigger_id, delivery_id, exc_info=True)
-        raise _err(503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it")
+        raise _err(503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it") from exc
 
 
 @public_router.post(
@@ -711,9 +719,9 @@ async def fire_trigger(trigger_id: str, request: Request):
             if exc.reason == "stale_timestamp"
             else ("signature verification failed")
         )
-        raise _err(401, exc.reason, message)
-    except core.InvalidPayload:
-        raise _err(400, "invalid_payload", "body must be a non-empty JSON object")
+        raise _err(401, exc.reason, message) from exc
+    except core.InvalidPayload as err:
+        raise _err(400, "invalid_payload", "body must be a non-empty JSON object") from err
 
     now = datetime.now(UTC)
     _prune_old_deliveries(now)
@@ -778,13 +786,16 @@ async def fire_trigger(trigger_id: str, request: Request):
     except core.PromptRenderError as exc:
         repo.claim_delivery(trigger_id, delivery.delivery_id, status="render_failed", received_at=now)
         repo.record_fire(trigger_id, "render_failed", at=now)
-        raise _err(422, "prompt_render_failed", str(exc))
+        raise _err(422, "prompt_render_failed", str(exc)) from exc
 
     owner = users_repo().get_by_id(agent["owner_user_id"])
     if owner is None:
         repo.claim_delivery(trigger_id, delivery.delivery_id, status="failed", received_at=now)
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
         raise _not_found()
+    if owner.get("active") is False:
+        await run_in_threadpool(_refuse_deactivated_owner, request, trigger, delivery.delivery_id, now)
+        raise _err(403, "agent_owner_deactivated", "The agent is paused: its owner's account is deactivated")
 
     # Deterministic per delivery, so a retry of a delivery whose first attempt
     # died after enqueue (the job persisted, the response did not) binds the
@@ -899,11 +910,11 @@ async def fire_trigger(trigger_id: str, request: Request):
                 require_params=guard_params,
                 lock_key=guard_lock_key,
             )
-    except Exception:
+    except Exception as err:
         logger.exception("agent_trigger %s: enqueue failed", trigger_id)
         repo.set_delivery_status(trigger_id, delivery.delivery_id, "failed")
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
-        raise _err(503, "enqueue_failed", "the run could not be queued; retry the delivery")
+        raise _err(503, "enqueue_failed", "the run could not be queued; retry the delivery") from err
 
     if job is None:
         # The guard failed: a later attempt took our claim over (and may

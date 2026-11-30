@@ -1,6 +1,5 @@
 import { ButtonInline, ChatNotice, MessageBubble } from '@keboola/design'
 import { ChatInlineNotice, useLookNext } from '../../patterns'
-import type { ChatApi } from './api'
 import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
 import { OriginalText } from './OriginalText'
@@ -21,15 +20,11 @@ export const UserMessage = ({
   viewer,
   onRetry,
   onDiscard,
-  client,
-  chatId,
 }: {
   message: ChatMessage
   viewer: Viewer
   onRetry: (clientMsgId: string) => void
   onDiscard: (clientMsgId: string) => void
-  client: ChatApi
-  chatId: string | null
 }) => {
   const next = useLookNext()
   const clientMsgId = message.clientMsgId
@@ -59,7 +54,15 @@ export const UserMessage = ({
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
       author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
-      quote={blocks.quote ?? message.quote}
+      quote={
+        blocks.replyTo !== null ? (
+          <span className="tw:line-clamp-2" title={blocks.replyTo}>
+            {blocks.replyTo}
+          </span>
+        ) : (
+          (blocks.quote ?? message.quote)
+        )
+      }
       actions={
         failed ? (
           <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>
@@ -69,15 +72,7 @@ export const UserMessage = ({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-2">
-        {chips && (
-          <SentAttachments
-            blocks={blocks}
-            echoArtifacts={echoArtifacts}
-            client={client}
-            chatId={chatId}
-            createdAt={message.createdAt}
-          />
-        )}
+        {chips && <SentAttachments blocks={blocks} echoArtifacts={echoArtifacts} />}
         {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
         {message.stopConfirmed &&
           !message.steering &&

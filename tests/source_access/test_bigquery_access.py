@@ -248,7 +248,7 @@ def test_wrapped_error_is_found_through_the_exception_chain():
         try:
             raise original
         except gexc.Forbidden:
-            raise BqAccessError("bq_forbidden", "forbidden")
+            raise BqAccessError("bq_forbidden", "forbidden")  # noqa: B904
     except BqAccessError as wrapped:
         refusal = sa_bq.map_bigquery_error(wrapped)
     assert refusal.reason == "protected_in_source"

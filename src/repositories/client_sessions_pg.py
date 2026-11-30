@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.usage_turns_pg import delete_turns_in
+from src.session_telemetry.account import merge_organization_id
 from src.session_telemetry.clients import STORED_CLIENTS
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
@@ -163,6 +164,7 @@ class GroupEntry:
     os_type: str | None
     folder: str | None
     received_at: datetime
+    organization_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,6 +187,7 @@ class _GroupSession:
     folder: str | None
     awaiting_creation: bool
     os_type: str | None = None
+    organization_id: str | None = None
     received_at: datetime | None = None
     owner_changed: bool = False
     appended: bool = False
@@ -208,7 +211,9 @@ def _partition_name(table: str, lower: date) -> str:
 
 def _partition_lower(table: str, name: str) -> date | None:
     try:
-        lower = datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).date()
+        lower = (
+            datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).replace(tzinfo=UTC).date()
+        )
     except ValueError:
         return None
     return lower if _partition_name(table, lower) == name else None
@@ -495,10 +500,11 @@ _GROUP_ANCHOR = sa.text(
 )
 _GROUP_INSERT_SESSIONS = sa.text(
     "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
-    "identity_id, os_type, first_received_at, last_received_at) "
-    "select id, client, client_session_id, part, owner_user_id, owner_source, identity_id, os_type, now, now "
+    "identity_id, os_type, organization_id, first_received_at, last_received_at) "
+    "select id, client, client_session_id, part, owner_user_id, owner_source, identity_id, os_type, "
+    "organization_id, now, now "
     "from jsonb_to_recordset(cast(:rows as jsonb)) as x(id text, client text, client_session_id text, part date, "
-    "owner_user_id text, owner_source text, identity_id text, os_type text, now timestamptz) "
+    "owner_user_id text, owner_source text, identity_id text, os_type text, organization_id text, now timestamptz) "
     "order by client, client_session_id on conflict (client, client_session_id) do nothing "
     "returning client, client_session_id"
 )
@@ -518,9 +524,11 @@ _GROUP_UPDATE_SESSIONS = sa.text(
     "where e.part = s.part and e.session_id = s.id), "
     "has_telemetry = true, last_telemetry_at = greatest(s.last_telemetry_at, v.now), "
     "owner_user_id = v.owner_user_id, owner_source = v.owner_source, identity_id = v.identity_id, "
-    "os_type = coalesce(s.os_type, v.os_type), folder = v.folder, projection_full = s.projection_full or v.rebuild "
+    "os_type = coalesce(s.os_type, v.os_type), organization_id = coalesce(nullif(s.organization_id, ''), v.organization_id, s.organization_id), "
+    "folder = v.folder, projection_full = s.projection_full or v.rebuild "
     "from jsonb_to_recordset(cast(:rows as jsonb)) as v(id text, now timestamptz, bump int, delta int, "
-    "owner_user_id text, owner_source text, identity_id text, os_type text, folder text, rebuild boolean) "
+    "owner_user_id text, owner_source text, identity_id text, os_type text, organization_id text, "
+    "folder text, rebuild boolean) "
     "where s.id = v.id"
 )
 _INSERT_BATCH = sa.text(
@@ -641,6 +649,7 @@ class ClientSessionsPgRepository:
         replace_source: str | None = None,
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
+        organization_id: str | None = None,
     ) -> list[AppendResult]:
         now = _utc(received_at)
         _validate(events, source, replace_source)
@@ -657,6 +666,7 @@ class ClientSessionsPgRepository:
                 replace_source=replace_source,
                 drop_hashed_usage=drop_hashed_usage,
                 os_type=os_type,
+                organization_id=organization_id,
             )
 
     def insert_batch_in(
@@ -810,6 +820,7 @@ class ClientSessionsPgRepository:
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
         folder: str | None = None,
+        organization_id: str | None = None,
     ) -> list[AppendResult]:
         _validate(events, source, replace_source)
         now = _utc(received_at)
@@ -830,6 +841,7 @@ class ClientSessionsPgRepository:
                 drop_hashed_usage,
                 os_type,
                 folder,
+                organization_id,
             )
             for (client, client_session_id), group in sorted(groups.items())
         ]
@@ -847,6 +859,7 @@ class ClientSessionsPgRepository:
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
         folder: str | None = None,
+        organization_id: str | None = None,
     ) -> AppendResult:
         lower, _ = _month(now.date())
         _lock_private_mark(conn, client_session_id)
@@ -854,8 +867,8 @@ class ClientSessionsPgRepository:
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
-                "identity_id, os_type, first_received_at, last_received_at) "
-                "values (:id, :c, :s, :p, :u, :os, :i, :ot, :now, :now) "
+                "identity_id, os_type, organization_id, first_received_at, last_received_at) "
+                "values (:id, :c, :s, :p, :u, :os, :i, :ot, :org, :now, :now) "
                 "on conflict (client, client_session_id) do nothing returning id"
             ),
             {
@@ -868,6 +881,7 @@ class ClientSessionsPgRepository:
                 "os": owner.source if owner else None,
                 "i": owner.identity_id if owner else None,
                 "ot": os_type,
+                "org": organization_id,
             },
         ).first()
         session = (
@@ -946,6 +960,7 @@ class ClientSessionsPgRepository:
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
                 "last_telemetry_at = greatest(last_telemetry_at, cast(:tel_now as timestamptz)), "
                 "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot), "
+                "organization_id = coalesce(nullif(organization_id, ''), :org, organization_id), "
                 "folder = case when :priv then null else coalesce(folder, :fd) end, "
                 "projection_full = projection_full or :rebuild "
                 "where id = :sid returning revision"
@@ -964,6 +979,7 @@ class ClientSessionsPgRepository:
                 "os": resolved.source,
                 "i": resolved.identity_id,
                 "ot": os_type,
+                "org": organization_id,
                 "fd": folder,
                 "priv": private,
             },
@@ -1046,6 +1062,7 @@ class ClientSessionsPgRepository:
                                 "owner_source": session.owner.source,
                                 "identity_id": session.owner.identity_id,
                                 "os_type": session.os_type,
+                                "organization_id": session.organization_id,
                                 "folder": session.folder,
                                 "rebuild": session.owner_changed,
                             }
@@ -1093,6 +1110,7 @@ class ClientSessionsPgRepository:
         session.owner = resolved
         session.folder = None if private else (session.folder if session.folder is not None else entry.folder)
         session.os_type = session.os_type if session.os_type is not None else entry.os_type
+        session.organization_id = merge_organization_id(session.organization_id, entry.organization_id)
         session.received_at = received_at if session.received_at is None else max(session.received_at, received_at)
         for event in events:
             _fold_event(session.rows, _event_row(event, session.part, session.id, "telemetry", received_at))
@@ -1127,6 +1145,7 @@ class ClientSessionsPgRepository:
                 "owner_source": entry.owner.source if entry.owner else None,
                 "identity_id": entry.owner.identity_id if entry.owner else None,
                 "os_type": entry.os_type,
+                "organization_id": entry.organization_id,
                 "now": _utc(entry.received_at),
             }
             for (client, client_session_id), entry in sorted(creators.items())

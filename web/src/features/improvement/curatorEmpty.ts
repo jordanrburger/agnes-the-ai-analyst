@@ -11,6 +11,6 @@ const joinNames = (names: readonly string[]): string =>
 export const curatorEmptyText = (roles: ReviewRoles, domains: readonly Domain[]): string | null => {
   if (roles.isAdmin || roles.curatedDomainIds.length === 0) return null
   const names = roles.curatedDomainIds.map((id) => domainLabel(domains, id))
-  const which = pluralWord(names.length, 'the domain you curate', 'the domains you curate')
+  const which = pluralWord(names.length, 'the domain you own', 'the domains you own')
   return `Nothing waiting in ${joinNames(names)}, ${which}. Proposals appear after Agnes analyses conversations.`
 }

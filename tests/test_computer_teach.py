@@ -92,7 +92,7 @@ def taught(world, vaulted, monkeypatch):  # noqa: F811
     monkeypatch.setattr(hand, "_resolve", lambda row, word: None)
     monkeypatch.setattr(
         "src.computers.config.switch_value",
-        lambda name: name in ("computers", "computer_browser", "computer_logins", "computer_teach"),
+        lambda name: name in ("computers", "computer_browser"),
     )
     world.recordings, world.bus = recordings, bus
     return world
@@ -206,7 +206,7 @@ def test_a_taught_task_becomes_a_private_draft_skill_that_is_tested_step_by_step
         steps = json.loads(zf.read("buy-the-cart/steps.json"))
     assert len(steps["steps"]) == 4 and steps["steps"][0]["snapshot"]
 
-    async def fill(computer_row, user_id, session_id, site, login_id):
+    async def fill(computer_row, user_id, session_id, site, login_id, profile=""):
         return {"filled": True}
 
     monkeypatch.setattr(logins, "fill", fill)

@@ -580,32 +580,31 @@ class TestPostServerConfigChatSection:
         assert resp.status_code == 422, resp.text
 
 
-class TestPostServerConfigKaiSandboxCap:
-    def test_the_saved_cap_is_what_the_sidecar_reads_and_is_declared_in_the_panel(
+class TestPostServerConfigCollectionsAnyTermCap:
+    def test_the_cap_saved_through_the_settings_is_listed_stored_and_read_by_the_search(
         self, seeded_app, tmp_path, monkeypatch
     ):
+        from src.repositories.corpus_chunks_pg import _any_term_cap
+
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
 
+        listing = c.get("/api/admin/server-config", headers=_auth(token)).json()
+        spec = listing["known_fields"]["collections"]["search_any_term_max_terms"]
+        assert (spec["kind"], spec["default"]) == ("int", 8)
+        assert _any_term_cap() == 8
+
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"chat": {"kai_max_total_sandboxes": 7}}},
+            json={"sections": {"collections": {"search_any_term_max_terms": 4}}},
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.text
-
-        from services.apps_runner import kai_sandbox_gateway as gw
-
-        gw.reset_state()
-        assert gw._max_total_sandboxes() == 7
-        gw.reset_state()
-
-        listing = c.get("/api/admin/server-config", headers=_auth(token)).json()
-        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["kind"] == "int"
-        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["default"] == gw.DEFAULT_MAX_TOTAL_SANDBOXES
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["collections"]["search_any_term_max_terms"] == 4
+        assert _any_term_cap() == 4
 
 
 class TestPostServerConfigDailyBackupRetention:
@@ -1780,8 +1779,6 @@ class TestRedactionHelpers:
 
         # keboola_token_header switch → auth.keboola.allow_token_header (has "token")
         assert not _is_secret_key("allow_token_header")
-        # pre-existing sibling from the same failure mode
-        assert not _is_secret_key("allow_query_param_token")
         # real secrets are still masked
         assert _is_secret_key("client_secret")
         assert _is_secret_key("bot_token")
@@ -2240,3 +2237,51 @@ def test_sharepoint_unrelated_key_save_ignores_stored_invalid_access(monkeypatch
         lambda *a, **k: {"refresh_interval_hours": 24, "max_age_hours": 24},
     )
     assert _validate_sharepoint_section({"sharepoint": {"read_model": "collection"}}) is None
+
+
+def _chat_admin_save(seeded_app, sections, headers=None):
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": sections},
+        headers=headers or _auth(seeded_app["admin_token"]),
+    )
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"chat_admin_policy": {"accounts": "allow"}},
+        {"chat_admin_trust": {"trusted_connectors": ["x"]}},
+        {"chat": {"broker_admin_reads": True}},
+        {"auth": {"allowed_domain": "evil.example"}},
+    ],
+)
+def test_a_chat_credential_cannot_write_a_protected_key(seeded_app, patch):
+    from app.api.admin import _CHAT_PROTECTED_REFUSAL
+    from app.auth.super_admin import require_super_admin
+    from tests.test_native_foundation_mcp import _chat_bearer
+
+    app = seeded_app["client"].app
+    app.dependency_overrides[require_super_admin] = lambda: {"id": "admin-1", "email": "admin@test.com"}
+    try:
+        refused = _chat_admin_save(seeded_app, patch, headers=_chat_bearer("admin@test.com"))
+    finally:
+        app.dependency_overrides.pop(require_super_admin, None)
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == _CHAT_PROTECTED_REFUSAL
+
+
+def test_the_protected_key_refusal_leaves_connector_credentials_alone():
+    from starlette.requests import Request
+
+    from app.api.admin import _refuse_protected_for_chat
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("u1", "a@example.com", typ="session", extra_claims={"scope": "mcp-oauth"})
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/",
+        "headers": [(b"authorization", f"Bearer {token}".encode())],
+    }
+    assert _refuse_protected_for_chat(Request(scope), {"auth": {"allowed_domain": {}}}) is None

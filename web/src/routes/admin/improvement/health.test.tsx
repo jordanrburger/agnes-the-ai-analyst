@@ -102,9 +102,10 @@ describe('/admin/improvement/health', () => {
     expect(screen.getByText('$0.60')).toBeTruthy()
   })
 
-  it('shows a finished job as Finished with its time, not the raw status', async () => {
+  it('leaves a finished job unmarked and never shows the raw status', async () => {
     render()
-    expect(await screen.findByText('Finished')).toBeTruthy()
+    expect(await screen.findByText('Memory re-checks')).toBeTruthy()
+    expect(screen.queryByText('Finished')).toBeNull()
     expect(screen.queryByText('done')).toBeNull()
   })
 

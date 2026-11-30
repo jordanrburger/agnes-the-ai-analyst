@@ -50,3 +50,33 @@ def test_counts_expiry_and_one_offer_per_chat(asks):
         "open": 0,
     }
     assert asks.counts_since(since, channel="inbox")["open"] == 1
+
+
+def test_decision_cards_share_the_chat_and_weekly_limits(asks, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.corporate_memory import question_asks
+    from src.repositories import decision_offers_repo
+
+    question = SimpleNamespace(question_id="q9", question_key="q9", subject="s", member_keys=("q9",))
+    for name in ("_directory", "load_people", "_domain_ids"):
+        monkeypatch.setattr(question_asks, name, lambda *a: None)
+    monkeypatch.setattr(question_asks, "question_is_offerable", lambda *a: True)
+    monkeypatch.setattr(question_asks, "reaches", lambda *a, **k: True)
+    monkeypatch.setattr(question_asks, "wants_offers", lambda user: True)
+    monkeypatch.setattr(question_asks, "match", lambda text, candidates, **k: (candidates[0], "lexical"))
+    monkeypatch.setattr(question_asks, "_topic_ids", lambda chat_id: frozenset())
+    monkeypatch.setattr(question_asks, "_embedder", lambda: None)
+    user = {"id": "u1"}
+
+    def card(chat_id: str, surface: str = "web") -> None:
+        decision_offers_repo().record(
+            item_key=chat_id, item_kind="not_confirmed", subject="s", user_id="u1", surface=surface, chat_id=chat_id
+        )
+
+    card("c1")
+    assert question_asks.offer_after_turn(user, chat_id="c1", turn_id="t1", text="s") is None
+    card("cc", surface="claude_code")
+    assert question_asks.eligible_for(user, questions=[question]) == [question]
+    card("c2")
+    assert question_asks.eligible_for(user, questions=[question]) == []

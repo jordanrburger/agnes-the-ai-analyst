@@ -157,17 +157,13 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
 
-from cli.commands.agent_exchange import exchange_app
+from cli.commands.agent_flag import flag_app  # noqa: E402
+
+agent_app.add_typer(flag_app, name="flag", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_sharing_rules import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
-
-from cli.commands.agent_handoff import handoff_app  # noqa: E402
-
-agent_app.add_typer(handoff_app, name="handoff", rich_help_panel=_SECTION_RUNS)
-
-from cli.commands.agent_handoff_permission import handoff_permission_app  # noqa: E402
-
-agent_app.add_typer(handoff_permission_app, name="handoff-permission", rich_help_panel=_SECTION_ACCESS)
 
 from cli.commands.agent_approval_level import approval_level_app  # noqa: E402
 
@@ -1147,7 +1143,11 @@ def _scalar(raw: str):
 @agent_app.command("action-policy", rich_help_panel=_SECTION_ACCESS)
 def agent_action_policy(
     slug: str = typer.Argument(..., help="Agent slug"),
-    tool: list[str] = typer.Option([], "--tool", help="Passthrough tool id this agent may call in an action"),
+    tool: list[str] = typer.Option(
+        [],
+        "--tool",
+        help="Connection tool id this agent may call; with a policy it can call only these connection tools, everywhere",
+    ),
     fixed: list[str] = typer.Option(
         [], "--fixed", help="TOOL_ID:ARG=VALUE, the argument must always have exactly this value"
     ),
@@ -1158,9 +1158,11 @@ def agent_action_policy(
     list_tools: bool = typer.Option(False, "--list-tools", help="List the MCP tools this agent can reach"),
     as_json: bool = typer.Option(False, "--json", help="With --list-tools, print JSON"),
 ):
-    """Show or set which tools and argument values the agent may use in actions.
+    """Show or set which tools and argument values the agent may use.
 
-    Show or set which MCP tools this agent may call in an action, and which argument values it may use.
+    Show or set which MCP tools this agent may call, and which argument values it may use. A saved policy
+    limits the agent's connection tools to these everywhere (chats, schedules and report actions), not only
+    in actions. Built-in tools are not affected.
     """
     row = _resolve_agent(slug)
     if list_tools:
@@ -1197,10 +1199,29 @@ def agent_action_policy(
                 policy.setdefault(tool_id, {})[arg] = {
                     key: [_scalar(v) for v in value.split(",")] if split else _scalar(value)
                 }
+        reach = None
+        if policy:
+            reach_resp = api_get(f"/api/v1/agents/{row['id']}/action-tools")
+            if reach_resp.status_code == 200:
+                reach = reach_resp.json().get("tools", [])
+        before = row.get("action_policy") or {}
         resp = api_put(f"/api/v1/agents/{row['id']}", json={"action_policy": policy})
         if resp.status_code != 200:
             _fail(resp)
         row = resp.json()
+        if reach is not None:
+            now = [t for t in reach if not before or t["tool_id"] in before]
+            lost = [
+                "".join(ch for ch in str(t.get("name") or t["tool_id"]) if ch.isprintable())
+                for t in now
+                if t["tool_id"] not in policy and not t.get("mutating")
+            ]
+            if lost:
+                shown = ", ".join(lost[:5]) + (f" and {len(lost) - 5} more" if len(lost) > 5 else "")
+                typer.echo(
+                    f"Saved. The agent's connection tools are now limited to {len(policy)} in chats, schedules "
+                    f"and report actions. It no longer reaches {len(lost)} tool(s) that read data: {shown}."
+                )
     current = row.get("action_policy") or {}
     if not current:
         typer.echo(f"{slug}: no action policy; the agent cannot run in action mode.")
@@ -1955,13 +1976,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         except AgnesTransportError as exc:
             resp = None
             last_error = str(exc)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as err:
             typer.echo(
                 f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                 f"Check it later with: agnes agent job {job_id} --wait",
                 err=True,
             )
-            raise typer.Exit(130)
+            raise typer.Exit(130) from err
         if resp is not None:
             if resp.status_code != 200:
                 _fail(resp)
@@ -1974,13 +1995,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         if attempt < max_attempts - 1:
             try:
                 time.sleep(_POLL_INTERVAL_S)
-            except KeyboardInterrupt:
+            except KeyboardInterrupt as err:
                 typer.echo(
                     f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                     f"Check it later with: agnes agent job {job_id} --wait",
                     err=True,
                 )
-                raise typer.Exit(130)
+                raise typer.Exit(130) from err
     if last_error:
         typer.echo(f"The last status check failed: {last_error}", err=True)
     waited = (
@@ -2248,9 +2269,9 @@ def agent_file(
         raise typer.Exit(1)
     try:
         written = api_get_stream(download_path, str(target), overwrite=force, path=path)
-    except FileExistsError:
+    except FileExistsError as err:
         typer.echo(refusal, err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
     except V2ClientError as exc:
         _fail_stream(exc)
         return

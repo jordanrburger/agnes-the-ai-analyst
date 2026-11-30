@@ -314,6 +314,18 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/services/claude_enterprise_activity.py::_granted": (
+        "asks only whether a caller may read a registered Claude Enterprise table, to pick the one to read; it reads "
+        "no row, column or value, and every row is then read through policied_relation in _governed_source"
+    ),
+    "app/services/claude_enterprise_activity.py::read_claude_enterprise_activity": (
+        "opens the read-only analytics connection and hands it to _usage and _engagement, which read rows only "
+        "through _governed_source, where policied_relation applies the table's row policy"
+    ),
+    "app/api/library_collection_file.py::_file_tables": (
+        "asks only which derived tables of a Library file a caller may read, to list their ids and query names on "
+        "the file page; it reads no row, column or value"
+    ),
     "cli/commands/admin_autodoc.py::autodoc_tables": (
         "operator-run CLI with no principal; it sends stored sample rows to an LLM for a description everyone sees, "
         "so _skip_reason skips every table with a policy before its profile is read"
@@ -321,6 +333,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
     "app/api/knowledge_topics.py::_definitions": (
         "asks only which tables a caller may read, to decide which metric definitions Brain shows them; it reads no "
         "row, column or value, and returns definition names and synonyms only"
+    ),
+    "src/company_decisions/open_items.py::_readable_metrics": (
+        "asks only which tables a caller may read, to decide which metric definitions a decision card may compare "
+        "with memory; it reads no row, column or value, and returns metric names, synonyms and descriptions only"
     ),
     "app/services/home_metric_numbers.py::_allowed": (
         "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "

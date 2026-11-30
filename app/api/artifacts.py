@@ -44,7 +44,6 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 from starlette.concurrency import run_in_threadpool
@@ -81,7 +80,6 @@ from app.api.artifacts_models import (
     ArtifactReviewResponse,
     ArtifactReviewTrashRequest,
     ArtifactReviewTrashResponse,
-    ArtifactReadAloudPlan,
     ArtifactSummarySuggestion,
     ArtifactTagsResponse,
     ArtifactTagsUpdateResponse,
@@ -602,10 +600,11 @@ def _list_filters(
     origin: str | None = None,
 ) -> dict:
     if origin is not None:
-        try:
-            page_tree.require_enabled()
-        except ArtifactError as exc:
-            raise _translate(exc) from exc
+        if origin != "brain":
+            try:
+                page_tree.require_enabled()
+            except ArtifactError as exc:
+                raise _translate(exc) from exc
         if not re.fullmatch(ORIGIN_PATTERN, origin):
             raise HTTPException(
                 status_code=422,
@@ -647,10 +646,17 @@ def _list_filters(
         "watching": watching,
         "made_by_agents": made_by_agents,
         "origin": origin,
+        "brain_ids": _readable_brain_ids(user),
     }
     if scope is not None:
         out["principal_ids"], out["principal_agent_id"] = scope
     return out
+
+
+def _readable_brain_ids(user: Any) -> frozenset[str]:
+    from src.brain_pages.access import readable_brain_ids
+
+    return readable_brain_ids(user)
 
 
 #: Artifact fields only a manager (owner / Editor / admin) sees: who an expiry
@@ -839,6 +845,7 @@ def list_artifacts(
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
     _prefetch_audience(rows)
+    _brain_access_labels(rows)
     for row in rows:
         signed_in_label = row.pop("signed_in_access_label", None)
         if not public_links and row.get("access_label") == "public" and signed_in_label:
@@ -968,6 +975,23 @@ def _prefetch_audience(rows: list[dict]) -> None:
     from src.artifacts.audience import prefetch_ended_targets
 
     prefetch_ended_targets(str(row["id"]) for row in rows if row.get("data_mode") == "shared")
+
+
+_BRAIN_ACCESS_LABEL = {"everyone": "everyone", "groups": "selected", "private": "only_owner"}
+
+
+def _brain_access_labels(rows: list[dict]) -> None:
+    from app.auth.system_users import is_brain_artifact
+    from src.brain_pages.access import brain_sharings
+
+    brain_rows = [row for row in rows if is_brain_artifact(row)]
+    if not brain_rows:
+        return
+    found = brain_sharings(str(row["id"]) for row in brain_rows)
+    for row in brain_rows:
+        label = _BRAIN_ACCESS_LABEL[found[str(row["id"])]["level"]]
+        row["access_label"] = label
+        row["signed_in_access_label"] = label
 
 
 def _add_member_thumbs(user: Any, items: list[dict], svc: Any, levels: dict[str, str | None]) -> None:
@@ -1139,6 +1163,7 @@ def _review_scope(user: Any) -> dict:
         "group_ids": pub_access._group_ids(uid),
         "include_everyone": pub_access._reaches_everyone(uid),
         "is_admin": pub_access.admin_sees_every_artifact(user),
+        "brain_ids": _readable_brain_ids(user),
     }
     scope = pub_access.restricted_principal_scope(user)
     if scope is not None:
@@ -1636,6 +1661,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
     from app.artifacts import pages as artifact_pages
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled
+    from app.web.artifact_page_state import artifact_sharing
     from src.repositories import users_repo
     from src.source_access.principal import is_view_as
 
@@ -1674,6 +1700,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "level": level,
         "is_admin": admin_reach(user),
         "owner_name": pub_access.person_label(owner, signed_in=True, fallback=None),
+        "is_brain": _is_brain_page(pub),
         "ask_url": ask_url,
         "agnes_panel": _viewer_agnes_panel(pub, level, may_chat),
         "may_start_chat": may_chat,
@@ -1681,9 +1708,33 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "edit": _viewer_edit_entry(request, user, pub, level),
         "numbers": _viewer_numbers(seen),
         **_viewer_systems(pub, head, user),
-        "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
+        "sharing": artifact_sharing(
+            pub,
+            svc.repo,
+            manage=pub_access.at_least(level, "manage"),
+            public_links=artifacts_config().get("external_access") != "deny",
+        ),
         "status_bars": _viewer_status_bars(),
+        **_viewer_page_flags(pub),
     }
+
+
+def _viewer_page_flags(pub: dict) -> dict:
+    from app.artifacts.page_context import page_flags
+
+    if pub.get("status") != "trashed":
+        try:
+            return page_flags(pub)
+        except RequiresPostgresBackend:
+            pass
+    return {"knowledge_spaces_enabled": False, "space_reader_enabled": False, "is_space": False, "has_pages": False}
+
+
+def _is_brain_page(artifact: dict) -> bool:
+    from app.auth.system_users import is_brain_artifact
+    from src.brain_pages.sync import enabled
+
+    return is_brain_artifact(artifact) and enabled()
 
 
 def _viewer_status_bars() -> dict:
@@ -1692,30 +1743,6 @@ def _viewer_status_bars() -> dict:
         "draft_mode": config.get("status_bars_draft_mode", "badge"),
         "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
     }
-
-
-def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
-    from app.web.artifact_page_state import artifact_shared_with
-    from src.repositories import artifacts_repo
-
-    if pub_access.public_link_active(pub) and artifacts_config().get("external_access") != "deny":
-        return {"level": "public"}
-    if pub_access.everyone_column_active(pub):
-        return {"level": "everyone"}
-    try:
-        shared = [g for g in artifact_shared_with(svc.repo, pub["id"]) if not g.get("ended")]
-        groups = [g for g in shared if not g.get("is_everyone")]
-        people = sum(1 for g in artifacts_repo().user_grants_for(pub["id"]) if not g.get("ended"))
-    except RequiresPostgresBackend:
-        return None
-    except Exception:
-        log.exception("viewer sharing lookup failed for artifact=%s", pub.get("id"))
-        return None
-    if any(g.get("is_everyone") for g in shared):
-        return {"level": "everyone"}
-    if not groups and not people:
-        return {"level": "private"}
-    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
 
 
 def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
@@ -2077,10 +2104,10 @@ def _hide_properties_when_off(version: dict) -> dict:
 def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from app.artifacts.access import at_least
 
-    _user, pub, level = ctx
+    user, pub, level = ctx
     from src.artifacts.code_review import reader_version_if_behind
 
-    versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
+    versions = _readable_versions(user, pub, [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])])
     names = _author_names(versions)
     data = [
         {**v, "author_name": names.get(v.get("author_user_id") or f"agent:{v.get('author_agent_id')}")}
@@ -2115,11 +2142,27 @@ def _author_names(versions: list[dict]) -> dict[str, str]:
 def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     from src.artifacts.errors import NotFound
 
-    _user, pub, _level = ctx
+    user, pub, _level = ctx
     version = svc.repo.get_version(pub["id"], number)
-    if version is None:
+    if version is None or not _version_readable(user, pub, number):
         raise _translate(NotFound(f"no such version: v{number}"))
     return _hide_properties_when_off(version)
+
+
+def _readable_versions(user: Any, pub: dict, versions: list[dict]) -> list[dict]:
+    from app.auth.system_users import is_brain_artifact
+    from src.brain_pages.access import readable_versions
+
+    if not is_brain_artifact(pub):
+        return versions
+    kept = readable_versions(user, str(pub["id"]), [int(v["number"]) for v in versions])
+    return [v for v in versions if int(v["number"]) in kept]
+
+
+def _version_readable(user: Any, pub: dict, number: int) -> bool:
+    from src.brain_pages.access import version_shown
+
+    return version_shown(user, pub, number)
 
 
 @router.get(
@@ -2152,7 +2195,9 @@ def export_markdown(
         version = seen.get("head_version")
     if version is None or (held and version > int(seen["head_version"])):
         raise _translate(NotFound("no such version"))
-    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
+    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live" or not _version_readable(
+        user, pub, version
+    ):
         raise _translate(NotFound(f"no such version: v{version}"))
     try:
         filename, content_type, body, kind = svc.export_markdown(pub["id"], version, client_key=human_id(user))
@@ -2163,148 +2208,6 @@ def export_markdown(
     response = PlainTextResponse(body, media_type=content_type)
     response.headers["content-disposition"] = f'attachment; filename="{filename}"'
     response.headers["x-artifact-markdown-source"] = kind
-    return response
-
-
-def _read_aloud_version(pub: dict, level: Any, version: int | None, svc: Any) -> int:
-    from src.artifacts.code_review import as_seen_at
-    from src.artifacts.errors import NotFound
-
-    seen = as_seen_at(pub, level)
-    held = seen.get("head_version") != pub.get("head_version")
-    if version is None:
-        version = seen.get("head_version")
-    if version is None or (held and version > int(seen["head_version"])):
-        raise _translate(NotFound("no such version"))
-    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
-        raise _translate(NotFound(f"no such version: v{version}"))
-    return int(version)
-
-
-def _read_aloud_on() -> None:
-    from app.switches import switch_value
-    from src.artifacts.read_aloud_engine import available
-
-    if not switch_value("artifact_read_aloud"):
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "artifact_read_aloud_disabled", "message": "Reading artifacts aloud is turned off."},
-        )
-    if not available():
-        raise HTTPException(
-            status_code=409,
-            detail={"error": "read_aloud_engine_missing", "message": "This instance has no voice engine installed."},
-        )
-
-
-def _read_aloud_voice(pub_id: str, number: int, lang: str | None, voice_id: str | None) -> Any:
-    from src.artifacts import read_aloud
-
-    chosen = read_aloud.voice(voice_id) if voice_id else None
-    if chosen is not None and (lang is None or chosen.language == lang):
-        return chosen
-    if lang:
-        return read_aloud.default_voice(lang)
-    pointer = read_aloud.read_default(pub_id, number) or {}
-    return read_aloud.voice(pointer.get("voice"))
-
-
-@router.get("/{artifact_id}/read-aloud", response_model=ArtifactReadAloudPlan)
-def read_aloud_plan(
-    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
-    lang: str | None = Query(default=None, pattern=r"^[a-z]{2,3}$"),
-    voice: str | None = Query(default=None, pattern=r"^[a-z]{2}-[a-z0-9-]{1,40}$"),
-    ctx: Any = Depends(_require_read),
-    svc: Any = Depends(_service),
-) -> dict:
-    """How a version is read aloud: its language, voice and which audio parts are ready.
-
-    Audio is made ahead of time by a background job when a version is
-    published, and on first request otherwise; while it is being made the
-    status is ``preparing`` and ``ready`` lists the parts already playable.
-    ``lang`` or ``voice`` pick another reading; the head version when
-    ``version`` is omitted. ``404 artifact_read_aloud_disabled`` when the
-    switch is off, ``409 read_aloud_engine_missing`` without a voice engine.
-    """
-    from src.artifacts import read_aloud
-    from src.artifacts.read_aloud_render import enqueue_render
-
-    _read_aloud_on()
-    _user, pub, level = ctx
-    number = _read_aloud_version(pub, level, version, svc)
-    chosen = _read_aloud_voice(pub["id"], number, lang, voice)
-    pointer = read_aloud.read_default(pub["id"], number) or {}
-    manifest = read_aloud.read_manifest(pub["id"], number, chosen.id) if chosen else None
-    stalled = (
-        chosen is not None
-        and manifest is not None
-        and manifest.get("status") == "preparing"
-        and time.time() - read_aloud.last_progress(pub["id"], number, chosen.id, manifest) > read_aloud.STALLED_AFTER_S
-    )
-    current = read_aloud.text_current(manifest)
-    if manifest is None or manifest.get("status") == "failed" or stalled or "marks" not in manifest or not current:
-        enqueue_render(pub["id"], number, chosen.id if chosen and (lang or voice) else None)
-    view = read_aloud.manifest_view(manifest if current else None)
-    read_aloud.touch(pub["id"], number)
-    language = chosen.language if chosen else pointer.get("language")
-    return {
-        "version": number,
-        "language": language or "",
-        "detected_language": pointer.get("language") or language or "",
-        "voice": chosen.id if chosen else None,
-        "languages": read_aloud.languages(),
-        "status": view["status"],
-        "chunks": len(view["texts"]),
-        "texts": view["texts"],
-        "ready": view["ready"],
-        "truncated": view["truncated"],
-        "marks": view["marks"],
-    }
-
-
-@router.get(
-    "/{artifact_id}/read-aloud/{index}",
-    response_class=Response,
-    responses={200: {"content": {"audio/mpeg": {}}}},
-)
-def read_aloud_audio(
-    index: int = PathParam(ge=0, le=10_000),
-    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
-    voice: str = Query(pattern=r"^[a-z]{2}-[a-z0-9-]{1,40}$"),
-    ctx: Any = Depends(_require_read),
-    svc: Any = Depends(_service),
-) -> Response:
-    """One part of a version read aloud, as MP3, once the background job has made it.
-
-    ``404 part_not_ready`` while the part is still being made (the plan says
-    which are ready), ``404 no_such_part`` past the last part. The response is
-    never cached by the browser, so a reader who loses access cannot replay it.
-    """
-    from app.file_response import DisconnectAwareFileResponse
-    from src.artifacts import read_aloud
-
-    _read_aloud_on()
-    _user, pub, level = ctx
-    number = _read_aloud_version(pub, level, version, svc)
-    chosen = read_aloud.voice(voice)
-    manifest = read_aloud.read_manifest(pub["id"], number, chosen.id) if chosen else None
-    texts = (manifest or {}).get("texts") or []
-    if manifest is not None and index >= len(texts):
-        raise HTTPException(status_code=404, detail={"error": "no_such_part", "message": "No such part."})
-    ready = (manifest or {}).get("ready") or []
-    path = read_aloud.part_path(pub["id"], number, chosen.id, index) if chosen else None
-    if (
-        path is None
-        or not read_aloud.text_current(manifest)
-        or index >= len(ready)
-        or not ready[index]
-        or not path.is_file()
-    ):
-        raise HTTPException(
-            status_code=404, detail={"error": "part_not_ready", "message": "This part is still being prepared."}
-        )
-    response = DisconnectAwareFileResponse(path, media_type="audio/mpeg")
-    response.headers["cache-control"] = "private, no-store"
     return response
 
 
@@ -2740,12 +2643,16 @@ def diff_versions(
 ):
     from fastapi.responses import PlainTextResponse, Response
 
-    _user, pub, level = ctx
+    user, pub, level = ctx
     a_raw, sep, b_raw = spec.partition("..")
     if not sep or not a_raw.isdigit() or not b_raw.isdigit():
         raise HTTPException(
             status_code=400, detail={"error": "invalid_content", "message": "diff spec must be '<a>..<b>'"}
         )
+    if not all(_version_readable(user, pub, int(n)) for n in (a_raw, b_raw)):
+        from src.artifacts.errors import NotFound
+
+        raise _translate(NotFound(f"no such version: v{a_raw} or v{b_raw}"))
     try:
         content_type, body = _diff(
             svc, pub["id"], int(a_raw), int(b_raw), fmt, include_query_sql=pub_access.at_least(level, "manage")
@@ -2974,6 +2881,9 @@ def authorize_and_mint_embed_codes(
 
         if not switch_value("artifact_viewer"):
             raise HTTPException(status_code=409, detail={"error": "artifact_viewer_disabled"})
+    for number in numbers:
+        if not _version_readable(user, pub, number):
+            raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
     if page_id is not None:
         _require_live_page_versions(pub, page_id, numbers)
     else:
@@ -3398,9 +3308,11 @@ def get_content(
     (``agent_read_level``).
     """
     from src.artifacts.agent_access import read_content
+    from src.brain_pages.access import require_version_shown
 
     user, pub, level = ctx
     try:
+        require_version_shown(user, pub, version)
         return read_content(
             svc,
             pub,

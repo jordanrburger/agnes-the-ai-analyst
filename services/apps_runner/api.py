@@ -24,22 +24,16 @@ logger = logging.getLogger(__name__)
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    """Run the kai-sandbox gateway's reconcile + deadline reaper for the life of
-    the process — only when a deployment configured the gateway (a key is
-    set); the `/apps/*` and `/sandboxes/*` halves need no background work.
-    Imported lazily: the gateway module is mounted at the bottom of this file
-    and reaches back into it for the Docker seam."""
-    from services.apps_runner import kai_sandbox_gateway as _gw
+    """Run the render and preview reconcile loops for the life of the process."""
     from services.apps_runner import preview_api as _preview
     from services.apps_runner import render_api as _render
 
-    task = asyncio.create_task(_gw.background_loop()) if _gw.enabled() else None
     render_task = asyncio.create_task(_render.reconcile_loop())
     preview_task = asyncio.create_task(_preview.reconcile_loop())
     try:
         yield
     finally:
-        for running in (task, render_task, preview_task):
+        for running in (render_task, preview_task):
             if running is not None:
                 running.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -359,6 +353,15 @@ def up(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header
     return {"status": "started"}
 
 
+_SETTLED_STATES = frozenset({"exited", "created", "dead"})
+_CLEAN_EXIT_CODES = frozenset({0, 143})
+
+
+def _stopped_cleanly(container) -> bool:
+    state = (container.attrs or {}).get("State") or {}
+    return container.status == "exited" and not state.get("OOMKilled") and state.get("ExitCode") in _CLEAN_EXIT_CODES
+
+
 @app.post("/apps/{slug}/stop")
 @_docker_errors
 def stop(slug: str, payload: dict = Body(...), x_runner_token: str | None = Header(default=None)):
@@ -375,7 +378,7 @@ def stop(slug: str, payload: dict = Body(...), x_runner_token: str | None = Head
         return {"status": "purged"}
     if c is None:
         return {"status": "absent"}
-    if payload.get("mode") == "pause":
+    if payload.get("mode") == "pause" and not _stopped_cleanly(c):
         c.pause()
         _safe_report("data_app.container_stop", {"slug": slug, "mode": "pause"})
         return {"status": "paused"}
@@ -391,6 +394,10 @@ def resume(slug: str, x_runner_token: str | None = Header(default=None)):
     c = _container(f"agnes-dataapp-{slug}")
     if c is None:
         raise HTTPException(status_code=404, detail="absent")
+    if c.status == "running":
+        return {"status": "running"}
+    if c.status in _SETTLED_STATES:
+        raise HTTPException(status_code=409, detail="not_paused")
     c.unpause()
     _safe_report("data_app.container_resume", {"slug": slug})
     return {"status": "running"}
@@ -535,7 +542,10 @@ def status(slug: str, serving: bool = False, x_runner_token: str | None = Header
 
     Any other Docker-reported state (``exited``, ``created``, ``restarting``,
     ``dead``, ...) for a container that still exists is folded into
-    ``"stopped"``; ``ready`` is only ever true for ``"running"``.
+    ``"stopped"``; ``ready`` is only ever true for ``"running"``. A
+    ``"stopped"`` answer also carries ``stopped_cleanly``: Docker reports
+    ``exited`` with exit code 0 or 143 (SIGTERM) and no OOM kill, the way a
+    host or daemon restart leaves an app it shut down.
     """
     _check_token(x_runner_token)
     c = _container(f"agnes-dataapp-{slug}")
@@ -548,6 +558,8 @@ def status(slug: str, serving: bool = False, x_runner_token: str | None = Header
     else:
         state = "stopped"
     result = {"container": state, "ready": _ready(c) if state == "running" else False}
+    if state == "stopped":
+        result["stopped_cleanly"] = _stopped_cleanly(c)
     if serving and state == "running":
         result["serving"] = _serving(c)
     return result
@@ -781,7 +793,7 @@ def job_status(slug: str, run_id: str, x_runner_token: str | None = Header(defau
         return {"container": "absent", "exit_code": None, "oom_killed": False}
     state = (getattr(c, "attrs", None) or {}).get("State") or {}
     status = str(state.get("Status") or c.status or "")
-    if status in ("running", "paused", "restarting", "removing"):
+    if status in ("created", "running", "paused", "restarting", "removing"):
         return {"container": "running", "exit_code": None, "oom_killed": False}
     code = state.get("ExitCode") if status in ("exited", "dead") else None
     return {
@@ -859,14 +871,3 @@ app.include_router(_render_router)
 from services.apps_runner.preview_api import router as _preview_router
 
 app.include_router(_preview_router)
-
-# The E2B-wire-compatible gateway the kai-agent turn engine's `keboola` sandbox
-# backend talks to (`/e2b/*`): the engine's e2b SDK creates, connects to and
-# drives sandboxes that are plain Docker containers of the sandbox image on
-# this host. Mounted as a sub-application because its control plane also lives
-# under `/sandboxes` and its data plane is a catch-all; the engine is pointed
-# at `http://apps-runner:8600/e2b`. Auth is its own (`X-API-KEY`, the shared
-# gateway key), not `X-Runner-Token`. See kai_sandbox_gateway.py.
-from services.apps_runner.kai_sandbox_gateway import gateway_app as _kai_gateway_app
-
-app.mount("/e2b", _kai_gateway_app)

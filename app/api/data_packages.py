@@ -474,8 +474,8 @@ async def create_data_package(
             example_questions=payload.example_questions,
             created_by=user.get("email") or user["id"],
         )
-    except (duckdb.ConstraintException, IntegrityError):
-        raise HTTPException(status_code=409, detail="slug_exists")
+    except (duckdb.ConstraintException, IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     _audit(
         conn,
         user["id"],
@@ -837,7 +837,7 @@ def _store_quality_report(pkg_id: str, body: bytes, user: dict) -> Dict[str, Any
             [{"type": "json_invalid", "loc": ("body",), "msg": "the body is not valid JSON", "input": None}]
         ) from exc
     try:
-        report = QualityReport.model_validate(payload)
+        report = QualityReport.model_validate(payload, context={"ingest": True})
     except ValidationError as exc:
         raise RequestValidationError(
             [{**err, "loc": ("body", *err["loc"])} for err in exc.errors(include_url=False, include_context=False)]

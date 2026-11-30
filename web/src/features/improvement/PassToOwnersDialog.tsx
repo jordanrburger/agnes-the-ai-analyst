@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { ConfirmAction } from '../../patterns'
 
 const PROPOSAL_BODY =
-  'The people who decide for this area see it first and approve or reject it. It is not approved automatically while it waits.'
+  'The people who decide for this domain see it first and approve or reject it. It is not approved automatically while it waits.'
 
 export interface PassToOwnersDialogProps {
   open: boolean

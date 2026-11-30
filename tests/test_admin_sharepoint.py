@@ -4674,6 +4674,31 @@ class TestBulkScopeAdd:
         assert coll.status_code == 200
         assert coll.json()["name"] == "One Big Site"
 
+    def test_collection_name_is_trimmed_and_a_blank_one_refused(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
+        _install_item_resolver(monkeypatch, {"Folder A": _folder_item("item-a", "Folder A")})
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="bulk-shared-padded-name")
+
+        blank = c.post(
+            f"{BASE}/{conn_id}/scopes/bulk",
+            json={"paths": ["Folder A"], "drive_id": "drv1", "collection": {"name": " \t\u200b "}},
+            headers=_auth(token),
+        )
+        assert blank.status_code == 400, blank.text
+        assert blank.json()["detail"]["error"] == "collection_name_empty"
+
+        padded = c.post(
+            f"{BASE}/{conn_id}/scopes/bulk",
+            json={"paths": ["Folder A"], "drive_id": "drv1", "collection": {"name": "  Padded Site  "}},
+            headers=_auth(token),
+        )
+        assert padded.status_code == 200, padded.text
+        collection_id = padded.json()["created"][0]["collection_id"]
+        coll = c.get(f"/api/collections/{collection_id}", headers=_auth(token))
+        assert coll.json()["name"] == "Padded Site"
+
     def test_collection_id_routes_to_an_existing_collection(self, seeded_app, monkeypatch):
         """``collection_id`` reuses an existing, live collection instead of
         minting one — the option a SECOND bulk-add call (a different
@@ -5211,6 +5236,10 @@ class TestConnectionClone:
             headers=_auth(token),
         )
         assert confirmed.status_code == 201, confirmed.text
+
+        bad = {"x" * 201: 422, "clone\u202etarget": 422, "clone\ntarget": 422, " \u200d ": 400, "": 400}
+        refused = {n: c.post(f"{BASE}/{conn_id}/clone", json={"name": n}, headers=_auth(token)) for n in bad}
+        assert {n: r.status_code for n, r in refused.items()} == bad
 
         r = c.post(f"{BASE}/{conn_id}/clone", json={"name": "clone-target"}, headers=_auth(token))
         assert r.status_code == 201, r.text
@@ -5992,7 +6021,7 @@ class TestSplitApply:
 
         r = c.post(
             f"{BASE}/{conn_id}/splits",
-            json={"n": 2, "target": {"name": "Whole Site"}},
+            json={"n": 2, "target": {"name": "  Whole Site  "}},
             headers=_auth(token),
         )
         assert r.status_code == 201, r.text

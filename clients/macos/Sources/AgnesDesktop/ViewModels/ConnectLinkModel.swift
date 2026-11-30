@@ -15,10 +15,14 @@ public enum ConnectProposal: Equatable, Sendable {
   case connect(InstanceOrigin)
   case signIn(InstanceOrigin)
   case switchServer(SwitchDetails)
+  case addServer(InstanceOrigin, profile: String)
+  case signInServer(InstanceOrigin, profile: String)
+  case switchToServer(InstanceOrigin, profile: String)
 
   public var origin: InstanceOrigin? {
     switch self {
     case .connect(let origin), .signIn(let origin): origin
+    case .addServer(let origin, _), .signInServer(let origin, _), .switchToServer(let origin, _): origin
     case .switchServer(let details): details.origin
     case .invalidLink, .cliUnavailable, .cliTooOld: nil
     }
@@ -49,8 +53,21 @@ public final class ConnectLinkModel: ObservableObject {
   }
 
   nonisolated static func decide(
-    origin: InstanceOrigin, status: AuthStatus, accountLabel: String
+    origin: InstanceOrigin, status: AuthStatus, accountLabel: String,
+    profiles: [CLIProfileRow] = [], activeProfile: String? = nil
   ) -> ConnectProposal? {
+    if case .unreported = status.server { return .cliTooOld }
+    if let active = profiles.first(where: { $0.name == activeProfile }) {
+      if active.origin == origin { return status.signedIn ? nil : .signIn(origin) }
+      if active.server == nil, !active.signedIn { return .connect(origin) }
+      if let known = profiles.first(where: { $0.origin == origin }) {
+        return known.signedIn
+          ? .switchToServer(origin, profile: known.name) : .signInServer(origin, profile: known.name)
+      }
+      return .addServer(
+        origin,
+        profile: AccountModel.signInProfile(for: origin, profiles: profiles, active: activeProfile))
+    }
     switch status.server {
     case .unreported:
       return .cliTooOld
@@ -139,9 +156,16 @@ public final class ConnectLinkModel: ObservableObject {
           return
         }
         guard !self.account.isBusy else { continue }
-        let target = SignInTarget(
-          server: origin, profile: self.profile, replace: current.replacesServer)
-        ran = await self.account.signIn(executable: executable, target: target)
+        switch current {
+        case .addServer(_, let profile), .signInServer(_, let profile):
+          ran = await self.account.signInServer(origin, executable: executable, profile: profile)
+        case .switchToServer(_, let profile):
+          ran = await self.account.switchProfile(to: profile, executable: executable)
+        case .connect, .signIn, .switchServer, .invalidLink, .cliUnavailable, .cliTooOld:
+          let target = SignInTarget(
+            server: origin, profile: self.profile, replace: current.replacesServer)
+          ran = await self.account.signIn(executable: executable, target: target)
+        }
       }
       guard !Task.isCancelled else { return }
       if let message = self.account.signInFailure {
@@ -164,6 +188,7 @@ public final class ConnectLinkModel: ObservableObject {
   }
 
   private func evaluate(_ origin: InstanceOrigin, executable: URL) async -> ConnectProposal? {
+    await account.refreshProfileList(executable: executable)
     guard let status = await account.loadAuthStatus(executable: executable) else {
       return .cliTooOld
     }
@@ -171,6 +196,8 @@ public final class ConnectLinkModel: ObservableObject {
     let identity = account.identity
     let label = [identity?.name, identity?.email, status.accountId]
       .compactMap { $0 }.first { !$0.isEmpty } ?? ""
-    return Self.decide(origin: origin, status: status, accountLabel: label)
+    return Self.decide(
+      origin: origin, status: status, accountLabel: label, profiles: account.profiles,
+      activeProfile: account.activeProfile)
   }
 }

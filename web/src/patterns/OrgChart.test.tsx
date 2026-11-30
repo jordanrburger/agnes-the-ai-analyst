@@ -129,11 +129,11 @@ describe('OrgChart lens', () => {
 
   it('dims the folded colleagues when no match hides among them', () => {
     const { unmount } = render(<Stubbed below={1} />)
-    const stub = screen.getByText('+ 2 more here').closest('[data-more]')
+    const stub = screen.getByText('2 more').closest('[data-more]')
     expect(stub?.hasAttribute('data-muted')).toBe(true)
     unmount()
     render(<Stubbed below={2} />)
-    const lit = screen.getByText('+ 2 more here').closest('[data-more]')
+    const lit = screen.getByText('2 more').closest('[data-more]')
     expect(lit?.hasAttribute('data-muted')).toBe(false)
   })
 })

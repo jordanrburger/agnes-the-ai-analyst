@@ -66,6 +66,7 @@ from src.wallet.control_audit import ControlAudit, ControlAuditFailed
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 from src.wallet.mandates import MandateRefused, effective_status, parse_usd
 from src.wallet.networks import BASE
+from src.people.text import matches_all, terms
 from src.wallet.notices import render_notice
 from src.wallet.purchase_semantics import DeliveryOutcome, PaymentState, delivery_outcome
 from src.wallet.refusals import WalletRefused
@@ -78,6 +79,7 @@ router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-finance"])
 
 _wallet_manager = require_resource_access(ResourceType.WALLET, "default")
 _wallet_reader = require_any_resource_access(ResourceType.WALLET, WALLET_READ_IDS)
+_NOTICE_SCAN_BATCH = 500
 
 _CSV_COLUMNS = (
     "purchase_id",
@@ -245,6 +247,7 @@ class AppliedPurchaseFilters(BaseModel):
     state: list[PaymentState] | None = None
     since: datetime | None = None
     until: datetime | None = None
+    q: str | None = None
 
 
 class FinancePurchasePage(BaseModel):
@@ -670,6 +673,7 @@ def _applied_filters(
     states: list[str],
     since: datetime | None,
     until: datetime | None,
+    q: str | None = None,
 ) -> dict[str, Any]:
     raw = {
         "user_id": user_id,
@@ -679,6 +683,7 @@ def _applied_filters(
         "state": sorted(set(states)) or None,
         "since": since,
         "until": until,
+        "q": " ".join((q or "").split()) or None,
     }
     return {k: v for k, v in raw.items() if v not in (None, "")}
 
@@ -1188,6 +1193,7 @@ def list_wallet_purchases(
     state: list[PaymentState] = Query(default_factory=list),
     since: datetime | None = None,
     until: datetime | None = None,
+    q: str | None = Query(default=None, max_length=200),
     sort: Literal["reserved_at", "amount"] = "reserved_at",
     order: Literal["desc", "asc"] = "desc",
     cursor: str | None = Query(default=None, max_length=1024),
@@ -1199,12 +1205,13 @@ def list_wallet_purchases(
 
     Pages are keyset-paged: pass `next_cursor` back as `cursor` with the same filters, sort and order; a cursor
     reused under other filters is refused with `422 invalid_cursor`. `last_page` is true when nothing follows.
-    `since` and `until` bound the reservation date (UTC, `until` exclusive). `format=csv` streams every matching
+    `since` and `until` bound the reservation date (UTC, `until` exclusive). `q` keeps the purchases whose merchant,
+    purpose, agent or Funding User holds every word, ignoring case and accents. `format=csv` streams every matching
     purchase from one snapshot, uncapped, with the filters and the snapshot time (`X-Export-As-Of`) on every row.
     `purpose` and `url` are untrusted text written by an agent or a Merchant.
     """
     since, until = _utc(since), _utc(until)
-    applied = _applied_filters(user_id, agent_id, merchant_id, mandate_id, list(state), since, until)
+    applied = _applied_filters(user_id, agent_id, merchant_id, mandate_id, list(state), since, until, q)
     purchase_filter = PurchaseFilter(
         user_id=user_id or None,
         agent_id=agent_id or None,
@@ -1213,6 +1220,7 @@ def list_wallet_purchases(
         states=tuple(applied.get("state") or ()),
         since=since,
         until=until,
+        q=applied.get("q"),
     )
     if format == "csv":
         return _stream_purchases(purchase_filter, sort, order, applied)
@@ -1296,6 +1304,31 @@ def get_wallet_person(user_id: str, _actor: dict = Depends(_wallet_reader)):
     return PersonRef(id=user_id, name=user["name"], email=user["email"], deleted=False)
 
 
+def _matching_notices(
+    repo: Any,
+    wanted: list[str],
+    *,
+    limit: int,
+    kind: str | None,
+    status: str | None,
+    before: datetime | None,
+    before_id: str | None,
+) -> list[dict[str, Any]]:
+    kept: list[dict[str, Any]] = []
+    while True:
+        batch = repo.list_notices(
+            limit=_NOTICE_SCAN_BATCH, kind=kind, before=before, before_id=before_id, status=status
+        )
+        for row in batch:
+            if matches_all(" ".join(render_notice(row["kind"], row["payload"])), wanted):
+                kept.append(row)
+                if len(kept) == limit:
+                    return kept
+        if len(batch) < _NOTICE_SCAN_BATCH:
+            return kept
+        before, before_id = batch[-1]["created_at"], batch[-1]["id"]
+
+
 @router.get("/notices", response_model=WalletNotices)
 def list_wallet_notices(
     request: Request,
@@ -1304,6 +1337,7 @@ def list_wallet_notices(
     status: str | None = None,
     before: datetime | None = None,
     before_id: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
     actor: dict = Depends(_wallet_reader),
 ):
     """Every Agent Wallet notice, delivered or not, newest first.
@@ -1312,6 +1346,8 @@ def list_wallet_notices(
     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to
     `open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:
     pass the `created_at` and `id` of the last notice of the previous page to get the next, older one.
+    `q` keeps the notices whose title or message holds every word, ignoring case and accents; the cursor works the
+    same way under it.
     `incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.
     Title, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or
     `activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says
@@ -1320,7 +1356,13 @@ def list_wallet_notices(
     if status is not None and status not in NOTICE_STATUS_SQL:
         raise HTTPException(status_code=422, detail={"code": "invalid_status", "allowed": list(NOTICE_STATUS_SQL)})
     repo = wallet_repo()
-    rows = repo.list_notices(limit=limit, kind=kind, before=before, before_id=before_id, status=status)
+    wanted = terms(q or "")
+    if wanted:
+        rows = _matching_notices(
+            repo, wanted, limit=limit, kind=kind, status=status, before=before, before_id=before_id
+        )
+    else:
+        rows = repo.list_notices(limit=limit, kind=kind, before=before, before_id=before_id, status=status)
     context = _NoticeContext(repo, rows)
     return {"notices": [context.view(row) for row in rows], "can_manage_notices": _can_manage_notices(request, actor)}
 

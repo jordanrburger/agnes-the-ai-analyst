@@ -4027,6 +4027,7 @@ def extraction_breakdown(
 
     now = datetime.now(timezone.utc)
     runs = extraction_runs_repo().list_full_for_connection(connection_id, since=since_dt, until=until_dt)
+    pruned = extraction_runs_repo().pruned_runs(connection_id, since=since_dt, until=until_dt)
 
     scalars = _breakdown_scalars(runs, now=now)
     failures = _breakdown_failures(runs)
@@ -4067,6 +4068,7 @@ def extraction_breakdown(
             "considered": scalars["runs_considered"],
             "with_report": scalars["runs_with_report"],
             "progress_only": scalars["runs_progress_only"],
+            "pruned": pruned,
             "note": (
                 "counters below use each run's REPORT when it finished normally, and its live "
                 "PROGRESS checkpoint otherwise (an interrupted run whose worker died before writing "

@@ -20,6 +20,7 @@ import { useUrlSearchTerm } from '../../patterns/listState'
 import { pluralize } from '../../patterns/pluralize'
 import { accessHref, membershipSourceLabel } from '../admin-user-detail/sections'
 import { jobRunMark } from '../data-app-detail/present'
+import { appDetailPage } from '../data-app-detail/paths'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
@@ -39,7 +40,7 @@ export function accountName(account: { name?: string | null; email: string }): s
 }
 
 export function boundAppHref(slug: string): string {
-  return `/apps/detail/${encodeURIComponent(slug)}`
+  return appDetailPage(slug, true)
 }
 
 export function scopeWords(scope: string): string {

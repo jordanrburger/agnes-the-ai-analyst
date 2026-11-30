@@ -80,3 +80,40 @@ def test_a_file_only_reader_sees_no_collection_groups(seeded_app):
     assert page.status_code == 200, page.text
     assert page.json()["via_collection"] is False
     assert page.json()["collection_shared_with"] == []
+
+
+def test_a_file_that_became_a_table_names_it_to_whoever_may_query_it(seeded_app):
+    from src.repositories import corpus_files_repo, resource_grants_repo, table_registry_repo
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    client = seeded_app["client"]
+    file_id = _file("api-file-table")
+    corpus_id = corpus_files_repo().get(file_id)["corpus_id"]
+    table_id = f"collection_{corpus_id}_stock_{file_id.replace('cf_', '')[:8]}"
+    table_registry_repo().register(
+        id=table_id,
+        name=table_id,
+        source_type="collection",
+        bucket=corpus_id,
+        source_table=table_id,
+        query_mode="local",
+        description="Uploaded file stock in collection Q3 reports",
+        registered_by="ingest",
+    )
+    corpus_files_repo().set_status(
+        file_id, status="indexed", detail={"kind": "tabular", "derived_table_ids": [table_id, "gone_table"]}
+    )
+    url = f"/api/library/collections/api-file-table/files/{file_id}"
+
+    body = client.get(url, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["tables"] == [{"id": table_id, "query_name": table_id}]
+    catalog = client.get("/api/catalog/tables", headers=_auth(seeded_app["admin_token"])).json()
+    listed = next(t for t in catalog["tables"] if t["id"] == table_id)
+    assert (listed["display_name"], listed["query_name"]) == ("stock", table_id)
+
+    group = user_groups_repo().create(name="File table readers test", created_by="admin1")
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="admin1")
+    resource_grants_repo().create(group["id"], "corpus_file", file_id, assigned_by="admin1")
+    page = client.get(url, headers=_auth(seeded_app["analyst_token"]))
+    assert page.status_code == 200, page.text
+    assert page.json()["tables"] == []

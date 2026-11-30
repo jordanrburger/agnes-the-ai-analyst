@@ -40,6 +40,7 @@ class GatePrincipal:
     internal_readable: Callable[[str], bool]
     source_path_refusal: Callable[[str, str, str], Refusal | None]
     not_in_stack_message: Callable[[str, str], str] | None = None
+    not_ready_message: Callable[[str], str | None] | None = None
 
 
 def catalog_unavailable_refusal() -> Refusal:
@@ -52,10 +53,20 @@ def _metadata_refusal() -> Refusal:
     return Refusal("sql_catalog_metadata", 400, _CATALOG_METADATA_MESSAGE)
 
 
+def _not_ready(name: str, principal: GatePrincipal) -> Refusal | None:
+    if principal.not_ready_message is None:
+        return None
+    message = principal.not_ready_message(name)
+    return Refusal("sql_table_not_ready", 400, message, subject=name) if message else None
+
+
 def _not_in_stack(name: str, principal: GatePrincipal, lookup: str | None = None) -> Refusal:
     from src.query_error_hints import source_system_path_hint
     from src.rbac import table_not_in_stack_message
 
+    not_ready = _not_ready(lookup or name, principal)
+    if not_ready is not None:
+        return not_ready
     if principal.not_in_stack_message is not None:
         message = principal.not_in_stack_message(name, lookup or name)
     else:
@@ -69,6 +80,9 @@ def _unknown_relation(written: str, principal: GatePrincipal) -> Refusal:
 
     if not principal.is_admin:
         return _not_in_stack(written, principal)
+    not_ready = _not_ready(written, principal)
+    if not_ready is not None:
+        return not_ready
     return Refusal(
         "sql_reference_not_found",
         400,

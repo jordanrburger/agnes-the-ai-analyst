@@ -652,6 +652,21 @@ def _pin_session_time_zone(dbapi_connection, connection_record) -> None:
 def create_pg_engine(url: str | sa.URL, **kwargs: Any) -> sa.Engine:
     engine = sa.create_engine(url, hide_parameters=True, **kwargs)
     sa.event.listen(engine, "connect", _pin_session_time_zone)
+    from src.request_memo import (
+        note_checkin,
+        note_commit,
+        note_cursor_execute,
+        note_cursor_executed,
+        note_rollback,
+        note_savepoint_rollback,
+    )
+
+    sa.event.listen(engine, "before_cursor_execute", note_cursor_execute)
+    sa.event.listen(engine, "after_cursor_execute", note_cursor_executed)
+    sa.event.listen(engine, "commit", note_commit)
+    sa.event.listen(engine, "rollback", note_rollback)
+    sa.event.listen(engine, "rollback_savepoint", note_savepoint_rollback)
+    sa.event.listen(engine.pool, "checkin", note_checkin)
     return engine
 
 

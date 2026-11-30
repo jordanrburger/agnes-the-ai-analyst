@@ -92,7 +92,11 @@ def _pub(**over: Any) -> dict:
     return base
 
 
-def test_record_read_is_off_by_default():
+def test_record_read_is_off_by_default(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
     reads = _FakeReads()
     svc = _service(_pub(readership_enabled=False), reads=reads)
 

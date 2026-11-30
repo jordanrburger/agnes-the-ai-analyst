@@ -10,12 +10,14 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import (
+    DataAppServiceAccountRef,
     _delete_data_app_row,
     _feature_gate,
     _get_db,
     _get_row_or_404,
     _revoke_job_credentials,
     _runner,
+    _service_account_ref,
     release_op_lease,
     require_op_lease,
     revoke_app_credentials_or_raise,
@@ -67,6 +69,10 @@ class AdminAppRow(BaseModel):
     tables: int = 0
     trashed_at: datetime | None = None
     trashed_by_email: str | None = None
+    service_account: DataAppServiceAccountRef | None = Field(
+        default=None,
+        description="The service account a service app runs as, with its name; null for every other app.",
+    )
 
 
 class AdminUsageResponse(BaseModel):
@@ -114,6 +120,7 @@ class GcCandidate(BaseModel):
 
 class GcResponse(BaseModel):
     dry_run: bool
+    trash: bool = False
     idle_days: int
     candidates: list[GcCandidate]
     deleted: list[str]
@@ -209,6 +216,7 @@ def _list_apps(*, include_trashed: bool = False, trashed_only: bool = False) -> 
 @router.get("/usage", response_model=AdminUsageResponse)
 def admin_data_apps_usage(
     days: int | None = Query(default=None, ge=1, le=MAX_DAYS),
+    service: bool = Query(default=False, description="Only service apps: hosted apps bound to a service account."),
     _admin: dict = Depends(require_admin),
 ) -> AdminUsageResponse:
     _feature_gate()
@@ -216,6 +224,8 @@ def admin_data_apps_usage(
         days = None
     since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
     rows = _list_apps(include_trashed=True)
+    if service:
+        rows = [r for r in rows if service_account_of(r) is not None]
     emails = _owner_emails(rows)
     trasher_emails = users_repo().get_by_ids(list({r["trashed_by"] for r in rows if r.get("trashed_by")}))
     every_open = counts_every_open()
@@ -253,11 +263,15 @@ def admin_data_apps_usage(
                 trashed_by_email=(trasher_emails.get(r["trashed_by"]) or r["trashed_by"])
                 if r.get("trashed_by")
                 else None,
+                service_account=_service_account_ref(service_account_of(r)),
             )
         )
     apps.sort(key=lambda a: (a.idle_days is None, -(a.idle_days or 0)))
     log_safe(
-        user_id=_admin["id"], action="data_app.admin_apps_read", resource="data_app:*", params={"count": len(apps)}
+        user_id=_admin["id"],
+        action="data_app.admin_apps_read",
+        resource="data_app:*",
+        params={"count": len(apps), "service": service},
     )
     return AdminUsageResponse(apps=apps, total=len(apps), days=days)
 
@@ -466,6 +480,7 @@ async def collect_idle_data_apps(
     )
     return GcResponse(
         dry_run=payload.dry_run,
+        trash=payload.trash,
         idle_days=window_days,
         candidates=candidates[:MAX_GC_PER_RUN] if payload.dry_run else candidates,
         deleted=deleted,

@@ -22,6 +22,8 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
+from app.coordination.base import CoordinationUnavailable
+from app.coordination.memory import MemoryCoordinationBackend
 from src.artifacts.errors import ArtifactError
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
@@ -88,8 +90,9 @@ class FakeRunner:
         return outcome
 
 
-class FakeCache:
+class FakeCache(MemoryCoordinationBackend):
     def __init__(self) -> None:
+        super().__init__()
         self.values: dict[str, str] = {}
         self.ttls: dict[str, int] = {}
 
@@ -795,6 +798,155 @@ def test_two_viewer_refreshes_of_one_reader_share_its_four_query_slots(svc, repo
     assert set(outs) == {first["id"], second["id"]}
     for out in outs.values():
         assert all(out["results"][f"q{i}"]["rows"] == [[i]] for i in range(8))
+
+
+def test_a_second_refresh_by_the_same_reader_joins_the_running_one(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    from src.artifacts import fetch_live
+
+    pub = _artifact(svc, repos, mode="viewer")
+    other = {"id": "u1", "email": "a@example.com", "groups": []}
+    started, proceed, joined = threading.Event(), threading.Event(), threading.Event()
+    plain_run, plain_wait = runner.run, fetch_live._wait_for
+
+    def run(sql, **kwargs):
+        if kwargs["user"]["id"] == VIEWER["id"]:
+            started.set()
+            assert proceed.wait(30)
+        return plain_run(sql, **kwargs)
+
+    def wait_for(*args, **kwargs):
+        joined.set()
+        return plain_wait(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    monkeypatch.setattr(fetch_live, "_wait_for", wait_for)
+    outs: dict[str, dict] = {}
+
+    def refresh(label: str) -> None:
+        outs[label] = live.refresh_viewer(pub, viewer=VIEWER)
+
+    first = threading.Thread(target=refresh, args=("first",), daemon=True)
+    second = threading.Thread(target=refresh, args=("second",), daemon=True)
+    try:
+        first.start()
+        assert started.wait(30)
+        second.start()
+        assert joined.wait(30)
+        outs["other"] = live.refresh_viewer(pub, viewer=other)
+    finally:
+        proceed.set()
+        first.join(60)
+        if second.ident is not None:
+            second.join(60)
+    assert not first.is_alive() and not second.is_alive()
+    readers = [call["user"]["id"] for call in runner.calls]
+    assert readers.count(VIEWER["id"]) == len(QUERIES)
+    assert readers.count(other["id"]) == len(QUERIES)
+    assert outs["first"]["refreshed"] is True
+    assert outs["second"]["refreshed"] is False
+    assert outs["second"]["results"]["revenue"]["rows"] == [[1]]
+    assert outs["other"]["refreshed"] is True
+
+
+def test_a_refresh_that_does_not_join_runs_its_own_queries_while_another_runs(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    pub = _artifact(svc, repos, mode="viewer")
+    started, proceed = threading.Event(), threading.Event()
+    plain_commit = live._commit_viewer_refresh
+    commits = {"n": 0}
+
+    def commit(*args, **kwargs):
+        commits["n"] += 1
+        if commits["n"] == 1:
+            started.set()
+            assert proceed.wait(30)
+        return plain_commit(*args, **kwargs)
+
+    monkeypatch.setattr(live, "_commit_viewer_refresh", commit)
+    outs: dict[str, dict] = {}
+
+    def browser() -> None:
+        outs["browser"] = live.refresh_viewer(pub, viewer=VIEWER)
+
+    first = threading.Thread(target=browser, daemon=True)
+    try:
+        first.start()
+        assert started.wait(30)
+        outs["monitoring"] = live.refresh_viewer(pub, viewer=VIEWER, join_running=False)
+    finally:
+        proceed.set()
+        first.join(60)
+    assert not first.is_alive()
+    assert outs["browser"]["results"]["revenue"]["rows"] == [[1]]
+    assert outs["monitoring"]["refreshed"] is True
+    assert outs["monitoring"]["results"]["revenue"]["rows"] == [[1]]
+    assert [call["user"]["id"] for call in runner.calls] == [VIEWER["id"]] * (2 * len(QUERIES))
+
+
+def test_a_refresh_waiting_on_one_that_fails_runs_the_queries_itself(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    from src.artifacts import fetch_live
+
+    pub = _artifact(svc, repos, mode="viewer")
+    started, proceed, joined = threading.Event(), threading.Event(), threading.Event()
+    plain_commit, plain_wait = live._commit_viewer_refresh, fetch_live._wait_for
+    commits = {"n": 0}
+
+    def commit(*args, **kwargs):
+        commits["n"] += 1
+        if commits["n"] == 1:
+            started.set()
+            assert proceed.wait(30)
+            raise RuntimeError("the first run died before it committed")
+        return plain_commit(*args, **kwargs)
+
+    def wait_for(*args, **kwargs):
+        joined.set()
+        return plain_wait(*args, **kwargs)
+
+    monkeypatch.setattr(live, "_commit_viewer_refresh", commit)
+    monkeypatch.setattr(fetch_live, "_wait_for", wait_for)
+    outs: dict[str, object] = {}
+
+    def refresh(label: str) -> None:
+        try:
+            outs[label] = live.refresh_viewer(pub, viewer=VIEWER)
+        except RuntimeError as exc:
+            outs[label] = exc
+
+    first = threading.Thread(target=refresh, args=("first",), daemon=True)
+    second = threading.Thread(target=refresh, args=("second",), daemon=True)
+    try:
+        first.start()
+        assert started.wait(30)
+        second.start()
+        assert joined.wait(30)
+    finally:
+        proceed.set()
+        first.join(60)
+        if second.ident is not None:
+            second.join(60)
+    assert not first.is_alive() and not second.is_alive()
+    assert isinstance(outs["first"], RuntimeError)
+    assert isinstance(outs["second"], dict) and outs["second"]["refreshed"] is True
+    assert [call["user"]["id"] for call in runner.calls] == [VIEWER["id"]] * (2 * len(QUERIES))
+
+
+def test_a_guard_left_by_a_dead_refresh_expires_and_the_next_refresh_runs(svc, repos, live, runner, cache, monkeypatch):
+    import time
+
+    pub = _artifact(svc, repos, mode="viewer")
+    ttl_s = live._viewer_run_lease_ttl_s()
+    assert cache.lease_acquire(live._viewer_run_lease(pub, VIEWER), "a-run-whose-process-died", ttl_s=ttl_s)
+    expired = time.monotonic() + ttl_s + 1
+    monkeypatch.setattr(cache, "_now", lambda: expired)
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert out["refreshed"] is True
+    assert [call["user"]["id"] for call in runner.calls] == [VIEWER["id"]] * len(QUERIES)
 
 
 def _viewer_query_limits(monkeypatch, **limits) -> dict:
@@ -1910,7 +2062,11 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
             release.wait(10)
         return value
 
+    def coordination_down(*args, **kwargs):
+        raise CoordinationUnavailable("coordination is down")
+
     monkeypatch.setattr(live, "_viewer_entry_at", cached)
+    monkeypatch.setattr(cache, "lease_acquire", coordination_down)
     older = threading.Thread(name="older", target=refresh_as, args=("older",))
     older.start()
     assert in_gap.wait(10)

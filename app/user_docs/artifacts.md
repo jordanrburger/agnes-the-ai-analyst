@@ -442,6 +442,9 @@ goes away when you publish or discard the working copy.
   shows, so the look does not change when the design system is updated; when a
   newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
   A design system without a dark look is shown light, even on a dark screen.
+  Opened in Agnes, a page with a dark look follows your Agnes theme (light, dark,
+  or your screen's when you chose System), in the reading view, on its Pages and when
+  you compare versions; a change of theme shows the next time you open it.
   **None** removes it. **Preview** and the published page use exactly this look.
   If you publish through the CLI or an agent, they can name a different design
   system than the header: Agnes refuses that (`design_system_conflict`) instead of
@@ -750,7 +753,7 @@ and the inline **Sharing** section also say who will get the numbers:
   changes nobody sees the data, also the people you add now. Where your admin
   has turned on **Live data decided per person**, a person is not in this list:
   only that person does not see the data, and everyone else keeps it.
-- In **Share** on the open artifact, an admin can then choose **Allow data…** for the people who need data approval,
+- In **Share**, an admin can then choose **Allow data…** for the people who need data approval,
   and who of them when there are several. The dialog lists every table and view the service account reads for this
   artifact; they see everything it reads from them, also when a view behind the
   same name changes later. **Share and allow data** saves it, with an end date if
@@ -763,9 +766,8 @@ and the inline **Sharing** section also say who will get the numbers:
   an admin allows the data again.
 - **Save** adds everyone it can. People who need data approval are left out,
   keep the access they had and stay listed with what to do: an admin
-  allows them the data in **Share** on the open artifact, where **Live data
-  decided per person** is on, or
-  adds them to a group the account may serve. A group or Everyone the account may
+  allows them the data in **Share**, where **Live data decided per person** is
+  on, or adds them to a group the account may serve. A group or Everyone the account may
   not serve is still refused, and then nothing is saved. When nothing could be
   saved, **Save** is disabled and says why. If the check fails, choose **Try
   again** or save: saving checks it too.
@@ -885,6 +887,11 @@ know, `https://<reader address>/p/<share id>`, keeps working.
   in a moment".
 - Add `?lang=en` (any language code) to the readable link or the reader link to
   open a document written in two languages in that language.
+- A reader link ends in a letter or a digit, never in `_` or `-`, because chat
+  apps and editors often leave a trailing `_` or `-` out of a link they make
+  clickable. Older links can still end in one: if a pasted
+  link says it opens nothing for you, or the app says you can't open the
+  artifact, compare its end with the original.
 
 Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
 send the readable link. **Copy link** in the artifact viewer, the Artifacts
@@ -1663,7 +1670,13 @@ floor an admin sets for the instance (every 60 seconds by default); a shorter
 interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
-at that time.
+at that time. While a refresh is running, *Refresh data* says *Refreshing
+data…* and stays off until it finishes. A reload or a second tab that has no
+numbers yet waits for that refresh instead of starting another one; a tab
+that already has numbers shows those and does not wait. If the refresh runs
+longer than the waiting limit (three minutes unless an admin changed the
+query time limit), the waiting tab stops and shows the numbers it has so far;
+refresh it again once the first refresh is done.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
@@ -1671,7 +1684,8 @@ approved definition, and each number is marked *verified* only while the
 approval still stands, the data behind it can be traced and it is fresh
 enough. A number from your own SQL is never verified; if the approval is
 revoked or the metric changes, its rows are withheld until you publish a new
-version. Readers open *Check numbers* in the document menu to see, on a page
+version. A withheld number's tile says why it is empty, for example that the
+certified query changed after it was certified. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
 is and when it expires. This works the same in shared and per-reader reports:
 a number is verified because of how it is computed, not because of who looks.
@@ -1713,7 +1727,8 @@ report that uses each reader's own access, so what they may see still
 applies. Numbers from your own SQL stay marked *Not verified*. A period
 someone already picked is answered from a short-lived cache, and each new one
 counts against the report's hourly limit. From the command line use `agnes
-artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`. A
+artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`; a
+relative date is written `--param from=date:months_ago:12`. A
 read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
@@ -1727,6 +1742,19 @@ fit (the error names the parameter). While an admin has metric governance turned
 off, the report does not take over a new certification. You get one Inbox
 notification when a query your reports use is certified again: who certified it,
 what changed and which of your reports use it. You do not have to do anything.
+
+A date parameter can move with the day instead of staying on the publish day.
+Write it as `"today"`, `{"days_ago": N}`, `{"months_ago": N}` (the first day of
+the month N months ago, `0` is this month), `{"month_end_ago": N}` (the last day
+of that month, `1` is the end of last month) or `{"year_start": N}` (1 January N
+years ago). A negative N looks forward: `{"months_ago": -1}` is the first day of
+next month. Dates are counted in UTC and worked out again at every refresh, so a
+"current pipeline" with `"as_of": "today"` or "the last 12 closed months" with
+`"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` stays current
+without publishing again. When a new UTC day changes the resolved dates, the
+numbers of the earlier dates are hidden and the entry is refreshed when the
+report is opened; while an admin has metric governance turned off they can stay
+hidden until it is turned on again.
 
 To keep a report on the version that is certified today, use **Lock version** next
 to the query in the report's **Data** settings (owners and Editors). The report then keeps that
@@ -1745,6 +1773,10 @@ reads inputs from MCP tools works in a report that uses each reader's own
 access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
 who is not signed in to the source sees a link to connect instead of numbers.
 Such a query cannot be used with shared data.
+When a column the query reads is missing in every row the source returned to a
+reader, that reader still sees the number, but it is *Not verified* and the
+report names the column, for example `sales.amount`. Another reader with a full
+answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
@@ -1821,6 +1853,15 @@ or not the report shows its document menu:
   calls to the tool for today (the day is counted in UTC). It keeps showing
   the numbers from its last refresh, with their date, until they expire,
   which is at most two refresh periods after that refresh.
+
+The **Connect** link shows once per tool, however many numbers on the report
+need it. When several numbers hit the daily limit, the artifact viewer dates
+that notice from the oldest of them.
+
+When a tool answers that it has too many requests and says how long to wait,
+the refresh waits that long and asks again, as long as the wait ends within
+the refresh's time limit, so the numbers can take a few seconds longer to
+appear instead of failing.
 
 When the last refresh failed for a passing reason, such as the tool being
 slow or busy, the report keeps showing the last numbers it had, with their
@@ -2037,8 +2078,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default — or on every artifact you can see, where your
-administrator has turned on open counts), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, unless your
+administrator has turned off open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
@@ -2115,6 +2156,8 @@ channel that has one, enter the header again or remove it. After a URL change,
 **Send test** checks the new receiver. On the command line:
 `agnes artifact channel update NAME --url URL`.
 
+When a watch hands a change to your agent, the run works from titles and text other people wrote. It can read with your access and tell you about the change, but it cannot use your approvals in advance, change settings, write memory, use web access or tools of outside servers, or hand work to another agent.
+
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
@@ -2125,6 +2168,9 @@ own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
 again, and the table lists only its name. The value is sent with the test too.
+While the artifact's owner is deactivated its webhooks send no notices; they send
+again once the account is active or the artifact has a new owner. **Send test**
+still sends.
 
 To reuse a channel you already set up on your watches page, your agent or a URL,
 select **Use a saved watch channel** in the same section instead of pasting the URL
@@ -2250,6 +2296,16 @@ the window waits for **Play**. A password-protected public link asks for its pas
 inside the viewer: **Enter password** opens the password page, and once it is
 unlocked you are back in the viewer.
 
+On a phone or tablet the whole page scrolls with the artifact, so the browser's
+toolbar can hide while you read, as it does on other sites. This works for
+artifacts with a simple layout. An artifact whose layout depends on the screen
+height, that has parts pinned in place while the rest scrolls, that sets the
+height of its page or uses percentage heights, that has a box which clips or
+scrolls its own content, or that has collapsible sections or dialogs keeps
+scrolling inside its own frame instead, so none of its content is cut off; so
+does any artifact while a side panel is open beside it on a tablet, and while
+it is presented.
+
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
 refresh may run when the author limits how often it refreshes, how a refresh
@@ -2287,7 +2343,10 @@ artifact's own bar above it. In a space, **Open map** under **Contents** shows t
 the space over the page; click a document on it to open it.
 Drag the edge of **Contents** or of
 the side panel to make it wider or narrower (or focus the edge and use the arrow
-keys); the width is remembered, and a double click puts it back. While {{ brand }}
+keys); the width is remembered, and a double click puts it back. The document
+always keeps at least 360 pixels, so with the side panel open on a smaller
+screen **Contents** stops widening sooner; close the side panel or narrow it to
+make room. While {{ brand }}
 is restarting, the open document stays as it is, with anything you typed into it;
 a note says {{ brand }} is restarting or cannot be reached and goes away when it is back.
 
@@ -2348,7 +2407,7 @@ ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
-Where your admin has turned on better search, a search with several words finds
+Where better search is on (your admin can change it), a search with several words finds
 artifacts that contain any of them, not only those with every word, so a
 question in your own words still finds the document; the best match comes
 first. Put words in quotes to search for an exact phrase, and put a minus in
@@ -2537,8 +2596,6 @@ chat history like any other.
 - **Every write asks.** {{ brand }} can comment, reply or publish a new
   version from this conversation, but each write waits for your
   **approval** first — there is no *Allow for session* here.
-- **No handing off to other agents.** A conversation about an artifact answers
-  on its own; it does not pass your question to another agent.
 - **The Editor's settings follow the conversation.** If an agent is pinned
   to the artifact, {{ brand }} answers with that agent's instructions,
   including the format and structure it asks for. When
@@ -2706,6 +2763,9 @@ agnes artifact link add <id> <other-id>
 agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
 agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
+
+Use `agnes artifact list --json` to see owner names and other values shortened
+with an ellipsis in the table.
 
 When the artifact's current version is pinned to an older one, publishing a new version
 succeeds but readers keep seeing the pinned one. `agnes artifact update` and

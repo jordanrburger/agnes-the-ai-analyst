@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
+import { guardOn } from '../../bootstrap'
 import { AppLink, Note } from '../../patterns'
 import { agentKeys, personalAgentApi, type AgentSettings } from '../personal-agent/api'
 
@@ -22,13 +23,14 @@ export function usePersonalAgentSettings(
   enabled: boolean,
 ): PersonalAgentState {
   const client = personalAgentApi(api)
+  const [personalOn] = useState(() => guardOn('personal_artifact_agent'))
   const status = useQuery({
     queryKey: agentKeys.status,
     queryFn: client.status,
-    enabled,
+    enabled: enabled && personalOn,
     retry: false,
   })
-  const mine = enabled && status.data?.agent_id === agentId
+  const mine = enabled && personalOn && status.data?.agent_id === agentId
   const settings = useQuery({
     queryKey: agentKeys.settings,
     queryFn: client.settings,

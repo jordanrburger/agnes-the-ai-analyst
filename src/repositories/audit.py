@@ -9,6 +9,7 @@ import duckdb
 
 from src.audit_events import OWNER_ONLY_ACTIONS
 from src.audit_context import (
+    apply_admin_bypass_attribution,
     apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
@@ -146,6 +147,7 @@ class AuditRepository:
         # through); mirrored verbatim in audit_pg.py.
         user_id, params = apply_view_as_attribution(user_id, params)
         client_kind, params = apply_broker_replay_attribution(client_kind, params)
+        params = apply_admin_bypass_attribution(params)
         self.conn.execute(
             """INSERT INTO audit_log
                (id, timestamp, user_id, action, resource, params, result, duration_ms,

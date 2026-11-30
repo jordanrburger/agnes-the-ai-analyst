@@ -63,6 +63,7 @@ class CollectionPageResponse(BaseModel):
     files_total_all: int
     files_indexed_total: int
     single_file: CollectionPageFile | None = None
+    is_folder: bool = False
     opens_as_file: bool = False
     files: list[CollectionPageFile]
     files_total: int
@@ -182,6 +183,7 @@ def _page_out(state: dict[str, Any]) -> CollectionPageResponse:
         files_total_all=state["files_total_all"],
         files_indexed_total=state["files_indexed_total"],
         single_file=_file_out(col, single) if single else None,
+        is_folder=state["is_folder"],
         opens_as_file=bool(state.get("opens_as_file")),
         files=files,
         files_total=state["files_total"],

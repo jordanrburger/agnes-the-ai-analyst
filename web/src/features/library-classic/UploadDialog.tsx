@@ -84,12 +84,15 @@ function UploadForm({
     try {
       let collection: CreatedCollection
       if (target === NEW_FILE) {
-        collection = await client.createCollection(name.trim() || defaultName(files))
+        collection = await client.createCollection(
+          name.trim() || defaultName(files),
+          files.length > 1,
+        )
       } else {
         const folder = folders.find((f) => f.id === target)
         collection = { id: target, slug: folder?.page.slug, name: folder?.name }
       }
-      const { rejected } = await client.uploadFiles(collection.id, files)
+      const { rejected } = await client.uploadFiles(collection.id, files, target !== NEW_FILE)
       onUploaded({ collection, rejected })
     } catch (err) {
       setError(

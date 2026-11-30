@@ -755,8 +755,68 @@ def _emails(runs: list[dict]) -> dict[str, str | None]:
     return users_repo().get_by_ids(ids) if ids else {}
 
 
-def run_out(run: dict, emails: dict[str, str | None], *, full: bool = False) -> dict[str, Any]:
+def _workflow_run_id(by: str) -> str:
+    if by.startswith(grammar.INSTANCE_WORKFLOW_TRIGGER_PREFIX):
+        return by.removeprefix(grammar.INSTANCE_WORKFLOW_TRIGGER_PREFIX).rsplit(":", 1)[-1]
+    return by.removeprefix(grammar.WORKFLOW_TRIGGER_PREFIX)
+
+
+def _workflow_start(by: str, viewer: Any) -> dict[str, Any] | None:
+    from app.artifacts.access import human_id
+    from src.repositories import artifacts_repo, workflows_repo
+    from src.workflows import exposure
+    from src.workflows.engine.runs import RunRefused, authorize_run, run_for
+    from src.workflows.run_card import workflow_path
+
+    if viewer is None:
+        return None
+    try:
+        run = run_for(_workflow_run_id(by))
+        root = authorize_run(viewer, run, human_id(viewer), deputy_may_view=True)
+        artifact_id = str(root["artifact_id"])
+        if not exposure.can_see(viewer, workflows_repo().get(artifact_id)):
+            return None
+        title = " ".join(str((artifacts_repo().get(artifact_id) or {}).get("title") or "").split())
+    except RunRefused:
+        return None
+    except Exception:
+        logger.warning("the workflow that started a job run could not be read", exc_info=True)
+        return None
+    return {
+        "artifact_id": artifact_id,
+        "title": title or "Untitled workflow",
+        "run_id": str(root["id"]),
+        "url": f"{workflow_path(artifact_id, exposure.is_instance_owner(str(root['owner_user_id'])))}?tab=runs&run={root['id']}",
+    }
+
+
+def _workflow_starts(runs: list[dict], viewer: Any) -> dict[str, dict[str, Any] | None]:
+    found: dict[str, dict[str, Any] | None] = {}
+    for run in runs:
+        by = str(run["triggered_by"])
+        if by.startswith(grammar.WORKFLOW_TRIGGER_PREFIX) and by not in found:
+            found[by] = _workflow_start(by, viewer)
+    return found
+
+
+def _started_by(by: str, emails: dict[str, str | None], workflows: dict[str, dict[str, Any] | None]) -> str:
+    if by == grammar.TRIGGER_SCHEDULE:
+        return "The schedule"
+    if by.startswith(grammar.WORKFLOW_TRIGGER_PREFIX):
+        workflow = workflows.get(by)
+        return f"Workflow {workflow['title']}" if workflow else "A workflow"
+    return emails.get(by) or by
+
+
+def run_out(
+    run: dict,
+    emails: dict[str, str | None],
+    *,
+    full: bool = False,
+    workflows: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
     by = str(run["triggered_by"])
+    starts = workflows or {}
     out: dict[str, Any] = {
         "id": run["id"],
         "job": run["job_name"],
@@ -767,6 +827,8 @@ def run_out(run: dict, emails: dict[str, str | None], *, full: bool = False) -> 
         "summary": run.get("summary") or "",
         "triggered_by": by,
         "triggered_by_email": None if by == grammar.TRIGGER_SCHEDULE else emails.get(by),
+        "started_by": _started_by(by, emails, starts),
+        "started_by_workflow": starts.get(by),
         "deployment_id": run.get("deployment_id"),
         "timeout_s": run["timeout_s"],
         "params": dict(run.get("params") or {}),
@@ -786,12 +848,13 @@ def draft_jobs(row: dict) -> tuple[dict[str, Any], list[grammar.JobSpec], str | 
     return outcome, jobs, head
 
 
-def draft_jobs_payload(row: dict) -> dict[str, Any]:
+def draft_jobs_payload(row: dict, viewer: Any = None) -> dict[str, Any]:
     outcome, specs, _ = draft_jobs(row)
     repo = data_app_jobs_repo()
     last = repo.last_runs([row["id"]])
     runs = [last.get((row["id"], spec.name)) for spec in specs]
     emails = _emails([run for run in runs if run is not None])
+    workflows = _workflow_starts([run for run in runs if run is not None], viewer)
     data = [
         {
             "name": spec.name,
@@ -803,7 +866,7 @@ def draft_jobs_payload(row: dict) -> dict[str, Any]:
             "defined_at": None,
             "next_run_at": None,
             "applies_after_publish": spec.schedule != grammar.MANUAL,
-            "last_run": run_out(run, emails) if run is not None else None,
+            "last_run": run_out(run, emails, workflows=workflows) if run is not None else None,
         }
         for spec, run in zip(specs, runs, strict=True)
     ]
@@ -816,14 +879,15 @@ def draft_jobs_payload(row: dict) -> dict[str, Any]:
     }
 
 
-def jobs_payload(row: dict) -> dict[str, Any]:
+def jobs_payload(row: dict, viewer: Any = None) -> dict[str, Any]:
     if row.get("is_draft"):
-        return draft_jobs_payload(row)
+        return draft_jobs_payload(row, viewer)
     repo = data_app_jobs_repo()
     jobs = repo.list_jobs(row["id"])
     last = repo.last_runs([row["id"]])
     previous = [last.get((row["id"], job["name"])) for job in jobs]
     emails = _emails([run for run in previous if run is not None])
+    workflows = _workflow_starts([run for run in previous if run is not None], viewer)
     enabled = grammar.jobs_enabled()
     now = datetime.now(UTC)
     data = [
@@ -837,7 +901,7 @@ def jobs_payload(row: dict) -> dict[str, Any]:
             "deployment_id": job.get("deployment_id"),
             "defined_at": job["defined_at"],
             "next_run_at": _next_run_at(row, job, run, now) if enabled else None,
-            "last_run": run_out(run, emails) if run is not None else None,
+            "last_run": run_out(run, emails, workflows=workflows) if run is not None else None,
         }
         for job, run in zip(jobs, previous, strict=True)
     ]
@@ -856,24 +920,25 @@ def job_of(row: dict, name: str) -> dict | None:
     return data_app_jobs_repo().get_job(row["id"], name)
 
 
-def runs_payload(row: dict, name: str, *, limit: int, cursor: str | None) -> dict[str, Any]:
+def runs_payload(row: dict, name: str, *, limit: int, cursor: str | None, viewer: Any = None) -> dict[str, Any]:
     runs = data_app_jobs_repo().list_runs(row["id"], name, limit=limit + 1, before=cursor)
     page, more = runs[:limit], len(runs) > limit
     emails = _emails(page)
+    workflows = _workflow_starts(page, viewer)
     return {
-        "data": [run_out(run, emails) for run in page],
+        "data": [run_out(run, emails, workflows=workflows) for run in page],
         "has_more": more,
         "next_cursor": page[-1]["id"] if more and page else None,
     }
 
 
-def run_payload(run: dict, *, full: bool = False) -> dict[str, Any]:
-    return run_out(run, _emails([run]), full=full)
+def run_payload(run: dict, *, full: bool = False, viewer: Any = None) -> dict[str, Any]:
+    return run_out(run, _emails([run]), full=full, workflows=_workflow_starts([run], viewer))
 
 
-def run_detail(row: dict, name: str, run_id: str) -> dict | None:
+def run_detail(row: dict, name: str, run_id: str, viewer: Any = None) -> dict | None:
     run = data_app_jobs_repo().get_run(row["id"], name, run_id)
-    return run_payload(run, full=True) if run is not None else None
+    return run_payload(run, full=True, viewer=viewer) if run is not None else None
 
 
 def jobs_by_app(app_ids: list[str]) -> dict[str, list[dict[str, Any]]]:

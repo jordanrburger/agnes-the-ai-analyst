@@ -501,7 +501,7 @@ def _add_clients(workspace: Path, ids: list[str]) -> None:
         manifest = read_manifest(workspace)
     except ValueError as e:
         typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     existing = manifest.clients if manifest is not None else ["claude-code"]
     try:
         agnes_version = _md.version("agnes-the-ai-analyst")
@@ -526,7 +526,7 @@ def _remove_clients(workspace: Path, ids: list[str]) -> None:
         manifest = read_manifest(workspace)
     except ValueError as e:
         typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if manifest is None:
         typer.echo(f"{workspace} has no .agnes/workspace.json; nothing to remove.", err=True)
         raise typer.Exit(1)
@@ -779,7 +779,7 @@ def init(
                 ),
                 err=True,
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
 
         bundle_server_url = bundle_data.get("server_url", "").rstrip("/")
         setup_token_raw = bundle_data.get("setup_token", "")
@@ -886,7 +886,7 @@ def init(
                 ),
                 err=True,
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
 
         if not token:
             token = exchange_data.get("access_token")
@@ -1024,7 +1024,7 @@ def init(
                     ),
                     err=True,
                 )
-                raise typer.Exit(1)
+                raise typer.Exit(1) from exc
             # Deliberately a note, not a hard fail: templates pass
             # --token-file unconditionally and the file legitimately may not
             # exist when AGNES_TOKEN is set. But in the documented
@@ -1182,7 +1182,7 @@ def init(
             ),
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # ------------------------------------------------------------------
     # Step 3: save server URL + token to ~/.config/agnes/ so subsequent
@@ -1365,7 +1365,7 @@ def init(
                 ),
                 err=True,
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
         welcome_content = welcome_resp.json().get("content", "")
         claude_md.write_text(welcome_content, encoding="utf-8")
 
@@ -1450,13 +1450,13 @@ def init(
             _maybe_declare_marketplace_trust(
                 marketplace_host, trust_marketplace_host, server_url or "", non_interactive=yes
             )
-    except (KeyboardInterrupt, typer.Abort):
+    except (KeyboardInterrupt, typer.Abort) as err:
         # Ctrl-C at the consent prompt means "stop", not "carry on without
         # declaring". Swallowing it here printed a warning and walked straight
         # into the first sync, which is the long part someone hitting Ctrl-C
         # is usually trying to avoid. (Devin Review on #1262.)
         typer.echo("\nSetup cancelled.")
-        raise typer.Exit(code=130)
+        raise typer.Exit(code=130) from err
     except Exception as exc:  # noqa: BLE001 — best-effort, never break init
         if _trust_outcome_sink is None:
             typer.echo(f"warn: could not declare auto-mode trust: {exc}", err=True)
@@ -1509,7 +1509,7 @@ def init(
             ),
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # `run_pull` records per-stage failures into `result.errors` and only
     # raises for programming errors. A manifest-stage failure here means

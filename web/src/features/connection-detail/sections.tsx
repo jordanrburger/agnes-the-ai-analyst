@@ -86,7 +86,8 @@ const TOOL_COLUMNS: Column<SourceTool>[] = [
   },
 ]
 
-const SIGN_IN_HREF = '/settings/connections'
+const signInHref = (source: SourceDetail) =>
+  `/settings/connections?source=${encodeURIComponent(source.id)}`
 
 export function headerSignIn(
   source: SourceDetail,
@@ -99,7 +100,7 @@ export function headerSignIn(
       status,
       primaryAction: (
         <Button asChild>
-          <AppLink href={SIGN_IN_HREF}>{state.action}</AppLink>
+          <AppLink href={signInHref(source)}>{state.action}</AppLink>
         </Button>
       ),
     }
@@ -108,7 +109,7 @@ export function headerSignIn(
     status,
     secondaryAction: (
       <Button asChild variant="secondary">
-        <AppLink href={SIGN_IN_HREF}>{state.action}</AppLink>
+        <AppLink href={signInHref(source)}>{state.action}</AppLink>
       </Button>
     ),
   }

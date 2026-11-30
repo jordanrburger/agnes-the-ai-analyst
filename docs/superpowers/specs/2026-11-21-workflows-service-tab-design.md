@@ -1,5 +1,7 @@
 # Workflows v2, idea A: the Service workflows tab
 
+> Superseded in part by TEAG-2507 (2026-11-23): the Service workflows tab moved to **Admin › Service workflows** (`/admin/service-workflows`); `/workflows` lists only people's workflows. Frontend decision D91 has the current answer.
+
 Linear: TEAG-2429 (parent TEAG-2414). PRD: the workflows v2 page, idea A.
 
 ## Why

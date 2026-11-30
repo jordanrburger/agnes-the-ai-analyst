@@ -1,0 +1,2 @@
+### Fixed
+- **An approval card no longer stops working while Agnes tidies up a long conversation.** On the Copilot engine, a card raised while the conversation was being compacted in the background was dropped about 30 seconds later, and answering it said the request was no longer waiting. The card now waits for the answer as any other, and an answer given during the compaction runs the action at once.

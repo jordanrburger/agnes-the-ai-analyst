@@ -116,9 +116,11 @@ def test_prompt_hash_changes_when_a_definition_arrives():
     assert before != rendered_prompt_hash(record, brain_definitions=select(looked_up(record)), **common)
 
 
-def test_semantic_context_lookup_inside_the_mcp_envelope_the_engine_forwards():
-    from services.kai_engine_stub.api import _mcp_envelope
+def test_semantic_context_lookup_inside_the_mcp_envelope():
     from src.session_analysis.record import tool_text
+
+    def _mcp_envelope(payload):
+        return {"content": [{"type": "text", "text": json.dumps(payload, indent=1)}]}
 
     payload = {
         "results": [

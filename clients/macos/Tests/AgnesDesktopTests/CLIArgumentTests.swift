@@ -325,7 +325,7 @@ final class CLIArgumentTests: XCTestCase {
       Case(
         name: "authLogin with a target",
         expected: [
-          "auth", "login", "--profile", "work", "--server", "https://agnes.example.com", "--replace",
+          "--profile", "work", "auth", "login", "--server", "https://agnes.example.com", "--replace",
         ]
       ) {
         try await $0.authLogin(

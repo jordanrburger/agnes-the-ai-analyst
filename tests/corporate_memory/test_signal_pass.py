@@ -8,7 +8,7 @@ from src.corporate_memory.signal_pass import (
     missing_knowledge_draft,
     run_signal_pass,
 )
-from src.corporate_memory.signal_prompt import system_prompt
+from src.corporate_memory.signal_prompt import repair_instruction, system_prompt
 from src.session_analysis.record import ConversationRecord, Message
 from src.session_analysis.signals import KnowledgeSignalRef
 
@@ -289,3 +289,78 @@ def test_missing_knowledge_needs_no_model_call():
     assert draft.signal_kind == "knowledge_missing"
     assert draft.statement == "" and draft.evidence_quote == ""
     assert draft.signal_ordinal == 3
+
+
+class Replies(Fake):
+    def __init__(self, *payloads):
+        super().__init__()
+        self.payloads = list(payloads)
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        self.calls.append({"prompt": prompt, "system": system, "timeout_s": timeout_s, "schema_name": schema_name})
+        return self.payloads.pop(0)
+
+
+@pytest.fixture
+def autopilot(monkeypatch):
+    monkeypatch.setattr("src.corporate_memory.signal_pass.autopilot_on", lambda: True)
+
+
+FAR_CORRECTION = (
+    Message("user", "No, bench is the “is_bench” flag in the Staffing Assignments table!"),
+    *(Message("user" if i % 2 else "assistant", f"filler turn {i}") for i in range(1, 9)),
+    Message("user", "ok"),
+)
+
+
+@pytest.mark.parametrize(
+    ("messages", "ref", "quote", "evidence", "turns"),
+    [
+        pytest.param(
+            FAR_CORRECTION,
+            KnowledgeSignalRef("user_corrected", "definition of bench", (9,)),
+            "bench is the is_bench flag in the staffing assignment table",
+            "bench is the “is_bench” flag in the Staffing Assignments table!",
+            (0, 9),
+            id="fuzzy_match_anywhere_in_the_conversation",
+        ),
+        pytest.param(
+            MESSAGES,
+            REF,
+            "bench means anyone on holiday",
+            "No - bench is the is_bench flag in the staffing assignments table.",
+            (2,),
+            id="unmatched_quote_falls_back_to_the_user_turn",
+        ),
+        pytest.param(
+            (Message("assistant", "Bench is zero billable hours."), Message("user", "No, is_bench.")),
+            KnowledgeSignalRef("user_corrected", "definition of bench", (1,)),
+            "is_bench",
+            "No, is_bench.",
+            (1,),
+            id="short_user_turn_keeps_a_short_quote",
+        ),
+    ],
+)
+def test_autopilot_keeps_a_correction_whose_quote_fails(autopilot, messages, ref, quote, evidence, turns):
+    draft = run_signal_pass(_record(messages), ref, 0, Fake(dict(GOOD, evidence_quote=quote)))
+    assert draft is not None
+    assert draft.evidence_quote == evidence
+    assert draft.evidence_turn_ids == turns
+
+
+def test_autopilot_still_drops_a_source_gap_with_an_ungrounded_quote(autopilot):
+    ref = KnowledgeSignalRef("source_gap", "how bench is recorded", (1,))
+    assert run_signal_pass(_record(), ref, 0, Fake(dict(GOOD, evidence_quote="bench is anyone on holiday"))) is None
+
+
+@pytest.mark.parametrize(
+    ("second", "kept"),
+    [pytest.param(GOOD, True, id="repaired"), pytest.param(dict(GOOD, statement=""), False, id="empty_again")],
+)
+def test_autopilot_repairs_an_empty_statement_once(autopilot, second, kept):
+    fake = Replies(dict(GOOD, statement=""), second)
+    draft = run_signal_pass(_record(), REF, 0, fake)
+    assert (draft is not None) is kept
+    assert len(fake.calls) == 2
+    assert fake.calls[1]["system"] == f"{fake.calls[0]['system']}\n\n{repair_instruction('user_corrected')}"

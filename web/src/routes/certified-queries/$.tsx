@@ -2,7 +2,7 @@ import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { DetailPage, StateView, type DetailSection } from '../../patterns'
+import { DetailPage, LoadFailed, StateView, type DetailSection } from '../../patterns'
 import { certifiedQueriesApi } from '../../features/certified-queries/api'
 import { CertificationSection } from '../../features/certified-queries/CertificationSection'
 import { StateBadge } from '../../features/certified-queries/columns'
@@ -60,7 +60,7 @@ function CertifiedQueryDetailRoute() {
       })}
       sections={sections}
       loading={<StateView state="loading" message="Loading…" />}
-      failed={<StateView state="failed" message="Failed to load this certified query." />}
+      failed={<LoadFailed what="this certified query" query={query} />}
       notFound={
         <StateView
           state="not_found"

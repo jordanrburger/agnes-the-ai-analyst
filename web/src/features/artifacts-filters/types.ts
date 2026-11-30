@@ -7,6 +7,7 @@ export type ArtifactRowData = Omit<
 > & {
   verifiable_numbers?: number
   app?: DataAppRow
+  workflow?: components['schemas']['WorkflowListItem']
 }
 export type ArtifactListPage = components['schemas']['ArtifactListResponse']
 export type Facets = components['schemas']['ArtifactFacetsResponse']

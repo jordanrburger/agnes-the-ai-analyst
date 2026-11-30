@@ -308,7 +308,8 @@ export function useSettingsSections(
               ),
               fields: readerFields,
               values: readersInitial,
-              onSubmit: (values) => save(readersBody(values, items), 'Saved'),
+              onSubmit: (values) =>
+                save(readersBody(values, items, artifact.reader_menu_hidden), 'Saved'),
             },
             recordKey,
           ),

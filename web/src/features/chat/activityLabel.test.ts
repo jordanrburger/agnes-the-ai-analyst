@@ -19,5 +19,11 @@ describe('activityMoment', () => {
     )
     expect(activityLabel({ kind: 'tool_input', tool: 'Bash' })).toBe('Thinking…')
     expect(activityLabel({ kind: 'tool_input', tool: 'mcp__agnes__server_info' })).toBe('Thinking…')
+    expect(
+      activityLabel({ kind: 'tool_input', tool: 'mcp__agnes-foundation__workflow_edit_preview' }),
+    ).toBe('Drafting the change…')
+    expect(
+      activityLabel({ kind: 'tool_input', tool: 'mcp__agnes-foundation__workflow_show' }),
+    ).toBe('Reading the workflow…')
   })
 })

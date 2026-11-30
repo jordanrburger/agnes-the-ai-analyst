@@ -47,10 +47,11 @@ for debugging, not for everyday use.
 - **Inbox** — a native two-pane page (list | detail) with Needs you and
   Updates tabs and their counts, grouped by kind like the web; see
   [Inbox](#inbox).
-- **Artifacts** — the web's All I can see / My work / Sent to me / Watching
-  views, search, status filter, sort and text cards, with a detail sheet for
-  versions, comments and replies, Watch, a text view and Open in the browser;
-  see [Artifacts](#artifacts).
+- **Artifacts** — a home with Continue reading, Spaces and a grid or list of
+  cards with preview images, the web's views, search, filters and sort; an
+  in-app reader with Pages, Back/Forward, Space indexes and a comments
+  inspector; and the Details sheet for versions, Watch and a text view; see
+  [Artifacts](#artifacts) and [Reader](#reader).
 - **Channels** — a rail section below Agents with your team channels, and a
   native channel view: team topics, the topic's messages, Mark done and
   Reopen, a message box that asks the channel's agent only when you choose
@@ -86,7 +87,8 @@ for debugging, not for everyday use.
   re-runs the probe instead of signing out, so a late error from an earlier
   login cannot overwrite a newer one. `agnes auth status` is not used for this:
   it exits 0 when signed out and reports `verified: null` when it could not
-  check.
+  check. The account state is always the state of the active Server (one CLI
+  profile); see [Several servers](#several-servers).
 - Finds `agnes`, shows its version, and gives a clear executable-path/health
   state when the CLI or a request is unavailable. A CLI too old for a given
   surface shows "Update the Agnes CLI" for that surface only, never a raw CLI
@@ -105,12 +107,16 @@ and the earlier
 The package has two library-style layers and one executable:
 
 - `Sources/AgnesCore` (library product `AgnesCore`, macOS 14 and iOS 17): the
-  transport-independent chat code, Foundation only and without resources. It
+  transport-independent chat code, Foundation only and without resources
+  (except `Passages/`, which also uses WebKit and Observation). It
   holds the AG-UI event decoding (`AGUIEvent`), the transcript model
   (`TranscriptItem`) and the reducer that applies events to it
   (`TranscriptReducer`), the markdown parser, interactive cards, tool-step
   grouping, the agent conversation rows, `JSONValue`, the generated
-  `Vocabulary`, and the platform-neutral colour tokens (`AgnesPalette`). An
+  `Vocabulary`, the platform-neutral colour tokens (`AgnesPalette`) and the
+  passage engine both apps' readers share (`Passages/`: `PassageText`,
+  `PassageScript`, `PassageReader`; see the iPhone README, *Passages in the
+  reader*). An
   iPhone app links this and supplies its own transport and views. CI builds it
   for the iOS Simulator so it cannot grow a macOS-only dependency.
 - `Sources/AgnesDesktop` (the app): everything that spawns or talks to the
@@ -163,23 +169,88 @@ Signed out with no instance configured (`agnes auth status --json` reports
 `"server": null`), the signed-out pane asks for the instance address, validates
 it (https, or http only for localhost, 127.0.0.1 and [::1]; no credentials,
 path, query or fragment) and runs
-`agnes auth login --profile <profile> --server <origin>`. The CLI owns the PKCE
+`agnes --profile <profile> auth login --server <origin>`. The CLI owns the PKCE
 flow and the token. A CLI that does not report `server` at all behaves as before.
 
 `agnes://connect?server=<origin>` (declared in `Info.plist`) proposes a
 sign-in. The whole outer URL is validated (scheme, host `connect`, no path,
 exactly one `server` item, no fragment or credentials, then the origin by the
-rules above) and the app always shows a confirmation. With no configured
-instance it offers to sign in; for the configured instance, signed in, it only
-brings the window forward; signed out, it offers to sign in; for a different
-instance it names the CLI profile, the current account and instance and the
-proposed one, re-reads `auth status` when confirmed (a changed answer is shown
-again instead of acted on) and runs
-`agnes auth login --profile <profile> --server <origin> --replace`. The CLI
-writes the new server and token only after a successful sign-in, so a cancel or
-a failure keeps the old sign-in. Links arriving while a sign-in runs are
-ignored. The link never carries a code or token and is not an authorization
-callback.
+rules above) and the app always shows a confirmation. It re-reads
+`agnes profile list --json` and `auth status` first, and decides against the
+active Server:
+
+| The link names | The app offers |
+|---|---|
+| no server configured on the active profile | Sign in, on the active profile |
+| the active Server, signed in | nothing; it only brings the window forward |
+| the active Server, signed out | Sign in |
+| a Server another profile is signed in to | Switch to it; nothing is signed in or out |
+| a Server another profile has, signed out | Sign in on that profile, then switch to it |
+| a Server no profile has | Add it: a new profile named after the host, signed in, then made active |
+
+No case replaces the sign-in of an existing profile, so the other Servers stay
+signed in. When confirmed, the decision is made again and a changed answer is
+shown instead of acted on. Links arriving while a sign-in runs are ignored. The
+link never carries a code or token and is not an authorization callback. A CLI
+without `agnes profile list` keeps the earlier single-server behaviour: for a
+different instance it names the CLI profile, the current account and instance
+and runs `agnes --profile <profile> auth login --server <origin> --replace`.
+
+### Several servers
+
+The app can be signed in to several Servers at once and shows one at a time.
+Each Server is one Agnes CLI profile (`agnes profile list --json`); the CLI
+stays the only writer of credentials. The rail's brand row is the server menu:
+every profile with a server (host, email, a check on the active one and, with
+more than one Server, its Needs you count from
+`GET /api/notifications/unread-count`), then Add server… and Sign out of
+<host>. A profile whose sign-in is missing, belongs to another server, or was
+answered 401 by a REST call shows Sign in again instead.
+
+- **Active profile.** The app keeps its own choice in its defaults
+  (`agnesActiveProfile`) and never changes the CLI's default profile. On first
+  launch it adopts the profile the CLI itself resolves (`active` in
+  `agnes profile list`); a stored profile that no longer exists (removed with
+  `agnes profile remove` in a terminal) falls back the same way and is
+  replaced at the next refresh. While the active profile has no server yet
+  (a first sign-in), every refresh reads the profile list again, so the REST
+  surfaces get the account as soon as the CLI recorded the server. The app's
+  built-in CLI runs `profile list` and refuses the other `profile`
+  subcommands (`cli/edition.py`, `APP_EDITION_SUBCOMMANDS`).
+- **Every command is bound.** `AgnesCLIClient` prefixes every command with
+  `--profile <active profile>` (a global option the CLI strips before
+  dispatch), read when the command starts: `agnes --profile work whoami --json`.
+  `agnes --version` and `agnes profile list --json` run unbound. A sign-in runs
+  `agnes --profile <name> auth login --server <origin>` for the profile it signs
+  in, sign-out `agnes --profile <active> auth logout --json`. The chat child is
+  spawned as `agnes --profile <active> chat … --jsonl` and keeps that profile
+  for its whole life.
+- **Switching.** Choosing a Server binds the new profile, drops the account
+  state and announces a workspace change at once, synchronously, so every
+  cache is invalidated, the chat child of the old Server is shut down and any
+  result still arriving from it is dropped by the existing workspace fences;
+  then `whoami` runs for the new Server and the usual sign-in sweep reloads
+  every page. The window subtitle and the brand row name the active Server.
+- **Add server.** Asks for the address (the same validation as above), reuses
+  a profile that already has that Server, reuses the active profile when it has
+  no server yet, or derives a new profile name from the host
+  (`agnes.example.com` becomes `agnes-example-com`, `-2` and on when that name is
+  taken, valid by the CLI's own name rule), runs the browser sign-in with a
+  Cancel, and makes it active only after it succeeded.
+- **REST reading surfaces.** `Sources/AgnesCore/Remote` holds the
+  platform-neutral REST client the new reading surfaces use: `AgnesAccount`
+  (profile, origin, email), `AgnesProfileTokenReader`, which reads that
+  profile's `token.json` fresh for every request (`$AGNES_CONFIG_DIR` or
+  `~/.config/agnes`, `profiles/<name>/` for a profile other than `default`) and
+  refuses it when its `server` is not the profile's origin, and
+  `AgnesRESTClient`: bearer auth, `X-Agnes-Client: macos`, a cookie-less
+  ephemeral session, the token dropped on a cross-origin redirect, typed errors
+  (not signed in, unauthorized, forbidden, not found, conflict, server,
+  offline, too large, decoding) and the artifact, Space, cover, embed code,
+  recent-artifacts, by-share, by-code and comment endpoints with lenient JSON
+  models, plus the reader's link classification, embed URL and navigation
+  policy and the list query building, ported from the iPhone app. The token is never logged, never
+  put in a URL and never given to page JavaScript.
 
 ## CLI contract
 
@@ -188,6 +259,7 @@ shell. Read operations use JSON so the native UI can render their data:
 
 ```text
 agnes --version
+agnes profile list --json
 agnes whoami --json
 agnes status --json
 agnes auth status --json | agnes auth login | agnes auth logout --json
@@ -423,59 +495,175 @@ never opened. Mark all read is per tab and never marks anything handled.
 
 `can_artifacts` on plus a CLI whose `artifact list --help` offers
 `--envelope` makes Artifacts a native page; on with an older CLI, or unknown,
-keeps it a browser link; off hides it. The page's views are the web's: All I
-can see (`--view all`), My work (`mine`), Sent to me (`shared`) and Watching
-(`--view all --watching`), each with its count once it has loaded unfiltered.
-Search (debounced, server-side), the Draft/Final filter and the sort
-(updated, created, title) are query parameters, so the latest query wins and
-a slower earlier answer is dropped (a new selection that fails to load shows
-its error, never the previous selection's cards, and a failed refresh of an
-empty list shows the error rather than the empty state; Load more is off from
-the first keystroke of a new search until its first page lands); trashed artifacts are left out
-(`--exclude-trashed`). A page holds 24 cards and "Load more" asks for the
-next server offset (advanced by the rows the server returned, so a repeat
-after an insertion is shown once and never stalls paging) until the
-envelope's `total` is reached; a background refresh reloads every page
-already loaded, in chunks of up to 200. A collection with
-nothing in it shows only its empty state and next step (New artifact opens
-the web, Sent to me offers All I can see); a search or filter that finds
-nothing keeps its controls and offers Clear search / Clear all filters.
+keeps it a browser link; off hides it. The page talks to the active server's
+REST API with the active profile's sign-in (see [Several servers](#several-servers)),
+like the iPhone app, and the CLI is used only for the Details sheet.
 
-A card opens a detail sheet: status, owner, sharing, the versions
-(`artifact versions`), the comment threads with their replies (`artifact
-comments`), a new comment or a reply, and Watch. Comment and reply show
-when the comments response's `may_comment` says so (an Editor may comment
-while comments are closed to readers). The text never goes on the command
-line: it is written to a `0600` file in the user's temporary directory,
-passed as `artifact comment --file <path> [--thread T]` and deleted as soon
-as the call returns, failed or cancelled. A posted comment clears its draft
-even when reloading the thread list then fails, which offers "Reload
-comments" instead of a retry that would post it twice. Watch adds a watch
-through the default watch channel (`artifact channel list` →
-`default_channel_id`, then `artifact watch add --events version,comment`, as
-the web does); with no default channel it points to My watches on the web,
-where a channel is set up once. Stop watching removes every watch
-of yours on the artifact, as the web does. Watch reads your current watches
-on the artifact first, so a watch made elsewhere is never added twice, and
-after a failure it reads them again and shows what is really there. The
-sheet's metadata, versions and comments load independently: one that fails
-shows its own error with Retry while the others stay. "Read as text" shows
-`artifact read --json`'s agent text through the native Markdown renderer and
-says it is a text view; the author's HTML is never rendered in the app. The
-text remembers its version. The current head is whichever of the list, `artifact
-show` and the text read was fetched most recently (a pinned head can move
-back), and when it differs from the text the sheet says so and offers Reload.
-Each detail section is shown as soon as its own call returns. Open opens the artifact's reader
-link from `artifact show`. The trusted reader origin (scheme, host and
-effective port) is taken only from server metadata: the first reader URL the
-workspace's `artifact list` or `artifact show` returns, re-derived on every
-full list refresh whose reader URLs all share one origin (mixed origins keep
-the previous one) and cleared when the workspace changes; an artifact whose server-reported reader URL has another
-origin gets no Open and no links. `WebLinkOpener.artifactURL` then accepts
-only an `https` URL without credentials whose origin equals that reader
-origin or the instance's own `https` origin, and every link inside the text
-view and the comments goes through the same check, so author content cannot
-send the browser anywhere else.
+The home has three parts. **Continue reading** (`GET /api/me/recent-artifacts`)
+shows what you opened last, with a dot on the ones someone else changed since
+you opened them (`changed_since_opened`; the same dot marks those cards in the
+grid). **Spaces** shows up to eight Space tiles (`is_space=true`) and an All
+Spaces view with a name search, only when `GET /api/page-data/artifacts`
+reports `space_reader_enabled`. Then the main **grid or list** (the choice is
+remembered) of `GET /api/artifacts`: All I can see, My work, Sent to me and
+Watching; a debounced server-side search (Relevance joins the sort while
+searching); the sort (updated, created, title); and the filters the iPhone
+has, Space, Owner, Status, My label, Tag and Data, with the counts of
+`GET /api/artifacts/facets` and the active ones as removable chips. A page
+holds 48 cards and Load more asks for the next offset until `total`. Sent to
+me keeps only rows sent to you directly, after the server paginated, so a
+page whose rows are all hidden is followed by the next one (up to five pages
+per load) and Load more stays offered while the server has more. With
+Artifacts on screen and no reader open, the 60-second refresh reloads the
+home in the background exactly as a manual reload does (the first page, plus
+the paging past hidden rows), keeping the cards on screen until the answer
+lands. Once you used Load more it stops, so the rows you loaded stay; a
+search, a filter, Retry or bringing the app back to the front reloads as
+usual and turns it on again. Without a REST account for
+the active profile the home shows its failure state instead of loading.
+All Spaces pages through every Space (200 a request) until `total`, with
+its own generation, so a home refresh never orphans its load. A newer
+query always wins: every load carries a generation and the account it was
+asked for, and an answer for an older query or another server is dropped.
+Every card shows its content preview image, title, owner, relative date, the
+Final status, the open comments count and the Space badge. Keyboard: the
+arrows move the selection, Return opens it, Cmd+F focuses the search. A
+card's context menu offers Open, Open in browser and Details.
+
+**Preview images.** `cover_url` is an authenticated, same-origin path. The
+image is fetched with the REST client, decoded off the main thread into a
+thumbnail of at most 960 pixels (a very large cover never holds its full
+size in memory; the client refuses one over 4 MB), and kept in memory (240
+images) and on disk under the app's Caches folder (`covers/`, trimmed to
+256 MB once per launch). The key is a hash of server, profile and path, so two
+servers with the same artifact id never share an image. Until it arrives, or
+when it fails, a calm placeholder shows, never a broken image.
+
+**Details** (the share menu in the reader, or the card's context menu) is the
+CLI detail sheet: status, owner, sharing, the versions (`artifact versions`),
+the comment threads (`artifact comments`), Watch, and "Read as text", which
+shows `artifact read --json`'s agent text through the native Markdown
+renderer. Watch adds a watch through the default watch channel
+(`artifact channel list` → `default_channel_id`, then `artifact watch add
+--events version,comment`); with no default channel it points to My watches
+on the web; Stop watching removes every watch of yours on the artifact.
+Opened from the reader, whose `GET /api/artifacts/{id}` has no `i_watch`, the
+sheet reads `artifact watch list` first and offers Watch or Stop watching only
+once it knows. A
+comment's text never goes on the command line: it is written to a `0600`
+temporary file passed as `artifact comment --file <path> [--thread T]` and
+deleted as soon as the call returns. Links in the text view and the sheet's
+comments go through `WebLinkOpener.artifactURL`, which accepts only an
+`https` URL without credentials on the artifact's reader origin or the
+instance's own origin.
+
+### Reader
+
+An artifact opens in the main content area, not in the browser. The toolbar
+has Back and Forward (Cmd+[ and Cmd+]) across everything opened in this
+reader, Pages and Space indexes included (Back on the first one returns to
+the home), the title, a Pages menu (Home Page and every Page, only when the
+artifact has Pages), the version shown, Reload (Cmd+R), the Comments toggle
+with the open count, and a share menu: Copy link, Open in browser, Details.
+
+Opening an artifact reads `GET /api/artifacts/{id}`, its Pages
+(`/pages`) and, for the home, whether it is a Space whose home is its index
+(`/space-index?limit=1`, `home_mode`). The version is the pinned one, else
+the Page's or the artifact's head. The app mints an embed code
+(`POST /embed-codes` with the purpose `view`, falling back to `embed` on a
+422 or a 409 `artifact_viewer_disabled`, as the iPhone does) and loads
+`<reader url>[/pages/<page>]/v/<version>/embed?c=<code>[&view=1]` in a
+`WKWebView` with a non-persistent data store: the web view gets no bearer
+token and no cookie of the app. Every load mints a new code, so Reload, Back
+and a Page switch never reuse an expired one. A code is used once: when the
+reader's web view is built again (back to Artifacts from another page) it
+mints a fresh code for the same entry, Page and the version on screen
+instead of loading the spent one; the entry stays unpinned, so a newer head
+still shows the newer-version notice, and only Reload moves to the head. When
+that version is gone (a 404), the restore falls back to the head like Reload. A main-frame answer that is not
+a success shows the failure with Try again. The open is reported with
+`POST /opened` once per artifact you move to. Every 60 seconds the reader
+reads the head again; when it moved past the shown version (and the version
+is not pinned) a banner says a newer version exists and offers Reload.
+
+Navigation follows the iPhone's `ReaderPolicy`, ported as `RemoteReaderPolicy` (`Sources/AgnesCore/Remote/ArtifactLinks.swift`):
+a link to another Page of the same artifact shows that Page in the reader; a
+link to another artifact in any of its shapes (`/artifacts/<id>`,
+`/artifacts/open?share=`, `/a/<words>`, `/p/<share>` on this server's reader
+host) opens it in the reader and is pushed on Back/Forward (a share id or a
+word code is resolved with `/api/artifacts/by-share/<id>` or
+`/by-code/<words>`, a Page slug with `/pages/<ref>`); any other `https` or
+`mailto` link opens in the browser through `WebLinkOpener.openExternal`;
+nothing else navigates. Links that open a new window follow the same rules.
+Loading, failure with Try again, no access (403 or 404), a missing Page, no
+published version, a server without a reader host, an expired sign-in (with
+Sign in again) and "Agnes is updating" (a 502-504 with `server_upgrading`)
+each have a calm, plain-language state.
+
+Artifacts opened from anywhere else in the app open in this reader when the
+link belongs to the active server: Inbox items whose target is an artifact,
+search results whose browser path is one, and artifact links in chat answers,
+channels and comments. A link to an artifact on another server opens in the
+browser.
+
+**Spaces.** A Space whose home mode is `index` opens its native index
+(`/space-index`, 50 at a time with Load more, `include_locked=true`), grouped
+by label like the iPhone, with preview images; a locked item says so and can
+request access in the browser. Any other Space home renders in the reader
+with its Pages. With the Space reader switched off on the server the home
+page renders instead and the Spaces shelf is hidden.
+
+**Comments inspector.** The Comments toggle opens a panel on the right with
+the threads of the artifact, or of the current Page
+(`GET /comments?origin=comment[&page_id=]`), filtered by status (Open,
+Addressed, Dismissed, with counts) and grouped "On passages" (with the quoted
+passage, and a note when it has changed) and "On the whole document". Bodies
+render as Markdown. You can reply, write a new comment on the document (to
+the version shown) and, when the API allows you to, change a status:
+an Editor marks addressed (`addressed_in_version` = the shown version),
+dismisses or reopens; an author withdraws their own open comment
+(`PATCH /comments/{thread}`). It says when you see only your own comments.
+A link to a comment (`#rv-thread-<id>`, `#rv-reply-<id>`, `?comments=1`)
+opens the inspector on that thread: when the thread is on another Page the
+reader moves to that Page first (looked up with `all_pages=true`), the status
+filter follows the thread, the thread is scrolled to and outlined, and a
+thread that cannot be found says so. The inspector belongs to the document
+on screen: while another one loads or fails it shows nothing and offers no
+composer, so a comment can never land on the previous artifact. Hiding the
+inspector keeps what you typed for the same document and Page; another
+document, Page or account starts empty. A pending comment link is revealed
+after whichever comments load succeeds first, a Try again included.
+@mentions are not in this version.
+
+**Passages.** `ReaderWebView` installs the shared `PassageScript` (content
+world `agnes-passages`, one boolean selection message) and attaches the
+reader's `PassageReader`; every navigation commit, web content process crash
+and removal of the web view starts a new `PassageReader.generation`, so
+nothing read from one document acts on the next, and the actions wait for
+the load of the current attempt to finish. With text selected, **Comment on selection** appears in the
+reader toolbar and at the top of the web view's context menu. The anchor
+(`{exact, prefix, suffix}`, 2,000 and 32 characters, as on the web) is
+captured when the action is chosen and bound to the artifact, Page and
+version on screen; it is dropped if the reader moved to another document,
+Page, version or load meanwhile. The inspector opens with the quote above
+the comment box, read-only, and **Comment on the whole document instead**;
+Post sends the selector with that version (`POST /comments {body, version,
+page_id?, selector}`, a passage comment at most 10,000 characters) and
+deselects the text; `422 anchor_not_found` keeps the text and says the
+quote is not in this version. A selection the script cannot place (over its
+text limits) is quoted into the document comment instead. While the
+inspector shows the comments of the document on screen, their passages are
+highlighted (CSS Custom Highlights in the isolated world); a single click on
+one, not on a link or control, opens its thread in the inspector after 350
+ms. The click point (view points divided by `pageZoom`, plus the scroll
+read in the isolated world) is in the script's page coordinates.
+**Show in text** on a passage thread scrolls to the passage and emphasises
+it; when it is not in the text on screen, appears more than once, has
+changed or is hidden, the thread says so.
+
+Switching server, or another account signing in on the same profile (the
+workspace change), closes the reader, clears the home and the comments and
+drops every load in flight; covers are keyed per server and profile.
 
 ### Channels
 
@@ -646,9 +834,9 @@ test suite).
   server does not report `can_notifications`, and Artifacts when the server
   does not report `can_artifacts` or the CLI predates `artifact list
   --envelope`.
-- Creating, editing, publishing and sharing an artifact, and reading it as
-  its author laid it out — the Artifacts page's New artifact and the detail
-  sheet's Open (the artifact's own reader link, see [Artifacts](#artifacts)).
+- Creating, editing, publishing and sharing an artifact — the Artifacts
+  page's New artifact and the reader's Open in browser (see [Reader](#reader)).
+  Artifacts on another server than the active one open in the browser too.
 - Setting up where watched changes go — the detail sheet's My watches link
   (`/me/artifact-watches`), when Watch finds no default channel.
 - An agent's schedules, webhooks and runs — the Agents Details sheet's
@@ -748,7 +936,8 @@ runs its own timer. A refresh fires for one of four reasons:
   only — re-authenticating as the *same* account on the *same* instance
   keeps the same key and is therefore NOT an invalidation on its own,
   despite `AccountIdentity.credential` sitting right next to the
-  `workspaceKey` computed property in that file.
+  `workspaceKey` computed property in that file. Switching Servers is
+  always a workspace change, announced before the new Server answers.
 
 The currently open Chat conversation is reconciled against every refresh
 regardless of which destination is on screen, so a rename or delete made on
@@ -914,14 +1103,18 @@ release gate.
     shows it resolves the desktop card.
 21. With a CLI that predates `agnes chat conversations`, the Agents section
     is absent and the Inbox row opens the web Inbox.
-22. Artifacts views, counts, search, Draft/Final filter and sort match the
-    web for the same account; Load more reaches the last card; an empty view
-    shows only its empty state.
-23. Open an artifact: versions and comments match the web, a comment and a
-    reply posted from the desktop appear on the web, Watch adds it to the
-    web's Watching, Read as text shows its text, and Open lands on the same
-    reader page the web opens. With a CLI that predates `artifact list
-    --envelope`, the Artifacts row opens the web instead.
+22. Artifacts views, search, filters (with counts) and sort match the web for
+    the same account; every card shows its preview image or a placeholder;
+    Continue reading lists what you opened; Spaces show when the server has the
+    Space reader on; Load more reaches the last card; arrows, Return and Cmd+F
+    work.
+23. Open an artifact: it renders in the app as on the web, Pages and Back/
+    Forward work, a link to another artifact opens it in the reader and an
+    outside link opens the browser; a Space with an index home shows its
+    index; comments match the web, a comment, a reply and a status change made
+    in the inspector appear on the web; Details still shows versions, Watch
+    and Read as text. With a CLI that predates `artifact list --envelope`, the
+    Artifacts row opens the web instead.
 
 ## Build a local app bundle
 

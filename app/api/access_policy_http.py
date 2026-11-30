@@ -94,4 +94,4 @@ def assert_no_empty_policy_mapping(*, table_id: str, row: dict | None) -> None:
                 "note": str(exc),
                 "last_sync": jsonable_last_sync(exc.last_sync),
             },
-        )
+        ) from exc

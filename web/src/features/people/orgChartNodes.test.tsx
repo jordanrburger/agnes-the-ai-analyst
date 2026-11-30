@@ -50,12 +50,16 @@ const tree = mergeLines([
   },
 ])
 
+function toChartTreeOf(node: LinesNode) {
+  const one = { nodes: new Map([[node.id, node]]), children: new Map(), roots: [node.id] }
+  return toChartTree(one, undefined).nodes.get(node.id)
+}
+
 describe('chart node mapping', () => {
   it('words the counts so the in-all number is last and short', () => {
     const ana = tree.nodes.get('person:ana') as LinesNode
     expect(chartCounts(ana)).toBe('5 reports · 26 in all')
-    expect(chartNote(ana, false)).toBe('+ 5 reports · 26 in all')
-    expect(chartNote(ana, true)).toBe('5 reports · 26 in all')
+    expect(chartNote(ana)).toBeUndefined()
   })
 
   it('counts the people who report and every agent the person is accountable for, from the API', () => {
@@ -65,12 +69,12 @@ describe('chart node mapping', () => {
       descendants_count: 40,
     })
     expect(chartCounts(boss)).toBe('8 reports · 5 agents')
-    expect(chartNote(boss, false)).toBe('+ 8 reports · 5 agents')
+    expect(toChartTreeOf(boss)).toMatchObject({ reports: 8, agents: 5 })
     const direct = line('person:two', null, 3, { reports_count: 1, agent_count: 2 })
     expect(chartCounts(direct)).toBe('1 report · 2 agents')
     const onlyAgents = line('person:solo', null, 0, { reports_count: 0, agent_count: 3 })
     expect(chartCounts(onlyAgents)).toBe('3 agents')
-    expect(chartNote(onlyAgents, false)).toBe('+ 3 agents')
+    expect(toChartTreeOf(onlyAgents)).toMatchObject({ reports: 0, agents: 3 })
   })
 
   it('falls back to the reports and the in-all number when the agents are not shown', () => {
@@ -81,12 +85,13 @@ describe('chart node mapping', () => {
   })
 
   it('maps a person to a card with a title line and the viewer marked', () => {
-    const chart = toChartTree(tree, 'person:ana', () => true)
+    const chart = toChartTree(tree, 'person:ana')
     const ana = chart.nodes.get('person:ana')
     expect(ana).toMatchObject({
       kind: 'card',
       title: 'ana (you)',
-      subtitle: 'Head · Finance',
+      subtitle: 'Head',
+      reports: 5,
       current: true,
       childCount: 5,
       missing: 0,
@@ -114,7 +119,7 @@ describe('chart node mapping', () => {
         at: 1,
       },
     ])
-    const chart = toChartTree(photos, undefined, () => true)
+    const chart = toChartTree(photos, undefined)
     expect(chart.nodes.get('person:with')?.photoUrl).toBe(
       '/api/directory/people/with%40x.test/photo',
     )
@@ -124,7 +129,7 @@ describe('chart node mapping', () => {
   it('maps an agent that leads a unit to an accent card with a group frame', () => {
     const desk = tree.nodes.get('agent:desk') as LinesNode
     expect(chartSub(desk)).toBe('Agent-led · Accountable: Ana')
-    expect(toChartTree(tree, undefined, () => true).nodes.get('agent:desk')).toMatchObject({
+    expect(toChartTree(tree, undefined).nodes.get('agent:desk')).toMatchObject({
       kind: 'accent',
       group: {
         title: 'Release Desk',
@@ -161,28 +166,27 @@ describe('views on the chart', () => {
       at: 1,
     },
   ])
-  const shut = () => false
 
   it('mutes what does not match and says how many match below a card', () => {
-    const chart = toChartTree(lens, undefined, shut, { group: 'agents' })
+    const chart = toChartTree(lens, undefined, { group: 'agents' })
     expect(chart.nodes.get('person:boss')).toMatchObject({ muted: true })
-    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 agents below$/)
+    expect(chart.nodes.get('person:boss')?.note).toMatch(/^7 agents below$/)
     expect(chart.nodes.get('person:lead')?.muted).toBe(false)
   })
 
   it('puts the reason on a card that needs fixing', () => {
-    const chart = toChartTree(lens, undefined, shut, { group: 'needs_fixing' })
+    const chart = toChartTree(lens, undefined, { group: 'needs_fixing' })
     expect(chart.nodes.get('person:gone')).toMatchObject({
       note: "Manager isn't in the directory",
       noteTone: 'warning',
     })
-    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 cards to fix below$/)
+    expect(chart.nodes.get('person:boss')?.note).toMatch(/7 cards to fix below$/)
   })
 
   it('mutes nothing without a view', () => {
-    const chart = toChartTree(lens, undefined, shut)
+    const chart = toChartTree(lens, undefined)
     expect([...chart.nodes.values()].some((node) => node.muted)).toBe(false)
-    expect(chart.nodes.get('person:boss')?.note).not.toMatch(/below/)
+    expect(chart.nodes.get('person:boss')?.note ?? '').not.toMatch(/below/)
   })
 })
 
@@ -222,10 +226,9 @@ describe('the Operations and Coverage lenses', () => {
       at: 1,
     },
   ])
-  const shut = () => false
 
   it('tints a person by how many questions they got and says the count', () => {
-    const chart = toChartTree(lens, undefined, shut, { group: 'operations' })
+    const chart = toChartTree(lens, undefined, { group: 'operations' })
     expect(chart.nodes.get('person:busy')?.heat).toBe(3)
     expect(chart.nodes.get('person:busy')?.note).toContain('12')
     expect(chart.nodes.get('person:calm')?.heat).toBe(1)
@@ -233,7 +236,7 @@ describe('the Operations and Coverage lenses', () => {
   })
 
   it('names the gap on the card', () => {
-    const chart = toChartTree(lens, undefined, shut, { group: 'coverage' })
+    const chart = toChartTree(lens, undefined, { group: 'coverage' })
     expect(chart.nodes.get('person:solo')?.note).toContain('Payouts')
     expect(chart.nodes.get('person:solo')?.noteTone).toBe('warning')
     expect(chart.nodes.get('agent:bare')?.note).toBeTruthy()

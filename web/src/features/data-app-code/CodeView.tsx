@@ -3,6 +3,7 @@ import { ArrowLeft } from '@keboola/design/icons'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Note, StateView } from '../../patterns'
 import { useElementWidth } from '../../patterns/useElementWidth'
+import { useAppDetailPlace } from '../data-app-detail/paths'
 import type { AskContext } from '../../patterns/askContext'
 import { humanError } from '../../api/errorMessages'
 import { CodeTree } from './CodeTree'
@@ -22,10 +23,10 @@ export const FRAME: CSSProperties = {
 
 export const CHROME: CSSProperties = { background: 'var(--ds-surface-sunken)' }
 
-function blockingState(session: CodeSession): ReactNode {
+function blockingState(session: CodeSession, livePage: (slug: string) => string): ReactNode {
   if (session.gone)
     return (
-      <Note tone="warn" action={{ label: 'Show live', href: `/apps/detail/${session.liveSlug}` }}>
+      <Note tone="warn" action={{ label: 'Show live', href: livePage(session.liveSlug) }}>
         This draft was published or removed
       </Note>
     )
@@ -78,7 +79,8 @@ export function CodeView({
   fill?: boolean
   bare?: boolean
 }) {
-  const blocked = blockingState(session)
+  const place = useAppDetailPlace()
+  const blocked = blockingState(session, place.page)
   if (blocked) return bare ? <div className="tw:min-h-0 tw:flex-1 tw:p-3">{blocked}</div> : blocked
   return <CodeFrame session={session} onAsk={onAsk} fill={fill} bare={bare} />
 }
@@ -90,8 +92,9 @@ export function CodeCanvas({
   session: CodeSession
   onAsk?: (context: AskContext) => void
 }) {
+  const place = useAppDetailPlace()
   return (
-    blockingState(session) ?? (
+    blockingState(session, place.page) ?? (
       <div className="tw:flex tw:h-full tw:min-h-0 tw:min-w-0 tw:flex-col">
         <FileEditor session={session} onAsk={onAsk} />
       </div>

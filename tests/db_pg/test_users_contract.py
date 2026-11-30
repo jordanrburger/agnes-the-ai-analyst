@@ -311,6 +311,39 @@ def test_delete_removes_user_and_revokes_only_its_live_tokens(users_repo):
     assert tokens.get_by_id("t-other")["revoked_at"] is None
 
 
+def test_delete_revokes_oauth_grants_and_drops_stored_mcp_credentials(users_repo, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    repo, conn, backend = users_repo
+    if backend == "duckdb":
+        from src.repositories.mcp_user_oauth_tokens import MCPUserOAuthTokenRepository
+        from src.repositories.oauth_clients import OAuthClientsRepository
+
+        grants, stored = OAuthClientsRepository(conn), MCPUserOAuthTokenRepository(conn)
+    else:
+        from src.db_pg import get_engine
+        from src.repositories.mcp_user_oauth_tokens_pg import MCPUserOAuthTokenPgRepository
+        from src.repositories.oauth_clients_pg import OAuthClientsPgRepository
+
+        grants, stored = OAuthClientsPgRepository(get_engine()), MCPUserOAuthTokenPgRepository(get_engine())
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="other@example.com")
+    for user_id in ("user-1", "user-2"):
+        grants.save_access_token(f"access-{user_id}", "client-1", [], None, subject=user_id)
+        grants.save_refresh_token(f"refresh-{user_id}", "client-1", [], subject=user_id)
+        stored.upsert("source-1", user_id, "upstream-access", "upstream-refresh")
+
+    repo.delete("user-1")
+
+    assert grants.get_access_token("access-user-1")["revoked_at"] is not None
+    assert grants.get_refresh_token("refresh-user-1")["revoked_at"] is not None
+    assert not stored.has("source-1", "user-1")
+    assert grants.get_access_token("access-user-2")["revoked_at"] is None
+    assert grants.get_refresh_token("refresh-user-2")["revoked_at"] is None
+    assert stored.has("source-1", "user-2")
+
+
 def test_set_and_get_by_slack_user_id(users_repo):
     """v71: the Slack identity binding round-trips identically on both engines
     (update(slack_user_id=...) + get_by_slack_user_id)."""
@@ -1349,3 +1382,20 @@ def test_search_recent_active_filter_applies_before_the_limit(users_repo):
     _make_user(repo, id="u-here", email="here@example.com", name="Ann Here")
     found = repo.search_recent(limit=1, search="ann", active=True)
     assert [u["id"] for u in found] == ["u-here"]
+
+
+def test_ensure_brain_user_is_idempotent_and_a_system_identity(users_repo, monkeypatch):
+    repo, _, _ = users_repo
+    import src.repositories as repositories
+    from app.auth.system_users import BRAIN_USER_EMAIL, BRAIN_USER_NAME, ensure_brain_user
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    monkeypatch.setattr(repositories, "users_repo", lambda: repo)
+    first = ensure_brain_user()
+    second = ensure_brain_user()
+    assert first["id"] == second["id"]
+    assert second["email"] == BRAIN_USER_EMAIL == "brain@system.local"
+    assert second["name"] == BRAIN_USER_NAME == "Agnes Brain"
+    assert repo.get_by_email(BRAIN_USER_EMAIL)["id"] == first["id"]
+    if second.get("kind") is not None:
+        assert second["kind"] == SYSTEM_IDENTITY_KIND

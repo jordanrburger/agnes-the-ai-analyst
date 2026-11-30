@@ -65,20 +65,30 @@ class ResolvedContentSystem:
 
 class Viewer(str):
     restricted: bool = False
+    only_ids: frozenset[str] | None = None
 
-    def __new__(cls, user_id: str, *, restricted: bool = False) -> Self:
+    def __new__(cls, user_id: str, *, restricted: bool = False, only_ids: frozenset[str] | None = None) -> Self:
         viewer = super().__new__(cls, user_id)
         viewer.restricted = restricted
+        viewer.only_ids = only_ids
         return viewer
 
 
 def viewer_user_id(actor: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, DataAppViewerPrincipal
 
     if isinstance(actor, AgentPrincipal):
         return Viewer(str(actor.owner_user_id), restricted=True)
     if isinstance(actor, DataAppViewerPrincipal):
         return Viewer(str(actor.viewer_user_id), restricted=True)
+    if isinstance(actor, ChannelAnswerPrincipal):
+        from app.resource_types import ResourceType
+
+        return Viewer(
+            str(actor.participant_user_ids[0]),
+            restricted=True,
+            only_ids=frozenset(actor.intersection.get(ResourceType.STORE_ENTITY.value, frozenset())),
+        )
     if isinstance(actor, dict):
         return str(actor["id"])
     return str(actor)
@@ -122,6 +132,9 @@ def _visible(entity: dict, viewer: str) -> bool:
 
     if entity.get("visibility_status") == "approved":
         return True
+    only_ids = getattr(viewer, "only_ids", None)
+    if only_ids is not None:
+        return str(entity["id"]) in only_ids
     if entity.get("owner_user_id") == viewer:
         return True
     if getattr(viewer, "restricted", False):

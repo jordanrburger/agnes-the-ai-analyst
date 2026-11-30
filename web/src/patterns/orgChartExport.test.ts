@@ -80,7 +80,7 @@ describe('export', () => {
     expect(svg.match(/rx="10"/g)).toHaveLength(3)
     expect(svg).toContain('Name &lt;a&gt;')
     expect(svg).toContain('Lines &amp; people')
-    expect(svg.match(/stroke="#06f" stroke-width="2.5"/g)).toHaveLength(1)
+    expect(svg.match(/stroke="#06f" stroke-width="1.5"/g)).toHaveLength(1)
   })
 
   it('draws the dots of a card in their slots and a key under the chart only when given', () => {

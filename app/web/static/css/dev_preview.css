@@ -26,6 +26,10 @@ body:has([data-testid="prompt-input"]) .devsw {
   bottom: 152px;
 }
 
+body:has(.rail.is-nav-open) .devsw {
+  display: none;
+}
+
 .devsw-pill {
   display: inline-flex;
   align-items: center;

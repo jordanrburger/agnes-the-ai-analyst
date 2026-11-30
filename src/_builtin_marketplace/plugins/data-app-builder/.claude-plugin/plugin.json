@@ -1,5 +1,5 @@
 {
   "name": "data-app-builder",
   "description": "Build and deploy hosted data apps from chat: the Agnes cadence (scaffold, draft branch, in-chat preview, promote), the nodejs-dashboard starter scaffold and the general data-app development guidance. Use when the user asks to create, change, preview or publish a hosted data app; a dashboard or report is an artifact unless the user asks for an app.",
-  "version": "1.1.2"
+  "version": "1.1.3"
 }

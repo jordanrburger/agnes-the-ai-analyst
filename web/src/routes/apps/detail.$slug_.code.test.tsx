@@ -99,7 +99,7 @@ function mount() {
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PATH,
     routes: [{ path: '/apps/detail/{slug}/code', spa: true }],
-    switches: { plugins_destination: false, agents_inbox_next: false },
+    switches: { plugins_destination: false },
   }
   const api = createApiClient('csrf-test', 'http://localhost')
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PATH] }))

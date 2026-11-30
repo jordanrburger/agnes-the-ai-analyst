@@ -23,14 +23,6 @@ class SandboxCapacityError(RuntimeError):
     """
 
 
-def _coerce_to_bytes(data) -> bytes:
-    if isinstance(data, bytes):
-        return data
-    if isinstance(data, str):
-        return data.encode("utf-8", errors="replace")
-    return str(data).encode("utf-8", errors="replace")
-
-
 class _StreamReaderAdapter:
     """asyncio.StreamReader-like wrapper around an asyncio.Queue of bytes.
 
@@ -117,10 +109,6 @@ class SandboxProvider(Protocol):
         workdir: Path,
         env: dict[str, str],
         argv: list[str],
-        # Agent execution profile's template name. ChatManager passes it only
-        # when a profile set one, so an implementation may omit the keyword;
-        # the docker provider maps it through ``chat.docker_images``, the
-        # kai engine provider ignores it (the engine gets it via its JWT).
         sandbox_template: str | None = None,
     ) -> SandboxHandle: ...
 

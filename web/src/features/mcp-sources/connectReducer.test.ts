@@ -32,6 +32,7 @@ const detail: OAuthDiscoveryDetail = {
   issuer: 'https://auth.example.com',
   redirectUri: 'https://agnes.example.com/cb',
   scopes: '',
+  agentClient: false,
 }
 
 const state = (patch: Partial<ConnectState> = {}): ConnectState => ({
@@ -119,8 +120,8 @@ describe('connectReducer', () => {
   })
 
   it('enable opens the enable step', () => {
-    const next = connectReducer(state(), { type: 'enable', entry, signInRedirectUri: null })
-    expect(next.phase).toEqual({ kind: 'enable', entry, signInRedirectUri: null })
+    const next = connectReducer(state(), { type: 'enable', entry })
+    expect(next.phase).toEqual({ kind: 'enable', entry })
   })
 
   it('the default groups apply only until the admin chooses', () => {
@@ -138,7 +139,6 @@ describe('connectReducer', () => {
       sourceId: 's1',
       title: 'Fetch enabled',
       lines: ['Done'],
-      signInRedirectUri: null,
       oauth: false,
     })
     expect(next.phase).toEqual({
@@ -147,7 +147,6 @@ describe('connectReducer', () => {
       sourceId: 's1',
       title: 'Fetch enabled',
       lines: ['Done'],
-      signInRedirectUri: null,
       oauth: false,
     })
     expect(next.error).toBeNull()
@@ -161,7 +160,7 @@ describe('connectReducer', () => {
         leaving: true,
         allowWrites: true,
         selectedGroups: new Set(['g']),
-        phase: { kind: 'enable', entry, signInRedirectUri: null },
+        phase: { kind: 'enable', entry },
       }),
       { type: 'reset' },
     )
@@ -177,9 +176,7 @@ describe('connectReducer', () => {
     expect(isAbandonable(state({ ...held, phase: { kind: 'oauth-manual', entry, detail } }))).toBe(
       true,
     )
-    expect(
-      isAbandonable(state({ ...held, phase: { kind: 'enable', entry, signInRedirectUri: null } })),
-    ).toBe(false)
+    expect(isAbandonable(state({ ...held, phase: { kind: 'enable', entry } }))).toBe(false)
     expect(isAbandonable(state({ phase: { kind: 'form', entry, failure: null } }))).toBe(false)
   })
 

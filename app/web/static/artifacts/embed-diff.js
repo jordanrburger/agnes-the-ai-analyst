@@ -36,22 +36,25 @@
   "use strict";
 
   var BLOCKS = "h1,h2,h3,h4,h5,h6,p,li,td,th,pre,blockquote,figcaption,dt,dd";
+  var LEAVES = "div,section,article,aside,header,footer";
+  var ANY = BLOCKS + "," + LEAVES;
   var MAX_KEY = 200;
   var MARK = "agnes-diff-mark";
 
   var CSS =
-    ".agnes-diff-mark-new, .agnes-diff-mark-line { --agnes-diff-ink: var(--agnes-diff-new, #16a34a); }\n" +
+    ".agnes-diff-mark-new, .agnes-diff-mark-line, .agnes-diff-bar { --agnes-diff-ink: var(--agnes-diff-new, #16a34a); }\n" +
     ".agnes-diff-mark-new { --agnes-diff-tint: rgba(34,197,94,.18); }\n" +
     ".agnes-diff-mark-old, .agnes-diff-del { --agnes-diff-tint: rgba(239,68,68,.14); }\n" +
     ".agnes-diff-mark-old { --agnes-diff-ink: var(--agnes-diff-old, #dc2626); }\n" +
     ".agnes-diff-mark-new, .agnes-diff-mark-old { background: var(--agnes-diff-tint) !important;" +
     " box-shadow: inset 3px 0 0 var(--agnes-diff-ink) !important; }\n" +
     ".agnes-diff-worded { background: color-mix(in srgb, var(--agnes-diff-tint) 40%, transparent) !important; }\n" +
-    ".agnes-diff-word { border-radius: 2px;" +
+    ".agnes-diff-word { border-radius: 2px; overflow-wrap: anywhere;" +
     " background: color-mix(in srgb, var(--agnes-diff-ink) 35%, transparent) !important; }\n" +
     ".agnes-diff-mark-old .agnes-diff-word { text-decoration: line-through; }\n" +
-    ".agnes-diff-mark-line { box-shadow: inset 3px 0 0 var(--agnes-diff-ink) !important; }\n" +
-    ".agnes-diff-del { text-decoration: line-through !important; margin-right: .25em; font-weight: inherit;" +
+    ".agnes-diff-bar { position: absolute; z-index: 1; width: 3px; border-radius: 2px; pointer-events: none;" +
+    " background: var(--agnes-diff-ink); }\n" +
+    ".agnes-diff-del { display: inline-block; max-width: 100%; overflow-wrap: anywhere; text-decoration: line-through !important; margin-right: .25em; font-weight: inherit;" +
     " color: inherit; background: var(--agnes-diff-tint) !important; border-radius: 2px; }\n" +
     ".agnes-diff-gap { margin-left: .25em; }\n" +
     ".agnes-diff-focus { outline: 2px solid var(--agnes-diff-focus, #2563eb) !important; outline-offset: 2px; }\n" +
@@ -132,7 +135,17 @@
     }
   }
 
+  function readable(el) {
+    if (!el.querySelector("script,style,template")) return el.textContent;
+    var copy = el.cloneNode(true);
+    var hidden = copy.querySelectorAll("script,style,template");
+    for (var h = 0; h < hidden.length; h++) hidden[h].parentNode.removeChild(hidden[h]);
+    return copy.textContent;
+  }
+
   function unmark() {
+    var bars = document.querySelectorAll(".agnes-diff-bar");
+    for (var f = 0; f < bars.length; f++) bars[f].parentNode.removeChild(bars[f]);
     var stale = document.querySelectorAll("del.agnes-diff-del[data-agnes-chrome]");
     for (var s = 0; s < stale.length; s++) {
       var strike = stale[s];
@@ -216,15 +229,21 @@
   function mark() {
     var cls = MARK + "-" + state.diff.side;
     unmark();
-    var nodes = document.querySelectorAll(BLOCKS);
+    var nodes = document.querySelectorAll(ANY);
     var marked = [];
     var inserts = [];
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (isOurs(el)) continue;
-      var key = truncate(normalize(el.textContent));
+      if (el.matches(LEAVES) && el.querySelector(ANY)) continue;
+      var key = truncate(normalize(readable(el)));
       var inline = key ? state.diff.removed[key] : undefined;
-      if (inline) inserts.push([el, inline]);
+      if (inline) {
+        for (var q = inserts.length - 1; q >= 0; q--) {
+          if (inserts[q][2] === key && inserts[q][0].contains(el)) inserts.splice(q, 1);
+        }
+        inserts.push([el, inline, key]);
+      }
       if (key && (state.diff.keys[key] === true || inline)) {
         if (!inline) {
           el.classList.add(cls);
@@ -246,7 +265,11 @@
       var block = inserts[k][0];
       var changes = inserts[k][1];
       var inline = true;
+      var done = {};
       for (var m = 0; m < changes.length; m++) {
+        var sig = [changes[m].old, changes[m].new, changes[m].before].join("\u0000");
+        if (done[sig]) continue;
+        done[sig] = true;
         var placed = false;
         try {
           placed = placeInline(block, changes[m]);
@@ -261,6 +284,28 @@
       block.classList.add(inline ? MARK + "-line" : cls);
     }
     state.marked = marked;
+    drawBars();
+  }
+
+  function drawBars() {
+    var old = document.querySelectorAll(".agnes-diff-bar");
+    for (var o = 0; o < old.length; o++) old[o].parentNode.removeChild(old[o]);
+    var lines = document.querySelectorAll("." + MARK + "-line");
+    for (var l = 0; l < lines.length; l++) {
+      var rect = lines[l].getBoundingClientRect();
+      if (!rect.height) continue;
+      var bar = document.createElement("div");
+      bar.className = "agnes-diff-bar";
+      bar.setAttribute("data-agnes-chrome", "");
+      bar.setAttribute("aria-hidden", "true");
+      var list = lines[l].nodeName === "LI" && lines[l].parentElement;
+      var edge = list ? Math.min(rect.left, list.getBoundingClientRect().left) : rect.left;
+      var left = edge - 9 >= 2 ? edge - 9 : rect.left + 1;
+      bar.style.left = left + window.scrollX + "px";
+      bar.style.top = rect.top + window.scrollY + 3 + "px";
+      bar.style.height = Math.max(8, rect.height - 6) + "px";
+      document.documentElement.appendChild(bar);
+    }
   }
 
   function textPositions(el) {
@@ -359,8 +404,19 @@
     } catch (e) {}
   }
 
+  function ensureRoom() {
+    if (document.getElementById("agnes-diff-room") || !document.body) return;
+    var room = document.createElement("div");
+    room.id = "agnes-diff-room";
+    room.setAttribute("data-agnes-chrome", "");
+    room.setAttribute("aria-hidden", "true");
+    room.style.cssText = "display:block;clear:both;height:" + (window.innerWidth < 640 ? 200 : 88) + "px;pointer-events:none";
+    document.body.appendChild(room);
+  }
+
   function renderPill() {
     if (quiet) {
+      ensureRoom();
       reportCount();
       return;
     }
@@ -454,6 +510,11 @@
   }
 
   function start() {
+    window.addEventListener("resize", function () {
+      try {
+        drawBars();
+      } catch (e) {}
+    });
     run();
     setTimeout(run, 1200);
     try {

@@ -21,12 +21,15 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin, require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.read_scope import get_read_scope
+from app.auth.group_names import GROUP_NAME_MAX_LENGTH, find_name_clash, name_clash_message
+from app.auth.read_scope import get_management_scope, get_read_scope
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
     LISTED_MEMBERSHIP_SOURCE,
@@ -49,6 +52,7 @@ from app.auth.super_admin import (
     listed_super_admin_accounts,
     listed_super_admin_emails,
     protected_group_ids,
+    refuse_full_data_access_on_unchosen_group,
     refuse_protected_right_on_unit_group,
     remove_super_admin_member,
     require_super_admin,
@@ -141,11 +145,11 @@ def _audit(
 def _validate_resource_type(value: str) -> ResourceType:
     try:
         return ResourceType(value)
-    except ValueError:
+    except ValueError as exc:
         raise HTTPException(
             status_code=400,
             detail=(f"Unknown resource_type {value!r}. Known types: {[rt.value for rt in ResourceType]}"),
-        )
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +186,10 @@ def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
     from app.resource_types import _file_meta_line, _owner_emails
     from src.repositories import corpus_files_repo, file_corpora_repo
 
+    if scope.managing:
+        import dataclasses
+
+        scope = dataclasses.replace(scope, managing=False)
     files = corpus_files_repo().search_across_corpora(
         q, limit=limit, scope=None if scope.reads_all_collections else scope
     )
@@ -219,7 +227,7 @@ async def search_grantable_resources(
     q: str = Query(..., min_length=2, max_length=200),
     limit: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_admin),
-    scope: ReadScope = Depends(get_read_scope),
+    scope: ReadScope = Depends(get_management_scope),
 ):
     """Bounded, on-demand search over one resource type's grantable items.
 
@@ -363,7 +371,7 @@ class AccessOverviewResponse(BaseModel):
 @router.get("/access-overview", response_model=AccessOverviewResponse)
 def access_overview(
     user: dict = Depends(require_admin),
-    scope: ReadScope = Depends(get_read_scope),
+    scope: ReadScope = Depends(get_management_scope),
 ):
     """One-shot snapshot for the group detail page's Access tab.
 
@@ -782,7 +790,7 @@ class GroupResponse(BaseModel):
 
 
 class CreateGroupRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=GROUP_NAME_MAX_LENGTH)
     description: str | None = None
     owned: bool = Field(False, description="You own the group: only you change it; other admins must confirm a change.")
 
@@ -941,6 +949,12 @@ def _reject_reserved_name(name: str) -> None:
         raise HTTPException(status_code=409, detail=f"The name {name.strip()!r} is reserved for the super admin group")
 
 
+def _reject_taken_name(name: str, exclude_id: str | None = None) -> None:
+    clash = find_name_clash(name, exclude_id)
+    if clash:
+        raise HTTPException(status_code=409, detail=name_clash_message(name, clash))
+
+
 @router.get("/groups", response_model=list[GroupResponse])
 def list_groups(
     user: dict = Depends(require_admin),
@@ -1089,21 +1103,23 @@ async def create_group(
         raise HTTPException(status_code=400, detail="Group name is required")
     _reject_reserved_name(name)
     repo = user_groups_repo()
-    if repo.get_by_name(name):
-        raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
+    await run_in_threadpool(_reject_taken_name, name)
     if payload.owned:
         _require_owned_groups()
         try:
             created = owned_groups.create(name, payload.description, user["id"], user)
-        except owned_groups.GroupNameTaken:
-            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
+        except owned_groups.GroupNameTaken as exc:
+            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists") from exc
         g = repo.get(created["id"])
     else:
-        g = repo.create(
-            name=name,
-            description=payload.description,
-            created_by=user.get("email"),
-        )
+        try:
+            g = repo.create(
+                name=name,
+                description=payload.description,
+                created_by=user.get("email"),
+            )
+        except (sa_exc.IntegrityError, duckdb.ConstraintException) as exc:
+            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists") from exc
         _audit(
             conn,
             user["id"],
@@ -1157,17 +1173,26 @@ async def update_group(
         # below is the backstop for the race between check and write.
         new_name = updates.get("name")
         if new_name:
+            if len(new_name) > GROUP_NAME_MAX_LENGTH:
+                raise RequestValidationError(
+                    [
+                        {
+                            "type": "string_too_long",
+                            "loc": ("body", "name"),
+                            "msg": f"String should have at most {GROUP_NAME_MAX_LENGTH} characters",
+                            "input": None,
+                        }
+                    ]
+                )
             _reject_reserved_name(new_name)
-            clash = repo.get_by_name(new_name)
-            if clash and clash["id"] != group_id:
-                raise HTTPException(status_code=409, detail=f"Group {new_name!r} already exists")
+            await run_in_threadpool(_reject_taken_name, new_name, group_id)
         try:
             repo.update(group_id, **updates)
-        except SystemGroupProtected:
+        except SystemGroupProtected as err:
             raise HTTPException(
                 status_code=409,
                 detail="System groups cannot be renamed",
-            )
+            ) from err
         except duckdb.ConstraintException as exc:
             # A rename of a group that has members or grants cannot be done
             # in place on the DuckDB app-state backend: `user_groups.name`
@@ -1194,10 +1219,10 @@ async def update_group(
                     "Postgres to rename it, or create a new group with the name you "
                     "want. Its description can still be edited here."
                 ),
-            )
+            ) from exc
         except sa_exc.IntegrityError as exc:
             logger.warning("group update rejected by a database constraint: %s", exc)
-            raise HTTPException(status_code=409, detail=f"Group {new_name or g['name']!r} already exists")
+            raise HTTPException(status_code=409, detail=f"Group {new_name or g['name']!r} already exists") from exc
         _audit(conn, user["id"], "user_group.updated", f"group:{group_id}", updates)
     return _single_group_response(repo.get(group_id), user)
 
@@ -1233,9 +1258,12 @@ async def delete_group(
         resource_grants_repo().delete_all_for_group(group_id)
         for grant in agent_grants:
             record_agent_share_removed(grant["resource_id"], group_id, actor_id=user["id"], via="group_deleted")
+        from src.agent_flags import close_for_group
+
+        await run_in_threadpool(close_for_group, group_id)
         repo.delete(group_id)
-    except SystemGroupProtected:
-        raise HTTPException(status_code=409, detail="Cannot delete a system group")
+    except SystemGroupProtected as exc:
+        raise HTTPException(status_code=409, detail="Cannot delete a system group") from exc
     _audit(
         conn,
         user["id"],
@@ -1288,14 +1316,14 @@ def _grant_super_admin(target: dict, actor: dict) -> bool:
         )
     try:
         return add_super_admin_member(target["id"], SUPER_ADMIN_MEMBERSHIP_SOURCE, actor.get("email"))
-    except SuperAdminGroupUnavailable:
+    except SuperAdminGroupUnavailable as exc:
         raise HTTPException(
             status_code=409,
             detail={
                 "error": "super_admin_group_unavailable",
                 "message": "A group that is not the system group holds the name Super Admin. Rename it, then try again.",
             },
-        )
+        ) from exc
 
 
 def _revoke_super_admin(user_id: str) -> bool:
@@ -1827,6 +1855,7 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
                 detail=f"resource_type {rt.value!r} cannot be granted to the Everyone group",
             )
     refuse_protected_right_on_unit_group(payload.group_id, rt.value)
+    refuse_full_data_access_on_unchosen_group(payload.group_id, rt.value)
     _refuse_missing_resource(rt, payload.resource_id)
     # v49 ``requirement`` is part of the create-grant contract. Validate
     # the enum here so the 422 message matches the endpoint contract
@@ -1846,7 +1875,7 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
     try:
         scope = normalize_scope(payload.scope)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if scope is not None and not takes_everyone_scope(rt.value):
         # Absent, not disabled — the choice does not exist for these types,
         # each for its own reason (see SCOPE_WITHHELD_TYPES). Accepting it
@@ -1895,6 +1924,12 @@ def _finish_create_grant(
     # halves of the trail disagreed about the same grant.
     rows = grants.list_all()
     fresh = next((r for r in rows if r["id"] == grant_id), None)
+    if rt == ResourceType.MEMORY_DOMAIN:
+        from src.brain_pages.access import close_tokens
+        from src.brain_pages.sync import request_sync
+
+        close_tokens(payload.resource_id)
+        request_sync()
     if rt == ResourceType.MCP_SOURCE and fresh:
         from app.services.mcp_member_access import grant_new_group
 
@@ -1989,11 +2024,11 @@ def create_grant(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         if _missing_resource_type(exc):
-            raise _resource_not_found(rt.value, payload.resource_id)
+            raise _resource_not_found(rt.value, payload.resource_id) from exc
         raise HTTPException(
             status_code=409,
             detail="Grant already exists for this group/resource_type/resource_id",
-        )
+        ) from exc
     fresh = _finish_create_grant(rt, payload, scope, grant_id, user, conn, background_tasks)
     return _grant_to_response(fresh)
 
@@ -2233,6 +2268,12 @@ def _finish_delete_grant(grant_id: str, existing: dict, user: dict, conn: duckdb
     # grant so state stays consistent — see
     # src/repositories/user_curated_subscriptions.py.
     optouts_dropped = 0
+    if existing["resource_type"] == ResourceType.MEMORY_DOMAIN.value:
+        from src.brain_pages.access import close_tokens
+        from src.brain_pages.sync import request_sync
+
+        close_tokens(str(existing["resource_id"]))
+        request_sync()
     if existing["resource_type"] == "mcp_source":
         from app.services.mcp_member_access import revoke_group
 
@@ -2298,8 +2339,8 @@ def _delete_one_grant(grant_id: str, existing: dict) -> None:
             grants.lock_for_resource(ResourceType.MCP_SOURCE.value, guarded[0], conn=tx)
             grants.delete(grant_id, conn=tx)
             _refuse_ungated_sources(grants, guarded, tx)
-    except McpSourceLeftUngated:
-        raise HTTPException(status_code=409, detail=_LAST_GROUP_RACE)
+    except McpSourceLeftUngated as exc:
+        raise HTTPException(status_code=409, detail=_LAST_GROUP_RACE) from exc
 
 
 _BATCH_STATUS_ERRORS = {400: "invalid", 404: "not_found", 409: "conflict", 422: "invalid"}
@@ -2614,7 +2655,7 @@ def batch_grants(
                 "error": "grant_batch_conflict",
                 "message": "Another change to these grants landed first. Nothing was changed; reload and try again.",
             },
-        )
+        ) from exc
 
     created: list[GrantResponse] = []
     follow_up_failed: list[str] = []
@@ -3308,11 +3349,11 @@ def _count_through_relation(relation) -> int:
     "/users/{user_id}/effective-access",
     response_model=EffectiveAccessResponse,
 )
-async def user_effective_access(
+def user_effective_access(
     user_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
+    scope: ReadScope = Depends(get_management_scope),
 ):
     """List resources the user effectively has access to, with which group
     grants each one. ``is_admin`` reflects the real Admin-group check but
@@ -3619,14 +3660,16 @@ def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
-    for gr in grants_rows:
-        if gr["resource_type"] == ResourceType.CORPUS_FILE.value:
-            try:
-                granted_file = corpus_files_repo().get(gr["resource_id"])
-            except Exception:
-                granted_file = None
-            if granted_file:
-                scope = scope.widened_by_file_grant(granted_file["corpus_id"])
+    granted_file_ids = {
+        gr["resource_id"] for gr in grants_rows if gr["resource_type"] == ResourceType.CORPUS_FILE.value
+    }
+    try:
+        granted_files = corpus_files_repo().get_many(list(granted_file_ids)) if granted_file_ids else {}
+    except Exception:
+        logger.exception("effective-access: corpus-file grant scope lookup failed")
+        granted_files = {}
+    for granted_file in granted_files.values():
+        scope = scope.widened_by_file_grant(granted_file["corpus_id"])
     display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}

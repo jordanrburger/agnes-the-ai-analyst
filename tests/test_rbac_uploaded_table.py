@@ -78,10 +78,10 @@ def test_other_cannot_access_derived_table(setup_db):
     assert can_access_table(_u("other1"), setup_db["table_id"], setup_db["conn"]) is False
 
 
-def test_admin_can_access_derived_table(setup_db):
+def test_admin_cannot_access_another_persons_unshared_derived_table(setup_db):
     from src.rbac import can_access_table
 
-    assert can_access_table(_u("admin1"), setup_db["table_id"], setup_db["conn"]) is True
+    assert can_access_table(_u("admin1"), setup_db["table_id"], setup_db["conn"]) is False
 
 
 def test_owner_sees_derived_table_in_accessible_list(setup_db):

@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, LoadFailed } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import { packageDetailApi } from '../../../features/catalog-package-detail/api'
@@ -20,14 +20,15 @@ import {
 import type { DataPackageDetail } from '../../../features/catalog-package-detail/types'
 import { tableLabel } from '../../../features/catalog-package-detail/format'
 import { humanError } from '../../../api/errorMessages'
+import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
 
-type PackageDetailSearch = { from?: string; source?: string }
+type PackageDetailSearch = { from?: string; source?: string; q?: string }
 
 function validateSearch(raw: Record<string, unknown>): PackageDetailSearch {
   const search: PackageDetailSearch = {}
   if (typeof raw.from === 'string' && raw.from !== '') search.from = raw.from
   if (typeof raw.source === 'string' && raw.source !== '') search.source = raw.source
-  return search
+  return { ...search, ...termParams(raw, ['q']) }
 }
 
 const FALLBACK_BACK = { href: '/library?section=data_package', label: 'All data packages' }
@@ -46,7 +47,7 @@ function CatalogPackageDetailRoute() {
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
   const accessClient = useMemo(() => packageAccessApi(api), [api])
-  const [tableSearch, setTableSearch] = useState('')
+  const { term: tableSearch, setTerm: setTableSearch } = useUrlSearchTerm()
   const [requesting, setRequesting] = useState<string[] | null>(null)
 
   const queryKey = ['catalog-package-detail', slug, source ?? null]
@@ -150,7 +151,7 @@ function CatalogPackageDetailRoute() {
       wide
       variant="showcase"
       loading="Loading package…"
-      failed={<StateView state="failed" message="Failed to load this package." />}
+      failed={<LoadFailed what="this package" query={query} />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
     ></DetailPage>
   )

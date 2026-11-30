@@ -196,7 +196,8 @@ def _execute(query: dict[str, Any], cert: dict[str, Any]) -> tuple[str, dict[str
         try:
             fetched = query_inputs.fetch(query, specs, bound.values, owner, query_inputs.RUN_CHECK)
         except CertifiedQueryError as exc:
-            return _error(exc.code, message=exc.message, **{k: exc.extra.get(k) for k in _INPUT_FAILURE_KEYS})
+            named = {k: exc.extra[k] for k in ("column", "columns") if k in exc.extra}
+            return _error(exc.code, message=exc.message, **{k: exc.extra.get(k) for k in _INPUT_FAILURE_KEYS}, **named)
     try:
         outcome = run_catalog_query(
             bound.sql,
@@ -223,7 +224,7 @@ def _execute(query: dict[str, Any], cert: dict[str, Any]) -> tuple[str, dict[str
         comparison = results.compare(expected, actual, ordered=template.ordered, tolerance=tolerance)
     except CertifiedQueryError as exc:
         return _error("invalid_result", code=exc.code)
-    read = {"inputs": fetched.detail} if fetched is not None else {}
+    read = {"inputs": query_inputs.check_detail(fetched, cert.get("input_fingerprints"))} if fetched is not None else {}
     if comparison.match:
         return STATUS_OK, read or None
     diff = comparison.diff or {}

@@ -1,3 +1,4 @@
+import { autopilotOn } from './autopilot'
 import { checkState, isPending, type CheckSubject } from './check-state'
 
 type Subject = CheckSubject & { action?: string }
@@ -5,7 +6,7 @@ type Subject = CheckSubject & { action?: string }
 const spentBudget = (subject: Subject) => subject.evaluation?.reason === 'budget_exhausted'
 
 export function approveHeldBack(subject: Subject): boolean {
-  if (subject.target_kind !== 'memory' || subject.action === 'retire') return false
+  if (autopilotOn() || subject.target_kind !== 'memory' || subject.action === 'retire') return false
   const check = checkState(subject)
   return (
     check.failed || isPending(check) || (check.kind === 'could_not_check' && spentBudget(subject))

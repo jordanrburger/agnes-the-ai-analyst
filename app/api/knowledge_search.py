@@ -202,6 +202,23 @@ def _open_route(result: dict, corpus_slugs: dict[str, str] | None = None) -> dic
     return {"path": _result_web_path(result, corpus_slugs)}
 
 
+def _add_page_urls(results: list[dict[str, Any]], user: Any) -> None:
+    from src.brain_pages.sync import enabled, page_urls_for_items
+
+    hits = [h for h in results if h.get("type") == "knowledge" and h.get("origin") == "organisation"]
+    if not hits or not enabled():
+        return
+    try:
+        urls = page_urls_for_items((str(h["id"]) for h in hits), user)
+    except Exception:
+        logger.warning("knowledge search: Brain page links unavailable", exc_info=True)
+        return
+    for hit in hits:
+        url = urls.get(str(hit["id"]))
+        if url:
+            hit["page_url"] = url
+
+
 def _accessible_plugins(user) -> list[dict[str, Any]]:
     """Marketplace plugins the caller may see, fail-closed.
 
@@ -516,6 +533,8 @@ def knowledge_search(
         decision_hits=decision_hits,
         k=k,
     )
+    if memory_hits and not check_runner:
+        _add_page_urls(results, user)
     bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
     analyst_thread = client_session_id if bearer else None
     usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)

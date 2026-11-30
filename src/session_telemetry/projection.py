@@ -12,6 +12,7 @@ from services.session_processors.telemetry_merge import adopt_uploaded_file
 from services.session_processors.usage_lib import TOKEN_COLUMNS, USAGE_PROCESSOR_VERSION, MarketplaceItemLookup
 from src.product_events.sessions import record_session_summary
 from src.repositories import client_sessions_repo, usage_repo, usage_turns_repo, users_repo
+from src.session_telemetry.account import account_kind
 from src.session_telemetry.projection_window import (
     CHECKPOINT_MARGIN,
     STATE_VERSION,
@@ -65,6 +66,7 @@ def _assemble(
         username=username,
         user_id=user_id,
         origin=MERGED_ORIGIN if session.get("has_file") else ORIGIN,
+        claude_account=account_kind(session),
         uploaded_at=session.get("first_received_at"),
     )
     surface = "codex" if session["client"] == "codex" else "claude_code"

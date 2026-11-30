@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Definitions",
+    "title": "Semantic layer",
     "chrome": "app",
     "admin": false,
     "detail_back": "semantics",

@@ -261,11 +261,11 @@ def browser_login(
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
         _manual_token_hint(server_url)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     except Exception as e:
         typer.echo(f"Browser login failed: {e}", err=True)
         _manual_token_hint(server_url)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     try:
         return exchange_cli_auth_code(
@@ -352,7 +352,7 @@ def login(
             server = validate_login_server(server)
         except ValueError as e:
             typer.echo(f"Invalid --server: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
 
     switched_to = choose_login_profile(server, replace)
     with activated(switched_to) if switched_to else nullcontext():
@@ -368,7 +368,7 @@ def _login(server: str | None, *, password: bool, no_browser: bool, login_timeou
         validate_login_server(server_url)
     except ValueError as e:
         typer.echo(f"Refusing to sign in to {server_url}: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if password:
         try:
@@ -377,7 +377,7 @@ def _login(server: str | None, *, password: bool, no_browser: bool, login_timeou
             raise
         except Exception as e:
             typer.echo(f"Connection error: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         _persist_server(server, server_url)
         return
 
@@ -474,11 +474,13 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     """
     from cli.client import revoke_token
     from cli.config import _read_token_file, _token_server, base_token, elevation_token
+    from cli.lib.open_items import clear_cache
 
     token = base_token(get_token())
     elevated = elevation_token()
     elevated_server = _token_server(_read_token_file() or {})
     clear_token()
+    clear_cache()
     telemetry_token_state = _drop_telemetry_token(token)
     if elevated:
         revoke_token(elevated, server=elevated_server)
@@ -572,7 +574,7 @@ def _whoami_sandbox() -> None:
         typer.echo(f"Server: {get_server_url()}")
         typer.echo("Auth: brokered session identity (chat sandbox) — no local token by design")
         typer.echo(f"Warning: could not verify with the server: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     if resp.status_code != 200:
         typer.echo(f"Email: {email} (from sandbox environment, unverified)")
         typer.echo(f"Server: {get_server_url()}")
@@ -696,7 +698,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         # Some OTHER non-2xx status (a 5xx, a non-auth 4xx) — report its
         # verdict, never the stale local decode below.
         _emit_typed_error("request_failed", str(exc), as_json=as_json)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     except httpx.TransportError:
         # Genuinely unreachable (connection refused, DNS failure, timeout) —
         # the only case the offline fallback below is for.
@@ -767,9 +769,9 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
                 typer.echo(f"Linked identity: {identity['subject']} ({_identity_realm(identity)})")
             else:
                 typer.echo("Linked identity: none")
-    except (jwt.exceptions.PyJWTError, ValueError):
+    except (jwt.exceptions.PyJWTError, ValueError) as err:
         typer.echo("Invalid token. Run: agnes auth login")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
 
 
 def _auth_status_payload() -> dict:
@@ -942,7 +944,7 @@ def _confirm_elevation_in_browser(minutes: int, *, no_browser: bool, as_json: bo
             )
     except Exception as exc:
         _emit_typed_error("elevation_not_confirmed", f"Elevation not approved: {exc}", as_json=as_json)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     return {"code": captured.code, "code_verifier": captured.code_verifier}
 
 
@@ -1168,7 +1170,7 @@ def import_token(
         resolved_email = resolved_email or payload.get("email")
     except Exception as e:
         typer.echo(f"Could not decode token as JWT: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if server:
         os.environ["AGNES_SERVER"] = server
@@ -1203,13 +1205,13 @@ def import_token(
         except httpx.ConnectError as e:
             # Genuinely unreachable (bad URL / server down) — it can't be used.
             typer.echo(f"Could not reach server {verify_url}: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         except httpx.TransportError as e:
             # Reachable but the call didn't complete (e.g. read timeout).
             _warn_verify_unavailable(verify_url, f"request failed: {e}")
         except Exception as e:
             typer.echo(f"Could not reach server {verify_url}: {e}", err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
 
         if resp is not None:
             # A moved server answers 3xx here; `httpx.Client` without
@@ -1283,7 +1285,7 @@ def refresh_groups(
             resp = client.post("/auth/refresh-groups")
     except Exception as e:
         _emit_typed_error("server_unreachable", f"Could not reach server {server}: {e}", as_json=json_out)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if is_redirect(resp.status_code):
         location = resp.headers.get("Location", "")

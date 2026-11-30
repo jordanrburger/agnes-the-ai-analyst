@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0668_issue_connector_thread_url",
+    "0669_daily_budget_topups"
+  ],
+  "stamp": "0670_decision_offers"
+}

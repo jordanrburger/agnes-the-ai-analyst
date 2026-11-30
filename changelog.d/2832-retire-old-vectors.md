@@ -1,0 +1,2 @@
+### Fixed
+- **After an instance has moved to a new built-in embedding model, the old Collections chunk and corporate memory note vectors are removed.** They used to stay and kept the vector data about twice as large. The removal runs in the background in small batches, starts with the first run of the Collections embedding job (every 15 minutes) after the new model has served for a minute, and only touches texts that already have their new vector. Postgres reuses the freed space after its normal vacuum; the files on disk shrink only after a `VACUUM FULL` or a table rewrite.

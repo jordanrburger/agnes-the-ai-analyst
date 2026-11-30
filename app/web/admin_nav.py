@@ -322,7 +322,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
             },
             {
-                "label": "Corporate memory",
+                "label": "Company memory",
                 "href": f"{IMPROVEMENT_PATH}/items",
                 "match": [f"{IMPROVEMENT_PATH}/items"],
             },
@@ -453,6 +453,12 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Every app on the instance: transfer, delete, clean up idle ones",
                 "match": ["/admin/apps"],
                 "when": "can_data_apps",
+            },
+            {
+                "label": "Service workflows",
+                "href": "/admin/service-workflows",
+                "gloss": "Automation that runs for the whole instance, and its built-in jobs",
+                "match": ["/admin/service-workflows"],
             },
             {
                 "label": "Submissions",

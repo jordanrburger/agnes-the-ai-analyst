@@ -151,12 +151,12 @@ def refresh_cmd(
     if ttl is not None:
         try:
             _parse_duration(ttl)
-        except ValueError:
+        except ValueError as exc:
             typer.echo(
                 f"Error: invalid --ttl {ttl!r}. Use a duration like 7d, 24h, or 90m.",
                 err=True,
             )
-            raise typer.Exit(2)
+            raise typer.Exit(2) from exc
 
     req = {
         "table_id": meta.table_id,
@@ -169,7 +169,7 @@ def refresh_cmd(
         table, resp_headers = api_post_arrow_with_headers("/api/v2/scan", req)
     except V2ClientError as e:
         typer.echo(f"Error: refresh failed: {e}", err=True)
-        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2)
+        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2) from e
     # Devin review, PR #2618, round 7 analysis — the truncation check
     # `agnes pull`'s auto-snapshot got in round 6 applies equally here:
     # `/api/v2/scan` silently caps its response near
@@ -431,7 +431,7 @@ def _create_snapshot(
         )
     except SnapshotError as e:
         typer.echo(e.message, err=True)
-        raise typer.Exit(e.exit_code)
+        raise typer.Exit(e.exit_code) from e
 
 
 def _parse_size(s: str) -> int:

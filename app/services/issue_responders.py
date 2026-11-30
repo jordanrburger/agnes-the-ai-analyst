@@ -14,9 +14,16 @@ from src.issue_triage import (
     MOVE_REASSIGN,
     MOVE_TRIAGE,
     MOVE_UNSURE,
+    REFUSED_NOT_TRIAGED,
+    REFUSED_RELINK_PENDING,
+    REFUSED_RESOLVED,
     REFUSED_RESTRICTED,
     REFUSED_TRACKER_UNAVAILABLE,
+    REFUSED_WITHDRAW,
     REFUSED_WITHDRAW_PENDING,
+    REASON_REPORTER_ALONE,
+    REASON_RESPONDER_GONE,
+    REASON_TRACKER_REFUSED,
     SUPPORT_MOVES,
     Responder,
     Rubric,
@@ -25,6 +32,7 @@ from src.issue_triage import (
     resolve_responder,
     triage_on,
 )
+from src.issue_duplicates import REFUSED_HAS_DUPLICATES
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
 logger = logging.getLogger(__name__)
@@ -54,9 +62,9 @@ def responder_ref(responder: Responder) -> dict[str, str]:
 
 def tracker_refusal(row: Mapping[str, Any]) -> str | None:
     from app import support_config
-    from src.issue_privacy import withheld_from_sinks
+    from src.issue_privacy import withheld_from_tracker
 
-    if withheld_from_sinks(row):
+    if withheld_from_tracker(row):
         return REFUSED_RESTRICTED
     from src.repositories import issue_triage_repo
 
@@ -133,6 +141,20 @@ def past_reporter(rubric: Rubric, responder: Responder, row: Mapping[str, Any]) 
         return None
     alone = list(islice(_holders(responder.group_id, row), 2)) == [reporter]
     return default_responder(rubric) if alone else None
+
+
+def answer_redirect(
+    rubric: Rubric, responder_id: str, responder_kind: str, row: Mapping[str, Any]
+) -> tuple[Responder, str] | None:
+    if responder_kind == "group" and responder_id == DEFAULT_RESPONDER_ID:
+        return None
+    responder = resolve_responder(rubric, responder_id)
+    if "support_tracker" in (responder_kind, responder.kind):
+        return (default_responder(rubric), REASON_TRACKER_REFUSED) if tracker_refusal(row) is not None else None
+    if responder.id != responder_id:
+        return responder, REASON_RESPONDER_GONE
+    alone = past_reporter(rubric, responder, row)
+    return None if alone is None else (alone, REASON_REPORTER_ALONE)
 
 
 def reassign_choices(
@@ -296,20 +318,24 @@ def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[s
     ]
 
 
-def _marks_duplicate(
+def _duplicate_refusal(
     repo: Any,
     row: Mapping[str, Any],
     triage: Mapping[str, Any],
     relink: Mapping[str, Any] | None,
-) -> bool:
-    if row.get("status") == "resolved" or triage.get("state") == "waiting":
-        return False
+) -> str | None:
+    if triage.get("state") == "waiting":
+        return REFUSED_NOT_TRIAGED
+    if row.get("status") == "resolved":
+        return REFUSED_RESOLVED
+    if repo.has_duplicates(str(row["id"])):
+        return REFUSED_HAS_DUPLICATES
     if relink is not None and relink["state"] == "sending":
-        return False
+        return REFUSED_RELINK_PENDING
     key = row.get("external_key")
-    if not key or triage.get("responder_kind") == "support_tracker":
-        return True
-    return bool(repo.key_released(str(row["id"]), str(key)))
+    if key and triage.get("responder_kind") != "support_tracker" and not repo.key_released(str(row["id"]), str(key)):
+        return REFUSED_WITHDRAW
+    return None
 
 
 def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:
@@ -331,6 +357,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     )
     relink = _relink_view(repo.relink(str(row["id"])))
     refused = relink is not None and relink["state"] == "refused"
+    refusal = _duplicate_refusal(repo, row, triage, relink)
     reassign_to = reassign_choices(
         rubric, row, triage.get("responder_id"), current_kind=triage.get("responder_kind"), retry_tracker=refused
     )
@@ -338,7 +365,8 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         refused or repo.latest_release(str(row["id"])) is not None
     )
     return {
-        "marks_duplicate": _marks_duplicate(repo, row, triage, relink),
+        "marks_duplicate": refusal is None,
+        "duplicate_refusal": refusal,
         "state": triage["state"],
         "version": int(triage["version"]),
         "responder": responder_ref(responder) if responder else None,

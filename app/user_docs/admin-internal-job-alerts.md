@@ -13,8 +13,8 @@ closes by itself on the job's next successful run.
 ## The list of built-in jobs
 
 Each row shows the job's name (hover it for the scheduler's id), its schedule
-in your own clock, when it last ran, and its last failure with the start of
-its error. A row whose last run failed is marked **Failed**. When the job told
+in your own clock and when it last ran; pointing at the last run shows its last
+failure with the start of its error. A row whose last run failed is marked **Failed**. When the job told
 the admins about the failure in the Inbox (see the alerts below), the row
 links to your Inbox item. A job whose feature is turned off on this
 server, such as the app jobs while apps are off, reads **Turned off** rather
@@ -29,17 +29,17 @@ and after each run. For a job that queues work, the result is the newest
 finished run of that job, whoever started it: the schedule, an admin or a
 workflow. So a run an admin starts by hand after a failure shows as the
 job's last result. A call that finds the previous run still going is not a
-failure, and a job that reports its feature is off reads **Turned off**. If the section says the scheduler has not reported, the scheduler is
+failure, and a job that reports its feature is off reads **Turned off**. A job
+that has waited in the queue for more than an hour with no worker to pick it up
+reads as failed, with the time it became due, rather than its last finished run. If the section says the scheduler has not reported, the scheduler is
 not running yet or does not share the data folder with the app. If the page
 says the scheduler last reported more than five minutes ago, check that the
 scheduler is running; an admin can restart it from the server settings.
 
-Admins see the list on every server. Where workflows are on, it is the
-**Built-in jobs** section of the **Service workflows** tab on the
-[Workflows](/workflows?view=service) page. Where workflows are off, the
-Workflows menu entry stays hidden, and [`/workflows`](/workflows) shows only
-**Built-in jobs**. The same list is `agnes admin jobs scheduled` on the command
-line.
+Admins see the list on every server, as the **Built-in jobs** section of
+[Admin › Service workflows](/admin/service-workflows); where workflows are
+off, that page shows only **Built-in jobs**. The same list is
+`agnes admin jobs scheduled` on the command line.
 
 ## Which jobs alert
 

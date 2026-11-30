@@ -63,6 +63,12 @@ def _credential_surface(user) -> str:
     return "all" if value == "all" else "stack"
 
 
+def channel_refusal_hint(user) -> str | None:
+    from src.source_access.channel_reach import CHANNEL_DATA_HINT, is_channel_principal
+
+    return CHANNEL_DATA_HINT if is_channel_principal(user) else None
+
+
 def table_denial(
     table_id: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
 ) -> TableDenial:
@@ -111,6 +117,8 @@ def _stack_denial(
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
+            PEOPLE_PACKAGE_SLUG,
+            PEOPLE_TABLE_IDS,
             USAGE_PACKAGE_SLUG,
             internal_table_available,
         )
@@ -134,6 +142,17 @@ def _stack_denial(
                 table_id,
             )
 
+        channel_hint = channel_refusal_hint(user)
+        if channel_hint:
+            return TableDenial("internal_not_granted", channel_hint, table_id)
+        if table_id in PEOPLE_TABLE_IDS:
+            return TableDenial(
+                "internal_not_granted",
+                f"Table '{table_id}' is not in your stack. Ask an admin to grant you the "
+                f"'{PEOPLE_PACKAGE_SLUG}' Data Package that carries it. It is queryable "
+                f"server-side only (`agnes query`), never synced to your laptop.",
+                table_id,
+            )
         return TableDenial(
             "internal_not_granted",
             f"Table '{table_id}' is not in your stack. It carries your own "
@@ -145,6 +164,9 @@ def _stack_denial(
         )
     row = _safe_registry_row(lookup or table_id)
     registered_id = str(row["id"]) if row else None
+    channel_hint = channel_refusal_hint(user)
+    if row is not None and channel_hint:
+        return TableDenial(_unreachable_reason(registered_id), channel_hint, registered_id)
     addable = _addable_packages_of_row(user, row, conn)
     if addable:
         names = ", ".join(f"'{p['name']}'" for p in addable)
@@ -354,9 +376,9 @@ def can_access_table(
     from src.table_retirement import retirement_of
 
     if isinstance(user, PRINCIPAL_TYPES):
-        from connectors.internal.access import is_internal_table, is_switch_gated
+        from connectors.internal.access import is_internal_table, withheld_from_sessions
 
-        if is_switch_gated(table_id):
+        if withheld_from_sessions(table_id):
             return False
 
         # Deliberate carve-out (spec §2) for the CHAT principals (co-session
@@ -509,21 +531,38 @@ def _hidden_derived_ids(user_id: str, rows: list[dict]) -> frozenset[str]:
     return frozenset(hidden)
 
 
+def _hidden_private_collection_tables(user_id: str, rows: list[dict]) -> frozenset[str]:
+    from app.auth.super_admin import withheld_collection_ids
+
+    withheld = withheld_collection_ids({"id": user_id})
+    if not withheld:
+        return frozenset()
+    return frozenset(
+        row["id"]
+        for row in rows
+        if row.get("id") and (row.get("source_type") or "") == "collection" and (row.get("bucket") or "") in withheld
+    )
+
+
 def hidden_from_admin(user_id: str, table_ids: list[str]) -> frozenset[str]:
-    from app.auth.super_admin import user_reaches_private_content
+    from app.auth.super_admin import user_reaches_private_content, withheld_collection_ids
     from src.repositories import table_registry_repo
 
-    if user_reaches_private_content(user_id):
+    reaches = user_reaches_private_content(user_id)
+    if reaches and not withheld_collection_ids({"id": user_id}):
         return frozenset()
     repo = table_registry_repo()
-    return _hidden_derived_ids(user_id, [row for row in (repo.get(t) for t in table_ids) if row])
+    rows = [row for row in (repo.get(t) for t in table_ids) if row]
+    if reaches:
+        return _hidden_private_collection_tables(user_id, rows)
+    return _hidden_derived_ids(user_id, rows)
 
 
 def _admin_table_ids(user_id: str) -> Optional[list[str]]:
-    from app.auth.super_admin import user_reaches_private_content
+    from app.auth.super_admin import user_reaches_private_content, withheld_collection_ids
     from src.request_memo import memoized
 
-    if user_reaches_private_content(user_id):
+    if user_reaches_private_content(user_id) and not withheld_collection_ids({"id": user_id}):
         return None
     return memoized(("admin_table_ids", user_id), lambda: _admin_table_ids_uncached(user_id))
 
@@ -531,8 +570,13 @@ def _admin_table_ids(user_id: str) -> Optional[list[str]]:
 def _admin_table_ids_uncached(user_id: str) -> Optional[list[str]]:
     from src.repositories import table_registry_repo
 
+    from app.auth.super_admin import user_reaches_private_content
+
     rows = table_registry_repo().list_all()
-    hidden = _hidden_derived_ids(user_id, rows)
+    if user_reaches_private_content(user_id):
+        hidden = _hidden_private_collection_tables(user_id, rows)
+    else:
+        hidden = _hidden_derived_ids(user_id, rows)
     if not hidden:
         return None
     return [row["id"] for row in rows if row.get("id") and row["id"] not in hidden]
@@ -608,6 +652,8 @@ def get_accessible_ids(
 def get_accessible_tables(
     user,  # dict | Principal
     conn: Optional[duckdb.DuckDBPyConnection] = None,
+    *,
+    reuse_in_refresh: bool = False,
 ) -> Optional[list[str]]:
     """List of table IDs the user can read. ``None`` means "all" (admin).
 
@@ -644,16 +690,16 @@ def get_accessible_tables(
     retired = retired_table_ids()
     if isinstance(user, PRINCIPAL_TYPES):
         from app.resource_types import ResourceType
-        from connectors.internal.access import INTERNAL_TABLES, is_switch_gated
+        from connectors.internal.access import INTERNAL_TABLES, withheld_from_sessions
 
         result = [
             t
             for t in user.intersection.get(ResourceType.TABLE.value, frozenset())
-            if not is_switch_gated(t) and t not in retired
+            if not withheld_from_sessions(t) and t not in retired
         ]
         if getattr(user, "internal_tables_reachable", False):
             for t in INTERNAL_TABLES:
-                if not is_switch_gated(t.registry_id) and t.registry_id not in result:
+                if not withheld_from_sessions(t.registry_id) and t.registry_id not in result:
                     result.append(t.registry_id)
         return result
 
@@ -675,40 +721,39 @@ def get_accessible_tables(
         if admin_reach(user, conn):
             return _admin_table_ids(user_id)
 
-        from app.services.stack_resolver import StackResolver
-        from app.resource_types import ResourceType
+        if reuse_in_refresh:
+            from src.refresh_auth_cache import reader_stack_tables
 
-        resolver = StackResolver(conn)
-        pkg_entries = resolver.stack(user_id, ResourceType.DATA_PACKAGE)
-        result: list[str] = []
-        if pkg_entries:
-            pkg_ids_set = {e.id for e in pkg_entries}
-            from src.repositories import data_packages_repo as _dp_repo
-
-            result = _dp_repo().list_member_table_ids(pkg_ids_set)
-        # Collection-derived tables (#4): uploaded files that became
-        # SQL-queryable tables are visible to the owner + anyone the owning
-        # collection is shared with — not via the data-package stack. Access
-        # tracks accessible_collection_ids (owner ∪ group grants).
-        from app.auth.access import accessible_collection_ids as _acc_cols
-        from app.auth.access import owned_data_app_ids as _owned_apps
-
-        allowed_corpora = _acc_cols(user, conn, admin_sees_all=False)
-        # A full-surface admin returned `None` above, so an admin who gets
-        # here holds a stack-scoped PAT: ownership must still count for them
-        # (`admin_sees_all=False`), or the sentinel would collapse to "no
-        # owned apps" and hide their own apps' tables.
-        owned_apps = _owned_apps(user, conn, admin_sees_all=False)
-        derived = tables_derived_from(
-            frozenset(allowed_corpora or ()),
-            frozenset(owned_apps or ()),
-        )
-        result.extend(rid for rid in sorted(derived) if rid not in result)
-        # NO internal-table append here on purpose: since the seeded
-        # `agnes-usage` package they are ordinary package members, so
-        # `list_member_table_ids` above already returns them to a caller who
-        # holds the grant — and must NOT return them to one who does not.
+            result = reader_stack_tables(user, conn, lambda: _stack_table_ids(user, conn))
+        else:
+            result = _stack_table_ids(user, conn)
         return [rid for rid in result if not switched_off_table(rid) and rid not in retired]
     finally:
         if should_close:
             conn.close()
+
+
+def _stack_table_ids(user, conn) -> list[str]:
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+
+    user_id = user["id"]
+    resolver = StackResolver(conn)
+    pkg_entries = resolver.stack(user_id, ResourceType.DATA_PACKAGE)
+    result: list[str] = []
+    if pkg_entries:
+        pkg_ids_set = {e.id for e in pkg_entries}
+        from src.repositories import data_packages_repo as _dp_repo
+
+        result = _dp_repo().list_member_table_ids(pkg_ids_set)
+    from app.auth.access import accessible_collection_ids as _acc_cols
+    from app.auth.access import owned_data_app_ids as _owned_apps
+
+    allowed_corpora = _acc_cols(user, conn, admin_sees_all=False)
+    owned_apps = _owned_apps(user, conn, admin_sees_all=False)
+    derived = tables_derived_from(
+        frozenset(allowed_corpora or ()),
+        frozenset(owned_apps or ()),
+    )
+    result.extend(rid for rid in sorted(derived) if rid not in result)
+    return result

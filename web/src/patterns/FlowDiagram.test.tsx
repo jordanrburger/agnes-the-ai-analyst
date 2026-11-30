@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlowEdgeSpec, FlowLayout, FlowNodeSpec } from './flowLayout'
@@ -151,7 +151,7 @@ describe('FlowDiagram', () => {
         onOpen={onOpen}
         onInsert={onInsert}
         cardMenu={(id) => [
-          { label: 'Move up', disabled: true, disabledReason: 'It is already first' },
+          { label: 'Move earlier', disabled: true, disabledReason: 'It is already first' },
           { label: 'Delete', danger: true, onSelect: () => remove(id) },
         ]}
         problems={{ b: { count: 2, label: '2 problems' } }}
@@ -203,6 +203,23 @@ describe('FlowDiagram', () => {
     expect(card.getAttribute('style')).toContain('--lane-main')
   })
 
+  it('opens a card note’s own target when the note is clicked, and the card otherwise', async () => {
+    const onOpen = vi.fn()
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[{ ...spec('a'), openable: true, note: 'Approved by: Sender', noteTarget: 'a~ok' }]}
+        edges={[]}
+        onOpen={onOpen}
+      />,
+    )
+    await act(async () => {})
+    fireEvent.click(screen.getByText('Approved by: Sender'))
+    expect(onOpen).toHaveBeenLastCalledWith('a~ok')
+    fireEvent.click(screen.getByText('Step a'))
+    expect(onOpen).toHaveBeenLastCalledWith('a')
+  })
+
   it('lets a group be selected and opens the kind menu behind a +', async () => {
     const onOpen = vi.fn()
     const pick = vi.fn()
@@ -229,5 +246,68 @@ describe('FlowDiagram', () => {
     )
     await userEvent.click(await screen.findByText('Agent'))
     expect(pick).toHaveBeenCalledWith('s1')
+  })
+
+  it('moves a card dragged onto an allowed connector, and Escape cancels a drag', async () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: true,
+      media,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    const onMove = vi.fn()
+    const onOpen = vi.fn()
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[spec('a'), spec('b'), { ...spec('c'), openable: true }]}
+        edges={[
+          { from: 'a', to: 'b', insert: { id: 's1', label: 'Add a step after “Step a”' } },
+          { from: 'b', to: 'c', insert: { id: 's2', label: 'Add a step after “Step b”' } },
+        ]}
+        onOpen={onOpen}
+        onInsert={() => {}}
+        cardMenu={() => [{ label: 'Move to…', onSelect: () => {} }]}
+        moveTargets={(id) => (id === 'c' ? ['s1'] : [])}
+        onMove={onMove}
+      />,
+    )
+    await act(async () => {})
+    const card = screen.getByRole('button', { name: 'Step c' })
+    expect(card.getAttribute('data-movable')).toBe('true')
+    expect(document.querySelectorAll('[data-movable]')).toHaveLength(1)
+    const viewport = document.querySelector<HTMLElement>('.react-flow__viewport')
+    const [tx, ty, zoom] = (viewport?.style.transform.match(/-?[\d.]+/g) ?? ['0', '0', '1']).map(
+      Number,
+    ) as [number, number, number]
+    const at = (x: number, y: number) => ({ clientX: x * zoom + tx, clientY: y * zoom + ty })
+    const drag = () => {
+      fireEvent.pointerDown(card, {
+        button: 0,
+        pointerType: 'mouse',
+        pointerId: 1,
+        ...at(100, 240),
+      })
+      fireEvent.pointerMove(card, { pointerId: 1, ...at(100, 90) })
+    }
+
+    drag()
+    expect(document.querySelector('.flow-diagram__ghost')).toBeTruthy()
+    expect(card.getAttribute('data-dragged')).toBe('true')
+    const marks = [...document.querySelectorAll('.flow-diagram__insert')].map((element) =>
+      element.getAttribute('data-drop'),
+    )
+    expect(marks).toEqual(['active', 'off'])
+    fireEvent.pointerUp(card, { pointerId: 1 })
+    expect(onMove).toHaveBeenCalledWith('c', 's1')
+    fireEvent.click(card)
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(document.querySelector('.flow-diagram__ghost')).toBeNull()
+
+    drag()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(document.querySelector('.flow-diagram__ghost')).toBeNull()
+    fireEvent.pointerUp(card, { pointerId: 1 })
+    expect(onMove).toHaveBeenCalledTimes(1)
   })
 })

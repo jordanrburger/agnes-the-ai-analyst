@@ -3,6 +3,7 @@ import { postShareCheck } from '../share-dialog/useShareCheck'
 import type { ApiClient } from '../../api/client'
 import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import type { NearbyResponse } from '../nearby/nearby'
 import { z } from 'zod'
 import { decideArtifactAccess } from '../artifact-access/api'
 
@@ -87,6 +88,7 @@ const versionPath = (id: string, number: number) => ({
 export const KEYS = {
   detail: (id: string) => ['artifact-detail', id] as const,
   context: (id: string) => ['artifact-detail', id, 'context'] as const,
+  contentsPages: (id: string) => ['artifact-detail', id, 'contents-pages'] as const,
   versions: (id: string) => ['artifact-detail', id, 'versions'] as const,
   tagCounts: ['artifact-detail', 'tag-counts'] as const,
   decisions: (id: string) => ['artifact-detail', id, 'decisions'] as const,
@@ -94,6 +96,8 @@ export const KEYS = {
     ['artifact-detail', id, 'comments', filter] as const,
   graph: (id: string) => ['artifact-detail', id, 'graph'] as const,
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
+  nearby: (id: string) => ['artifact-detail', id, 'nearby'] as const,
+  readerUrl: (id: string) => ['artifact-detail', id, 'reader-url'] as const,
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
   accessRequest: (requestId: string) => ['artifact-access-request', requestId] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
@@ -233,6 +237,20 @@ export const artifactDetailApi = (api: ApiClient) => ({
     unwrap(api.GET('/api/artifacts/{artifact_id}/context', path(id))),
   links: (id: string): Promise<LinksResponse> =>
     unwrap(api.GET('/api/artifacts/{artifact_id}/links', path(id))),
+  nearby: (id: string, limit: number): Promise<NearbyResponse> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/nearby', {
+        params: { path: { artifact_id: id }, query: { limit } },
+      }),
+    ),
+  readerUrl: async (id: string): Promise<string | null> =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts', {
+          params: { query: { id, limit: 1, include_trashed: false } },
+        }),
+      )
+    ).data[0]?.url ?? null,
   addRelated: (id: string, target: string) =>
     unwrap(api.POST('/api/artifacts/{artifact_id}/related', { ...path(id), body: { target } })),
   removeRelated: async (id: string, target: string) => {

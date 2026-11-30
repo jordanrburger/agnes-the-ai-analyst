@@ -41,8 +41,8 @@ type Settle =
 const REASON_TEXT: Record<string, string> = {
   metric_owner: 'You own a metric this question is about.',
   teacher: 'You taught Agnes about this topic before.',
-  curator: 'You curate this area of knowledge.',
-  decision_owner: 'You decide for this area, and nobody closer to the topic could be asked.',
+  curator: 'You own this domain.',
+  decision_owner: 'You decide for this domain, and nobody closer to the topic could be asked.',
   admin: 'Nobody closer to the topic could be asked, so it came to an admin.',
 }
 
@@ -178,7 +178,7 @@ export function QuestionAskPanel({ api, item, askId, now, onDirtyChange }: Quest
       <PassToOwnersDialog
         open={passing}
         busy={busy && step === 'ask_owners'}
-        body="The people who decide for this area get it as a decision request, first in their list, with your reason. Nobody else is asked it while they decide."
+        body="The people who decide for this domain get it as a decision request, first in their list, with your reason. Nobody else is asked it while they decide."
         error={step === 'ask_owners' && settle.error ? askErrorText(settle.error) : undefined}
         onCancel={() => setPassing(false)}
         onConfirm={(reason) =>

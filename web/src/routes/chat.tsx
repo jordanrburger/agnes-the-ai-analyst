@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { StateView } from '../patterns'
 import { chatApi } from '../features/chat/api'
-import { EARLIER_CONVERSATION_NOTE, useWorkflowSession } from '../features/chat/useWorkflowSession'
-import type { DesignerConversation } from '../features/chat/workflowPropose'
+import { DesignerUnavailable } from '../features/chat/DesignerUnavailable'
+import { useWorkflowSession } from '../features/chat/useWorkflowSession'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatHandoffPending } from '../features/chat/ChatHandoffPending'
 import { ChatPage } from '../features/chat/ChatPage'
@@ -18,8 +18,6 @@ type ChatSearch = DiscussSearch & {
   channel_thread?: string
   workflow?: string
   propose?: string
-  fresh?: string
-  earlier?: string
 }
 
 const KEYS: readonly (keyof ChatSearch)[] = [
@@ -38,8 +36,6 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'channel_thread',
   'workflow',
   'propose',
-  'fresh',
-  'earlier',
 ]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
@@ -84,14 +80,8 @@ function ChatRoute() {
     ...pane,
   }
   const client = useMemo(() => chatApi(api), [api])
-  const conversation: DesignerConversation =
-    search.earlier === '1' ? 'earlier' : search.fresh === '1' ? 'new' : 'current'
-  const { state: designer, startOver } = useWorkflowSession(client, workflow, conversation)
+  const { state: designer, replace, retry } = useWorkflowSession(client, workflow)
   const navigate = Route.useNavigate()
-  const dropFresh = !!workflow && search.fresh !== undefined && designer.status !== 'resolving'
-  useEffect(() => {
-    if (dropFresh) void navigate({ search: (prev) => withoutKeys(prev, ['fresh']), replace: true })
-  }, [dropFresh, navigate])
   const settings = chatSettings(bootstrap)
   const onThreadChange = useCallback(
     (id: string | null) => {
@@ -121,7 +111,7 @@ function ChatRoute() {
   }
   if (workflow && designer.status !== 'ready') {
     return designer.status === 'refused' ? (
-      <StateView state="blocked" message={designer.message} />
+      <DesignerUnavailable message={designer.message} retry={designer.retry} onRetry={retry} />
     ) : (
       <StateView state="loading" message="Opening the designer chat…" />
     )
@@ -132,15 +122,10 @@ function ChatRoute() {
       workflow={workflow}
       proposeEdits={proposing}
       chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
-      readOnlyReason={
-        workflow && designer.status === 'ready' && designer.viewing === 'earlier'
-          ? EARLIER_CONVERSATION_NOTE
-          : undefined
-      }
       sessionTitle={
         workflow && designer.status === 'ready' ? (designer.title ?? undefined) : undefined
       }
-      onCannotContinue={workflow ? startOver : undefined}
+      onCannotContinue={workflow ? replace : undefined}
       {...settings}
       landingPreview={preview ?? null}
       embeddedAgent={framed ? (agent ?? null) : null}

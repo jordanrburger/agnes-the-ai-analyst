@@ -31,11 +31,10 @@ _running: dict[str, set[str]] = {}
 
 
 def tools_runtime_available() -> bool:
-    from app.chat.config import foundation_mcp_enabled
     from connectors.llm.runtime import runtime_enabled
     from src.repositories import use_pg
 
-    return use_pg() and runtime_enabled() and foundation_mcp_enabled()
+    return use_pg() and runtime_enabled()
 
 
 def stored_runtime(agent: dict[str, Any] | None) -> str:
@@ -218,7 +217,13 @@ def tool_turn(
     )
 
 
-def record_prompt(turn: ToolTurn) -> None:
+def record_prompt(
+    turn: ToolTurn,
+    *,
+    sender_agent_id: str | None = None,
+    sender_session_id: str | None = None,
+    client_msg_id: str | None = None,
+) -> None:
     from app.chat.audit import write_audit
     from app.chat.manager import _fenced_by_agent, _record_message_sent, emit_chat_message_event
     from app.chat.types import Surface
@@ -231,6 +236,9 @@ def record_prompt(turn: ToolTurn) -> None:
             content=turn.prompt,
             sender_email=turn.caller_email,
             turn_id=turn.turn_id,
+            sender_agent_id=sender_agent_id,
+            sender_session_id=sender_session_id,
+            client_msg_id=client_msg_id,
         )
     chars = len(turn.prompt)
     write_audit(
@@ -273,9 +281,12 @@ def memory_text(turn: ToolTurn) -> str:
 def execute(turn: ToolTurn) -> TurnOutcome:
     from app.chat.agent_profile import record_snapshot, tool_runtime_prompt
     from app.chat.tool_runtime_turn import run_turn, turn_limits
+    from src.repositories import chat_session_repo
 
     record_snapshot(turn.session_id, turn.agent, turn.caller_email)
-    instructions = tool_runtime_prompt(turn.agent, user_email=turn.caller_email)
+    instructions = tool_runtime_prompt(
+        turn.agent, user_email=turn.caller_email, session=chat_session_repo().get_session(turn.session_id)
+    )
     try:
         instructions += memory_text(turn)
     except Exception:

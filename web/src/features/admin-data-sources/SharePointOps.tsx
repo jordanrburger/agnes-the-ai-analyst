@@ -21,6 +21,7 @@ import {
   byUrgency,
   type NoteItem,
   SidePanelSection,
+  LoadFailed,
   StateView,
   StatusMark,
   Timestamp,
@@ -348,14 +349,11 @@ export function SharePointOps({ source, client, api }: Props) {
   if (status.isError && !data)
     return (
       <SidePanelSection title="Indexing" end={head}>
-        <StateView
-          state="failed"
-          message={
-            isPgOnly(status.error)
-              ? 'Run history needs a Postgres backend.'
-              : `Couldn't read the crawl state: ${message(status.error, 'unknown error')}`
-          }
-        />
+        {isPgOnly(status.error) ? (
+          <StateView state="blocked" message="Run history needs a Postgres backend." />
+        ) : (
+          <LoadFailed what="the crawl state" query={status} />
+        )}
       </SidePanelSection>
     )
   if (!data)
@@ -575,15 +573,10 @@ export function SharePointOps({ source, client, api }: Props) {
               },
             ]}
           />
+        ) : facts.isError ? (
+          <LoadFailed what="the knowledge graph counts" query={facts} />
         ) : (
-          <StateView
-            state={facts.isError ? 'failed' : 'loading'}
-            message={
-              facts.isError
-                ? `Couldn't load the knowledge graph counts: ${message(facts.error, 'unknown error')}`
-                : 'Loading the knowledge graph counts…'
-            }
-          />
+          <StateView state="loading" message="Loading the knowledge graph counts…" />
         )}
       </SidePanelSection>
 
@@ -760,19 +753,12 @@ function RunHistory({
     queryFn: () => client.spRuns(connectionId),
     retry: false,
   })
-  if (!runs.data)
-    return (
-      <StateView
-        state={runs.isError ? 'failed' : 'loading'}
-        message={
-          runs.isError
-            ? isPgOnly(runs.error)
-              ? 'Run history needs a Postgres backend.'
-              : `Failed to load the crawls: ${message(runs.error, 'unknown error')}`
-            : 'Loading runs…'
-        }
-      />
-    )
+  if (!runs.data) {
+    if (!runs.isError) return <StateView state="loading" message="Loading runs…" />
+    if (isPgOnly(runs.error))
+      return <StateView state="blocked" message="Run history needs a Postgres backend." />
+    return <LoadFailed what="the crawls" query={runs} />
+  }
   const since = Date.now() - RECENT_CRAWL_DAYS * 24 * 60 * 60 * 1000
   const shown = recentOnly
     ? runs.data.runs.filter((run) => run.started_at && Date.parse(String(run.started_at)) >= since)
@@ -848,15 +834,10 @@ function RunErrors({
     retry: false,
   })
   if (!detail.data)
-    return (
-      <StateView
-        state={detail.isError ? 'failed' : 'loading'}
-        message={
-          detail.isError
-            ? `Couldn't load the per-file detail — ${message(detail.error, 'unknown error')}`
-            : 'Loading the per-file detail…'
-        }
-      />
+    return detail.isError ? (
+      <LoadFailed what="the per-file detail" query={detail} />
+    ) : (
+      <StateView state="loading" message="Loading the per-file detail…" />
     )
   const report = (detail.data.report ?? {}) as {
     errors_detail?: {

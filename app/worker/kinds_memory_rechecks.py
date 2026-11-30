@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.autopilot import autopilot_on
 from src.repository_errors import RequiresPostgresBackend
 
 KIND = "corporate-memory-recheck"
@@ -24,6 +25,8 @@ def _chat_runtime():
 def run_corporate_memory_rechecks(payload: dict) -> dict:
     if get_memory_config() is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
+    if autopilot_on():
+        return {"status": "skipped", "reason": "brain_autopilot on"}
     try:
         _require_postgres()
     except RequiresPostgresBackend:

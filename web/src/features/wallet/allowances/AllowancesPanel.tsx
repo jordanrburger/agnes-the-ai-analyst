@@ -27,6 +27,7 @@ import {
   type AllowanceSort,
   type AllowanceSortKey,
 } from './sort'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 interface Editing {
   allowance: Allowance | null
@@ -67,7 +68,7 @@ export function AllowancesPanel({
   const people = useMemo(() => peopleApi(api), [api])
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [sort, setSort] = useState<AllowanceSort>(DEFAULT_ALLOWANCE_SORT)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)

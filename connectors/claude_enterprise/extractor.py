@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from connectors.bigquery.extractor import MaterializeInFlightError
 from connectors.claude_enterprise.client import AnalyticsApiError, AnalyticsClient
 from connectors.claude_enterprise.settings import MIN_BACKFILL_FROM
 from src.duckdb_conn import _open_duckdb
+from src.extract_edit import edit_extract
 from src.identifier_validation import validate_identifier
 from src.parquet_publish import atomic_publish_finalize, claim_publish_temp, discard_publish_temp
 from src.sql_ident import quote_ident
@@ -242,29 +244,31 @@ def _ensure_meta_table(conn: duckdb.DuckDBPyConnection) -> None:
     )
 
 
+@contextlib.contextmanager
+def _extract_write_lock(extract_db_path: Path) -> Iterator[None]:
+    locks_dir = extract_db_path.parent / ".locks"
+    locks_dir.mkdir(parents=True, exist_ok=True)
+    with open(locks_dir / f"{extract_db_path.name}.lock", "w") as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 def _persist_materialized_inner_view(
     extract_db_path: Path, table_id: str, parquet_path: Path, rows: int, size_bytes: int, description: str
 ) -> None:
     safe_path = str(parquet_path).replace("'", "''")
     extract_db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = _open_duckdb(str(extract_db_path), read_only=False)
-    try:
+    with _extract_write_lock(extract_db_path), edit_extract(extract_db_path) as conn:
         _ensure_meta_table(conn)
-        conn.execute("BEGIN")
-        try:
-            conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-            conn.execute(
-                "INSERT INTO _meta VALUES (?, ?, ?, ?, current_timestamp, 'materialized')",
-                [table_id, description, rows, size_bytes],
-            )
-            conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_path}')")
-            conn.execute("COMMIT")
-        except duckdb.Error:
-            with contextlib.suppress(duckdb.Error):
-                conn.execute("ROLLBACK")
-            raise
-    finally:
-        conn.close()
+        conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
+        conn.execute(
+            "INSERT INTO _meta VALUES (?, ?, ?, ?, current_timestamp, 'materialized')",
+            [table_id, description, rows, size_bytes],
+        )
+        conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_path}')")
 
 
 def _fetch_usage(client: AnalyticsClient, start: date, today: date, fetched_at: datetime) -> list[dict]:

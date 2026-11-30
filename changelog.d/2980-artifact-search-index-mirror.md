@@ -1,0 +1,2 @@
+### Internal
+- **Artifact sections are mirrored into the new search index tables.** Every write of the artifact search sections (replace, delete, stale mark, dropping the old model) also updates `search_documents` and `search_vectors` in the same transaction behind a savepoint, and the artifacts index sweep repairs drift under the per-artifact lock. Search still reads the old table, so nothing changes for users.

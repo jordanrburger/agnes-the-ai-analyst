@@ -14,11 +14,8 @@ invalid_token`` there:
 - ``/api/mcp`` (this module, SSE) sits behind Agnes ``_AuthMiddleware``
   below. It accepts any credential ``resolve_token_to_user`` accepts —
   in practice a PAT (the ``/mcp-connect`` snippets issue one) or a session
-  JWT — in the ``Authorization: Bearer`` header. A ``?token=`` query-param
-  fallback exists for a client that cannot set headers on an SSE GET, but is
-  OFF by default (issue #1656; see ``_query_param_token_allowed``) — an
-  operator opts back in only for a documented client that genuinely cannot
-  send the header. A restricted principal (agent-session) is
+  JWT — in the ``Authorization: Bearer`` header only; a ``?token=`` query
+  param is not accepted. A restricted principal (agent-session) is
   refused by design.
 - ``/api/mcp/http`` (``app/api/mcp_streamable.py``, Streamable-HTTP) sits
   behind the MCP SDK's own bearer middleware, whose verifier is
@@ -116,48 +113,6 @@ for _name in _FOUNDATION_TOOL_NAMES:
 del _name
 
 
-def _query_param_token_allowed() -> bool:
-    """Whether the ``?token=`` auth fallback is accepted on SSE GET.
-
-    OFF by default (#1656 audit follow-up) — a token in the query string is
-    captured by every request-logging intermediary (reverse proxy, uvicorn
-    access log, SIEM) and by browser history (CWE-598). An operator opts back
-    in only for a documented client that genuinely cannot set the
-    Authorization header; every connection snippet Agnes hands out
-    (``/mcp-connect``) is header-based already.
-
-    Resolved per request rather than cached at import: the value lives in the
-    ``/admin/server-config`` overlay, and an operator who flips the fallback
-    on (or back off) should not have to restart the process for it to take
-    effect. ``feature_enabled`` reads the deep-merged config, which is itself
-    cached, so this is not a per-request disk hit.
-    """
-    from app.instance_config import feature_enabled
-
-    return feature_enabled(
-        "mcp",
-        "allow_query_param_token",
-        env_var="AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN",
-        default=False,
-    )
-
-
-_query_param_token_warned = False
-
-
-def _warn_query_param_token_once() -> None:
-    """Warn once per process when an MCP SSE request authenticates via the
-    ?token= query param (the token then lands in access logs — CWE-598)."""
-    global _query_param_token_warned
-    if not _query_param_token_warned:
-        _query_param_token_warned = True
-        logger.warning(
-            "MCP SSE auth used the ?token= query param — the token appears in "
-            "access logs (CWE-598). Prefer the Authorization header; configure "
-            "the reverse proxy to redact the 'token' query param from logs."
-        )
-
-
 # ── auth middleware ─────────────────────────────────────────────────────────────
 
 
@@ -174,28 +129,6 @@ class _AuthMiddleware:
 
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         auth = headers.get(b"authorization", b"").decode()
-
-        # Fallback: ?token= query param for clients that can't set headers on SSE GET.
-        #
-        # OFF by default since the #1656 audit follow-up — a token in the query
-        # string is captured by every request-logging intermediary (reverse
-        # proxy, uvicorn access log, SIEM) and by browser history (CWE-598).
-        # An operator whose fleet includes a client that genuinely cannot set
-        # the Authorization header opts back in explicitly via
-        # mcp.allow_query_param_token / AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN.
-        if not auth.lower().startswith("bearer ") and _query_param_token_allowed():
-            from urllib.parse import parse_qs
-
-            qs = parse_qs(scope.get("query_string", b"").decode())
-            t = qs.get("token", [""])[0]
-            if t:
-                auth = f"bearer {t}"
-                # CWE-598: a token in the query string is captured by every
-                # request-logging intermediary (reverse proxy, uvicorn access
-                # log, SIEM). The fallback is opt-in (see above); warn once so
-                # an operator who enabled it configures log redaction / moves
-                # the client to the Authorization header when they can.
-                _warn_query_param_token_once()
 
         if not auth.lower().startswith("bearer "):
             await _send_401(scope, send, "no_token")

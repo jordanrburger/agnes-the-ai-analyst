@@ -38,6 +38,7 @@ interface ErrorDetail {
   error?: string
   message?: string
   manual_client?: boolean
+  agent_client?: boolean
   authorization_endpoint?: string
   token_endpoint?: string
   issuer?: string
@@ -55,7 +56,7 @@ export function isPublicUrlMissing(error: unknown): boolean {
   return errorDetail(error).error === 'public_url_not_configured'
 }
 
-const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(OAuthDiscoveryError:\s*)?/
+const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(\w+(?:Error|Required):\s*)?/
 
 const API_HINT = /[;,.]?\s*\b(configure|use)\b[^;]*?\bPUT\b.*$/is
 
@@ -88,6 +89,7 @@ export function oauthDiscoveryDetail(error: unknown): OAuthDiscoveryDetail | nul
     issuer: detail.issuer ?? '',
     redirectUri: detail.redirect_uri ?? '',
     scopes: detail.scopes ?? '',
+    agentClient: detail.agent_client === true,
   }
 }
 
@@ -132,7 +134,6 @@ export function mcpSourcesApi(api: ApiClient) {
             tool_id: `${source_id}__${tool.name}`,
             source_id,
             original_name: tool.name,
-            exposed_name: tool.name,
             mode: 'passthrough',
             description: tool.description,
             input_schema: tool.inputSchema,

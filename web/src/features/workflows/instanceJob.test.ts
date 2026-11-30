@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  grantImpact,
   grantProblem,
   instanceDefinition,
   jobsOfDefinition,
@@ -30,14 +31,19 @@ function app(overrides: Partial<DataAppRow>): DataAppRow {
   } as DataAppRow
 }
 
+function starts(job: string) {
+  return { do: [{ run_job: { call: 'app.run_job', input: { app: 'iwf-test', job } } }] }
+}
+
 function show(overrides: Partial<WorkflowShow>): WorkflowShow {
   return {
     instance: true,
     job_grant: null,
+    active_version: null,
+    versions: [{ version_number: 1 }],
     version: {
-      definition: {
-        do: [{ run_job: { call: 'app.run_job', input: { app: 'iwf-test', job: 'ping' } } }],
-      },
+      version_number: 1,
+      definition: starts('ping'),
     },
     ...overrides,
   } as unknown as WorkflowShow
@@ -107,5 +113,33 @@ describe('grant problem', () => {
       'it is granted fail of iwf-test',
     )
     expect(grantProblem(show({ instance: false }))).toBeNull()
+  })
+
+  it('asks to grant together with activating when only a newer saved version needs the job', () => {
+    const newer = show({
+      job_grant: grant,
+      active_version: 1,
+      versions: [
+        { version_number: 2 },
+        { version_number: 1 },
+      ] as unknown as WorkflowShow['versions'],
+      version: {
+        version_number: 2,
+        definition: starts('fail'),
+      } as unknown as WorkflowShow['version'],
+    })
+    expect(grantProblem(newer)).toContain('Grant fail and activate version 2 in one step')
+    expect(grantImpact(newer, starts('ping'), { app: 'iwf-test', job: 'fail' })).toEqual({
+      breaks: { version: 1, job: { app: 'iwf-test', job: 'ping' } },
+      activates: 2,
+    })
+    expect(grantImpact(newer, starts('ping'), { app: 'iwf-test', job: 'ping' })).toEqual({
+      breaks: null,
+      activates: null,
+    })
+    expect(grantImpact(newer, starts('ping'), { app: 'iwf-test', job: 'other' })).toEqual({
+      breaks: { version: 1, job: { app: 'iwf-test', job: 'ping' } },
+      activates: null,
+    })
   })
 })

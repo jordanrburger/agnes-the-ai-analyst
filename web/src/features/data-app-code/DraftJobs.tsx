@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { AppLink, CodeBlock, ConfirmAction, Note, StatusMark, relativeAgo } from '../../patterns'
+import { useAppDetailPlace } from '../data-app-detail/paths'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { JobRunDialog } from '../data-app-detail/JobRunDialog'
 import { hasParams } from '../job-params/jobParams'
@@ -57,6 +58,7 @@ export function DraftJobs({
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
+  const place = useAppDetailPlace()
   const [asking, setAsking] = useState<DataAppJob | null>(null)
   const list = useQuery({
     queryKey: JOBS_QUERY_KEY(app.slug),
@@ -86,7 +88,7 @@ export function DraftJobs({
     <div className="tw:flex tw:max-h-64 tw:flex-col tw:gap-2 tw:overflow-auto">
       <Note tone="neutral">
         {`Preview reads data as ${owner}, the app's owner.${account ? ` Live runs as ${account.name ?? account.id}.` : ''}`}{' '}
-        <AppLink href={`/apps/detail/${app.slug}#logs`}>Draft logs</AppLink>
+        <AppLink href={`${place.page(app.slug)}#logs`}>Draft logs</AppLink>
       </Note>
       {list.data?.jobs_file_error ? (
         <Note tone="neutral">{`agnes-config/jobs.json could not be read: ${list.data.jobs_file_error}.`}</Note>

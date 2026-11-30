@@ -66,12 +66,21 @@ variable "prod_instance" {
     still consumes. Run `scripts/capacity-guard.sh` around any apply that
     creates, replaces or resizes a VM (docs/DEPLOYMENT.md). Same field on
     `dev_instances`.
+
+    `computers_disk_gb` (default 0, none) creates a separate pd-balanced disk
+    for the Computers Incus pool `agnes` and attaches it as
+    `/dev/disk/by-id/google-agnes-computers`, without a VM replacement. The
+    module only attaches it: moving the pool onto it is an operator step
+    (docs/computers.md → Move the pool to a dedicated disk). The disk is
+    `prevent_destroy`, so a smaller size or 0 fails the plan; grow it only.
+    Same field on `dev_instances`.
   EOT
   type = object({
-    name         = string
-    machine_type = optional(string, "e2-small")
-    disk_size_gb = optional(number, 30)
-    data_disk_gb = optional(number, 50)
+    name              = string
+    machine_type      = optional(string, "e2-small")
+    disk_size_gb      = optional(number, 30)
+    data_disk_gb      = optional(number, 50)
+    computers_disk_gb = optional(number, 0)
     # GCE-side guard: while true, neither `terraform destroy` nor
     # `gcloud compute instances delete` can remove this VM until someone
     # clears the flag. Worth turning on for any instance carrying customer
@@ -188,75 +197,6 @@ variable "prod_instance" {
     # `artifacts_enabled`). Empty on prod falls back to the module-wide
     # `artifacts_host`; see that variable. Must differ from `domain`.
     artifacts_host = optional(string, "")
-    # Opt-in embedded kai-agent turn engine on this VM (app >= the /api/kai
-    # host wiring, app/api/kai.py). Per-VM (like dispatcher_enabled) so a
-    # dev-first rollout doesn't touch prod. Brings up the engine + its own
-    # Postgres as extra compose services AND writes KAI_HOST_JWT_SECRET into
-    # that VM's app .env, enabling the /api/kai/* host surface — both halves
-    # of the shared-secret pair come from one Secret Manager secret, so they
-    # cannot drift. Requires the module-level kai_agent_* variables.
-    kai_agent_enabled = optional(bool, false)
-    # Where this VM's engine runs its chat sandboxes: "e2b" (E2B microVMs, the
-    # engine's own default) or "docker" — containers of the module-level
-    # `kai_sandbox_image` on THIS VM, driven through the apps-runner sidecar's
-    # E2B-compatible gateway (docs/cloud-chat.md → "Sandbox backend: E2B or
-    # local Docker"). Per-VM so a dev-first rollout never moves prod. "docker"
-    # requires kai_agent_enabled and kai_sandbox_image (plan-time check in
-    # main.tf), brings up the apps-runner sidecar (`--profile apps`) and mints
-    # the shared gateway key into both the engine env and the app .env. Chats
-    # that already have an E2B sandbox keep it; only NEW chats follow this.
-    kai_sandbox_backend = optional(string, "e2b")
-    # Whether this VM runs the local sandbox GATEWAY (sidecar, key, engine
-    # SANDBOX_KEBOOLA_* URLs) — separate from which backend NEW chats get.
-    # null (default) = follows kai_sandbox_backend. The engine pins every chat
-    # to the backend it started on, so to roll the default back to "e2b"
-    # without stranding chats whose sandbox is a local container, set
-    # kai_sandbox_backend = "e2b" AND kai_sandbox_gateway_enabled = true, and
-    # drop the gateway only once those chats are gone. "docker" with an
-    # explicit false is refused at plan time.
-    kai_sandbox_gateway_enabled = optional(bool)
-    # How many pre-started sandbox containers the gateway keeps ready, so a
-    # chat's first turn adopts one (a rename) instead of paying for a container
-    # start plus envd's TLS boot — measured on a dev VM at 592 ms -> 45 ms.
-    # 0 (default) = off, the same default the Kubernetes operator's pool has.
-    # Each spare holds its full per-sandbox memory ceiling whether or not
-    # anyone chats, so this is a sizing decision: N spares reserve N times that
-    # ceiling on top of the live sandboxes. Inert without the gateway.
-    #
-    # Lands on VM RECREATE only, like every other startup-script-owned value:
-    # it reaches the VM through metadata_startup_script, which the lifecycle
-    # block below excludes from updates, and nothing rewrites /opt/agnes/.env
-    # between boots. Changing it on a running VM does nothing until an apply
-    # with -replace on that instance.
-    kai_sandbox_warm_pool = optional(number, 0)
-    # Per-VM engine image override (full ref, immutable tag); "" = the
-    # module-level kai_agent_image. Lets one VM run a newer engine build than
-    # the rest — e.g. a build that has the sandbox-backend selector — without
-    # moving every VM in the deployment at once.
-    kai_agent_image = optional(string, "")
-    # Engine container resource ceilings, written to /opt/agnes/.env like
-    # app_mem_limit above — per-VM TF fields and not .env hand-edits, because
-    # the startup script rewrites .env from scratch on every boot and a
-    # hand-raised ceiling would silently drop back to the default. Heavy work
-    # happens in the remote E2B sandbox, so the engine itself stays small.
-    kai_agent_mem_limit    = optional(string, "2g")
-    kai_agent_cpus         = optional(string, "1.0")
-    kai_agent_pg_mem_limit = optional(string, "1g")
-    # Opt-in: let the engine's sandbox reach this instance's own MCP tool
-    # surface. Sets both halves of the pair that only work together — the
-    # app-side ticket-scope switch (KAI_BROKER_MCP_ENABLED=true in the app
-    # .env) and the engine-side broker URL (HOST_BROKER_MCP_URL derived from
-    # the VM's own public origin, the same SERVER_URL the LLM broker line
-    # uses, since the E2B sandbox egresses to it from the public internet).
-    # One flag rather than two knobs because either half alone is a silent
-    # failure: URL without the scope answers 503 kai_mcp_not_enabled on every
-    # tool call (`_require_mcp_surface` is declared ahead of the ticket
-    # dependency so it decides before any credential is inspected), scope
-    # without the URL simply never registers the tool server. Inert unless
-    # kai_agent_enabled is also true on this VM.
-    kai_agent_broker_mcp_enabled = optional(bool, false)
-
-    kai_agent_broker_otlp_enabled = optional(bool, false)
     # The instance label every log line (`env`) and every exported span
     # (`deployment.environment`) carries — written as AGNES_DEPLOYMENT_ENV.
     # Empty = this VM's name, which is what an operator filters on anyway
@@ -302,15 +242,7 @@ variable "prod_instance" {
     # startup guard (app/startup_guards.py) then requires the instance to
     # already run the Postgres app-state backend and boots refuse loudly on a
     # DuckDB instance — deliberate: migrate the backend first, then flip this.
-    extraction_worker_enabled = optional(bool, false)
-    # Worker container resource ceiling, written to /opt/agnes/.env like
-    # kai_agent_mem_limit above (TF field, not a .env hand-edit — the startup
-    # script rewrites .env from scratch on every boot). "auto" (the default,
-    # TCRD-296) derives RAM * 0.6, capped so app + worker + an 8 GiB
-    # headroom (Postgres + host) never exceeds the VM's actual RAM, floored
-    # at 4 GiB — the worker runs the extraction pipeline in-process (document
-    # download + conversion + LLM calls), hence beefier than the kai
-    # engine's. Set an explicit value ("8g") to override outright.
+    extraction_worker_enabled   = optional(bool, false)
     extraction_worker_mem_limit = optional(string, "auto")
     extraction_worker_cpus      = optional(string, "2.0")
     # Number of `extraction-worker` compose replicas on this VM
@@ -355,9 +287,6 @@ variable "prod_instance" {
     # the data disk — the overlay survives reboots and recreates, but not a
     # fresh data disk, and it is invisible in review. Empty (the default)
     # writes NO env line, so the instance keeps whatever instance.yaml says.
-    # "kai-agent" requires kai_agent_enabled on the same VM (validated below):
-    # pinning web chat onto an engine this VM does not run refuses every
-    # session at boot.
     # "docker" is self-contained: the startup script mints APPS_RUNNER_TOKEN +
     # DOCKER_GID, activates the `apps` compose profile for the sidecar that
     # creates the sandboxes, and builds the sandbox image from the app image's
@@ -500,18 +429,9 @@ variable "prod_instance" {
     error_message = "prod_instance.llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
   }
 
-  # The app resolves an unknown chat.provider by REFUSING the ChatManager at
-  # boot (app/main.py provider allowlist) — loud, but only at runtime on the
-  # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
-  # every session at mint time) at plan time instead.
   validation {
-    condition     = contains(["", "docker", "kai-agent"], var.prod_instance.chat_provider)
-    error_message = "prod_instance.chat_provider must be \"\", \"docker\" or \"kai-agent\". The \"e2b\" provider was removed in app 0.89.0."
-  }
-
-  validation {
-    condition     = var.prod_instance.chat_provider != "kai-agent" || var.prod_instance.kai_agent_enabled
-    error_message = "prod_instance.chat_provider = \"kai-agent\" requires kai_agent_enabled = true on the same VM — web chat pinned onto an engine the VM does not run refuses every session."
+    condition     = contains(["", "docker"], var.prod_instance.chat_provider)
+    error_message = "prod_instance.chat_provider must be \"\" or \"docker\". The \"kai-agent\" and \"e2b\" providers were removed; set chat_provider = \"docker\"."
   }
 
   validation {
@@ -527,11 +447,6 @@ variable "prod_instance" {
   validation {
     condition     = var.prod_instance.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))
     error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
-  }
-
-  validation {
-    condition     = !var.prod_instance.kai_agent_broker_otlp_enabled || var.prod_instance.kai_agent_enabled
-    error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
   }
 
   validation {
@@ -553,13 +468,14 @@ variable "dev_instances" {
     lack `/opt/agnes-host/` and the startup `docker cp` fails-loud.
   EOT
   type = list(object({
-    name         = string
-    machine_type = optional(string, "e2-small")
-    disk_size_gb = optional(number, 30)
-    data_disk_gb = optional(number, 20)
-    image_tag    = optional(string, "dev")
-    tls_mode     = optional(string, "none")
-    domain       = optional(string, "")
+    name              = string
+    machine_type      = optional(string, "e2-small")
+    disk_size_gb      = optional(number, 30)
+    data_disk_gb      = optional(number, 20)
+    computers_disk_gb = optional(number, 0)
+    image_tag         = optional(string, "dev")
+    tls_mode          = optional(string, "none")
+    domain            = optional(string, "")
     # See prod_instance.deletion_protection. Declared here too because
     # Terraform silently drops attributes absent from the type — a dev entry
     # setting it against an object type that does not declare it would be
@@ -603,28 +519,8 @@ variable "dev_instances" {
     # and the session-cookie widening this value drives.
     data_apps_subdomain_base = optional(string, "")
     artifacts_host           = optional(string, "")
-    # Per-VM embedded kai-agent turn engine — see prod_instance for the
-    # rationale. Same "must be on the type" rule as the fields above.
-    kai_agent_enabled = optional(bool, false)
-    # Engine sandbox backend + per-VM engine image override — see
-    # prod_instance for the contract; same defaults, same "must be on the
-    # type" rule.
-    kai_sandbox_backend         = optional(string, "e2b")
-    kai_sandbox_gateway_enabled = optional(bool)
-    kai_sandbox_warm_pool       = optional(number, 0)
-    kai_agent_image             = optional(string, "")
-    # Engine resource ceilings — see prod_instance; same defaults, same
-    # "must be on the type" rule.
-    kai_agent_mem_limit    = optional(string, "2g")
-    kai_agent_cpus         = optional(string, "1.0")
-    kai_agent_pg_mem_limit = optional(string, "1g")
-    # Engine → instance MCP tool surface — see prod_instance for the
-    # rationale; same default, inert without kai_agent_enabled.
-    kai_agent_broker_mcp_enabled = optional(bool, false)
-
-    kai_agent_broker_otlp_enabled = optional(bool, false)
-    deployment_env                = optional(string, "")
-    otel_collector_enabled        = optional(bool, false)
+    deployment_env           = optional(string, "")
+    otel_collector_enabled   = optional(bool, false)
     # Per-VM additions to the module-wide `runtime_secret_env` — see
     # prod_instance for the full contract (and for why this scopes the .env
     # line, not read access); same default, same "must be on the type" rule.
@@ -740,16 +636,9 @@ variable "dev_instances" {
   # Same plan-time guards as prod_instance.chat_provider — see there.
   validation {
     condition = alltrue([
-      for i in var.dev_instances : contains(["", "docker", "kai-agent"], i.chat_provider)
+      for i in var.dev_instances : contains(["", "docker"], i.chat_provider)
     ])
-    error_message = "each dev_instances[].chat_provider must be \"\", \"docker\" or \"kai-agent\". The \"e2b\" provider was removed in app 0.89.0."
-  }
-
-  validation {
-    condition = alltrue([
-      for i in var.dev_instances : i.chat_provider != "kai-agent" || i.kai_agent_enabled
-    ])
-    error_message = "dev_instances[].chat_provider = \"kai-agent\" requires kai_agent_enabled = true on the same VM — web chat pinned onto an engine the VM does not run refuses every session."
+    error_message = "each dev_instances[].chat_provider must be \"\" or \"docker\". The \"kai-agent\" and \"e2b\" providers were removed; set chat_provider = \"docker\"."
   }
 
   validation {
@@ -766,11 +655,6 @@ variable "dev_instances" {
       for i in var.dev_instances : i.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))
     ])
     error_message = "each dev_instances[].upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
-  }
-
-  validation {
-    condition     = alltrue([for d in var.dev_instances : !try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)])
-    error_message = "dev_instances[*].kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
   }
 
   validation {
@@ -1044,15 +928,15 @@ variable "postgres_image" {
   description = <<-EOT
     Digest-pinned image reference for every Postgres side-car the module
     runs — the app-state `postgres` service and, where enabled,
-    `kai-agent-pg` and `dispatcher-pg` — e.g.
+    `dispatcher-pg` — e.g.
     "<registry>/postgres@sha256:<digest>". Empty (the default) keeps
     `postgres:16-alpine`.
 
     The digest must be of the Alpine variant of the official `postgres`
     image, or of an image with the same `postgres` user (uid 70) and the
     same entrypoint, at the major version the instance already runs. The
-    module creates and owns the data directories of the `postgres`,
-    `dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image
+    module creates and owns the data directories of the `postgres` and
+    `dispatcher-pg` side-cars as uid 70, so an image
     whose `postgres` user has another uid (the Debian variants use 999)
     cannot open them, and Postgres does not start on a data directory from
     another major version.
@@ -1488,154 +1372,39 @@ variable "dispatcher_vertex_sa_secret" {
 }
 
 variable "kai_agent_image" {
-  description = <<-EOT
-    Full image ref (with tag) of the kai-agent turn engine, e.g.
-    "<region>-docker.pkg.dev/<project>/<repo>/kai-agent:<tag>". Pin to an
-    immutable tag — the engine runs as an extra compose service on any VM
-    whose instance object sets `kai_agent_enabled = true`, and the
-    agnes-auto-upgrade tick re-pulls it every cycle, so a floating tag makes
-    rollouts non-reproducible.
-
-    Registry access: when the image lives in GCP Artifact Registry
-    (*-docker.pkg.dev) the startup script runs `gcloud auth configure-docker`
-    for that host, so the VM's own service account authenticates the pull —
-    grant it artifactregistry.reader on the repository. Any other private
-    registry needs pre-authenticated pull access on the VM (not provided by
-    this module).
-
-    Required (with the other kai_agent_* variables) when any instance enables
-    the engine.
-  EOT
+  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
   type        = string
   default     = ""
 }
 
 variable "kai_agent_jwt_secret" {
-  description = <<-EOT
-    Secret Manager secret name holding the HS256 secret shared between the
-    Agnes host surface and the engine (>= 32 chars — the engine refuses
-    shorter; mint with `openssl rand -hex 32`). On every VM with
-    `kai_agent_enabled = true` the startup script writes the SAME fetched
-    value to both halves of the pair: KAI_HOST_JWT_SECRET in the app's .env
-    (enabling the /api/kai/* host routes — unset, they answer 503) and
-    HOST_JWT_SECRET in the engine's env, so the two can never drift. Module
-    grants the VM SA secretAccessor; the fetch fails LOUDLY at boot when the
-    engine is enabled. Required when any instance enables the engine.
-  EOT
+  description = "Deprecated. The Kai engine was removed from the module and this secret reaches no startup script. It only keeps the VM service account's read access to the secret, because a VM created by an earlier release still reads it at every boot. Delete this input in the same apply that replaces such a VM, or after. It is removed in a later release."
   type        = string
   default     = ""
-}
-
-variable "kai_agent_e2b_key_secret" {
-  description = "RETIRED — the kai-agent E2B key is entered in Agnes server config and stored in the app's secrets vault. Must stay empty."
-  type        = string
-  default     = ""
-  validation {
-    condition     = var.kai_agent_e2b_key_secret == ""
-    error_message = "kai_agent_e2b_key_secret is retired: enter the E2B key in Agnes server config (Chat sandbox E2B key) and stop passing this input."
-  }
 }
 
 variable "kai_sandbox_image" {
-  description = <<-EOT
-    Full image ref (with tag) of the kai sandbox image — the container the
-    engine's chat sandboxes run in when an instance sets
-    `kai_sandbox_backend = "docker"` (envd + the Agent SDK runtime; built from
-    the operator's kai-sandbox-image repository and mirrored into a registry
-    the VM can pull from). Pin an immutable tag. Pulled at boot by the startup
-    script (same registry-auth posture as kai_agent_image) and on first use by
-    the apps-runner sidecar; the gateway only ever runs exactly this ref.
-
-    Required when any instance selects the docker sandbox backend; ignored
-    otherwise.
-  EOT
+  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
   type        = string
   default     = ""
 }
 
 variable "kai_agent_model" {
-  description = <<-EOT
-    Model id the kai-agent turn engine runs chat turns on, written to the
-    engine's env file as LLM_MODEL_NAME before kai_agent_env is appended. The
-    engine falls back to a schema default of its own when the variable is
-    unset, and that default lags the current Claude generation, so the module
-    always writes one. Keep the default equal to the first entry of
-    connectors/llm/factory.py::CURRENT_CLAUDE_MODELS; /admin/server-config
-    warns when the last chat turn ran on a model outside that list.
-    Per-deployment override: set LLM_MODEL_NAME in kai_agent_env.
-  EOT
+  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
   type        = string
-  default     = "claude-opus-5-5"
-
-  validation {
-    condition     = trimspace(var.kai_agent_model) != "" && !strcontains(var.kai_agent_model, "\n")
-    error_message = "kai_agent_model must be a single-line, non-empty model id: it becomes the engine's LLM_MODEL_NAME line, and an empty value hands the choice back to the engine's own, older default."
-  }
+  default     = ""
 }
 
 variable "kai_agent_utility_model" {
-  description = <<-EOT
-    Cheap-tier model id for the engine's side tasks, written as
-    TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME (chat titles and follow-up
-    suggestions). Same override rule as kai_agent_model.
-  EOT
+  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
   type        = string
-  default     = "claude-haiku-5-5"
-
-  validation {
-    condition     = trimspace(var.kai_agent_utility_model) != "" && !strcontains(var.kai_agent_utility_model, "\n")
-    error_message = "kai_agent_utility_model must be a single-line, non-empty model id: it becomes the engine's TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME lines."
-  }
+  default     = ""
 }
 
 variable "kai_agent_env" {
-  description = <<-EOT
-    Extra environment for the engine container, written verbatim into its env
-    file AFTER the derived lines — env_file gives later duplicate keys
-    precedence, so entries here can also override a derived value (e.g. a
-    split-horizon HOST_BROKER_TICKET_URL). Deployment-owned, like
-    dispatcher_policies. NON-SENSITIVE values only: the map lands in Terraform
-    state and on the VM in plaintext.
-
-    The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/HOST_BROKER_GIT_URL/
-    HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL. E2B_API_KEY (or,
-    without a key, the placeholder not-configured) comes from the Agnes vault
-    in a managed block the boot appends AFTER this map, so it wins over any
-    entry here; the same block carries E2B_DOMAIN (e2b.dev or e2b-juliett.dev)
-    when an admin picks one in Server config, which then wins over an
-    E2B_DOMAIN entry here. The engine additionally requires from this map at minimum:
-      HOST_AGENT_IDENTITY  — the agent's persona line (host copy)
-      CLOUD_LLM_PROVIDER   — "anthropic" for a broker-fronted engine, plus its
-      ANTHROPIC_UPSTREAM_URL / ANTHROPIC_UPSTREAM_API_KEY — required by the
-        engine's env validation even though the jwt host path never reads
-        them (all LLM traffic transits the Agnes broker); placeholders are
-        fine and expected.
-    Optional extras: LOG_LEVEL, ... An LLM_MODEL_NAME / TITLE_MODEL_NAME /
-    SUGGESTIONS_MODEL_NAME entry here overrides the module's kai_agent_model /
-    kai_agent_utility_model for this deployment.
-
-    HOST_BROKER_MCP_URL is normally NOT set here: the per-VM
-    kai_agent_broker_mcp_enabled flag derives it from this instance's own
-    origin AND sets the app-side switch that makes it work, which is the
-    pairing this key alone cannot complete. Set it here only to override the
-    derived value (split-horizon, say).
-
-    Values must be SINGLE-LINE: the map is rendered as KEY=VALUE lines into
-    the engine's env_file, where an embedded line break truncates the value
-    and turns its remainder into a garbage line — the engine then never
-    starts, with only a generic warning in the boot log. Rejected at plan
-    time below.
-  EOT
+  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
   type        = map(string)
   default     = {}
-
-  validation {
-    condition = alltrue([
-      for k, v in var.kai_agent_env :
-      !strcontains(v, "\n") && !strcontains(k, "\n") && !strcontains(k, "=")
-    ])
-    error_message = "kai_agent_env keys and values must be single-line (and keys must not contain '='): the map becomes KEY=VALUE lines in the engine's env_file, where an embedded newline corrupts the file and the engine silently never starts."
-  }
 }
 
 variable "extraction_worker_image" {
@@ -1667,9 +1436,9 @@ variable "extraction_worker_image" {
     variable is optional rather than mandatory. Clear it again as soon as
     the divergence is no longer needed.
 
-    Registry access: same rule as kai_agent_image — `gcloud auth
-    configure-docker` is run for a *-docker.pkg.dev host, any other private
-    registry needs pre-authenticated pull access on the VM.
+    Registry access: `gcloud auth configure-docker` is run for a
+    *-docker.pkg.dev host, any other private registry needs
+    pre-authenticated pull access on the VM.
   EOT
   type        = string
   default     = ""

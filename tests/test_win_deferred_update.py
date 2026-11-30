@@ -10,6 +10,13 @@ import pytest
 
 from cli.commands import _win_deferred_update as h
 
+_real_wait_for_exit = h._wait_for_exit
+
+
+@pytest.fixture(autouse=True)
+def _staging_process_exited(monkeypatch):
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, timeout_s, started: "")
+
 
 @pytest.fixture(autouse=True)
 def _tool_dir(monkeypatch, tmp_path):
@@ -19,7 +26,6 @@ def _tool_dir(monkeypatch, tmp_path):
 
 
 def test_run_success_writes_status_and_lkg(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: (0, ""))
     monkeypatch.setattr(h, "_installed_version_ok", lambda v: (True, v))
 
@@ -138,7 +144,6 @@ def test_write_status_failure_preserves_warned_at_failures(tmp_path):
 
 def test_run_verify_fails_rolls_back(monkeypatch, tmp_path):
     installs = []
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tmp_path / "tools", "0.72.1", installs, partial=True))
     monkeypatch.setattr(h.shutil, "rmtree", lambda path, **k: None)
 
@@ -167,7 +172,10 @@ def test_main_parses_args_and_empty_rollback_is_none(monkeypatch):
     monkeypatch.setattr(h, "run", _cap)
     rc = h.main(["1234", "w.whl", "0.72.2", "/cfg", ""])
     assert rc == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg", "", "")
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg", "", "", None)
+    assert h.main(["1234:133000000000000000", "w.whl", "0.72.2", "/cfg", ""]) == 0
+    assert seen["args"][0] == 1234
+    assert seen["args"][-1] == 133000000000000000
 
 
 def test_main_passes_install_state_dir(monkeypatch):
@@ -179,14 +187,13 @@ def test_main_passes_install_state_dir(monkeypatch):
 
     monkeypatch.setattr(h, "run", _cap)
     assert h.main(["1234", "w.whl", "0.72.2", "/cfg/profiles/acme", "", "/cfg"]) == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg", "", "")
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg", "", "", None)
     assert h.main(["1234", "w.whl", "0.72.2", "/cfg", "", "/cfg", "relocate", "C:\\py\\python.exe"]) == 0
-    assert seen["args"][-2:] == ("relocate", "C:\\py\\python.exe")
+    assert seen["args"][-3:-1] == ("relocate", "C:\\py\\python.exe")
 
 
 def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
     sentinel_seen = []
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
 
     def _install(wheel, **k):
         sentinel_seen.append((tmp_path / "shared" / h._UPDATING_SENTINEL).exists())
@@ -210,7 +217,6 @@ def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
 
 
 def test_run_clears_updating_sentinel_on_install_failure(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: (2, ""))
     cfg = tmp_path / "cfg"
     cfg.mkdir()
@@ -337,7 +343,7 @@ def test_venv_base_python_falls_back_to_the_venvs_version(tmp_path):
     assert h._venv_base_python(str(tmp_path / "missing")) is None
 
 
-def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
+def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False, stderr="error: invalid wheel", runs=True):
     def run(cmd, **k):
         if cmd[:3] == ["uv", "tool", "dir"]:
             return _FakeProc(0, stdout=str(tool_dir / "bin" if "--bin" in cmd else tool_dir))
@@ -345,7 +351,9 @@ def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
             installs.append(cmd)
             if partial:
                 (tool_dir / h._TOOL_PKG / "Lib").mkdir(parents=True, exist_ok=True)
-            return _FakeProc(install_rc, stderr="" if install_rc == 0 else "error: invalid wheel")
+            return _FakeProc(install_rc, stderr="" if install_rc == 0 else stderr)
+        if not runs:
+            return _FakeProc(1, stderr="ModuleNotFoundError: No module named 'cli'")
         return _FakeProc(0, stdout=f"agnes {version}\n")
 
     return run
@@ -401,7 +409,17 @@ def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path
 def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_path, mode):
     tools, wheel, cfg = _tool_venv(tmp_path)
     installs = []
-    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs, install_rc=2, partial=True))
+    progress = ["Resolved 74 packages in 1.20s", "Prepared 74 packages in 3.40s", "Installed 74 packages in 5.60s"]
+    progress += [f" + dependency-{i}==1.0.{i}" for i in range(73)]
+    progress.append(" + agnes-the-ai-analyst==0.72.2 (from file:///C:/Users/<user>/.config/agnes/cache/x.whl)")
+    error = [
+        "error: Failed to install entrypoints for `agnes-the-ai-analyst`",
+        "  Caused by: failed to write C:\\Users\\<user>\\.local\\bin\\agnes.exe",
+        "  Caused by: trampoline not written",
+    ]
+    stderr = "\n".join(progress + error)
+    monkeypatch.setattr(h.subprocess, "run",
+                        _fake_uv(tools, "0.72.2", installs, install_rc=2, partial=True, stderr=stderr))
 
     assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == 2
 
@@ -413,6 +431,11 @@ def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_pat
     assert status["last_outcome"] == "failure"
     assert status["consecutive_failures"] == 2
     assert "rc=2" in status["last_failure_reason"]
+    assert "Caused by: trampoline not written" in status["last_failure_reason"]
+    failed = next(x for x in (cfg / "deferred-update.log").read_text().splitlines() if "uv install failed" in x)
+    assert all(line.strip() in failed for line in error)
+    assert "dependency-" not in failed
+    assert len(failed) < 400
 
 
 def test_run_defers_while_another_helper_holds_the_swap(monkeypatch, tmp_path):
@@ -454,7 +477,6 @@ def test_relocate_installs_into_the_env_dirs_and_keeps_the_old_launcher_on_failu
         launcher.write_text("new")
         return 0, ""
 
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
     monkeypatch.setattr(h, "_launcher_path", lambda: str(launcher))
     monkeypatch.setattr(h, "_uv_install", fake_install)
     monkeypatch.setattr(h, "_installed_version_ok", lambda v: (verify_ok, v if verify_ok else "verify reported ''"))
@@ -576,3 +598,131 @@ def test_the_registered_mcp_command_is_recognised_as_a_server(monkeypatch, profi
 
     assert h._launcher_in(subprocess.list2cmdline(registered)) == _BIN
     assert h._launcher_in(subprocess.list2cmdline([*registered[:-1], "statusline"])) is None
+
+
+def test_recorded_reason_is_redacted_like_upgrade_status(tmp_path):
+    from cli import upgrade_status as us
+
+    assert [p.pattern for p in h._SECRET_PATTERNS] == [p.pattern for p in us._SECRET_PATTERNS]
+    assert h._REASON_LEN == us.MAX_REASON_LEN
+    h._write_status(str(tmp_path), success=False, reason="rc=2: error: GET https://user:s3cret@index.example/simple")
+    assert "s3cret" not in json.loads((tmp_path / "upgrade_status.json").read_text())["last_failure_reason"]
+    assert "aaaa" not in h.output_tail("error: " + "x" * 100 + "?token=" + "a" * 50, 30)
+
+
+class _FakeKernel:
+    def __init__(self, alive_for, *, created=None, open_error=h._ERROR_INVALID_PARAMETER):
+        self.alive_for = dict(alive_for)
+        self.created = created or {}
+        self.open_error = open_error
+        self.handles = {}
+        self.waited = []
+
+    def GetProcessTimes(self, handle, created, *rest):
+        value = self.created.get(self.handles[handle])
+        if value is None:
+            return 0
+        created._obj.value = value
+        return 1
+
+    def OpenProcess(self, access, inherit, pid):
+        if pid not in self.alive_for:
+            return 0
+        handle = f"{pid}#{len(self.handles)}"
+        self.handles[handle] = pid
+        return handle
+
+    def WaitForSingleObject(self, handle, ms):
+        pid = self.handles[handle]
+        self.waited.append(pid)
+        if self.alive_for[pid] > 0:
+            self.alive_for[pid] -= 1
+            return 258
+        return h._WAIT_OBJECT_0
+
+    def CloseHandle(self, handle):
+        self.handles.pop(handle, None)
+
+
+def _kernel(monkeypatch, kernel, table=None):
+    monkeypatch.setattr(h, "_wait_for_exit", _real_wait_for_exit)
+    monkeypatch.setattr(h, "_win_api", lambda: (kernel, None))
+    monkeypatch.setattr(h, "_last_error", lambda: kernel.open_error)
+    monkeypatch.setattr(h, "_process_table", lambda ancestors_of=None: table or {})
+    monkeypatch.setattr(h.time, "sleep", lambda s: None)
+
+
+def test_wait_holds_until_the_staging_process_exits(monkeypatch):
+    kernel = _FakeKernel({30: 3}, created={30: 40})
+    _kernel(monkeypatch, kernel)
+
+    assert h._wait_for_exit(30, 60.0, 40) == ""
+    assert kernel.waited == [30, 30, 30, 30]
+
+
+def test_a_staging_process_that_cannot_be_checked_is_not_treated_as_exited(monkeypatch):
+    kernel = _FakeKernel({}, open_error=5)
+    _kernel(monkeypatch, kernel)
+
+    assert h._wait_for_exit(30, 0.0) == h._UNCHECKED
+
+
+@pytest.mark.parametrize("seen_in_snapshot", [False, True])
+def test_a_reused_pid_counts_as_exited(monkeypatch, seen_in_snapshot):
+    kernel = _FakeKernel({30: 99, 20: 99}, created={30: 5, 20: 1})
+    table = {30: h._Proc(30, 20, 5, "C:\\py\\python.exe", None), 20: h._Proc(20, 1, 1, "agnes.exe", None)}
+    _kernel(monkeypatch, kernel, table if seen_in_snapshot else None)
+
+    assert h._wait_for_exit(30, 0.0, 40) == ""
+    assert kernel.waited == []
+
+
+def test_wait_covers_the_launchers_the_staging_process_runs_under(monkeypatch, tmp_path):
+    venv = tmp_path / "tools" / h._TOOL_PKG
+    (venv / "pyvenv.cfg").write_text("home = C:\\py\n")
+    table = {
+        30: h._Proc(30, 20, 40, "C:\\py\\python.exe", None),
+        20: h._Proc(20, 10, 30, str(venv / "Scripts" / "python.exe"), None),
+        10: h._Proc(10, 5, 20, "C:\\Users\\<user>\\.agnes\\bin\\agnes.exe", None),
+        5: h._Proc(5, 1, 10, "C:\\Program Files\\Claude\\claude.exe", None),
+    }
+    kernel = _FakeKernel({30: 0, 20: 2, 10: 1, 5: 99}, created={30: 40, 20: 30, 10: 20, 5: 10})
+    _kernel(monkeypatch, kernel, table)
+
+    assert h._wait_for_exit(30, 60.0, 40) == ""
+    assert kernel.waited == [30, 20, 20, 20, 10, 10]
+
+
+def test_run_defers_while_the_staging_process_still_runs(monkeypatch, tmp_path):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    (cfg / h._UPDATING_SENTINEL).write_text("staged")
+    kernel = _FakeKernel({30: 10**6})
+    _kernel(monkeypatch, kernel)
+    monkeypatch.setattr(h, "_WAIT_TIMEOUT_S", 0.0)
+    moved = []
+    monkeypatch.setattr(h, "_move_aside", lambda *a: moved.append(a) or (True, ""))
+
+    assert h.run(30, str(wheel), "0.72.2", str(cfg), None) == h._DEFERRED_RC
+
+    assert moved == []
+    assert not (cfg / h._UPDATING_SENTINEL).exists()
+    assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
+    assert wheel.exists()
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "deferred"
+    assert status["deferred_reason"] == h._STILL_RUNNING
+
+
+@pytest.mark.parametrize("mode", ["", "relocate"])
+def test_a_restored_venv_that_does_not_run_is_not_reported_as_restored(monkeypatch, tmp_path, mode):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    (tools / h._TOOL_PKG / "Lib" / "site-packages" / "agnes_the_ai_analyst-0.72.1.dist-info").mkdir(parents=True)
+    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", [], install_rc=2, runs=False))
+
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == 2
+
+    log = (cfg / "deferred-update.log").read_text()
+    assert "expected 0.72.1" in log
+    assert "restored the previous venv" not in log
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_failure_reason"] == h._redact(h._reinstall_reason(str(wheel)))

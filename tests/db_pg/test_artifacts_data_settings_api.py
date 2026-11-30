@@ -286,7 +286,7 @@ def test_viewer_query_route_hands_the_request_to_the_refresh(state_backend, seed
         def require_person_session(self, artifact, viewer, http_request):
             return None
 
-        def refresh_viewer(self, artifact, *, viewer, http_request=None):
+        def refresh_viewer(self, artifact, *, viewer, http_request=None, join_running=True):
             seen.append(request_chat_session_id(http_request, viewer))
             return {"results": {"one": {"columns": ["x"], "rows": [[1]], "row_count": 1}}}
 

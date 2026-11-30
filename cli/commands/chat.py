@@ -156,6 +156,11 @@ class _ChatGroup(TyperGroup):
 _CHIEF_OF_STAFF_OPTIONS = frozenset({"--once", "--json", "--jsonl", "--protocol", "--new"})
 
 
+_SECTION_WORKSPACE = "Skills & files"
+_SECTION_ANSWERS = "Running answers"
+_SECTION_CONVERSATIONS = "Conversations"
+_SECTION_ADMIN_CHANGES = "Admin changes"
+
 chat_app = typer.Typer(
     cls=_ChatGroup,
     help="Streaming terminal chat with a composed agent, plus the skills/commands catalog.",
@@ -196,7 +201,7 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
-@chat_app.command("skills")
+@chat_app.command("skills", rich_help_panel=_SECTION_WORKSPACE)
 def chat_skills(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
@@ -238,7 +243,7 @@ def chat_skills(
             typer.echo(f"  {c.get('name', ''):<20}  {desc}")
 
 
-@chat_app.command("suggestions")
+@chat_app.command("suggestions", rich_help_panel=_SECTION_WORKSPACE)
 def chat_suggestions(
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
 ) -> None:
@@ -278,7 +283,7 @@ def _ms(value: object) -> str:
     return f"{value / 1000:.1f}s"
 
 
-@chat_app.command("cost")
+@chat_app.command("cost", rich_help_panel=_SECTION_ANSWERS)
 def chat_cost(
     chat_id: str = typer.Argument(..., help="Conversation id, e.g. from the /chats page URL."),
     window: str = typer.Option("all", "--window", help="1d|7d|30d|all — default is the whole conversation."),
@@ -365,7 +370,7 @@ _STOP_EXEC_STATES = ("reserved", "delivered", "ambiguous")
 _STOP_MAX_TURNS = 8
 
 
-@chat_app.command("stop")
+@chat_app.command("stop", rich_help_panel=_SECTION_ANSWERS)
 def chat_stop(
     chat_id: str = typer.Argument(..., help="Conversation id, e.g. from the /chats page URL."),
     turn: list[str] = typer.Option(
@@ -428,7 +433,7 @@ def chat_stop(
         typer.echo("Stop requested — not confirmed until the server has proof the answer has ended.")
 
 
-@chat_app.command("upload")
+@chat_app.command("upload", rich_help_panel=_SECTION_WORKSPACE)
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),
     chat_id: str = typer.Option(
@@ -2108,6 +2113,9 @@ def _print_resume_history(messages: list[dict]) -> None:
         if not content:
             continue
         prefix = "you" if role == "user" else "agnes" if role == "assistant" else str(role)
+        sender_agent = msg.get("sender_agent")
+        if role == "user" and isinstance(sender_agent, dict) and sender_agent.get("name"):
+            prefix = f"{sender_agent['name']} (agent)"
         typer.echo(f"{prefix}: {content}")
     typer.echo("")
 
@@ -2592,7 +2600,7 @@ def _conversation_run_state(run: dict) -> str:
     return "waiting" if run.get("end_reason") == "task_waiting" else str(run.get("status", ""))
 
 
-@chat_app.command("conversation-runs")
+@chat_app.command("conversation-runs", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_conversation_runs(
     agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
     session: str | None = typer.Option(
@@ -2633,7 +2641,50 @@ sessions_app = typer.Typer(
         "server-side and says so (`source: server`)."
     ),
 )
-chat_app.add_typer(sessions_app, name="sessions")
+chat_app.add_typer(sessions_app, name="sessions", rich_help_panel=_SECTION_CONVERSATIONS)
+
+
+admin_change_app = typer.Typer(
+    help=(
+        "Admin changes your chat is waiting on.\n\n"
+        "Server-only: admin changes are server app-state and are never mirrored locally by "
+        "`agnes pull`, so there is no --scope to choose. Output ends with `source: server`."
+    ),
+)
+chat_app.add_typer(admin_change_app, name="admin-change", rich_help_panel=_SECTION_ADMIN_CHANGES)
+
+
+@admin_change_app.command("wait")
+def chat_admin_change_wait(
+    request_id: str = typer.Argument(..., help="Id of the held admin change"),
+    timeout: float = typer.Option(
+        50.0, "--timeout", min=1, help="Seconds to wait before giving up; run it again while it is still waiting"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit the outcome as JSON"),
+) -> None:
+    """Wait for a held admin change to be run or declined."""
+    from cli import admin_change_wait
+
+    resp = admin_change_wait.wait_for(request_id, budget_s=timeout)
+    if resp is None:
+        if as_json:
+            typer.echo(json.dumps({"state": "pending", "request_id": request_id, "origin": "server"}))
+        else:
+            typer.echo(admin_change_wait.keep_waiting_hint(request_id))
+            typer.echo("source: server")
+        raise typer.Exit(2)
+    try:
+        body: Any = resp.json()
+    except ValueError:
+        body = resp.text
+    if as_json:
+        typer.echo(json.dumps({"status": resp.status_code, "body": body, "origin": "server"}, indent=2))
+    else:
+        typer.echo(f"HTTP {resp.status_code}")
+        typer.echo(body if isinstance(body, str) else json.dumps(body, indent=2))
+        typer.echo("source: server")
+    if resp.status_code >= 400:
+        raise typer.Exit(1)
 
 
 topic_app = typer.Typer(
@@ -2643,7 +2694,7 @@ topic_app = typer.Typer(
         "`agent_topics_disabled`."
     ),
 )
-chat_app.add_typer(topic_app, name="topic")
+chat_app.add_typer(topic_app, name="topic", rich_help_panel=_SECTION_CONVERSATIONS)
 
 
 def _thread_line(row: dict) -> str:
@@ -2654,7 +2705,7 @@ def _thread_line(row: dict) -> str:
     return f"{mark} {row.get('session_id', '')}  {kind:<5}  {title}{state}"
 
 
-@chat_app.command("topics")
+@chat_app.command("topics", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_topics(
     slug: str = typer.Argument(..., help="Agent slug"),
     closed: bool = typer.Option(False, "--closed", help="List only your closed topics"),
@@ -2788,7 +2839,7 @@ conversation_app = typer.Typer(
         "`agent_conversations_disabled`."
     ),
 )
-chat_app.add_typer(conversation_app, name="conversation")
+chat_app.add_typer(conversation_app, name="conversation", rich_help_panel=_SECTION_CONVERSATIONS)
 
 
 @conversation_app.command("show")
@@ -2892,7 +2943,7 @@ def _conversation_rows(body: object) -> list[dict]:
     return rows
 
 
-@chat_app.command("conversations")
+@chat_app.command("conversations", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_conversations(
     agent: str | None = typer.Argument(
         None, help="Agent slug or id: list your earlier conversations with that one agent instead"
@@ -3379,7 +3430,7 @@ _TOOL_LABELS: dict[str, str] = {
     "fact_neighbors": "Walked related nodes",
     "fact_edges": "Listed relationships",
     "fact_claims": "Read the evidence",
-    "delegate_to_agent": "Delegating to another agent",
+    "message_agent": "Messaged another agent",
     "wallet_discover": "Search paid services (x402 catalog)",
     "wallet_paid_fetch": "Buy with company wallet",
     "paid_fetch": "Buy with company wallet",
@@ -3536,6 +3587,9 @@ def render_transcript(
     for msg in messages:
         role = msg.get("role", "")
         who = _TRANSCRIPT_ROLE_LABELS.get(role, role)
+        sender_agent = msg.get("sender_agent")
+        if role == "user" and isinstance(sender_agent, dict) and sender_agent.get("name"):
+            who = f"{sender_agent['name']} (agent)"
         content = _strip_next_actions((msg.get("content") or "").strip())
         out.append(f"## {who} · {msg.get('created_at', '')}")
         out.append("")
@@ -3572,7 +3626,7 @@ def render_transcript(
 _TRANSCRIPT_PAGE_SIZE = 200
 
 
-@chat_app.command("transcript")
+@chat_app.command("transcript", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_transcript(
     chat_id: str = typer.Argument(..., help="Conversation id (see `agnes chat sessions`)"),
     as_json: bool = typer.Option(False, "--json", help="Emit the raw message list instead of markdown"),

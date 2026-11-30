@@ -587,21 +587,28 @@ describe('connecting a server that signs each person in with OAuth', () => {
     expect(assign).toHaveBeenCalledWith('/api/mcp/sources/new-id/oauth/authorize?origin=admin')
   })
 
-  it("shows the redirect URL to add when people sign in with the instance's Google app", async () => {
+  it('asks for a separate AI agent client when Google refuses to register one', async () => {
+    const detail = {
+      error: 'oauth_discovery_failed',
+      manual_client: true,
+      agent_client: true,
+      message:
+        'oauth_discovery_failed: AgentClientRequired: Google MCP servers accept only an agent client',
+      authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      token_endpoint: 'https://oauth2.googleapis.com/token',
+      issuer: 'https://accounts.google.com',
+      redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+    }
     const client = fakeClient({
-      registerOAuthClient: vi.fn(async () => ({
-        source_id: 'new-id',
-        has_client_secret: true,
-        google_sign_in_client: true,
-        redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
-      })),
+      registerOAuthClient: vi.fn(async () => {
+        throw new ApiError(JSON.stringify(detail), 502, [], detail)
+      }),
     })
     mount(client)
     await openForm('Linear')
     await click('Set up sign-in')
-    await screen.findByText('Enable Linear')
-    await click('Enable')
-    await screen.findByText(/^Enabled for Everyone/)
+    await screen.findByText('Linear: enter OAuth client details')
+    expect(screen.getByText(/Use this client for an AI-powered agent/)).toBeInTheDocument()
     expect(
       screen.getByText('https://agnes.example/api/mcp/oauth-client/callback'),
     ).toBeInTheDocument()

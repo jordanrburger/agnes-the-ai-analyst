@@ -1,0 +1,2 @@
+### Changed
+- **Opening an artifact sends fewer duplicate requests.** The viewer and the comments panel share one comments request, the comments panel no longer loads a partial list before the page list arrives, and the viewer and the contents panel share one page-list request. On an artifact with subpages the viewer still loads the home-page comments and the panel all pages' comments, which are two different lists.

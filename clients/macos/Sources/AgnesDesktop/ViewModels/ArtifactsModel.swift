@@ -48,6 +48,7 @@ public final class ArtifactsModel: ObservableObject {
   @Published public private(set) var commentsReloadFailed = false
   @Published public private(set) var isReloadingComments = false
   @Published public private(set) var isChangingWatch = false
+  @Published public private(set) var isCheckingWatch = false
   @Published public private(set) var watchNeedsChannel = false
   @Published public private(set) var watchError: String?
 
@@ -347,7 +348,7 @@ public final class ArtifactsModel: ObservableObject {
     }
   }
 
-  public func present(_ row: ArtifactRow, executable: URL) async {
+  public func present(_ row: ArtifactRow, executable: URL, checkingWatch: Bool = false) async {
     detailSequence += 1
     let sequence = detailSequence
     let epoch = workspaceEpoch
@@ -368,6 +369,7 @@ public final class ArtifactsModel: ObservableObject {
     isReloadingComments = false
     watchError = nil
     watchNeedsChannel = false
+    isCheckingWatch = checkingWatch
     showSequence += 1
     versionsSequence += 1
     commentsSequence += 1
@@ -391,6 +393,11 @@ public final class ArtifactsModel: ObservableObject {
         .comments(
           await Self.capture { try await cli.artifactComments(executable: executable, id: id) })
       }
+      if checkingWatch {
+        group.addTask {
+          .watch(await Self.capture { try await cli.artifactWatchIDs(executable: executable, id: id) })
+        }
+      }
       for await part in group {
         guard sequence == detailSequence, epoch == workspaceEpoch else { continue }
         switch part {
@@ -400,6 +407,9 @@ public final class ArtifactsModel: ObservableObject {
           if versionsRequest == versionsSequence { applyVersions(result) }
         case .comments(let result):
           if commentsRequest == commentsSequence { applyComments(result, afterPost: false) }
+        case .watch(let result):
+          isCheckingWatch = false
+          if case .success(let ids) = result, presentedRow?.id == id { presentedRow?.isWatched = !ids.isEmpty }
         }
       }
     }
@@ -409,6 +419,7 @@ public final class ArtifactsModel: ObservableObject {
     case show(Result<ArtifactDetail, any Error>)
     case versions(Result<[ArtifactVersionRow], any Error>)
     case comments(Result<ArtifactComments, any Error>)
+    case watch(Result<[String], any Error>)
   }
 
   public func reloadDetail(executable: URL) async {
@@ -591,7 +602,7 @@ public final class ArtifactsModel: ObservableObject {
   }
 
   public func toggleWatch(executable: URL) async {
-    guard let row = presentedRow, !isChangingWatch else { return }
+    guard let row = presentedRow, !isChangingWatch, !isCheckingWatch else { return }
     let sequence = detailSequence
     let epoch = workspaceEpoch
     let wantsWatched = !row.isWatched
@@ -710,6 +721,7 @@ public final class ArtifactsModel: ObservableObject {
     commentsReloadFailed = false
     isReloadingComments = false
     isChangingWatch = false
+    isCheckingWatch = false
     watchNeedsChannel = false
     watchError = nil
   }

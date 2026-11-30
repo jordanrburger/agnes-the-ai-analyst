@@ -301,7 +301,7 @@ class ArtifactPreviewsPgRepository:
                         "JOIN artifact_versions hv ON hv.artifact_id = a.id AND hv.number = a.head_version "
                         "LEFT JOIN artifact_previews pv ON pv.artifact_id = a.id AND pv.version_number = a.head_version "
                         "WHERE a.status <> 'trashed' AND a.import_state IS NULL AND hv.state = 'live' "
-                        "AND a.cover_key IS NULL AND hv.cover_key IS NULL "
+                        "AND a.origin <> 'brain' AND a.cover_key IS NULL AND hv.cover_key IS NULL "
                         "AND COALESCE(a.data_mode, 'none') IN ('none', 'shared') "
                         "AND NOT (a.password_hash IS NOT NULL AND a.visibility = 'public') "
                         f"AND (pv.artifact_id IS NULL OR {REQUEUEABLE_SQL}) "

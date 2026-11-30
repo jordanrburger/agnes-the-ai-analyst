@@ -35,23 +35,24 @@ const OPTIONS = {
   ],
 }
 
-function fakeApi(): ApiClient {
+function fakeApi(access: object = ACCESS): ApiClient {
   const reply = (data: unknown) =>
     Promise.resolve({ data, response: { ok: true, status: 200 } as Response })
   return {
-    GET: vi.fn((path: string) => reply(path === '/api/v1/agents' ? OPTIONS : ACCESS)),
-    PUT: vi.fn(() => reply(ACCESS)),
+    GET: vi.fn((path: string) => reply(path === '/api/v1/agents' ? OPTIONS : access)),
+    PUT: vi.fn(() => reply(access)),
   } as unknown as ApiClient
 }
 
-function renderBlock(isAdmin: boolean) {
-  return render(
+function renderBlock(isAdmin: boolean, api: ApiClient = fakeApi()) {
+  render(
     <QueryClientProvider client={new QueryClient()}>
       <DataAppDetailTestProviders>
-        <AgentAccessBlock api={fakeApi()} slug="cfo-daily-os" isAdmin={isAdmin} />
+        <AgentAccessBlock api={api} slug="cfo-daily-os" isAdmin={isAdmin} />
       </DataAppDetailTestProviders>
     </QueryClientProvider>,
   )
+  return api
 }
 
 describe('AgentAccessBlock', () => {
@@ -82,5 +83,29 @@ describe('AgentAccessBlock', () => {
     renderBlock(true)
     const add = await screen.findByRole('link', { name: 'Add description' })
     expect(add.getAttribute('href')).toBe('/agents?open=a2')
+  })
+
+  it('says every agent can read an app without a limit', async () => {
+    renderBlock(false, fakeApi({ ...ACCESS, allowed_agents: null }))
+    expect(await screen.findByText('Ready. Every agent can read this app.')).toBeTruthy()
+  })
+
+  it('counts the agents on the list in the status', async () => {
+    renderBlock(false)
+    expect(await screen.findByText('Ready. 2 agents from the list can read this app.')).toBeTruthy()
+  })
+
+  it('turns on the limit without saving until an agent is picked', async () => {
+    const api = renderBlock(false, fakeApi({ ...ACCESS, allowed_agents: null }))
+    await userEvent.click(await screen.findByRole('switch', { name: 'Limit to these agents' }))
+    expect(screen.getByText(/Pick at least one agent/)).toBeTruthy()
+    expect(screen.getByText('Ready. Every agent can read this app.')).toBeTruthy()
+    expect(api.PUT).not.toHaveBeenCalled()
+  })
+
+  it('warns instead of saying ready when an empty list locks every agent out', async () => {
+    renderBlock(false, fakeApi({ ...ACCESS, allowed_agents: [] }))
+    expect(await screen.findByText(/No agent can read this app/)).toBeTruthy()
+    expect(screen.queryByText(/^Ready/)).toBeNull()
   })
 })

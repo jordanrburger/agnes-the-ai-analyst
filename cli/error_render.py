@@ -292,7 +292,13 @@ SUPER_ADMIN_REQUIRED = "super_admin_required"
 SUPER_ADMINS_HINT = "Run `agnes super-admins` to see who the super admins are."
 
 
+FULL_DATA_ACCESS_REQUIRED = "full_data_access_required"
+FULL_DATA_ACCESS_HINT = "Reading rows past a row policy needs Full data access, which only a super admin grants."
+
+
 def super_admin_refusal_text(detail: Any) -> str | None:
+    if detail == FULL_DATA_ACCESS_REQUIRED:
+        return f"{FULL_DATA_ACCESS_REQUIRED}\n  hint: {FULL_DATA_ACCESS_HINT}"
     if detail == SUPER_ADMIN_REQUIRED:
         return f"{SUPER_ADMIN_REQUIRED}\n  hint: {SUPER_ADMINS_HINT}"
     if not isinstance(detail, dict) or detail.get("error") != SUPER_ADMIN_REQUIRED:

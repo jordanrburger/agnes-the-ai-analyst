@@ -261,6 +261,12 @@ def reference_refusal(
             ),
         }
     if qualified and is_admin:
+        if policied_by_target and target_key is not None:
+            from src.audit_context import note_admin_bypass
+
+            policied = policied_by_target.get(target_key)
+            if policied is not None and policied.get("id"):
+                note_admin_bypass(tables=[str(policied["id"])])
         return None
     if accessible is not None and row.get("id") not in accessible:
         return _databricks_access_denied(display)

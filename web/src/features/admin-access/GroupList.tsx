@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
 import type { MouseEvent, ReactNode } from 'react'
-import { ListRow, StateView } from '../../patterns'
+import { ListRow, LoadFailed, StateView, type FailedQuery } from '../../patterns'
 import { ListPaneHeader, type ListPaneHeaderProps } from '../../patterns/ListPaneHeader'
 import type { OverviewGroup } from './api'
 import { listOriginLabel, membersText } from './groups'
@@ -24,7 +24,7 @@ export interface GroupListProps {
   onNew: () => void
   phone: boolean
   pending: boolean
-  failed: string | undefined
+  failed: FailedQuery | undefined
   notice?: ReactNode
 }
 
@@ -71,9 +71,9 @@ export function GroupList({
       {notice}
       <div className="split-view__rows">
         {pending ? (
-          <StateView state="loading" message="Loading groups" />
+          <StateView state="loading" message="Loading groups…" />
         ) : failed ? (
-          <StateView state="failed" message={failed} />
+          <LoadFailed what="the groups" query={failed} />
         ) : groups.length === 0 ? (
           term.trim() ? (
             <StateView

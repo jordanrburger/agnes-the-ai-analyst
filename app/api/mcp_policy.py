@@ -96,7 +96,14 @@ def _granted_to_groups(tool_id: Any, group_ids: List[str]) -> bool:
     if not group_ids:
         return False
     if not request_memo.active():
-        return tool_registry_repo().is_granted_to_groups(tool_id, group_ids)
+        from src import refresh_auth_cache
+
+        tools = tool_registry_repo()
+        return refresh_auth_cache.refresh_cached(
+            ("tool_registry.is_granted_to_groups", tool_id, frozenset(group_ids)),
+            lambda: tools.is_granted_to_groups(tool_id, group_ids),
+            on=tools,
+        )
     ordered = sorted(group_ids)
     granted = request_memo.memoized(
         ("granted_tool_ids", tuple(ordered)), lambda: tool_registry_repo().granted_tool_ids_for_groups(ordered)
@@ -179,6 +186,7 @@ class CallerAuthority:
     sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
     action_mode: bool = False
     session_id: Optional[str] = None
+    channel_answer: bool = False
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -214,6 +222,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 caller.caller_user_id,
                 action_mode=caller.action_mode,
                 session_id=caller.session_id if caller.action_mode else None,
+                channel_answer=caller.channel_answer,
             )
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
@@ -228,6 +237,7 @@ def agent_principal_authority(
     *,
     action_mode: bool = False,
     session_id: Optional[str] = None,
+    channel_answer: bool = False,
 ) -> CallerAuthority:
     driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
     return CallerAuthority(
@@ -240,6 +250,7 @@ def agent_principal_authority(
         sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
         action_mode=action_mode,
         session_id=session_id,
+        channel_answer=channel_answer,
     )
 
 
@@ -274,8 +285,7 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
     With no agent this is plain :func:`caller_authority`. With one, the call
     runs as a restricted principal on the owner's groups with ``is_admin``
     forced false — the same shape an ``AgentPrincipal`` resolves to — even
-    when ``caller`` is the owner's bare id or user dict (the kai
-    ``/api/kai/mcp`` bridge; a passthrough agent's plain owner JWT carrying a
+    when ``caller`` is the owner's bare id or user dict (a passthrough agent's plain owner JWT carrying a
     ``chat_session_id`` claim). Without this an admin-owned agent took the
     admin short-circuit on tool grants, source visibility and the mutating
     gate, i.e. inherited its owner's admin authority. Every passthrough
@@ -313,7 +323,7 @@ class AgentIdentityUnavailable(Exception):
 def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
     """The agent whose OWN credentials (``agent_credentials``) a forward made
     by ``caller`` should use, or ``None`` — the one helper every forward path
-    (REST passthrough, the Streamable MCP transport behind ``/api/kai/mcp``)
+    (REST passthrough, the Streamable MCP transport)
     resolves through, so they cannot disagree about whose credential rides.
 
     Two shapes reach a forward on an agent's behalf:
@@ -321,7 +331,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
     - an ``AgentPrincipal`` (a scope-limited agent's live session token): its
       ``agent_id``;
     - a plain owner JWT carrying a ``chat_session_id`` claim — what the broker
-      (``app.api.broker._mint_identity_jwt``) and the kai MCP bridge mint for
+      (``app.api.broker._mint_identity_jwt``) mints for
       a PASSTHROUGH agent (all four modes ``'all'``, session user == owner),
       whose authority equals its owner's and so needs no restricted
       principal. The agent is the session's ``chat_sessions.agent_id``, and
@@ -398,16 +408,20 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     ids = set(source_ids)
     if not ids:
         return set()
+    from src import refresh_auth_cache
     from src.repositories import resource_grants_repo
     from src.request_memo import memoized
 
     from app.resource_types import ResourceType
 
+    grants = resource_grants_repo()
     granted_anywhere = memoized(
         ("mcp_source_ids_with_any_grant",),
-        lambda: {
-            g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
-        },
+        lambda: refresh_auth_cache.refresh_cached(
+            ("resource_grants.mcp_source_ids_with_any_grant",),
+            lambda: {g["resource_id"] for g in grants.list_all(resource_type=ResourceType.MCP_SOURCE.value)},
+            on=grants,
+        ),
     )
     return ids - granted_anywhere
 
@@ -542,6 +556,16 @@ def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, inclu
     from app.auth.access import tool_grant_group_ids
 
     tool_id = tool.get("tool_id")
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        from src.repositories import mcp_sources_repo
+        from src.source_access.channel_reach import CHANNEL_DATA_HINT
+
+        if tool_id not in everyone_tool_ids():
+            raise GrantDenied(f"tool {tool_id!r} is limited to certain people and is not available in a channel")
+        if uses_personal_login(mcp_sources_repo().get(tool.get("source_id")) or {}):
+            raise GrantDenied(CHANNEL_DATA_HINT)
     group_ids: List[str] = []
     if not authority.is_admin:
         group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id else []
@@ -747,16 +771,22 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
     return reader
 
 
+def reconnect_href(source_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/settings/connections?source={quote(str(source_id), safe='')}"
+
+
 # Remedy message templates. Web-first when a public URL is configured so a
 # user in web chat / Cowork gets a clickable path; CLI fallback otherwise so an
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
 _REMEDY_WEB = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid} and add your token, then try again."
+    "You are not connected to {label!r}. Open {base}{path} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid}, choose "
+    "You are not connected to {label!r}. Open {base}{path}, choose "
     '"Connect with {label}" to sign in with your own account, then try again.'
 )
 _REMEDY_CLI_OAUTH = (
@@ -780,7 +810,7 @@ class PerUserCredentialMissing(Exception):
         base = get_public_url()
         if base:
             template = _REMEDY_WEB_OAUTH if oauth else _REMEDY_WEB
-            msg = template.format(label=source_label, base=base, sid=source_id)
+            msg = template.format(label=source_label, base=base, sid=source_id, path=reconnect_href(source_id))
         else:
             template = _REMEDY_CLI_OAUTH if oauth else _REMEDY_CLI
             msg = template.format(label=source_label, sid=source_id)
@@ -826,6 +856,8 @@ def sign_in_plan(
 ) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
+    if authority.channel_answer and uses_personal_login(source):
+        return None, False
     if authority.action_mode:
         if not uses_personal_login(source):
             return None, False
@@ -959,7 +991,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
         ("mcp_user_oauth_token", source_id, caller_user_id),
         lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
     )
-    if row is None:
+    if row is None or row.get("rejected_at"):
         return True
     expires_at = row.get("expires_at")
     if expires_at is None:
@@ -1066,45 +1098,21 @@ def enforce_per_user_credential(
 
 
 class SourceUrlRefused(Exception):
-    """Raised by :func:`enforce_source_url_runtime_policy` when
-    ``mcp.source_url_runtime_enforce`` is on and a source's ``url`` fails the
-    DNS-free half of the url policy at a forward seam.
-
-    The three facts an operator needs to route themselves from a broken tool
-    call to a fix live on the exception itself, not only folded into
-    ``str()``: ``reason`` (the policy verdict, e.g.
-    ``address_in_blocked_range: 169.254.169.254``), ``admin_report_hint``
-    (where the row was already flagged, before this switch was ever turned
-    on), and ``switch`` (the name to flip off to restore the previous,
-    unenforced behavior). That split is what lets the REST seam
-    (``app/api/mcp_passthrough.py``) render a structured JSON body from the
-    attributes directly, while the MCP transport seam
-    (``app/api/mcp/tools_generator.py``) falls back to the formatted message
-    string — FastMCP tool errors are plain text.
-    """
-
     def __init__(self, source: Dict[str, Any], reason: str):
         self.source_id = source.get("id")
         self.source_name = source.get("name") or self.source_id
         self.reason = reason
-        self.switch = "mcp.source_url_runtime_enforce"
         self.admin_report_hint = (
-            "GET /api/admin/mcp-sources (or `agnes admin mcp source list`) already "
-            "flagged this source's url_policy_verdict as 'would_refuse' before this "
-            "switch was turned on"
+            "GET /api/admin/mcp-sources (or `agnes admin mcp source list`) flags this "
+            "source's url_policy_verdict as 'would_refuse'"
         )
         super().__init__(
             f"MCP source {self.source_name!r} url refused by the current url policy "
-            f"({reason}); {self.admin_report_hint}. Fix the source's url, or turn off "
-            f"the {self.switch} switch to restore the previous (unenforced) behavior."
+            f"({reason}); {self.admin_report_hint}. Fix the source's url."
         )
 
 
 def enforce_source_url_runtime_policy(source: Dict[str, Any]) -> None:
-    from app.instance_config import get_mcp_source_url_runtime_enforce
-
-    if not get_mcp_source_url_runtime_enforce():
-        return
     verdict = source_url_policy_verdict(source)
     if verdict is None or verdict.ok:
         return
@@ -1200,14 +1208,10 @@ def passthrough_forward_verdict(
 
 
 def report_refused_mcp_source_urls() -> int:
-    from app.instance_config import get_mcp_source_url_runtime_enforce
-
-    switch = "mcp.source_url_runtime_enforce"
     try:
         from src.repositories import mcp_sources_repo
 
         rows = mcp_sources_repo().list_all(enabled_only=True)
-        enforced = get_mcp_source_url_runtime_enforce()
         refused = 0
         for row in rows:
             verdict = source_url_policy_verdict(row)
@@ -1215,23 +1219,18 @@ def report_refused_mcp_source_urls() -> int:
                 continue
             refused += 1
             logger.warning(
-                "mcp source %s (%s) url fails the source url policy (%s); %s is %s, so calls to it %s",
+                "mcp source %s (%s) url fails the source url policy (%s), so calls to it are refused until its url is fixed",
                 row.get("id"),
                 row.get("name") or row.get("id"),
                 verdict.reason,
-                switch,
-                "on" if enforced else "off",
-                "are refused until its url is fixed" if enforced else "are not refused",
             )
     except Exception:
         logger.exception("mcp source url policy report skipped: sources could not be read")
         return 0
     logger.info(
-        "mcp source url policy report: %d enabled source(s) checked, %d would be refused (%s is %s)",
+        "mcp source url policy report: %d enabled source(s) checked, %d refused",
         len(rows),
         refused,
-        switch,
-        "on" if enforced else "off",
     )
     return refused
 
@@ -1293,6 +1292,33 @@ def redact_response(
     return json.dumps(redacted), redacted
 
 
+EMBEDDED_FILE_WITHHELD = (
+    "[An embedded file was left out: this tool has masked fields, and fields inside a file cannot be masked.]"
+)
+
+
+_TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def bounded_file_text(embedded: str) -> str:
+    from src.mcp_tooling import passthrough_max_chars
+
+    cap = passthrough_max_chars()
+    if len(embedded) <= cap:
+        return _TERMINAL_CONTROL.sub("", embedded)
+    note = f"\n[The embedded file was shortened from {len(embedded):,} to {cap:,} characters.]"
+    return _TERMINAL_CONTROL.sub("", embedded[: max(0, cap - len(note))]) + note
+
+
+def passthrough_text(result: Any, pii_fields: Optional[List[str]]) -> Tuple[str, Optional[Any]]:
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    embedded = getattr(result, "resource_text", "")
+    if not isinstance(embedded, str) or not embedded:
+        return text, data
+    addition = EMBEDDED_FILE_WITHHELD if pii_fields else bounded_file_text(embedded)
+    return (f"{text}\n{addition}" if text else addition), data
+
+
 def _quoted(value: str) -> str:
     return '"' + value + '"'
 
@@ -1321,10 +1347,15 @@ def _failure_reason(diag: Any, source_id: str) -> str:
             f"Agnes could not load the credential for this source right now ({diag.error_class}). "
             "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
         )
+    if diag.personal_credential and diag.fresh_credential_refused:
+        return (
+            f"the source refused a sign-in it issued moments ago (HTTP {diag.http_status}), "
+            "so reconnecting will not fix it. Ask an Agnes admin to check this source."
+        )
     if diag.personal_credential:
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
-            f"Reconnect it at /connections/{source_id}."
+            f"Reconnect it at {reconnect_href(source_id)}."
         )
     if outcome == "unreachable":
         return f"could not connect ({diag.error_class}{detail})."
@@ -1380,7 +1411,7 @@ def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
         return "Slack could not open that conversation. Check the link and your access in Slack."
     if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
         if uses_personal_login(source):
-            return f"Slack rejected your sign-in. Reconnect Slack at /connections/{source['id']}."
+            return f"Slack rejected your sign-in. Reconnect Slack at {reconnect_href(source['id'])}."
         return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
     return None
 

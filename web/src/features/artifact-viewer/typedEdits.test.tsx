@@ -110,6 +110,33 @@ it('posts a typed change to the exact span on the working copy and tells the fra
   expect(post).toHaveBeenCalledWith({ type: 'pub-edit-result', id: 'e1abc', ok: true })
 })
 
+it('sends the whole text of a long passage so the server checks every character before replacing it', async () => {
+  const long = '📊 ' + 'x'.repeat(400) + ' East'
+  const calls = serve((path) =>
+    path.endsWith('/outline')
+      ? json({
+          kind: 'html',
+          has_more: false,
+          data: [
+            {
+              id: 's1_a',
+              text: [...long].slice(0, 300).join(''),
+              chars: [...long].length,
+              truncated: true,
+            },
+          ],
+        })
+      : json({ working_copy_revision: 3, receipt: { text_changes: 1 } }),
+  )
+  const { onChanged, send } = setup()
+  send({ ...open, old: long })
+  send({ ...edit, old: long, new: long.replace('East', 'North'), occurrence: 1, count: 1 })
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(3))
+  expect(calls[1]!.body).toMatchObject({
+    ops: [{ op: 'replace_text', old: long, new: long.replace('East', 'North') }],
+  })
+})
+
 it('refuses text the page source only holds inside longer text', async () => {
   const calls = serve(() => outline([{ id: 's1_a', text: 'EMEA grew 8% in Q3' }]))
   const { post, send } = setup()

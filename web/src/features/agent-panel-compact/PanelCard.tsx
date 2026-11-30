@@ -22,7 +22,14 @@ export function PanelCard({
     <SectionCard
       id={`agent-panel-${card}`}
       title={title}
-      meta={meta ?? (open ? undefined : summary)}
+      meta={
+        meta ??
+        (open ? undefined : typeof summary === 'string' ? (
+          <span title={summary}>{summary}</span>
+        ) : (
+          summary
+        ))
+      }
       actions={actions}
       density="compact"
       collapsible={open ? 'open' : 'closed'}

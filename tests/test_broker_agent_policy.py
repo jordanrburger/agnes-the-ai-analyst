@@ -124,6 +124,7 @@ def test_parse_usage_plain_json():
                 "output_tokens": 5,
                 "cache_creation_input_tokens": 2,
                 "cache_read_input_tokens": 3,
+                "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 2},
             },
         }
     ).encode()
@@ -134,6 +135,7 @@ def test_parse_usage_plain_json():
         "output_tokens": 5,
         "cache_read_tokens": 3,
         "cache_creation_tokens": 2,
+        "cache_creation_1h_tokens": 2,
     }
 
 
@@ -193,6 +195,7 @@ def test_parse_usage_sse_message_start_plus_two_deltas():
         "output_tokens": 15,
         "cache_read_tokens": 2,
         "cache_creation_tokens": 5,
+        "cache_creation_1h_tokens": 0,
     }
 
 
@@ -229,6 +232,7 @@ def test_parse_usage_sse_delta_without_input_fields_keeps_message_start_values()
         "output_tokens": 48,
         "cache_read_tokens": 268_137,
         "cache_creation_tokens": 80_391,
+        "cache_creation_1h_tokens": 0,
     }
 
 

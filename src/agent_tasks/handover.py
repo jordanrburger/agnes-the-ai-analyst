@@ -38,7 +38,14 @@ def enabled() -> bool:
 
 
 def applies(approval: dict[str, str] | None, contact_id: str, run: dict[str, Any]) -> bool:
-    return approval is None and str(contact_id) == str(run["owner_user_id"]) and enabled()
+    from src.agent_tasks.commands import _outside_origin_of
+
+    return (
+        approval is None
+        and str(contact_id) == str(run["owner_user_id"])
+        and enabled()
+        and _outside_origin_of(run) is None
+    )
 
 
 def due_for_owner(now: datetime, zone_name: str) -> datetime:
@@ -177,6 +184,9 @@ def hand_over(question_id: str, now: datetime | None = None) -> str:
             or question["handover_at"] > when
             or question["expires_at"] <= when
         ):
+            return "stale"
+        if task.get("outside_origin"):
+            qstore.clear_handover_on(conn, question_id)
             return "stale"
         hops = qstore.hops_on(conn, question_id)
         if len(hops) != len(hops_seen):

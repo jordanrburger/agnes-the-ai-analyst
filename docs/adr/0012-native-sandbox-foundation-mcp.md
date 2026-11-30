@@ -69,6 +69,14 @@ token's subject only, the same way a read-only view-as narrows them.
   it is on `_READ_ONLY_FOUNDATION_MCP_TOOLS`, a copy of the foundation tools'
   `readOnlyHint` annotations pinned equal by a test. Admin and open-world tools
   are left off it, so they ask.
+  Amended 2026-11-30 (TEAG-3166): admin tools annotated read-only are on it
+  too, so an admin read runs without a card. They were left off while the chat
+  token kept every admin route closed (the card stood in front of a 403). Since
+  admin tools can be on for an admin's own agent, the server holds the line: a
+  read reaches an admin route only in a conversation with admin tools on, and
+  every admin write is held per `chat_admin_policy` whatever the tool's
+  annotation, so a wrongly annotated tool opens nothing. The same reads already
+  ran without a card through the sandbox CLI. Open-world tools stay off.
   Amended 2026-11-20 (#7171): the gate still asks for every connected-service
   (passthrough) tool on either server, but with the rollout switch
   `chat_passthrough_read_only_autoallow` on, the chat manager answers that
@@ -92,13 +100,15 @@ token's subject only, the same way a read-only view-as narrows them.
   `server_info` also report `person_is_admin`, and the refusal says the chat
   acts without the person's admin rights. The `chat_admin_reads` rollout
   switch lifts the closure for GET and HEAD in the person's own single-person
-  web chat only; writes keep it, because the approval card is decided inside
-  the sandbox and is not a server-side guarantee
-  ([`RBAC.md`](../RBAC.md#admin-rights-in-a-chat)).
-- An admin can turn the surface off on a running instance with
-  `chat.foundation_mcp_enabled` (default on, no restart). Off, the broker route
-  answers 404 `foundation_mcp_disabled`, and sessions spawned afterwards get no
-  `foundation_mcp` ticket and no `agnes-foundation` server; a session already
-  running keeps the server listed but every call to it is refused.
+  web chat only. Writes keep the closure unless the `chat_admin_writes` rollout
+  switch is on: then a write in that same chat is classified by the server into
+  a category and run, held for a card the person decides in their browser, or
+  refused, as the instance policy says. The runner's in-sandbox card stays no
+  guarantee, so the server decides
+  ([ADR 0019](0019-chat-admin-delegation.md),
+  [`RBAC.md`](../RBAC.md#admin-rights-in-a-chat)).
+- The surface was first behind a default-on kill switch,
+  `chat.foundation_mcp_enabled`. The switch was removed in the 2026-11 switch
+  cleanup: the surface is always on.
 - The wallet's reported transport (`X-Agnes-Transport`) labels this client
   `native`, as it does the runner's own wallet tools.

@@ -172,7 +172,7 @@ def compose_reach_summary(
                 )
                 if data_approvals:
                     advice = (
-                        "An admin can allow them the data in Share on the open artifact, or add them to a group "
+                        "An admin can allow them the data in Share, or add them to a group "
                         "the account may serve."
                         if account_audience_names
                         else "Ask an admin to widen the account's audience, or choose another account."

@@ -421,7 +421,13 @@ class _NoRefresh:
         return self._live.verification_detail(artifact, name, user, result_id)
 
     def refresh_viewer(
-        self, artifact: dict, *, viewer: dict, http_request: Any = None, include_fetches: bool = True
+        self,
+        artifact: dict,
+        *,
+        viewer: dict,
+        http_request: Any = None,
+        include_fetches: bool = True,
+        join_running: bool = True,
     ) -> dict:
         return {"results": {}}
 

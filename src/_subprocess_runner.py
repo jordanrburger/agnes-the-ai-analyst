@@ -131,7 +131,7 @@ def run_subprocess_job(
     )
     try:
         stdout, stderr = proc.communicate(input=payload, timeout=timeout_sec)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         # SIGTERM the whole process group first to give the worker a
         # chance to flush stderr / release resources cleanly.
         terminate_group(proc)
@@ -147,7 +147,7 @@ def run_subprocess_job(
             f"subprocess timed out after {timeout_sec}s (module={module})",
             stderr=(stderr or "")[-2000:],
             exit_code=None,
-        )
+        ) from exc
 
     if proc.returncode != 0:
         raise SubprocessJobError(

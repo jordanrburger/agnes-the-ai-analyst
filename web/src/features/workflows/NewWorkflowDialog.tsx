@@ -1,7 +1,7 @@
 import { Button, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import {
   ChoiceList,
   FactList,
@@ -16,6 +16,7 @@ import type { WorkflowsApi } from './api'
 import { handFirstAsk } from './designer'
 import { workflowError } from './errors'
 import { LIST_KEY, TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
+import { workflowPage } from './paths'
 import { missingText, newDraft, templateFacts, type NewDraft } from './templateGallery'
 import type { WorkflowTemplate } from './types'
 
@@ -68,15 +69,35 @@ function exampleChips(rows: readonly WorkflowTemplate[], chosen: WorkflowTemplat
   return chosen && !picked.some((t) => t.id === chosen.id) ? [...picked, chosen] : picked
 }
 
+const COPY = {
+  person: {
+    title: 'New workflow',
+    label: 'What should happen, and when?',
+    placeholder: 'Every Monday, tell finance which cloud services cost more than last week',
+    help: 'Start opens an empty workflow in the diagram, and the designer builds the steps from this. Nothing runs until you turn it on.',
+    missing: 'Describe the process, or pick an example.',
+  },
+  service: {
+    title: 'New service workflow',
+    label: 'What should it do, and when?',
+    placeholder: 'Every night at 2:00, run the sync job of the Sales app',
+    help: 'Start opens an empty service workflow in the diagram, and the designer adds the app job from this. It runs as Agnes, and nothing runs until an admin activates it.',
+    missing: 'Describe what it should do.',
+  },
+}
+
 export function NewWorkflowDialog({
   open,
   client,
   onClose,
+  instance = false,
 }: {
   open: boolean
   client: WorkflowsApi
   onClose: () => void
+  instance?: boolean
 }) {
+  const copy = instance ? COPY.service : COPY.person
   const notesId = useId()
   const hintId = useId()
   const examplesId = useId()
@@ -90,10 +111,10 @@ export function NewWorkflowDialog({
   const templates = useQuery({
     queryKey: TEMPLATES_KEY,
     queryFn: client.templates,
-    enabled: open,
+    enabled: open && !instance,
     staleTime: Infinity,
   })
-  const rows = templates.data?.templates ?? []
+  const rows = instance ? [] : (templates.data?.templates ?? [])
   const chosen = rows.find((t) => t.id === chosenId) ?? null
   const missing = chosen ? missingText(chosen) : null
   const draft = newDraft(chosen, notes)
@@ -113,17 +134,14 @@ export function NewWorkflowDialog({
     setFailed(undefined)
   }
   const create = useMutation({
-    mutationFn: (next: NewDraft) => client.create(next.yaml, next.title),
+    mutationFn: (next: NewDraft) => client.create(next.yaml, next.title, instance),
     meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (saved, next) => {
       void queryClient.invalidateQueries({ queryKey: LIST_KEY })
       handFirstAsk(saved.artifact_id, next.ask)
       reset()
       onClose()
-      void navigate({
-        to: '/workflows/$artifact_id',
-        params: { artifact_id: saved.artifact_id },
-      })
+      void navigate({ href: workflowPage(saved.artifact_id, instance) })
     },
     onError: (error) => setFailed(`Nothing was created: ${workflowError(error)}`),
   })
@@ -131,6 +149,19 @@ export function NewWorkflowDialog({
     reset()
     onClose()
   }
+  useEffect(() => {
+    if (!open || browsing) return
+    const keepTyping = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key.length !== 1 && event.key !== 'Backspace') return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'))
+        return
+      document.getElementById(notesId)?.focus()
+    }
+    document.addEventListener('keydown', keepTyping, true)
+    return () => document.removeEventListener('keydown', keepTyping, true)
+  }, [open, browsing, notesId])
   const browse = () => {
     setPending(chosenId ?? rows[0]?.id ?? '')
     setBrowsing(true)
@@ -148,7 +179,7 @@ export function NewWorkflowDialog({
     <DialogShell
       open={open}
       size={browsing ? 'large' : 'small'}
-      title="New workflow"
+      title={copy.title}
       onDismiss={close}
       dirty={notes.trim() !== ''}
       initialFocusId={notesId}
@@ -176,11 +207,7 @@ export function NewWorkflowDialog({
               type="button"
               onClick={start}
               disabledReason={
-                create.isPending
-                  ? 'Creating the workflow…'
-                  : draft
-                    ? undefined
-                    : 'Describe the process, or pick an example.'
+                create.isPending ? 'Creating the workflow…' : draft ? undefined : copy.missing
               }
             >
               {create.isPending ? 'Starting…' : 'Start'}
@@ -194,7 +221,7 @@ export function NewWorkflowDialog({
       ) : (
         <>
           <FormGroup>
-            <Label htmlFor={notesId}>What should happen, and when?</Label>
+            <Label htmlFor={notesId}>{copy.label}</Label>
             <Textarea
               id={notesId}
               aria-describedby={hintId}
@@ -202,15 +229,12 @@ export function NewWorkflowDialog({
               maxRows={6}
               maxLength={2000}
               value={notes}
-              placeholder="Every Monday, tell finance which cloud services cost more than last week"
+              placeholder={copy.placeholder}
               onValueChange={setNotes}
             />
-            <FormGroup.Help id={hintId}>
-              Start opens an empty workflow in the diagram, and the designer builds the steps from
-              this. Nothing runs until you turn it on.
-            </FormGroup.Help>
+            <FormGroup.Help id={hintId}>{copy.help}</FormGroup.Help>
           </FormGroup>
-          {templates.isPending ? (
+          {instance ? null : templates.isPending ? (
             <StateView state="loading" message="Loading examples…" />
           ) : templates.isError ? (
             <StateView

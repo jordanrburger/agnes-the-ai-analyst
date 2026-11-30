@@ -39,11 +39,26 @@ export function LeftOutNote({
   )
 }
 
-export function AllowDataNote({ count, onAllow }: { count: number; onAllow: () => void }) {
+export function AllowDataNote({
+  count,
+  onAllow,
+  saveFirst = false,
+}: {
+  count: number
+  onAllow: () => void
+  saveFirst?: boolean
+}) {
   if (count === 0) return null
   return (
-    <Note tone="neutral" role="status" actions={[{ label: 'Allow data…', onClick: onAllow }]}>
-      {pluralize(count, 'person needs', 'people need')} data approval. As an admin you can allow it.
+    <Note
+      tone="neutral"
+      role="status"
+      actions={saveFirst ? [] : [{ label: 'Allow data…', onClick: onAllow }]}
+    >
+      {pluralize(count, 'person needs', 'people need')} data approval.{' '}
+      {saveFirst
+        ? 'As an admin you can allow it after you save or undo your link changes.'
+        : 'As an admin you can allow it.'}
     </Note>
   )
 }

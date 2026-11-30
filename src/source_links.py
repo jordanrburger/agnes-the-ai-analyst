@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -7,9 +8,10 @@ from typing import TYPE_CHECKING, Any
 from src import url_safety
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 MAX_SOURCE_URL_LEN = 2048
+MAX_SOURCE_PERSON_LEN = 200
 
 
 def safe_source_url(value: object) -> str | None:
@@ -19,7 +21,40 @@ def safe_source_url(value: object) -> str | None:
     return checked.value if checked.ok else None
 
 
-def source_urls_for_files(scope: ReadScope, file_ids: Iterable[str | None]) -> dict[str, str]:
+def safe_source_person(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    printable = "".join(" " if unicodedata.category(ch) in ("Cc", "Cf") else ch for ch in value)
+    name = " ".join(printable.split())
+    if not name:
+        return None
+    return name[:MAX_SOURCE_PERSON_LEN]
+
+
+def source_details_for_files(scope: RetrievalScope, file_ids: Iterable[str | None]) -> dict[str, dict[str, Any]]:
+    ids = [file_id for file_id in dict.fromkeys(file_ids) if file_id]
+    if not ids:
+        return {}
+    from src.repositories import RequiresPostgresBackend, corpus_file_sources_repo
+
+    try:
+        repo = corpus_file_sources_repo()
+    except RequiresPostgresBackend:
+        return {}
+    details: dict[str, dict[str, Any]] = {}
+    for file_id, row in repo.source_details_for_ids(scope, ids).items():
+        modified_at = row.get("source_modified_at")
+        if isinstance(modified_at, datetime) and modified_at.tzinfo is None:
+            modified_at = modified_at.replace(tzinfo=UTC)
+        details[file_id] = {
+            "url": safe_source_url(row.get("source_url")),
+            "modified_at": modified_at.isoformat() if isinstance(modified_at, datetime) else None,
+            "modified_by": safe_source_person(row.get("source_modified_by")),
+        }
+    return details
+
+
+def source_urls_for_files(scope: RetrievalScope, file_ids: Iterable[str | None]) -> dict[str, str]:
     ids = [file_id for file_id in dict.fromkeys(file_ids) if file_id]
     if not ids:
         return {}
@@ -48,7 +83,12 @@ def is_older_revision(incoming: datetime | None, stored: datetime | None) -> boo
 
 
 def sync_source_url(
-    sources_repo: Any, *, corpus_file_id: str, source_url: str | None, modified_at: datetime | None = None
+    sources_repo: Any,
+    *,
+    corpus_file_id: str,
+    source_url: str | None,
+    modified_at: datetime | None = None,
+    modified_by: str | None = None,
 ) -> bool:
     row = sources_repo.get(corpus_file_id)
     if row is None:
@@ -60,9 +100,9 @@ def sync_source_url(
     stored_modified_at = row.get("source_modified_at")
     if (
         modified_at is not None
-        and stored_modified_at != modified_at
         and not is_older_revision(modified_at, stored_modified_at)
+        and (stored_modified_at != modified_at or (row.get("source_modified_by") or None) != modified_by)
     ):
-        sources_repo.set_source_modified_at(corpus_file_id, modified_at)
+        sources_repo.set_source_revision(corpus_file_id, modified_at, modified_by)
         changed = True
     return changed

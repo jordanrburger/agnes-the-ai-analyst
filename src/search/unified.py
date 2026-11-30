@@ -11,7 +11,7 @@ Thin fan-out over the EXISTING search surfaces; none is modified here:
    (name/display_name/description/synonyms); caller-prefiltered by table RBAC.
 5. Glossary — ``glossary_repo().search`` (FTS/BM25 or ILIKE fallback).
 
-RBAC is the caller's responsibility: pass the caller's ``ReadScope`` /
+RBAC is the caller's responsibility: pass the caller's ``RetrievalScope`` /
 pre-filtered ``tables`` / pre-filtered ``metrics`` / audience-filtered
 ``knowledge_hits``. An empty grant set for a source contributes nothing
 (fail-closed), never "search all".
@@ -29,16 +29,16 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 from src.search.words import words as _tokenize
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 
-def _chunk_search(scope: ReadScope, query: str, k: int = 10) -> List[Dict[str, Any]]:
+def _chunk_search(scope: RetrievalScope, query: str, k: int = 10) -> List[Dict[str, Any]]:
     from src.ingest.retrieval import search
 
     return search(scope, query, k=k)
 
 
-def _reaches_collections(scope: ReadScope) -> bool:
+def _reaches_collections(scope: RetrievalScope) -> bool:
     from src.ingest.retrieval import reaches_collections
 
     return reaches_collections(scope)
@@ -249,7 +249,7 @@ def _plugin_scores(query: str, plugins: List[Dict[str, Any]]) -> List[Dict[str, 
 def unified_search(
     query: str,
     *,
-    scope: ReadScope,
+    scope: RetrievalScope,
     tables: List[Dict[str, Any]],
     metrics: Optional[List[Dict[str, Any]]] = None,
     plugins: Optional[List[Dict[str, Any]]] = None,

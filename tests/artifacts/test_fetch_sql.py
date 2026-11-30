@@ -31,7 +31,7 @@ ISSUES = {
         {"name": "meta", "type": "JSON"},
     ],
     "rows": [
-        ("open", 3, 1.5, True, datetime.date(2026, 1, 1), datetime.datetime(2026, 1, 2, 3, 4, 5), {"k": "a"}),
+        ("open", 3, 1.5, True, datetime.date(2026, 1, 1), datetime.datetime(2026, 1, 2, 3, 4, 5), {"k": "a"}),  # noqa: DTZ001
         ("open", 5, 2.5, True, "2026-01-03", "2026-01-04T00:00:00+02:00", {"k": "b"}),
         ("closed", 8, None, False, None, None, None),
     ],
@@ -178,6 +178,37 @@ def test_hostile_values_are_data():
 )
 def test_hostile_identifiers_and_types_refused_in_parent(table):
     out = _run([table], [{"name": "q", "sql": "SELECT 1"}])
+    assert out["q"]["error"] == "fetch_sql_invalid_input"
+
+
+def _amounts(*values) -> dict:
+    return _one_col("money", "DECIMAL(18,2)", list(values))
+
+
+def test_a_decimal_column_is_created_exact_in_the_sql_child():
+    import decimal
+
+    tables = encode_tables([_amounts(*[decimal.Decimal("0.10")] * 10, None)])
+    assert tables[0]["rows"][0] == ["0.10"]
+    con = duckdb.connect()
+    fetch_sql_child.load_tables(con, tables)
+    assert con.execute("SELECT typeof(v), sum(v), count(*) FROM money GROUP BY 1").fetchall() == [
+        ("DECIMAL(18,2)", decimal.Decimal("1.00"), 11)
+    ]
+
+
+@linux_only
+def test_a_decimal_column_sums_exactly_through_the_isolated_child():
+    import decimal
+
+    out = _run([_amounts(*[decimal.Decimal("0.10")] * 10)], [{"name": "q", "sql": "SELECT sum(v) AS total FROM money"}])
+    assert out["q"]["rows"] == [["1.00"]]
+
+
+@pytest.mark.parametrize(("kind", "value"), [("DECIMAL(18,2)", 0.1), ("DECIMAL(18,2)", "0.10"), ("DECIMAL(39,2)", 1)])
+def test_a_decimal_column_takes_only_exact_decimals_of_a_valid_shape(kind, value, monkeypatch):
+    monkeypatch.setattr(fetch_sql, "run_child", lambda *a, **k: pytest.fail("child must not start"))
+    out = _run([_one_col("t", kind, [value])], [{"name": "q", "sql": "SELECT v FROM t"}])
     assert out["q"]["error"] == "fetch_sql_invalid_input"
 
 

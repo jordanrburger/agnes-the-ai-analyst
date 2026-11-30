@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Badge, Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { ListSearch, LongList, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
@@ -14,6 +13,7 @@ import {
 } from './draft'
 import { Segmented } from '../../patterns/Segmented'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -272,7 +272,7 @@ function ToolsSection({
   SourceFormProps,
   'draft' | 'tools' | 'onToolsChange' | 'checking' | 'checkError' | 'onCheck' | 'pending'
 >) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('tools_q')
   const enabled = tools.filter((tool) => tool.enabled).length
   const summary = draft.introspected
     ? `${enabled} of ${tools.length} enabled`
@@ -377,7 +377,7 @@ function AccessSection({
   | 'accessUnsaved'
   | 'pending'
 >) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('groups_q')
   const toggle = (id: string) =>
     onGroupIdsChange(
       groupIds.includes(id) ? groupIds.filter((current) => current !== id) : [...groupIds, id],

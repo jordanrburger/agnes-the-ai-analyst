@@ -21,9 +21,6 @@ switches:
   stack_auto_membership:
     path: features.stack_auto_membership
     value: true
-  library_auto_share_admin_uploads:
-    path: library.auto_share_admin_uploads
-    value: false
   access_policies:
     path: access_policies.enabled
     value: false
@@ -66,15 +63,9 @@ switches:
   extraction_facts:
     path: extraction.facts.enabled
     value: false
-  mcp_query_param_token:
-    path: mcp.allow_query_param_token
-    value: false
   mcp_source_url_strict:
     path: mcp.source_url_strict
     value: false
-  mcp_source_url_runtime_enforce:
-    path: mcp.source_url_runtime_enforce
-    value: true
   claude_http_mcp:
     path: features.claude_http_mcp
     value: false

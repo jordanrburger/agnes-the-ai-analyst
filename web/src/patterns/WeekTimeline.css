@@ -1,0 +1,325 @@
+.week-timeline {
+  container: week-timeline / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0 0 24px;
+  padding: 20px 20px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card, 16px);
+  background: var(--ds-surface);
+}
+
+.week-timeline__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.week-timeline__tally {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+
+.week-timeline__tally > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.week-timeline__tally dt {
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.week-timeline__tally dd {
+  margin: 0;
+  font-size: var(--fs-24, 24px);
+  font-weight: var(--fw-600, 600);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-primary);
+}
+
+.week-timeline__tally > [data-alert] dd {
+  color: var(--ds-accent-danger-ink);
+}
+
+.week-timeline__key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-secondary);
+}
+
+.week-timeline__key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.week-timeline__scroll {
+  overflow-x: auto;
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+
+.week-timeline__grid {
+  display: flex;
+  flex-direction: column;
+  min-width: 600px;
+}
+
+.week-timeline__lane {
+  display: grid;
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.week-timeline__lane--days {
+  min-height: 24px;
+}
+
+.week-timeline__days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-muted);
+}
+
+.week-timeline__days > span {
+  padding-left: 6px;
+  white-space: nowrap;
+}
+
+.week-timeline__days > [data-today] {
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-primary);
+}
+
+.week-timeline__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-primary);
+}
+
+.week-timeline__name > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.week-timeline__track[data-past] {
+  --week-today: -2;
+}
+
+.week-timeline__track {
+  position: relative;
+  align-self: stretch;
+  background-image:
+    linear-gradient(to right, var(--ds-border-light, var(--ds-border)) 1px, transparent 1px),
+    linear-gradient(
+      to right,
+      transparent calc(var(--week-today) * 100% / 7),
+      color-mix(in srgb, var(--ds-ai-blue) 7%, transparent) calc(var(--week-today) * 100% / 7),
+      color-mix(in srgb, var(--ds-ai-blue) 7%, transparent) calc((var(--week-today) + 1) * 100% / 7),
+      transparent calc((var(--week-today) + 1) * 100% / 7)
+    );
+  background-size:
+    calc(100% / 7) 100%,
+    100% 100%;
+}
+
+.week-timeline__track::after {
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: 1px dashed var(--ds-border);
+  content: '';
+}
+
+.week-timeline__now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ds-ai-blue);
+  opacity: 0.6;
+}
+
+.week-timeline__dot {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ds-text-primary);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.week-timeline__dot--key {
+  position: static;
+  margin: 0;
+  cursor: default;
+}
+
+.week-timeline__dot:not(.week-timeline__dot--key)::before {
+  position: absolute;
+  inset: -8px;
+  content: '';
+}
+
+.week-timeline__dot:not(.week-timeline__dot--key):hover {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-text-primary) 12%, transparent);
+}
+
+.week-timeline__dot:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: 3px;
+}
+
+.week-timeline__dot[data-mark='report'] {
+  border-radius: 3px;
+  background: var(--ds-ai-blue);
+}
+
+.week-timeline__dot[data-mark='needs'] {
+  background: var(--ds-accent-danger-ink);
+}
+
+.week-timeline__dot[data-mark='running'] {
+  background: var(--ds-ai-blue);
+  animation: week-timeline-pulse 2.4s ease-in-out infinite;
+}
+
+.week-timeline__dot[data-mark='next'] {
+  border: 1.5px dashed var(--ds-text-muted);
+  background: var(--ds-surface);
+}
+
+.week-timeline__dot[data-picked] {
+  box-shadow:
+    0 0 0 3px var(--ds-surface),
+    0 0 0 4.5px color-mix(in srgb, var(--ds-text-primary) 40%, transparent);
+}
+
+@keyframes week-timeline-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ds-ai-blue) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--ds-ai-blue) 0%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .week-timeline__dot[data-mark='running'] {
+    animation: none;
+  }
+}
+
+.week-timeline__picked {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ds-surface-sunken);
+}
+
+.week-timeline__picked-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.week-timeline__picked-title {
+  overflow: hidden;
+  font-weight: var(--fw-500, 500);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-primary);
+}
+
+.week-timeline__picked-meta {
+  overflow: hidden;
+  font-size: var(--fs-13, 13px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-secondary);
+}
+
+.week-timeline__days-short {
+  display: none;
+}
+
+@container week-timeline (max-width: 560px) {
+  .week-timeline {
+    padding: 16px 14px 12px;
+  }
+
+  .week-timeline__grid {
+    min-width: 0;
+  }
+
+  .week-timeline__lane {
+    position: relative;
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 8px;
+    padding-top: 14px;
+  }
+
+  .week-timeline__name > span:last-child {
+    position: absolute;
+    top: 0;
+    left: 30px;
+    right: 0;
+    font-size: var(--fs-11, 11px);
+    line-height: 1.2;
+    color: var(--ds-text-secondary);
+  }
+
+  .week-timeline__days > span {
+    padding-left: 2px;
+  }
+
+  .week-timeline__today-word {
+    display: none;
+  }
+
+  .week-timeline__picked {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .week-timeline__picked > :last-child {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .week-timeline__picked-title,
+  .week-timeline__picked-meta {
+    white-space: normal;
+  }
+}

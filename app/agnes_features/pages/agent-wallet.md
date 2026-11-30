@@ -289,9 +289,6 @@ finance tools such as `wallet_overview`, `wallet_purchases`,
   in USDC on Base can be paid. Publish a manifest at `/.well-known/x402` (or
   `/agent.json`) that pins your payee and price ceiling; the merchant guide
   lists exactly what the wallet expects.
-- **A payment agent for other agents.** Give one agent a standing budget and
-  let other agents `@delegate` purchases to it. The delegate runs as the
-  person who started the turn, so it spends that person's budget.
 - **A finance agent.** Build an agent for a finance group that reads the
   wallet every day and proposes actions.
 - **Discovery source.** An admin can point the hourly catalog refresh at

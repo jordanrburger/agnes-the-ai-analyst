@@ -119,8 +119,19 @@ def _inflate(data: bytes) -> bytes:
         raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
 
 
+def _validate_store_first_gzip_size(data: bytes) -> None:
+    try:
+        inflate_gzip(data, _MAX_BODY_BYTES)
+    except BatchTooLarge as exc:
+        raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"}) from exc
+    except UndecodableBatch:
+        return
+
+
 async def _store_first(signal: str, request: Request, user: dict, timings: RequestTimings) -> None:
     body = await _read_body(request, inflate=False)
+    if _gzipped(request):
+        await run_in_threadpool(_validate_store_first_gzip_size, body)
     watch_client(request)
     if signal == "metrics":
         return

@@ -207,3 +207,24 @@ def test_a_fetch_of_the_owners_repository_returns_its_pack(world):
         content=_pkt(f"want {head}\n".encode()) + b"0000" + _pkt(b"done\n"),
     )
     assert response.status_code == 200 and b"PACK" in response.content
+
+
+def test_a_run_started_by_outside_text_clones_but_cannot_push_or_take_the_lease(world):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, ticket_repo
+
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, agent_id="cos", origin="webhook"
+    )
+    ticket = ticket_repo().mint(session.id, "main", ttl_seconds=600)
+    _open_run("run_scout0009", session.id)
+
+    status, body, _new = _push(world, ticket, ZERO, "steered")
+    assert status == 403 and b"outside_text_run" in body
+    advert = world.client.get(
+        f"{ROUTE}/info/refs", params={"service": "git-receive-pack"}, headers={"Authorization": f"Bearer {ticket}"}
+    )
+    assert advert.status_code == 403
+    lease = world.client.post(f"{ROUTE}/lease", headers={"Authorization": f"Bearer {ticket}"})
+    assert lease.status_code == 403
+    assert b"outside_text_run" not in _clone(world, ticket).content

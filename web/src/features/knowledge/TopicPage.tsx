@@ -255,8 +255,8 @@ function DisagreementCard({
       {!anyAction ? (
         <p className="topic-conflict__note">
           {settled
-            ? `Agents already follow the decision. Waiting on a curator for ${b?.area ?? 'this area'} to retire the learned item.`
-            : `Waiting on a curator for ${a?.area ?? b?.area ?? 'this area'} to settle it.`}
+            ? `Agents already follow the decision. Waiting on a domain owner for ${b?.area ?? 'this domain'} to retire the learned item.`
+            : `Waiting on a domain owner for ${a?.area ?? b?.area ?? 'this domain'} to settle it.`}
         </p>
       ) : null}
       {anyAction ? (
@@ -539,7 +539,7 @@ export function topicSections(
     sections.push({
       id: 'answers',
       frame: false,
-      title: 'Ready answers',
+      title: 'Certified queries',
       body: answerRows(base, t.answers),
     })
   const packages = [...new Map(t.definitions.flatMap(ctx.usedFor).map((p) => [p.slug, p])).values()]
@@ -569,7 +569,7 @@ export const NO_AREA = '—'
 export function topicAside(t: Topic, all: readonly Topic[]): DetailSection[] {
   const owners = topicOwners(t)
   const facts = [
-    { label: 'Subject', value: t.area ?? NO_AREA },
+    { label: 'Domain', value: t.area ?? NO_AREA },
     ...(owners.length ? [{ label: 'Owner', value: owners.join(', ') }] : []),
     ...(t.aliases.length
       ? [{ label: 'Also called', value: t.aliases.slice(0, 6).join(', ') }]

@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.agent_tasks import handover, settings
 from src.agent_tasks.commands import (
+    mark_outside_on,
     WAIT_KIND,
     TaskRefusal,
     _conversations,
@@ -331,6 +332,7 @@ def ask_contact(
             assert task is not None
             if task["state"] != "running" or task["dispatch_generation"] != link["generation"]:
                 raise TaskRefusal(409, "task_cancelled" if task["state"] == "cancelled" else "task_not_running")
+            mark_outside_on(conn, task["id"], run)
             if approval is None and not asks_owner and qstore.contact_on(conn, agent_id, contact_id) is None:
                 raise TaskRefusal(403, "contact_not_allowed")
             if approval is None and qstore.count_for_task_on(conn, task["id"]) >= settings.max_questions_per_task():
@@ -467,11 +469,6 @@ def _mirror(conn: Any, task: dict[str, Any], key: str, text: str) -> bool:
 
 def answer_question(question_id: str, user_id: str, text: str) -> dict[str, Any]:
     answer = _text(text, ANSWER_MAX_CHARS, missing="answer_required", too_long="answer_too_long")
-    from src.agent_exchanges.service import handle_owner_answer
-
-    handled = handle_owner_answer(question_id, user_id, answer)
-    if handled is not None:
-        return handled
     repo = _repo()
     with repo.engine.connect() as conn:
         probe = qstore.question_on(conn, question_id)

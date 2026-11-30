@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from connectors.mcp.oauth_client import RegisteredOAuthClient
+from connectors.mcp.oauth_client import ManualClientRequired
 
 GOOGLE_ISSUER = "https://accounts.google.com"
 _GOOGLE_AUTHORIZATION_HOST = "accounts.google.com"
@@ -46,31 +46,20 @@ def published_scopes(resource_metadata: Mapping[str, Any]) -> str | None:
     return joined or None
 
 
-def sign_in_client_for(
-    resource_url: str | None,
-    as_metadata: Mapping[str, Any],
-    resource_metadata: Mapping[str, Any],
-    scopes: str | None,
-) -> RegisteredOAuthClient | None:
+class AgentClientRequired(ManualClientRequired):
+    pass
+
+
+def require_agent_client(resource_url: str | None, as_metadata: Mapping[str, Any]) -> None:
     if not is_google_resource(resource_url) or as_metadata.get("issuer") != GOOGLE_ISSUER:
-        return None
+        return
     if not _is_google_authorization_server(
         as_metadata.get("authorization_endpoint"), as_metadata.get("token_endpoint")
     ):
-        return None
-    credentials = instance_google_client()
-    if credentials is None:
-        return None
-    client_id, client_secret = credentials
-    return RegisteredOAuthClient(
-        issuer=GOOGLE_ISSUER,
-        client_id=client_id,
-        client_secret=client_secret,
-        registration_access_token=None,
-        authorization_endpoint=as_metadata["authorization_endpoint"],
-        token_endpoint=as_metadata["token_endpoint"],
-        registration_endpoint=None,
-        scopes=scopes or published_scopes(resource_metadata),
+        return
+    raise AgentClientRequired(
+        "Google MCP servers accept only an OAuth client marked 'Use this client for an AI-powered agent'. "
+        "Create one in Google Cloud, separate from the sign-in client, and enter it here"
     )
 
 

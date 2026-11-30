@@ -36,11 +36,12 @@ export const FLEET_COLUMNS: Column<FleetRow>[] = [
           <StatusMark
             tone={outcomeTone(row.run.outcome)}
             label={sentenceWord(row.run.outcome || row.run.stored_status || 'unknown')}
+            quiet
           />
           {row.stuck ? ' stuck?' : ''}
         </>
       ) : (
-        <StatusMark tone="scheduled" label="Never run" />
+        <StatusMark tone="scheduled" label="Never run" quiet />
       ),
   },
   {

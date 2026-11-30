@@ -198,7 +198,7 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
                 )
             )
         except Exception as e:
-            raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
+            raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")  # noqa: B904
 
 
 def _assert_service_sample(user, bq, row: dict, table_id: str, n: int) -> None:
@@ -349,7 +349,7 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
             f"live sample through the server's analytics view failed "
             f"({type(exc).__name__}: {without_catalog_suggestion(str(exc))[:200]}); "
             + _not_previewable_detail(table_id, query_mode="remote"),
-        )
+        ) from exc
     finally:
         conn.close()
 
@@ -388,15 +388,15 @@ def _fetch_policied_remote_view_sample(table_id: str, row: dict, n: int, user) -
             )
             assert_policied_reads_unique(conn, policied_ids, user)
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
         try:
             cursor = conn.execute(rewritten, params) if params else conn.execute(rewritten)
             return fetch_records(cursor)
-        except Exception:
+        except Exception as err:
             logger.warning("policied live sample of %r failed", table_id, exc_info=True)
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id}) from err
     finally:
         conn.close()
 
@@ -448,6 +448,15 @@ def _policied_sample_key(table_id: str, n: int, relation: PoliciedRelation) -> s
     return f"{table_id}|{n}|policy:{digest}"
 
 
+def _no_access_scope(table_id: str, user, conn) -> dict | None:
+    from app.services.restricted_tables import NO_ACCESS, policy_restricted_tables, table_restriction
+
+    restriction = table_restriction(table_id, user)
+    if restriction is None or restriction["state"] != NO_ACCESS:
+        return None
+    return row_scope_payload([table_id], policy_restricted_tables([table_id], user, conn))
+
+
 def build_sample(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
@@ -472,6 +481,10 @@ def build_sample(
     refuse_materialized_bigquery(user, row)
 
     source_type = row.get("source_type") or ""
+
+    blocked = _no_access_scope(table_id, user, conn)
+    if blocked is not None:
+        return {"table_id": table_id, "rows": [], "source": source_type, "row_scope": blocked}
 
     # Internal source — never cache. Sample rows here are RBAC-scoped per
     # caller (alice sees alice's rows; admin sees all), so a shared cache
@@ -582,9 +595,9 @@ def build_sample(
             try:
                 bq_relation = policied_relation(table_id, user)
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
             if bq_relation.policied:
                 if bigquery_passthrough:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": table_id})
@@ -618,9 +631,9 @@ def build_sample(
             try:
                 remote_relation = policied_relation(table_id, user)
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
             if remote_relation.policied:
                 assert_no_empty_policy_mapping(table_id=remote_relation.table_id, row=row)
                 rows = _fetch_policied_remote_view_sample(table_id, row, n, user)
@@ -659,9 +672,9 @@ def build_sample(
         try:
             relation = policied_relation(table_id, user)
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
 
         # #2147: an empty/never-synced `policy_mapping` dependency (§15.1)
         # must fail closed here too, not just on `POST /api/query` — before
@@ -709,7 +722,9 @@ def build_sample(
                     _out_cols = [r[0] for r in c.execute(f"DESCRIBE {from_sql}", relation.params).fetchall()]
                     assert_unique_output_columns(_out_cols, relation.table_id)
                 except PolicyError as exc:
-                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                    raise HTTPException(
+                        status_code=500, detail={"reason": "policy_error", "table": exc.table_id}
+                    ) from exc
                 rows = fetch_records(c.execute(f"SELECT * FROM {from_sql} LIMIT {int(n)}", relation.params))
             else:
                 rows = fetch_records(
@@ -840,19 +855,19 @@ def sample(
         except Exception:
             logger.exception("audit_log write failed on error path for catalog.sample; continuing")
         if isinstance(exc, TableNotSyncedError):
-            raise HTTPException(status_code=404, detail=exc.detail)
+            raise HTTPException(status_code=404, detail=exc.detail) from exc
         if isinstance(exc, FileNotFoundError):
-            raise HTTPException(status_code=404, detail=f"table {table_id!r} not found")
+            raise HTTPException(status_code=404, detail=f"table {table_id!r} not found") from exc
         if isinstance(exc, PermissionError):
             from src.rbac import deny_table
 
-            raise deny_table(user, table_id, surface="catalog.sample")
+            raise deny_table(user, table_id, surface="catalog.sample") from exc
         if isinstance(exc, ValueError):
             raise HTTPException(
                 status_code=400,
                 detail={"error": "unsafe_identifier", "message": str(exc), "details": {}},
-            )
+            ) from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]
-        )
+        ) from exc

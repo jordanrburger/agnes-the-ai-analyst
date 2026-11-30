@@ -1,7 +1,14 @@
-import { ExternalLink, Sparkles } from 'lucide-react'
-import { AppLink, Composer } from '../../patterns'
-import { IconButton } from '../../patterns/IconButton'
-import { askPlaceholder, type AskAvailability } from './askModel'
+import { Sparkles } from 'lucide-react'
+import type { Ref } from 'react'
+import { AppLink, chatColumn, Composer, type ComposerHandle } from '../../patterns'
+import type { AskContext } from '../../patterns/askContext'
+import {
+  askPlaceholder,
+  QUESTIONS_PLACEHOLDER,
+  WAITING_PLACEHOLDER,
+  type AskAvailability,
+  type Waiting,
+} from './askModel'
 
 export interface AskAppBarProps {
   brand: string
@@ -11,9 +18,11 @@ export interface AskAppBarProps {
   onSubmit: (text: string) => void
   busy: boolean
   onStop: () => void
-  suggestion?: string | null
   responder?: string | null
-  fullChatHref?: string | null
+  context?: AskContext | null
+  composerRef?: Ref<ComposerHandle>
+  waiting?: Waiting
+  typeable?: boolean
 }
 
 export function AskAppBar({
@@ -24,22 +33,16 @@ export function AskAppBar({
   onSubmit,
   busy,
   onStop,
-  suggestion = null,
   responder = null,
-  fullChatHref = null,
+  context = null,
+  composerRef,
+  waiting = null,
+  typeable = true,
 }: AskAppBarProps) {
   const enabled = availability.enabled
-  const offered = enabled && value === '' && suggestion ? suggestion : null
   return (
-    <div
-      className="tw:shrink-0 tw:bg-background tw:px-3 tw:py-3"
-      onKeyDownCapture={(event) => {
-        if (event.key !== 'Tab' || event.shiftKey || offered === null) return
-        event.preventDefault()
-        onChange(offered)
-      }}
-    >
-      <div className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2">
+    <div className="tw:shrink-0 tw:bg-background tw:px-3 tw:py-3">
+      <div className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2" style={chatColumn}>
         {!availability.enabled && (
           <p role="status" className="tw:text-sm tw:text-muted-foreground">
             {availability.reason}{' '}
@@ -49,13 +52,16 @@ export function AskAppBar({
           </p>
         )}
         <Composer
+          ref={composerRef}
           label={`Ask ${brand} about this app`}
           placeholder={
-            enabled
-              ? offered !== null
-                ? `${offered}  (Tab to use)`
-                : askPlaceholder(brand)
-              : availability.reason
+            !enabled
+              ? availability.reason
+              : waiting === 'question' && !typeable
+                ? QUESTIONS_PLACEHOLDER
+                : waiting
+                  ? WAITING_PLACEHOLDER[waiting]
+                  : askPlaceholder(brand, context?.label)
           }
           value={value}
           onChange={onChange}
@@ -73,20 +79,6 @@ export function AskAppBar({
                 <Sparkles aria-hidden size={12} />
                 {responder}
               </span>
-            ) : undefined
-          }
-          trailing={
-            fullChatHref ? (
-              <IconButton
-                asChild
-                label={`Open in ${brand} chat`}
-                variant="invisible"
-                size="icon-sm"
-              >
-                <AppLink href={fullChatHref}>
-                  <ExternalLink aria-hidden size={16} />
-                </AppLink>
-              </IconButton>
             ) : undefined
           }
         />

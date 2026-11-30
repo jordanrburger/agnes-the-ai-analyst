@@ -207,7 +207,11 @@ def test_a_page_published_today_makes_an_old_native_artifact_recent(env):
     assert untouched in _rows(_review(env, older_than_days=365))
 
 
-def test_an_agent_never_sees_its_humans_readership_nor_may_trash_what_the_human_owns(env):
+def test_an_agent_never_sees_its_humans_readership_nor_may_trash_what_the_human_owns(env, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
     older = _create(env, "Older busy page")
     newer = _create(env, "Newer quiet page")
     _home_finalized(older, 200)

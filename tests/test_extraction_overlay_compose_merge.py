@@ -366,15 +366,9 @@ def test_redis_is_internal_and_ephemeral(project: Path):
 
 
 def test_strict_boot_strip_lines_execute_correctly():
-    """Execute the template's actual suffix-strip lines (unescaped exactly as
-    templatefile renders them) for both kai on/off combinations — the strips
-    are order-sensitive and a regression here strands the strict boot phase
-    pulling a private image it must not gate on."""
     body = TPL.read_text()
-    kai_strip = 'export COMPOSE_FILE="$${COMPOSE_FILE%:docker-compose.kai-agent.yml}"'
     extraction_strip = 'export COMPOSE_FILE="$${COMPOSE_FILE%:docker-compose.extraction.yml}"'
-    assert kai_strip in body and extraction_strip in body
-    kai_line = kai_strip.replace("$${", "${")
+    assert extraction_strip in body
     extraction_line = extraction_strip.replace("$${", "${")
 
     base = "docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml"
@@ -385,9 +379,5 @@ def test_strict_boot_strip_lines_execute_correctly():
         assert proc.returncode == 0, proc.stderr
         return proc.stdout
 
-    # kai + extraction both enabled: kai strips first (suffix), extraction second.
-    both = f"{base}:docker-compose.extraction.yml:docker-compose.kai-agent.yml"
-    assert run(both, [kai_line, extraction_line]) == base
-    # extraction alone.
     alone = f"{base}:docker-compose.extraction.yml"
     assert run(alone, [extraction_line]) == base

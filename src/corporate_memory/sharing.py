@@ -19,6 +19,7 @@ class SharedWith:
     groups: tuple[str, ...] = ()
     unshared_domains: tuple[str, ...] = ()
     narrowed_by: tuple[str, ...] = ()
+    group_ids: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -70,6 +71,15 @@ class DomainSharing:
             {g["id"]: _label(g) for g in user_groups_repo().list_all()},
         )
 
+    def shared_with_everyone(self, domain_id: str) -> bool:
+        return domain_id in self._everyone
+
+    def domain_groups(self, domain_id: str) -> tuple[str, ...]:
+        return tuple(sorted(self._groups.get(domain_id, set())))
+
+    def domain_group_names(self, domain_id: str) -> tuple[str, ...]:
+        return self._named(self.domain_groups(domain_id))
+
     def _named(self, group_ids: Iterable[str]) -> tuple[str, ...]:
         return tuple(sorted(self._names.get(g, g) for g in group_ids))
 
@@ -79,7 +89,11 @@ class DomainSharing:
             return SharedWith(SHARED_WITH_ADMINS_ONLY)
         domains = [str(d) for d in domain_ids or []]
         if not domains:
-            return SharedWith(SHARED_WITH_GROUPS, self._named([group])) if group else SharedWith(SHARED_WITH_EVERYONE)
+            return (
+                SharedWith(SHARED_WITH_GROUPS, self._named([group]), group_ids=(group,))
+                if group
+                else SharedWith(SHARED_WITH_EVERYONE)
+            )
         everyone = any(d in self._everyone for d in domains)
         granted: set[str] = set()
         for d in domains:
@@ -90,9 +104,9 @@ class DomainSharing:
                 return SharedWith(SHARED_WITH_EVERYONE, unshared_domains=unshared)
             if not granted:
                 return SharedWith(SHARED_WITH_ADMINS_ONLY, unshared_domains=unshared)
-            return SharedWith(SHARED_WITH_GROUPS, self._named(granted), unshared)
+            return SharedWith(SHARED_WITH_GROUPS, self._named(granted), unshared, group_ids=tuple(sorted(granted)))
         if everyone or group in granted:
-            return SharedWith(SHARED_WITH_GROUPS, self._named([group]), unshared)
+            return SharedWith(SHARED_WITH_GROUPS, self._named([group]), unshared, group_ids=(group,))
         if not granted:
             return SharedWith(SHARED_WITH_ADMINS_ONLY, unshared_domains=unshared)
-        return SharedWith(SHARED_WITH_GROUPS, self._named([group]), unshared, tuple(domains))
+        return SharedWith(SHARED_WITH_GROUPS, self._named([group]), unshared, tuple(domains), (group,))

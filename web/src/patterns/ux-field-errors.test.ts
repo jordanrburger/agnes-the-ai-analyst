@@ -5,7 +5,7 @@ import { PRINCIPLE, SCANNED, unplacedForm } from './ux-detectors/field-errors'
 
 const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const DEBT_CEILING = 7
+const DEBT_CEILING = 0
 
 interface Exemption {
   kind: string

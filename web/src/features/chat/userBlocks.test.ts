@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { userBlocks } from './userBlocks'
+import { userBlocks, withoutWorkingCopy } from './userBlocks'
 
 const fence = (lead: string, payload: string, rest: string, nonce = 'n1') =>
   `${lead} — header line\n<<<UNTRUSTED_ARTIFACT_CONTENT ${nonce}>>>\n${payload}\n<<<END_UNTRUSTED_ARTIFACT_CONTENT ${nonce}>>>\n\n${rest}`
@@ -20,8 +20,21 @@ describe('user message blocks', () => {
       view: null,
       files: ['sales.csv'],
       quote: 'Q3 grew',
+      replyTo: null,
       question: 'Why?',
       rewritten: true,
+    })
+  })
+
+  it('shows the agent message a reply quotes and only the person’s words', () => {
+    const text = fence(
+      'Replying to your earlier message',
+      '{"turn_id":"t1","text":"Revenue grew 8 %."}',
+      'Why so little?',
+    )
+    expect(userBlocks(text)).toMatchObject({
+      replyTo: 'Revenue grew 8 %.',
+      question: 'Why so little?',
     })
   })
 
@@ -64,5 +77,13 @@ describe('a message from the workflow diagram editor', () => {
     const copy = { artifact_id: 'wf-1', base_version: 3, yaml: 'workflow: watch\n' }
     const text = fence("From the workflow's diagram editor", JSON.stringify(copy), 'Rename it')
     expect(userBlocks(text)).toMatchObject({ question: 'Rename it', rewritten: false, about: null })
+  })
+
+  it('can be replayed without the stored working copy, keeping what the person added', () => {
+    const copy = { artifact_id: 'wf-1', base_version: 3, yaml: 'workflow: watch\n' }
+    const asked = '[Your view of “2 chosen files”: a.pdf · b.pdf]\n\nCompare them'
+    const text = fence("From the workflow's diagram editor", JSON.stringify(copy), asked)
+    expect(withoutWorkingCopy(text)).toBe(asked)
+    expect(withoutWorkingCopy(asked)).toBe(asked)
   })
 })

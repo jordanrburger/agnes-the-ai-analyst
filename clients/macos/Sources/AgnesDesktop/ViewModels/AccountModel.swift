@@ -67,8 +67,20 @@ public final class AccountModel: ObservableObject {
     return candidates.lazy.compactMap { $0.flatMap(URL.init(string:))?.host }.first
   }
 
-  private let cli: any AgnesCLIProviding
+  @Published public internal(set) var profiles: [CLIProfileRow] = []
+  @Published public internal(set) var activeProfile: String?
+  @Published public internal(set) var serverBadges: [String: Int] = [:]
+  @Published public internal(set) var rejectedProfiles: Set<String> = []
+  @Published public internal(set) var signingInProfile: String?
+
+  let cli: any AgnesCLIProviding
   private let scheduler: any RefreshScheduling
+  let profileSelection: CLIProfileSelection
+  let defaults: any AppDefaultsProviding
+  let tokens: AgnesProfileTokenReader
+  let restSession: URLSession
+  var profilesUnsupported = false
+  var badgeGeneration = 0
   private var lastWorkspaceKey: WorkspaceKey?
   private var lastExecutable: URL?
   private var knownHost: String?
@@ -77,12 +89,20 @@ public final class AccountModel: ObservableObject {
   private var retryAttempt = 0
   private var retryTask: Task<Void, Never>?
 
-  public init(
+  init(
     cli: any AgnesCLIProviding = AgnesCLIClient(),
-    scheduler: any RefreshScheduling = SystemRefreshScheduler()
+    scheduler: any RefreshScheduling = SystemRefreshScheduler(),
+    profileSelection: CLIProfileSelection = .shared,
+    defaults: any AppDefaultsProviding = UserDefaults.standard,
+    tokens: AgnesProfileTokenReader = .standard(),
+    restSession: URLSession = AgnesRESTClient.defaultSession
   ) {
     self.cli = cli
     self.scheduler = scheduler
+    self.profileSelection = profileSelection
+    self.defaults = defaults
+    self.tokens = tokens
+    self.restSession = restSession
   }
 
   public func bootstrap(executable: URL?, unavailableMessage: String? = nil) async {
@@ -109,6 +129,7 @@ public final class AccountModel: ObservableObject {
     defer { isBusy = false }
     await performRefresh(executable: executable)
     await drainPendingRecheck(executable: executable)
+    if servers.count > 1 { Task { await self.loadServerBadges() } }
   }
 
   private func drainPendingRecheck(executable: URL) async {
@@ -178,6 +199,7 @@ public final class AccountModel: ObservableObject {
       apply(.cliBroken(Vocabulary.desktopUpdateCLI, canSignIn: false), executable: executable)
       return
     }
+    if needsProfileReconcile { await reconcileProfiles(executable: executable) }
 
     let result: Result<AccountIdentity, Error>
     do {
@@ -250,6 +272,7 @@ public final class AccountModel: ObservableObject {
     case .signedIn(let me):
       cancelRetry()
       guard let key = me.workspaceKey else { return }
+      if let profile = activeProfile { rejectedProfiles.remove(profile) }
       announceWorkspaceIfChanged(key)
       knownHost = Self.hostName(me.instance.webUrl) ?? knownHost
       lastConfirmedIdentity = me
@@ -467,6 +490,42 @@ public final class AccountModel: ObservableObject {
     statusReportWorkspace = nil
     statusReportLoading = nil
     onWorkspaceChanged?(key)
+  }
+
+  func resetForProfileChange() {
+    cancelRetry()
+    recheckPending = false
+    knownHost = nil
+    authStatus = nil
+    signInFailure = nil
+    lastConfirmedIdentity = nil
+    confirmedProfile = nil
+    publishedStatusSequence = statusRequestSequence
+    statusReport = nil
+    statusReportWorkspace = nil
+    statusReportLoading = nil
+    lastWorkspaceKey = nil
+    state = .unknown
+    onWorkspaceChanged?(nil)
+  }
+
+  func performSignedInRefresh(executable: URL) async {
+    await performRefresh(executable: executable)
+    await drainPendingRecheck(executable: executable)
+  }
+
+  func beginBusy() -> Bool {
+    guard !isBusy else { return false }
+    isBusy = true
+    return true
+  }
+
+  func endBusy() {
+    isBusy = false
+  }
+
+  func setSignInFailure(_ message: String?) {
+    signInFailure = message
   }
 
   private func transitionToSignedOut() {

@@ -1,0 +1,2 @@
+### Added
+- A hosted app's read-only action can now use `GET` and returns tabular answers as a `table`, so an agent reads data that stays in the app or at a third party without copying it into Agnes. Every call reads the app live and nothing is stored. When the app is asleep the call starts it and answers `app_waking`, when it is already starting `app_starting`; each carries `retry_after_seconds: 30` and a message telling the agent to say so to the person and call again after about 30 seconds.

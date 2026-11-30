@@ -9,6 +9,8 @@ from app.services.admin_queue_notify import refresh_waiting_counts
 from app.services.memory_improvement_profile import get_memory_improvement_policy_text
 from app.switches import switch_value
 from app.worker.registry import Deferred, job_max_attempts
+from src.corporate_memory.autopilot import autopilot_on
+from src.corporate_memory.autopilot import sweep as autopilot_sweep
 from src.corporate_memory.checks import request_memory_checks
 from src.corporate_memory.improvement_agent import improve_conversation, run_improvement
 from src.corporate_memory.retrieval import default_embedder
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
 KIND = "corporate-memory-improve"
 IMPROVE_TICK_BUDGET_SECONDS = 240
 DIRECT_TICK_BUDGET_SECONDS = 120
+AUTOPILOT_SWEEP_BUDGET_SECONDS = 240
 DIRECT_PAYLOAD = {"only": "direct"}
 CONVERSATION = "conversation"
 CAPTURE_WAITS = 10
@@ -70,7 +73,7 @@ def _improve_conversation(payload: dict) -> dict | Deferred:
     if not stats.get("conversations") and waits < CAPTURE_WAITS:
         return Deferred(datetime.now(UTC) + timedelta(seconds=CAPTURE_WAIT_SECONDS), {**payload, "waits": waits + 1})
     proposal_ids = list(stats.get("proposal_ids") or [])
-    checks = request_memory_checks(proposal_ids) if proposal_ids else {"status": "none"}
+    checks = request_memory_checks(proposal_ids) if proposal_ids and not autopilot_on() else {"status": "none"}
     if proposal_ids:
         refresh_waiting_counts()
     if payload.get("fast_path_turn") is not None:
@@ -135,6 +138,8 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
         embed=default_embedder(),
         direct_only=direct_only,
     )
+    if autopilot_on():
+        return {"status": "ok", **stats, "autopilot": _autopilot_sweep(direct_only)}
     try:
         checks = request_memory_checks(stats.get("proposal_ids") or [])
     except Exception:
@@ -143,3 +148,16 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     if stats.get("proposal_ids"):
         refresh_waiting_counts()
     return {"status": "ok", **stats, "checks": checks}
+
+
+def _autopilot_sweep(direct_only: bool) -> dict:
+    if direct_only:
+        refresh_waiting_counts()
+        return {"status": "skipped", "reason": "direct run"}
+    try:
+        swept = autopilot_sweep(deadline=time.monotonic() + AUTOPILOT_SWEEP_BUDGET_SECONDS)
+    except Exception:
+        logger.exception("brain autopilot: the sweep failed; the next hourly run retries")
+        swept = {"status": "error", "reason": "internal_error"}
+    refresh_waiting_counts()
+    return {key: value for key, value in swept.items() if key != "results"}

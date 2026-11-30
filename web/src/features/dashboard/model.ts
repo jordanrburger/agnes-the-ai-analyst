@@ -38,6 +38,7 @@ export interface AgentDayRow {
   title: string
   sub: string
   action: DayAction
+  adminFix?: boolean
 }
 
 type Fix = NonNullable<NonNullable<ScheduleRow['attention_summary']>['fix']>
@@ -101,10 +102,11 @@ function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRo
   const fix = withFix?.attention_summary?.fix
   const agentHref = `/agents?open=${encodeURIComponent(agent.id)}`
   const summary = (withFix ?? own[0])?.attention_summary
+  const issues = own.flatMap((s) => s.connection_issues ?? [])
   const reconnect =
     summary?.last_error_code === 'mcp_auth_failed'
-      ? own.flatMap((s) => s.connection_issues ?? [])[0]
-      : undefined
+      ? issues[0]
+      : issues.find((issue) => issue.kind === 'expired')
   const message = summary?.last_message
     ? humanRunMessage(summary.last_error_code, summary.last_message)
     : undefined
@@ -114,6 +116,7 @@ function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRo
     agent,
     title: agent.name,
     sub: own.length > 1 ? severalSchedules(own) : message?.trim() || agentStatusLabel(agent),
+    adminFix: own.some((s) => s.attention_summary?.fix?.kind === 'admin'),
     action: reconnect
       ? { label: 'Reconnect', href: reconnect.href }
       : {
@@ -358,18 +361,23 @@ function agentQuestion(
   }
 }
 
+export const STARTER_MAX = 60
+
 function reportQuestion(results: AgentResult[]): PersonalSuggestion | null {
   const report = results[0]
   if (!report) return null
   const headline = reportHeadline(report.run.summary)
   const name = report.schedule.name
-  const finding = headline ? unquote(withoutFigure(headline, keyFigure(headline))) : null
+  const finding =
+    headline && !WORK_DONE.test(headline)
+      ? unquote(withoutFigure(headline, keyFigure(headline)))
+      : null
+  const behind = finding ? `What’s behind “${finding}” in the ${name} report?` : null
   return {
     id: `report:${report.run.id}`,
     kind: 'report',
-    label: finding
-      ? `What’s behind “${finding}” in the ${name} report?`
-      : `What did the latest ${name} report find?`,
+    label:
+      behind && behind.length <= STARTER_MAX ? behind : `What did the latest ${name} report find?`,
     reason: `From ${name}`,
     tone: 'good',
   }
@@ -664,6 +672,7 @@ export function suggestedNumbers(
 
 export interface RecentArtifact {
   id: string
+  owner_name?: string | null
   title?: string | null
   updated_at?: string | null
   created_by_agent_name?: string | null
@@ -690,10 +699,16 @@ const ownCover = (artifact: RecentArtifact) =>
 export function recentArtifacts(
   artifacts: RecentArtifact[],
   now: Date = new Date(),
+  shared = false,
 ): RecentArtifactCard[] {
-  return artifacts
-    .filter((a) => a.title?.trim())
-    .sort((a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0))
+  const rows = artifacts.filter((a) => a.title?.trim())
+  return (
+    shared
+      ? rows
+      : rows.sort(
+          (a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0),
+        )
+  )
     .slice(0, PICKUP_SHOWN)
     .map((a) => ({
       key: a.id,
@@ -701,7 +716,12 @@ export function recentArtifacts(
       href: `/artifacts/${encodeURIComponent(a.id)}`,
       seed: a.id,
       cover: ownCover(a),
-      meta: [a.created_by_agent_name?.trim() || 'You', relativeAgo(a.updated_at, now)]
+      meta: [
+        (shared ? a.owner_name?.trim() : undefined) ||
+          a.created_by_agent_name?.trim() ||
+          (shared ? undefined : 'You'),
+        relativeAgo(a.updated_at, now),
+      ]
         .filter(Boolean)
         .join(' · '),
     }))

@@ -112,7 +112,7 @@ describe('operations connections', () => {
     const api = { GET: vi.fn().mockReturnValue(ok(RESTARTS)), POST }
     renderIn(<AreaConnections api={api as never} data={DATA} area="server" client={client} />)
     expect(await screen.findByText('Ready')).toBeInTheDocument()
-    expect(screen.getByText(/Last restarted now/)).toBeInTheDocument()
+    expect(screen.getByText(/The scheduler acknowledged it/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Manage' }))
     await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))
     expect(screen.getByText(/no scheduled job starts/)).toBeInTheDocument()

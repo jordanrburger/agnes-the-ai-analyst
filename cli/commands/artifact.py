@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import re
 import shlex
 import time
 from pathlib import Path
@@ -29,11 +30,14 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post, api_put
+from cli.fixed_width import column_width, fixed_width_row
 from cli.lib import access_end
 from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.missing_columns import qualified
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 from src.artifacts.share_markdown import with_share_markdown
 
@@ -1261,7 +1265,9 @@ def list_artifacts(
     space: str | None = typer.Option(None, "--space", help="Only the documents in this space (its artifact id)"),
     spaces_only: bool = typer.Option(False, "--spaces", help="Only spaces"),
     origin: str | None = typer.Option(
-        None, "--origin", help="Only artifacts of this origin: person | agent | confluence | notion"
+        None,
+        "--origin",
+        help="Only artifacts of this origin: person | agent | confluence | notion | brain (Brain pages are listed only with brain; a search without --origin adds the ones you may read under its own heading)",
     ),
     sort: str | None = typer.Option(
         None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
@@ -1330,6 +1336,7 @@ def list_artifacts(
         _fail(resp)
     body = resp.json()
     rows = [with_share_markdown(row) for row in body.get("data", [])]
+    brain = _brain_matches(params)
     if as_json and envelope:
         payload = {
             "data": rows,
@@ -1345,10 +1352,12 @@ def list_artifacts(
             payload["reranked"] = body["reranked"]
         if "partial" in body:
             payload["partial"] = body["partial"]
+        if brain:
+            payload["brain_pages"] = brain
         typer.echo(json.dumps(payload, indent=2, default=str))
         return
     if as_json:
-        typer.echo(json.dumps(rows, indent=2, default=str))
+        typer.echo(json.dumps(rows + brain, indent=2, default=str))
         return
     if not rows:
         if (
@@ -1374,9 +1383,12 @@ def list_artifacts(
             typer.echo("Nothing shared with you yet.")
         else:
             typer.echo("No artifacts yet. Publish one with: agnes artifact create --markdown <file>")
+        _print_brain_matches(brain)
         _search_footer(body)
         return
-    typer.echo(f"{'ID':<24} {'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
+    widths = (24, 8, 7, 11, 21)
+    detail_indent = " " * (widths[0] + 1)
+    typer.echo(fixed_width_row(widths, "ID", "STATUS", "OPENS", "UPDATED", "OWNER", "TITLE"))
     for r in rows:
         opens = r.get("opens_total")
         owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
@@ -1387,32 +1399,58 @@ def list_artifacts(
         if numbers:
             title += f"  [report: {numbers} verifiable {'number' if numbers == 1 else 'numbers'}]"
         typer.echo(
-            f"{r.get('id', ''):<24} {r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
-            f"{updated:<12}{owner[:21]:<22}{title}"
+            fixed_width_row(
+                widths, r.get("id"), r.get("status"), "-" if opens is None else opens, updated, owner, title
+            )
         )
         best = r.get("best_section") or {}
         if best.get("page_id"):
-            typer.echo(f"{'':<25}page: {' '.join(str(best.get('page_title') or best['page_id']).split())[:100]}")
+            page_title = " ".join(str(best.get("page_title") or best["page_id"]).split())[:100]
+            typer.echo(f"{detail_indent}page: {terminal_plain(page_title)}")
         address = _section_address(best)
         if best.get("section_id") and best.get("page_title") and best.get("page_id"):
             address += f"  [page {best['page_id']}]"
         if best.get("heading") or address:
             heading = " ".join(str(best.get("heading") or "").split())[:100]
-            typer.echo(f"{'':<25}section: {heading}{address}")
+            typer.echo(f"{detail_indent}section: {terminal_plain(heading + address)}")
         snippet = r.get("search_snippet")
         if snippet:
-            line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
-            typer.echo(f"{'':<25}…{html.unescape(line)}…")
+            excerpt = html.unescape(snippet.replace("<mark>", "[").replace("</mark>", "]"))
+            line = " ".join(excerpt.split())
+            typer.echo(f"{detail_indent}…{terminal_plain(line)}…")
         head_summary = r.get("head_summary")
         if head_summary and not snippet:
             line = " ".join(str(head_summary).split())
-            typer.echo(f"{'':<25}{line[:100] + ('…' if len(line) > 100 else '')}")
+            summary = line[:100] + ("…" if len(line) > 100 else "")
+            typer.echo(f"{detail_indent}{terminal_plain(summary)}")
         if r.get("share_url"):
-            typer.echo(f"{'':<25}{r['share_url']}")
+            typer.echo(f"{detail_indent}{terminal_plain(r['share_url'])}")
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
+    _print_brain_matches(brain)
     _search_footer(body)
+
+
+def _brain_matches(params: dict) -> list[dict]:
+    from src.artifacts.brain_search import brain_rows, brain_search_applies, brain_search_params
+
+    if not brain_search_applies(params):
+        return []
+    resp = api_get(_BASE, params=brain_search_params(params))
+    found = brain_rows(resp.status_code, resp.json() if resp.status_code == 200 else None)
+    return [with_share_markdown(row) for row in found]
+
+
+def _print_brain_matches(rows: list[dict]) -> None:
+    if not rows:
+        return
+    typer.echo("")
+    typer.echo("Brain pages (origin: brain; all of them: agnes artifact list --origin brain)")
+    for r in rows:
+        typer.echo(f"{r.get('id', ''):<24} {str(r.get('title') or '')}")
+        if r.get("share_url"):
+            typer.echo(f"{'':<25}{r['share_url']}")
 
 
 def _section_address(best: dict) -> str:
@@ -1719,11 +1757,10 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
     if not rows:
         typer.echo("No versions.")
         return
-    typer.echo(f"{'V':<5}{'STATE':<10}{'AUTHOR':<36} NOTE")
+    widths = (column_width(4, (v.get("number") for v in rows)), 9, 36)
+    typer.echo(fixed_width_row(widths, "V", "STATE", "AUTHOR", "NOTE"))
     for v in rows:
-        typer.echo(
-            f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<36} {v.get('note') or ''}"
-        )
+        typer.echo(fixed_width_row(widths, v.get("number"), v.get("state"), v.get("author_user_id"), v.get("note")))
     if body.get("reader_version") is not None:
         typer.echo(f"Readers see version {body['reader_version']} until the current version passes its security check.")
 
@@ -2031,6 +2068,9 @@ def _filter_value(raw: str) -> Any:
     return rest.lower() == "true"
 
 
+_RELATIVE_PARAM = re.compile(r"(days_ago|months_ago|month_end_ago|year_start):(-?\d+)")
+
+
 def _filters_body(
     filters: list[str] | None, date_from: str | None, date_to: str | None, params: list[str] | None = None
 ) -> dict:
@@ -2044,6 +2084,10 @@ def _filters_body(
             if key in values:
                 raise typer.BadParameter(f"--param {key} is given twice")
             value = _filter_value(raw)
+            relative = _RELATIVE_PARAM.fullmatch(value["date"]) if isinstance(value, dict) else None
+            if relative:
+                values[key] = {relative.group(1): int(relative.group(2))}
+                continue
             values[key] = value["date"] if isinstance(value, dict) else value
         body["params"] = values
     if filters:
@@ -2101,7 +2145,8 @@ def query(
         None,
         "--param",
         help="NAME=VALUE for a sql entry that declares parameters (e.g. from=2026-01-01 --param to=2026-03-31). "
-        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD or today",
+        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD, today or a relative "
+        "date with the date: prefix, e.g. date:months_ago:12 (also days_ago, month_end_ago, year_start)",
     ),
 ):
     """Show one published query's current result as you would see it.
@@ -2599,7 +2644,7 @@ _BLOCKER_WORDS = {
     "public_link": "the public link",
 }
 _APPROVAL_STEP = (
-    "An admin can allow them the data in Share on the open artifact, where that is turned on, "
+    "An admin can allow them the data in Share, where that is turned on, "
     "or add them to a group the live-data service account may serve. Or switch live data to per-reader (viewer) mode."
 )
 
@@ -3052,7 +3097,7 @@ def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
             continue
         typer.echo(f"{label}:")
         for item in items:
-            typer.echo(f"  {item.get('id', ''):<24} {item.get('status', ''):<9}{item.get('title', '')}")
+            typer.echo("  " + fixed_width_row((24, 8), item.get("id"), item.get("status"), item.get("title")))
 
 
 def _printable(value: object) -> str:
@@ -3856,6 +3901,7 @@ def data(
         rows = snap.get("row_count")
         typer.echo(
             f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
+            f"{_missing_columns_suffix(q.get('missing_columns'))}"
         )
 
 
@@ -3863,7 +3909,13 @@ def _verification_label(verification: dict | None) -> str:
     if not verification or not verification.get("status"):
         return ""
     reason = verification.get("reason")
-    return f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    label = f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    return label + _missing_columns_suffix(verification.get("missing_columns"))
+
+
+def _missing_columns_suffix(missing: dict[str, list[str]] | None) -> str:
+    names = qualified(missing)
+    return f", input columns missing in every row: {', '.join(names)}" if names else ""
 
 
 def _verification_suffix(verification: dict | None) -> str:

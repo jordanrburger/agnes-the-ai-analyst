@@ -29,7 +29,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "chat_data_overview",
         "chat_durable_turns",
         "chat_user_memory",
-        "claude_http_mcp",
         "company_decisions",
         "corporate_memory_v2",
         "desktop_app_download",
@@ -212,7 +211,7 @@ class TestRegistryIntegrity:
 
 
 class TestPortedFlagsAreUnchanged:
-    """PR1 must not change what any instance resolves. These pin the seven
+    """PR1 must not change what any instance resolves. These pin the
     flags' identity fields against the values they shipped with."""
 
     EXPECTED = {
@@ -228,17 +227,9 @@ class TestPortedFlagsAreUnchanged:
             "AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
             True,
         ),
-        # `default` is False since the #1656 audit follow-up (was
-        # grandfathered on); the config key and env var are what this class
-        # pins as unchanged.
-        "mcp_query_param_token": (
-            ("mcp", "allow_query_param_token"),
-            "AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN",
-            False,
-        ),
     }
 
-    def test_all_seven_are_present(self):
+    def test_all_are_present(self):
         assert {s.name for s in SWITCHES} >= set(self.EXPECTED)
 
     @pytest.mark.parametrize("name", sorted(EXPECTED))
@@ -624,12 +615,12 @@ class TestChatDataOverviewSwitch:
 
 
 class TestChatUserMemorySwitch:
-    def test_is_registered_off_by_default_live_and_without_an_env_override(self):
+    def test_is_registered_on_by_default_live_and_without_an_env_override(self):
         from app.switches import get_switch
 
         sw = get_switch("chat_user_memory")
         assert sw.config_keys == ("features", "chat_user_memory")
-        assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (False, "bool", "live", True, "")
+        assert (sw.default, sw.kind, sw.effect, sw.editable, sw.env_var) == (True, "bool", "live", True, "")
 
 
 class TestRemoteFlagSweepCoverage:

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0661_agent_task_outside_origin",
+    "0662_artifact_vectors"
+  ],
+  "stamp": "0663_chat_admin_changes"
+}

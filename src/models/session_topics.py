@@ -68,16 +68,7 @@ class SessionFacetEmbedding(Base):
     #: correctly skips the re-embed.
     text_sha256: Mapped[str] = mapped_column(String, nullable=False)
     embedding_version: Mapped[int] = mapped_column(Integer, nullable=False)
-    #: The model that produced ``embedding`` (``src.ingest.embeddings.
-    #: embedding_model_name()``), added in ``0147_facet_embedding_model``
-    #: (Devin review, PR #2746 / FIX 1). ``AGNES_EMBED_MODEL`` lets an
-    #: operator switch models independently of ``embedding_version``, so the
-    #: cache identity needs this third field or a model switch would silently
-    #: keep serving old-model rows as hits. Nullable: a row written before
-    #: this column existed has a genuinely unknown model, and that must
-    #: compare UNEQUAL to any real model name — forcing one re-embed, not a
-    #: false cache hit.
-    embedding_model: Mapped[str | None] = mapped_column(String, nullable=True)
+    embedding_model: Mapped[str] = mapped_column(String, primary_key=True)
     embedding: Mapped[list[float]] = mapped_column(ARRAY(REAL), nullable=False)
     embedded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

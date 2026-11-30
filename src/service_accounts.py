@@ -46,6 +46,7 @@ SYSTEM_IDENTITY_EMAILS = (
     "memory-curator@system.local",
     "memory-check-runner@system.local",
     "agnes@system.local",
+    "brain@system.local",
 )
 
 

@@ -1,3 +1,4 @@
+import { onFrame } from '../motion/frameClock'
 import { GEL_FRAGMENT, GEL_VERTEX } from './shader'
 
 export type GelState =
@@ -232,7 +233,7 @@ interface Bot {
 const bots = new Set<Bot>()
 let pointer: { x: number; y: number; t: number } | null = null
 let listening = false
-let frame = 0
+let stopClock: (() => void) | null = null
 let last = 0
 
 const reducedMotion = () =>
@@ -406,7 +407,7 @@ function draw(b: Bot) {
       b.mCurve,
       b.mOpen,
       b.sweep,
-      b.sweepPhase,
+      b.sweep >= 0.0005 ? b.sweepPhase : 0,
     ]
       .map((v) => v.toFixed(3))
       .join(',') + document.documentElement.dataset.theme
@@ -453,8 +454,7 @@ function settle(b: Bot) {
 }
 
 function tick(now: number) {
-  frame = 0
-  const dt = Math.min(0.05, (now - last) / 1000)
+  const dt = Math.min(0.05, Math.max(0, now - last) / 1000)
   last = now
   const still = reducedMotion()
   for (const b of bots) {
@@ -471,18 +471,22 @@ function tick(now: number) {
     step(b, dt, now)
     draw(b)
   }
-  if (bots.size > 0 && !still) schedule()
+  if (bots.size === 0 || still) stopTicking()
 }
 
 function schedule() {
-  if (frame || typeof requestAnimationFrame !== 'function') return
-  frame = requestAnimationFrame(tick)
+  if (stopClock) return
+  stopClock = onFrame(tick)
+}
+
+function stopTicking() {
+  stopClock?.()
+  stopClock = null
 }
 
 function onVisibility() {
   if (document.hidden) {
-    if (frame) cancelAnimationFrame(frame)
-    frame = 0
+    stopTicking()
   } else {
     last = performance.now()
     schedule()

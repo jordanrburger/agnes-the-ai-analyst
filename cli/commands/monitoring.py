@@ -9,6 +9,7 @@ import typer
 from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_post, api_put, error_detail
 from cli.lib.user_input import read_user_text_or_stdin
+from src.artifacts.missing_columns import qualified
 
 monitoring_app = typer.Typer(help="Follow important numbers and their contextual assessments.")
 sets_app = typer.Typer(help="Manage your personal and shared indicator sets.")
@@ -100,6 +101,9 @@ def _result_text(result: dict, indent: str = "") -> None:
         _line(f"  Verification: {status}", indent)
         if verification.get("reason"):
             _line(verification["reason"], indent + "    ")
+        missing = qualified(verification.get("missing_columns"))
+        if missing:
+            _line(f"missing in every row: {', '.join(missing)}", indent + "    ")
         _line(f"  Data refreshed: {observation.get('refreshed_at') or 'unknown'}", indent)
         if observation.get("error"):
             _line(f"  Source problem: {str(observation['error']).replace('_', ' ')}", indent)

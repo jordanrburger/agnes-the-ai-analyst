@@ -168,6 +168,7 @@ def _resolve_email(email: str, fallback: str) -> ResolvedActor:
 def _resolve_principal(principal: Any) -> ResolvedActor:
     from app.auth.session_principal import (
         AgentPrincipal,
+        ChannelAnswerPrincipal,
         ChannelPrincipal,
         DataAppViewerPrincipal,
         MonitoringPrincipal,
@@ -183,6 +184,8 @@ def _resolve_principal(principal: Any) -> ResolvedActor:
             email = principal.owner_email
     elif isinstance(principal, DataAppViewerPrincipal):
         email = principal.viewer_email or _email_of_user(principal.viewer_user_id)
+    elif isinstance(principal, ChannelAnswerPrincipal):
+        email = principal.participant_emails[0] if principal.participant_emails else None
     elif isinstance(principal, ChannelPrincipal):
         agent_slug = _agent_slug(principal.agent_id)
         email = _email_of_user(principal.actor_user_id)

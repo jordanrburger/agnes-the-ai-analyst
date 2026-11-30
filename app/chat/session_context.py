@@ -75,7 +75,9 @@ def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any]
     started_at = getattr(session, "started_at", None)
     if not user_email or started_at is None:
         return {}
-    if getattr(session, "agent_id", None):
+    from src.source_access.channel_reach import is_channel_session
+
+    if getattr(session, "agent_id", None) or is_channel_session(session):
         if owner is None:
             return {}
         from app.chat.session_identity import content_principal, narrows_the_caller
@@ -170,6 +172,17 @@ class _CopyBudget:
     max_entries: int
     entries: int = 0
     total_bytes: int = 0
+
+
+def _replace_file(path: Path, text: str) -> None:
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -357,6 +370,13 @@ def materialize_session_context(
     if rules_dir.is_symlink():
         rules_dir.unlink()
     rules_dir.mkdir(exist_ok=True)
+    from src.source_access.channel_reach import CHANNEL_RULES_FILE, CHANNEL_RULES_TEXT, is_channel_session
+
+    channel_rules = rules_dir / CHANNEL_RULES_FILE
+    if is_channel_session(session):
+        _replace_file(channel_rules, CHANNEL_RULES_TEXT)
+    else:
+        channel_rules.unlink(missing_ok=True)
     if not getattr(session, "profile", None):
         from src.memory_rules import write_rule_files
 

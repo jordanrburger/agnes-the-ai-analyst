@@ -1,4 +1,5 @@
 import type { PaymentState, PurchaseOrder, PurchaseSort } from '../api/purchases'
+import { listSearch } from '../../../patterns/listState'
 
 export interface PurchaseSearch {
   user?: string
@@ -10,6 +11,7 @@ export interface PurchaseSearch {
   until?: string
   sort?: PurchaseSort
   order?: PurchaseOrder
+  q?: string
 }
 
 export const PAYMENT_STATES: readonly PaymentState[] = [
@@ -80,6 +82,8 @@ export function validatePurchaseSearch(raw: Record<string, unknown>): PurchaseSe
   if (until) out.until = until
   if (raw.sort === 'reserved_at' || raw.sort === 'amount') out.sort = raw.sort
   if (raw.order === 'asc' || raw.order === 'desc') out.order = raw.order
+  const { q } = listSearch(raw)
+  if (q) out.q = q
   return out
 }
 

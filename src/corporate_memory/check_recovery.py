@@ -22,6 +22,7 @@ NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHEC
 NO_CHECKS_REASON = "no_checks"
 _TOLERANCE = 1e-9
 FAILING_CHECK_KEY = "failing_check"
+CHECKED_REVISION_KEY = "checked_revision"
 _ARMS = 2
 _OLDEST = datetime.min.replace(tzinfo=UTC)
 
@@ -92,6 +93,24 @@ def same_as_item(action: str | None, target_id: str | None, statement: str | Non
         return False
     item = memory_items_repo().get(str(target_id), reader=MemoryReader.organisation())
     return item is not None and normalise_statement(item.get("statement") or "") == normalise_statement(statement)
+
+
+def unrevised_recheck(proposal: Mapping) -> bool:
+    from src.corporate_memory.recheck_runner import RECHECK_ACTOR
+    from src.repositories import memory_items_repo
+
+    target_id = proposal.get("target_id")
+    if proposal.get("created_by") != RECHECK_ACTOR or proposal.get("action") != "update" or not target_id:
+        return False
+    payload = proposal.get("payload") or {}
+    revisions = memory_items_repo().list_revisions(str(target_id), reader=MemoryReader.organisation())
+    revision = payload.get(CHECKED_REVISION_KEY)
+    if revision is not None:
+        checked = [r for r in revisions if r["revision"] == revision]
+    else:
+        filed_at = proposal.get("created_at")
+        checked = [r for r in revisions if filed_at is None or r["created_at"] <= filed_at]
+    return bool(checked) and checked[-1]["statement"] == payload.get("statement")
 
 
 def flag_for_person(proposal_id: str, reason: str) -> bool:

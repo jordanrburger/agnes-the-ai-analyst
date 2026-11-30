@@ -74,6 +74,9 @@ def _seed_collection(*, collection_id: str, created_by: str) -> str:
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": collection_id, "slug": collection_id, "name": collection_id, "by": created_by},
         )
+    from tests.db_pg.test_graph_audience import _share_with_an_empty_group
+
+    _share_with_an_empty_group(collection_id)
     return collection_id
 
 
@@ -1264,7 +1267,7 @@ def test_candidate_source_avoids_claims_seq_scan_at_scale(pg_env, repo):
         for i in range(n_collections):
             cid = f"perf_col_{i}"
             conn.execute(
-                sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :id, :id, 'uploader1')"),
+                sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :id, :id, 'system')"),
                 {"id": cid},
             )
             fid = f"perf_file_{i}"
@@ -1362,7 +1365,7 @@ def test_dup_edges_leg_matches_pre_rewrite_query_and_avoids_double_subplan(pg_en
     with pg_env.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('uploader1', 'u@test.com', 'U')"))
         conn.execute(
-            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:c, :c, :c, 'uploader1')"),
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:c, :c, :c, 'system')"),
             {"c": CORPUS_A},
         )
         conn.execute(

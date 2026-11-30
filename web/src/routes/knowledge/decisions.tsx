@@ -97,7 +97,7 @@ const columnsFor = (
   },
   textColumn(
     'area',
-    'Subject',
+    'Domain',
     (row: KnowledgeDecisionRow) => row.area ?? NO_AREA,
     WIDTH.kind,
     HIDE_BELOW.kind,
@@ -351,8 +351,8 @@ function KnowledgeDecisionsRoute() {
           empty: {
             title: 'No decisions yet',
             message: canRecord
-              ? 'A decision is a ruling every agent follows. You decide for a subject, so you can record the first one.'
-              : 'A decision is a ruling every agent follows. People who decide for a subject record them. Ask for a decision if one is missing.',
+              ? 'A decision is a ruling every agent follows. You decide for a domain, so you can record the first one.'
+              : 'A decision is a ruling every agent follows. People who decide for a domain record them. Ask for a decision if one is missing.',
           },
           nothingFound: <NothingFoundIn tab="decisions" term={search.q ?? ''} />,
           failed: 'Decisions could not load. Reload the page to try again.',

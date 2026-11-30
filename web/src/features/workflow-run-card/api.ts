@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { workflowsApi } from '../workflows/api'
+import { workflowRunHref } from '../workflows/paths'
 
 export type RunCard = components['schemas']['WorkflowRunCardOut']
 
@@ -14,9 +15,6 @@ export const runCardIdempotencyKey = (offerId: string) => `run-card:${offerId}`
 
 export const testIdempotencyKey = (offerId: string): string =>
   `${runCardIdempotencyKey(offerId)}:${Date.now().toString(36)}`
-
-const runPath = (artifactId: string, runId: string) =>
-  `/workflows/${encodeURIComponent(artifactId)}?tab=runs&run=${encodeURIComponent(runId)}`
 
 export function workflowRunCardApi(api: ApiClient) {
   const workflows = workflowsApi(api)
@@ -54,7 +52,7 @@ export function workflowRunCardApi(api: ApiClient) {
         id: run.id,
         mode: run.mode,
         state: run.state,
-        href: runPath(card.artifact_id, run.id),
+        href: workflowRunHref(card.artifact_id, run.id, card.instance),
       }
     },
   }

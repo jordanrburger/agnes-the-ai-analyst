@@ -55,9 +55,6 @@ DOMAIN="$(_env_get DOMAIN)"
 AGNES_ARTIFACTS_HOST="$(_env_get AGNES_ARTIFACTS_HOST)"
 DOMAIN_ALIAS="$(_env_get DOMAIN_ALIAS)"
 STATE_DIR="$(_env_get STATE_DIR)"
-# COMPOSE_FILE is the reconcile CANDIDATE, not the answer — the deploy layer
-# writes overlays here that no resolver knows about (dispatcher, m-tier,
-# kai-agent). See the compose block at the bottom.
 COMPOSE_FILE="$(_env_get COMPOSE_FILE)"
 # extraction-worker replica count, written by startup-script.sh.tpl from the
 # module's `extraction_worker_replicas`. Same read and same `:-1` default as
@@ -405,11 +402,7 @@ if [ "$CHANGED" -eq 1 ]; then
   case "$(_env_get AGNES_DATA_APPS_ENABLED)" in
     1|true|TRUE|yes|on) APPS_PROFILE_WANTED=1 ;;
   esac
-  # Same sidecar, the chat sandbox runner and the kai-agent engine's
-  # E2B-compatible gateway. The gateway key is a secret: tested, never
-  # assigned and never printed.
   [ "$(_env_get AGNES_CHAT_PROVIDER)" = "docker" ] && APPS_PROFILE_WANTED=1
-  [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1
   if [ "$APPS_PROFILE_WANTED" = "1" ] && [[ " ${PROFILE_ARGS[*]-} " != *" apps "* ]]; then
     PROFILE_ARGS+=( --profile apps )
   fi
@@ -451,26 +444,7 @@ if [ "$CHANGED" -eq 1 ]; then
       SCALE_ARGS=( --scale "extraction-worker=${EXTRACTION_WORKER_REPLICAS:-1}" )
     fi
 
-    # The optional kai-agent engine overlay carries a one-shot migrator that
-    # fails independently of the base stack. `set -o pipefail` is on, so a
-    # strict full-chain `up -d` would abort here before caddy exists — and
-    # the certs are already written, so the next tick sees CHANGED=0 and
-    # never returns. Same split the startup script and agnes-auto-upgrade.sh
-    # apply: base stack strictly with the overlay filtered out, then the
-    # full list tolerantly.
-    if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
-      _kai_full_compose_file="$COMPOSE_FILE"
-      COMPOSE_FILE=$(printf '%s' "$COMPOSE_FILE" | tr ':' '\n' \
-        | grep -vx 'docker-compose.kai-agent.yml' | paste -sd: -)
-      export COMPOSE_FILE
-      docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} 2>&1 | tail -5
-      COMPOSE_FILE="$_kai_full_compose_file"
-      export COMPOSE_FILE
-      docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} 2>&1 | tail -5 \
-        || echo "$(date -Is) kai-agent engine sidecar failed to start; base stack incl. caddy is up — next rotation retries"
-    else
-      docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} 2>&1 | tail -5
-    fi
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} 2>&1 | tail -5
   else
     echo "ERROR: caddy is not running and $RESOLVER is missing — certs are rotated, but the stack is left exactly as it is rather than recreated from a guessed compose overlay chain" >&2
     exit 1

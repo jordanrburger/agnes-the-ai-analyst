@@ -29,12 +29,12 @@ export function CleanupDialog({
   const valid = Number.isInteger(idleDays) && idleDays >= MIN_DAYS && idleDays <= MAX_DAYS
 
   const previewRun = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: () => collect(idleDays, true),
     onSuccess: setPreview,
   })
   const deleteRun = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: () =>
       collect(
         preview?.idle_days ?? idleDays,

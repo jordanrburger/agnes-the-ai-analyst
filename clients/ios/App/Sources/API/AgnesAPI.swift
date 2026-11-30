@@ -184,6 +184,7 @@ final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
 struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend, ArtifactsBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
+  static let defaultTimeout: TimeInterval = 30
   static let pushCapabilities = ["structured_v1"]
 
 
@@ -193,7 +194,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   let timeout: TimeInterval
   var onSignal: (@Sendable (ServerSignal, ContinuousClock.Instant) -> Void)?
 
-  init(origin: URL, token: String?, session: URLSession = .shared, timeout: TimeInterval = 30) {
+  init(origin: URL, token: String?, session: URLSession = .shared, timeout: TimeInterval = defaultTimeout) {
     self.origin = origin
     self.token = token
     self.session = session

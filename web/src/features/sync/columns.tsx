@@ -63,7 +63,7 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
       row.last_sync_status === 'ok' ? (
         <span className="tw:text-muted-foreground">Synced</span>
       ) : (
-        <StatusMark {...syncStatus(row.last_sync_status)} />
+        <StatusMark {...syncStatus(row.last_sync_status)} quiet />
       ),
   },
   {

@@ -126,6 +126,7 @@ def pause(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str,
     result = workflow_authority_repo().pause_workflow(
         artifact_id, "owner_request", actor_user_id=user_id, instance_admin=operator.role == "instance_admin"
     )
+    _wake_runs(artifact_id)
     notify_deputy_action(
         Operator(user_id, artifact_id, operator.owner_user_id, result["role"]),
         result["event_id"],
@@ -151,12 +152,22 @@ def resume(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str
         owner_reasons=tuple(PAUSE_REASONS),
         deputy_reasons=DEPUTY_RESUMABLE_PAUSES,
     )
+    _wake_runs(artifact_id)
     notify_deputy_action(
         Operator(user_id, artifact_id, operator.owner_user_id, result["role"]),
         result["event_id"],
         "resumed the workflow",
     )
     return {"paused": False, "changed": result["changed"], "by": result["role"]}
+
+
+def _wake_runs(artifact_id: str) -> None:
+    from src.workflows.engine.jobs import wake_open_runs
+
+    try:
+        wake_open_runs(artifact_id)
+    except Exception:
+        logger.warning("workflow %s: its open runs were not woken; they notice at their next check", artifact_id)
 
 
 def pausing_deputy(artifact_id: str, paused_at: datetime) -> str | None:

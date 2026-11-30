@@ -88,4 +88,22 @@ public enum WebLinkOpener {
     }
     return opener(url)
   }
+
+  public static func externalURL(_ url: URL) -> URL? {
+    switch url.scheme?.lowercased() {
+    case "https":
+      guard let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+      return url
+    case "mailto":
+      return url
+    default:
+      return nil
+    }
+  }
+
+  @discardableResult
+  public static func openExternal(_ url: URL, opener: (URL) -> Bool = { NSWorkspace.shared.open($0) }) -> Bool {
+    guard let url = externalURL(url) else { return false }
+    return opener(url)
+  }
 }

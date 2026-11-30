@@ -12,6 +12,7 @@ import logging
 from collections.abc import Sequence
 
 from src.ingest.chunking import chunk_text
+from src.ingest.collection_rebuild import AWAITING_REBUILD, is_awaiting_rebuild
 from src.ingest.collection_lock import (
     CollectionIngestBusy,
     CollectionLockLost,
@@ -20,14 +21,21 @@ from src.ingest.collection_lock import (
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension
+from src.ingest.formats import TABULAR_EXTS
+from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
-from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
+from src.ingest.tabular import (
+    EmptyExtraction,
+    TabularIngest,
+    UnsupportedTabular,
+    _invalidate_catalog,
+    ingest_tabular_detailed,
+)
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
 logger = logging.getLogger(__name__)
 
-TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xlsm", "xls"}
 # Only formats the vision API (src/ingest/vision._EXT_MEDIA) can actually read.
 # tif/tiff/bmp would route to vision but always return None → stuck 'pending'
 # with a misleading reason, so they fall through to the text path and get an
@@ -62,6 +70,7 @@ def _image_pending_detail(result) -> dict:
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
+_CARRIED_ACROSS_REBUILD = ("previous_reason", "previous_view_errors")
 _STOPPED_DETAIL = {"tier": 1, "reason": "ingest stopped because the collection was deleted; reingest the file"}
 
 
@@ -174,6 +183,11 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     chunks_repo = corpus_chunks_repo()
     current = corpus_files_repo().get(file_id) or {}
     corpus_id = current.get("corpus_id") or corpus_id
+    pages = [c.page for c in chunks]
+    if not any(page is not None for page in pages):
+        previous = chunks_repo.list_chunk_pages(file_id)
+        if [(p["ordinal"], p["text"]) for p in previous] == [(c.ordinal, c.text) for c in chunks]:
+            pages = [p["page"] for p in previous]
     chunks_repo.delete_for_file(file_id)
     rows = [
         {
@@ -182,8 +196,9 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             "ordinal": c.ordinal,
             "text": c.text,
             "section_path": c.section_path,
+            "page": page,
         }
-        for c in chunks
+        for c, page in zip(chunks, pages)
     ]
     embedded = False
     try:
@@ -246,13 +261,6 @@ class ScanOcrFailed(Exception):
     pass
 
 
-def _upload_scan_ocr_enabled() -> bool:
-    from app.switches import switch_value
-    from src.ingest import scan_ocr
-
-    return bool(switch_value("library_upload_scan_ocr")) and scan_ocr.scan_ocr_enabled()
-
-
 def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
     from src.ingest import scan_ocr
 
@@ -262,10 +270,52 @@ def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
         raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
     if not text.strip():
         raise ScanOcrFailed("scan OCR read no text on the pages")
-    return ExtractResult(full_text=text)
+    return ExtractResult(full_text=text, page_starts=pdf_page_starts(text))
 
 
-def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
+def _awaiting_detail(detail: dict, started_row: dict) -> dict:
+    started = started_row.get("processing_detail") or {}
+    carried = {key: started[key] for key in _CARRIED_ACROSS_REBUILD if started.get(key)}
+    return {**detail, AWAITING_REBUILD: True, **carried}
+
+
+def is_tabular_file(row: dict) -> bool:
+    return _ext_of(row.get("filename") or "", row.get("file_type")) in TABULAR_EXTS
+
+
+def finish_awaiting_rows(corpus_id: str, rows: Sequence[dict]) -> None:
+    cf_repo = corpus_files_repo()
+    unchanged = []
+    for row in rows:
+        current = cf_repo.get(row["id"]) or {}
+        if is_awaiting_rebuild(current) and current.get("sha256") == row.get("sha256"):
+            if current.get("processing_detail") == row.get("processing_detail"):
+                unchanged.append(row)
+    ids_by_row = {
+        row["id"]: [str(t) for t in row["processing_detail"].get("derived_table_ids") or []] for row in unchanged
+    }
+    table_ids = [t for ids in ids_by_row.values() for t in ids]
+    missing = ensure_master_views(corpus_id, table_ids)
+    for row in unchanged:
+        ids = ids_by_row[row["id"]]
+        view_errors = {t: missing[t] for t in ids if t in missing}
+        if view_errors:
+            _set_unsearchable_status(
+                cf_repo, row, status="needs_review", detail=_view_unavailable_detail(ids, view_errors, row)
+            )
+            continue
+        detail = {
+            key: value
+            for key, value in row["processing_detail"].items()
+            if key not in (AWAITING_REBUILD, *_CARRIED_ACROSS_REBUILD)
+        }
+        cf_repo.set_status(row["id"], status="indexed", detail=detail)
+    _invalidate_catalog(table_ids)
+
+
+def ingest_file(
+    file_id: str, *, preloaded_text: str | None = None, image_count: int = 0, defer_rebuild: bool = False
+) -> str:
     """Ingest one uploaded file. Returns the final ``processing_status``.
 
     ``preloaded_text`` lets a caller that already holds the document's TEXT
@@ -343,11 +393,17 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 _owner = "ingest"
             with collection_ingest_lock(corpus_id) as lock:
                 loaded = ingest_tabular_detailed(
-                    corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
+                    corpus_id,
+                    file_id,
+                    storage_path,
+                    file_type,
+                    filename=filename,
+                    registered_by=_owner,
+                    rebuild=not defer_rebuild,
                 )
                 lock.ensure_held()
                 table_ids = [str(t) for t in loaded.table_ids]
-                missing_views = ensure_master_views(corpus_id, table_ids)
+                missing_views = {} if defer_rebuild else ensure_master_views(corpus_id, table_ids)
                 lock.ensure_held()
             if missing_views:
                 return _set_unsearchable_status(
@@ -366,6 +422,9 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True
                 detail["note"] = f"{detail['note']} {_text_columns_note(loaded)}"
+            if defer_rebuild:
+                cf_repo.set_status(file_id, status="processing", detail=_awaiting_detail(detail, row))
+                return "processing"
             cf_repo.set_status(file_id, status="indexed", detail=detail)
             return "indexed"
 
@@ -401,7 +460,7 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # rather than risking un-transformed content reaching storage.
         scan_ocr_used = False
         source_document = SourceDocument(
-            name=filename,
+            name=stored_source_name(filename, row.get("path")),
             file_type=file_type,
             path=storage_path,
             text=preloaded_text if ext in _PLAIN_EXTS or ext == "" else None,
@@ -410,7 +469,9 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         try:
             result: ExtractResult | str = extract_document(source_document)
         except ScannedPdf:
-            if not _upload_scan_ocr_enabled():
+            from src.ingest import scan_ocr
+
+            if not scan_ocr.scan_ocr_enabled():
                 raise
             result = _transcribe_scanned_pdf(storage_path, filename)
             scan_ocr_used = True

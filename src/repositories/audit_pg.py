@@ -28,6 +28,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.audit_events import OWNER_ONLY_ACTIONS
 from src.audit_context import (
+    apply_admin_bypass_attribution,
     apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
@@ -130,6 +131,7 @@ def insert_audit_row(
         client_kind = auto_client_kind()
     user_id, params = apply_view_as_attribution(user_id, params)
     client_kind, params = apply_broker_replay_attribution(client_kind, params)
+    params = apply_admin_bypass_attribution(params)
     entry_id = str(uuid.uuid4())
     conn.execute(
         sa.text(

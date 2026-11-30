@@ -26,9 +26,18 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api._display_name import DISPLAY_NAME_MAX_LEN
+from app.api._plain_name import plain_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.api.server_config_layout import setting_path
-from app.api.tokens import DEFAULT_PAT_TTL_DAYS, SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
+from app.api.tokens import (
+    DEFAULT_PAT_TTL_DAYS,
+    SELF_SERVICE_SCOPES,
+    CreateTokenRequest,
+    CreateTokenResponse,
+    mint_pat,
+    require_allowed_pat_scope,
+)
 from app.auth.access import require_admin
 from app.auth.group_sources import group_labels
 from app.auth.dependencies import require_session_token
@@ -81,6 +90,8 @@ router = APIRouter(
 
 
 PURPOSE_MAX_LENGTH = 500
+_SERVICE_ACCOUNT_PAT_SCOPES = SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE}
+_SERVICE_ACCOUNT_PAT_SCOPE_ERROR = "scope must be 'general', 'bootstrap-analyst' or 'telemetry'"
 
 
 JOB_SCOPES_FIELD = Field(
@@ -161,7 +172,10 @@ class ServiceAccountToken(BaseModel):
     name: str
     scope: str | None = Field(
         default=None,
-        description="The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.",
+        description=(
+            "Scope set at issuance. `general` follows the account's access. `bootstrap-analyst` lasts at most one hour. "
+            "`telemetry` is limited to telemetry ingestion."
+        ),
     )
     scopes: list[str] = Field(
         default_factory=list,
@@ -401,10 +415,8 @@ async def create_service_account(
     itself as the only member (`create_group: false` skips it; an existing
     group of that name answers `409 group_name_taken`). With it off, sending
     `purpose` or `owner_group_id` answers `409 service_accounts_v2_disabled`."""
-    name = payload.name.strip()
+    name = plain_name(payload.name, DISPLAY_NAME_MAX_LEN)
     slug = payload.slug.strip().lower()
-    if not name:
-        raise HTTPException(status_code=400, detail="name is required")
     if not _SLUG_RE.match(slug):
         raise HTTPException(
             status_code=400,
@@ -510,15 +522,21 @@ async def mint_service_account_token(
     """
     account = _get_service_account_or_404(service_account_id)
     guard_protected_account(account["id"], admin)
-    if payload.scope not in SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE}:
-        raise HTTPException(status_code=400, detail="scope must be 'general', 'bootstrap-analyst' or 'telemetry'")
+    require_allowed_pat_scope(payload.scope, _SERVICE_ACCOUNT_PAT_SCOPES, _SERVICE_ACCOUNT_PAT_SCOPE_ERROR)
     if payload.scope == TELEMETRY_SCOPE and payload.ttl_seconds is not None:
         raise HTTPException(
             status_code=400,
             detail="A telemetry token takes expires_in_days, not ttl_seconds; send expires_in_days null for no expiry",
         )
     scopes = _requested_scopes(payload.scopes)
-    result = mint_pat(account["id"], account["email"], _with_default_expiry(payload), scopes=scopes)
+    result = mint_pat(
+        account["id"],
+        account["email"],
+        _with_default_expiry(payload),
+        allowed_scopes=_SERVICE_ACCOUNT_PAT_SCOPES,
+        invalid_scope_detail=_SERVICE_ACCOUNT_PAT_SCOPE_ERROR,
+        scopes=scopes,
+    )
     log_safe(
         user_id=admin["id"],
         action="token.create",

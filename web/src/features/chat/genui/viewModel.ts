@@ -21,7 +21,7 @@ const MAX_NAMED = 8
 const isoToday = (now: Date) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
-const walk = (blocks: readonly ViewBlock[]): ViewBlock[] =>
+export const walk = (blocks: readonly ViewBlock[]): ViewBlock[] =>
   blocks.flatMap((block) =>
     block.type === 'tabs'
       ? [block, ...block.tabs.flatMap((tab) => walk(tab.blocks))]
@@ -164,6 +164,32 @@ export const describeView = (view: View, values: ViewValues, now = new Date()): 
     .join('; ')
 
 const PLACEHOLDER = /\{([A-Za-z0-9_-]{1,64})\}/g
+
+export const withReplies = (
+  view: View,
+  values: ViewValues,
+  replies: readonly string[],
+  now = new Date(),
+): ViewValues => {
+  if (replies.length === 0) return values
+  const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
+  let out = values
+  for (const block of walk(view.blocks)) {
+    if (block.type !== 'compare' || !block.choose) continue
+    const choose = block.choose
+    const chosen = replies
+      .map((reply) =>
+        block.options.find(
+          (option) =>
+            plain(fillPrompt(choose.prompt, view, values, { choice: option.name }, now)) === reply,
+        ),
+      )
+      .filter((option) => option !== undefined)
+      .at(-1)
+    if (chosen && out[block.id] !== chosen.id) out = { ...out, [block.id]: chosen.id }
+  }
+  return out
+}
 
 export const fillPrompt = (
   prompt: string,

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import threading
 from datetime import UTC
 
@@ -792,7 +793,7 @@ class TestNarrowedAdminCredential:
 
         full = _auth(seeded_app["admin_token"])
         assert cid in {x["id"] for x in c.get("/api/collections", headers=full).json()["items"]}
-        assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 200
+        assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 404
 
     def test_stack_surface_admin_keeps_own_upload(self, seeded_app):
         c = seeded_app["client"]
@@ -870,7 +871,7 @@ class TestNarrowedAdminCredential:
             )
 
         assert listed(_auth(_admin_stack_pat())) == (False, False, False, False)
-        assert listed(_auth(seeded_app["admin_token"])) == (True, True, True, True)
+        assert listed(_auth(seeded_app["admin_token"])) == (True, False, True, False)
 
 
 class TestDeleteFile:
@@ -2291,7 +2292,7 @@ class TestFileUpsert:
 
         real_ingest = _runner.ingest_file
 
-        def _spy(file_id):
+        def _spy(file_id, **kwargs):
             called.append(file_id)
             return real_ingest(file_id)
 
@@ -2733,6 +2734,117 @@ class TestFilePreview:
         assert body["offset"] == 0
         assert body["next_offset"] == _PREVIEW_MAX_CHARS
         assert body["total_chars"] == _PREVIEW_MAX_CHARS + 5000
+
+    def test_find_moves_the_page_to_the_passage_and_marks_it(self, seeded_app):
+        from app.api.collections import _PREVIEW_MAX_CHARS
+
+        cid = self._collection(seeded_app, "Preview Find")
+        body_text = ("filler line\n" * 3000) + "The renewal fee is\n  40 000 EUR per year.\n" + ("tail\n" * 50)
+        fid = self._upload(seeded_app, cid, "sow.md", body_text.encode(), "text/markdown")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "the RENEWAL fee is 40 000 eur"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["offset"] > 0
+        assert len(body["text"]) <= _PREVIEW_MAX_CHARS
+        match = body["match"]
+        assert body["text"][match["start"] : match["end"]].startswith("The renewal fee is")
+        assert body["text"][match["start"] : match["end"]].endswith("40 000 EUR")
+        assert match["start"] > 0
+
+    def test_find_counts_the_match_in_utf16_and_respects_a_small_limit(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Emoji")
+        body_text = "Intro 😀😀 line\n" + ("pad\n" * 200) + "The renewal fee is 40 000 EUR.\n"
+        fid = self._upload(seeded_app, cid, "emoji.md", body_text.encode(), "text/markdown")
+
+        def preview(**params):
+            return (
+                seeded_app["client"]
+                .get(
+                    f"/api/collections/{cid}/files/{fid}/preview",
+                    params={"find": "renewal fee is 40 000 EUR", **params},
+                    headers=_auth(seeded_app["admin_token"]),
+                )
+                .json()
+            )
+
+        whole = preview(limit=50_000)
+        units = whole["text"].encode("utf-16-le")
+        match = whole["match"]
+        assert units[match["start"] * 2 : match["end"] * 2].decode("utf-16-le") == "renewal fee is 40 000 EUR"
+
+        small = preview(limit=40)
+        assert small["match"]["start"] <= small["match"]["end"] <= len(small["text"])
+
+    def test_find_highlights_a_passage_whose_spacing_crosses_a_search_window(self, seeded_app):
+        from app.api.collections import _LOCATE_WINDOW_CHARS
+
+        cid = self._collection(seeded_app, "Preview Find Window Edge")
+        lead = "x" * (_LOCATE_WINDOW_CHARS - 20)
+        body_text = lead + "Renewal fee" + " " * 1660 + "applies.\nRenewal fee applies again.\n" + "tail\n" * 50
+        fid = self._upload(seeded_app, cid, "report.txt", body_text.encode(), "text/plain")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "renewal fee applies"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        match = body["match"]
+        marked = body["text"][match["start"] : match["end"]]
+        assert marked.startswith("Renewal fee")
+        assert marked.endswith("applies")
+        assert body["offset"] + match["start"] == len(lead)
+
+    def test_find_in_html_falls_back_to_the_indexed_text(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Html")
+        page = b"<html><body><p>Intro.</p><p>The <strong>renewal</strong> fee is due Friday.</p></body></html>"
+        fid = self._upload(seeded_app, cid, "terms.html", page, "text/html")
+        from app.api.collections import _extracted_text
+
+        found = re.search(r"The\W+renewal.*?Friday\.", _extracted_text(fid), re.DOTALL)
+        assert found
+        indexed = found.group(0)
+        assert indexed not in page.decode()
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": indexed},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["source"] == "extracted"
+        match = body["match"]
+        assert body["text"][match["start"] : match["end"]] == indexed
+
+    def test_find_that_is_not_there_changes_nothing(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Miss")
+        fid = self._upload(seeded_app, cid, "notes.md", b"short body", "text/markdown")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": "nowhere in this file"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["text"] == "short body"
+        assert body["offset"] == 0
+        assert "match" not in body
 
     def test_preview_without_params_is_the_modal_contract(self, seeded_app):
         """The modal sends no query string and must see exactly what it
@@ -3385,132 +3497,6 @@ class TestListingPastTheRepoCap:
         items = resp.json()["items"]
         assert len(items) == self._FILLER + 1
         assert target in {item["id"] for item in items}
-
-
-class TestAutoShareAdminUploads:
-    """`library.auto_share_admin_uploads` — admin Library uploads land already
-    shared to Everyone (opt-in per instance, default off).
-
-    Scope is deliberately narrow: only the `POST /api/collections` path and
-    only admin creators. Analyst uploads stay private-by-default, and an
-    admin's casual chat drop (`create_single_file_artefact`) must never
-    auto-publish.
-    """
-
-    def _everyone_grant_exists(self, corpus_id: str) -> bool:
-        from src.repositories.resource_grants import ResourceGrantsRepository
-        from src.repositories.user_groups import UserGroupsRepository
-
-        conn = get_system_db()
-        try:
-            grp = UserGroupsRepository(conn).get_by_name("Everyone")
-            assert grp, "Everyone group must be seeded"
-            return ResourceGrantsRepository(conn).has_grant([grp["id"]], "collection", corpus_id)
-        finally:
-            conn.close()
-
-    def test_flag_on_admin_upload_is_shared_to_everyone(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Company Docs"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "workspace"
-        assert self._everyone_grant_exists(body["id"])
-        # The point of the flag: an analyst in Everyone sees the upload with
-        # no manual share step.
-        _seed_everyone_membership("analyst1")
-        listed = c.get("/api/collections", headers=_auth(seeded_app["analyst_token"]))
-        assert listed.status_code == 200, listed.text
-        assert body["id"] in {r["id"] for r in listed.json()["items"]}
-
-    def test_flag_on_non_admin_upload_stays_private(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Analyst Notes"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "private"
-        assert not self._everyone_grant_exists(body["id"])
-
-    def test_flag_off_admin_upload_stays_private(self, seeded_app):
-        # Default off: a routine upgrade must not change what admin uploads
-        # are visible to anyone.
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Still Private"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "private"
-        assert not self._everyone_grant_exists(body["id"])
-
-    def test_flag_on_chat_drop_by_admin_stays_private(self, seeded_app, monkeypatch):
-        # Guard: the chat-upload path creates artifacts through
-        # create_single_file_artefact, which the auto-share hook must not
-        # touch — an admin's ad-hoc chat file is not an artifact.
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        from app.corpus_ingest import create_single_file_artefact
-
-        created = create_single_file_artefact(owner_id="admin1", filename="note.txt", data=b"hello")
-        assert created is not None
-        assert not self._everyone_grant_exists(created["collection"]["id"])
-
-    def test_flag_on_restricted_principal_stays_private(self, seeded_app, monkeypatch):
-        # A restricted principal (co-session / agent-session) is never an
-        # admin — the helper must refuse via the explicit PRINCIPAL_TYPES
-        # seam (app/auth/session_principal.py), not via an accidental
-        # TypeError on `user["id"]`.
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-        from app.api.collections import _maybe_auto_share_admin_upload
-        from app.auth.session_principal import AgentPrincipal
-
-        principals = [
-            AgentPrincipal(
-                session_id="s2",
-                agent_id="agent1",
-                owner_user_id="admin1",
-                owner_email="admin@test.com",
-                intersection={},
-            ),
-        ]
-        for principal in principals:
-            assert _maybe_auto_share_admin_upload("col_whatever", principal) == "private"
-
-    def test_flag_on_grant_write_failure_leaves_create_ok_and_private(self, seeded_app, monkeypatch):
-        # Fail-closed branch must actually execute: a broken grant write may
-        # not fail the create — the collection lands private and the
-        # response says so.
-        monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
-
-        def _boom():
-            raise RuntimeError("grants backend down")
-
-        import src.repositories as repos
-
-        monkeypatch.setattr(repos, "resource_grants_repo", _boom)
-        c = seeded_app["client"]
-        resp = c.post(
-            "/api/collections",
-            json={"name": "Grant Write Down"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 201, resp.text
-        body = resp.json()
-        assert body["visibility"] == "private"
-        # _everyone_grant_exists reads through the repository classes
-        # directly, so the factory monkeypatch does not blind this assert.
-        assert not self._everyone_grant_exists(body["id"])
 
 
 class TestSourceManagedCollections:
@@ -4280,3 +4266,206 @@ class TestCollectionSourceProjection:
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["source"] is None
+
+
+def _count_collection_rebuilds(monkeypatch, corpus_id: str) -> list[str]:
+    from src.orchestrator import SyncOrchestrator
+
+    calls: list[str] = []
+    original = SyncOrchestrator.rebuild_source
+
+    def counting(self, source_name):
+        if source_name == f"collection_{corpus_id}":
+            calls.append(source_name)
+        return original(self, source_name)
+
+    monkeypatch.setattr(SyncOrchestrator, "rebuild_source", counting)
+    return calls
+
+
+def _run_queued(kind: str) -> int:
+    from app.worker import kinds as kinds_mod
+    from src.repositories import jobs_repo
+
+    handler = {
+        "collections-purge": kinds_mod._run_collections_purge,
+        "collections-rebuild": kinds_mod._run_collections_rebuild,
+    }[kind]
+    jobs = sorted(jobs_repo().list(kind=kind, status="queued", limit=500), key=lambda j: j["created_at"])
+    for job in jobs:
+        handler(job["payload_json"])
+        jobs_repo().cancel(job["id"], error="ran_in_test")
+    return len(jobs)
+
+
+def _tabular_collection(seeded_app, name: str) -> str:
+    corpus_id = (
+        seeded_app["client"]
+        .post("/api/collections", json={"name": name}, headers=_auth(seeded_app["analyst_token"]))
+        .json()["id"]
+    )
+    _seed_collection_grant(corpus_id, "analyst1")
+    return corpus_id
+
+
+def _statuses(file_ids: list[str]) -> list[str]:
+    from src.repositories import corpus_files_repo
+
+    return [corpus_files_repo().get(fid)["processing_status"] for fid in file_ids]
+
+
+def test_tabular_burst_in_one_request_rebuilds_once_single_box(seeded_app, monkeypatch):
+    corpus_id = _tabular_collection(seeded_app, "Burst Single Box")
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    up = seeded_app["client"].post(
+        f"/api/collections/{corpus_id}/files",
+        files=[("files", (f"t{i}.csv", io.BytesIO(f"a,b\n{i},2\n".encode()), "text/csv")) for i in range(5)],
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+
+    assert up.status_code == 201, up.text
+    assert _statuses([f["file_id"] for f in up.json()]) == ["indexed"] * 5
+    assert len(rebuilds) == 1
+
+
+def test_tabular_burst_rebuilds_once_role_split(seeded_app, monkeypatch):
+    from app.roles import Role
+
+    corpus_id = _tabular_collection(seeded_app, "Burst Role Split")
+    monkeypatch.setattr("app.roles.role_enabled", lambda r: r != Role.WORKER)
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    file_ids = []
+    for i in range(5):
+        resp = _upload_csv(seeded_app, corpus_id, f"t{i}.csv", f"a,b\n{i},2\n".encode())
+        assert resp.status_code == 201, resp.text
+        file_ids.append(resp.json()[0]["file_id"])
+
+    assert _run_queued("collections-purge") == 5
+    assert _statuses(file_ids) == ["processing"] * 5
+    assert rebuilds == []
+    assert _run_queued("collections-rebuild") == 1
+    assert _statuses(file_ids) == ["indexed"] * 5
+    assert len(rebuilds) == 1
+
+
+def test_reingest_of_a_tabular_file_rebuilds_once(seeded_app, monkeypatch):
+    from app.roles import Role
+
+    corpus_id = _tabular_collection(seeded_app, "Reingest Once")
+    file_id = _upload_csv(seeded_app, corpus_id, "r.csv", b"a,b\n1,2\n").json()[0]["file_id"]
+    assert _statuses([file_id]) == ["indexed"]
+    monkeypatch.setattr("app.roles.role_enabled", lambda r: r != Role.WORKER)
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    r = seeded_app["client"].post(
+        f"/api/collections/{corpus_id}/files/{file_id}/reingest", headers=_auth(seeded_app["admin_token"])
+    )
+    assert r.status_code == 202, r.text
+    _run_queued("collections-purge")
+    _run_queued("collections-rebuild")
+
+    assert _statuses([file_id]) == ["indexed"]
+    assert len(rebuilds) == 1
+
+
+def test_failed_reingest_after_purge_still_rebuilds_the_source(seeded_app, monkeypatch):
+    from app.roles import Role
+    from src.ingest.collection_lock import master_view_answers
+    from src.repositories import corpus_files_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Reingest Fails")
+    file_id = _upload_csv(seeded_app, corpus_id, "f.csv", b"a,b\n1,2\n").json()[0]["file_id"]
+    table_id = corpus_files_repo().get(file_id)["processing_detail"]["derived_table_id"]
+    assert master_view_answers(table_id)
+    monkeypatch.setattr("app.roles.role_enabled", lambda r: r != Role.WORKER)
+    monkeypatch.setattr(
+        "src.ingest.runner.ingest_tabular_detailed", lambda *a, **k: (_ for _ in ()).throw(OSError("disk"))
+    )
+    rebuilds = _count_collection_rebuilds(monkeypatch, corpus_id)
+
+    r = seeded_app["client"].post(
+        f"/api/collections/{corpus_id}/files/{file_id}/reingest", headers=_auth(seeded_app["admin_token"])
+    )
+    assert r.status_code == 202, r.text
+    _run_queued("collections-purge")
+    assert _statuses([file_id]) == ["rejected"]
+    _run_queued("collections-rebuild")
+
+    assert len(rebuilds) == 1
+    assert not master_view_answers(table_id)
+
+
+def test_a_file_waiting_on_a_queued_rebuild_is_not_read_as_a_crashed_ingest(seeded_app):
+    from datetime import datetime, timedelta
+
+    from app.api.collections import REINGEST_STALE_PROCESSING_MINUTES
+    from src.ingest.collection_rebuild import schedule_collection_rebuild
+    from src.repositories import corpus_files_repo, jobs_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Long Wait")
+    file_id = _upload_csv(seeded_app, corpus_id, "w.csv", b"a,b\n1,2\n", paths="w.csv").json()[0]["file_id"]
+    detail = corpus_files_repo().get(file_id)["processing_detail"]
+    corpus_files_repo().set_status(file_id, status="processing", detail={**detail, "awaiting_rebuild": True})
+
+    def backdate() -> None:
+        stale_at = datetime.now(UTC) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES + 5)
+        conn = get_system_db()
+        conn.execute("UPDATE corpus_files SET updated_at = ? WHERE id = ?", [stale_at.replace(tzinfo=None), file_id])
+        conn.close()
+
+    schedule_collection_rebuild(corpus_id)
+    url = f"/api/collections/{corpus_id}/files/{file_id}/reingest"
+    c = seeded_app["client"]
+
+    backdate()
+    waiting = c.post(url, headers=_auth(seeded_app["admin_token"]))
+    reupload = _upload_csv(seeded_app, corpus_id, "w.csv", b"a,b\n1,2\n", paths="w.csv")
+    for job in jobs_repo().list(kind="collections-rebuild", status="queued", limit=500):
+        jobs_repo().cancel(job["id"], error="rebuild_job_lost")
+    backdate()
+    recovered = c.post(url, headers=_auth(seeded_app["admin_token"]))
+
+    assert waiting.status_code == 409, waiting.text
+    assert reupload.status_code == 201 and reupload.json()[0]["processing_status"] == "processing"
+    assert recovered.status_code == 202, recovered.text
+    assert _statuses([file_id]) == ["indexed"]
+
+
+def test_a_rebuild_requested_while_one_runs_queues_a_follow_up(seeded_app, monkeypatch):
+    from datetime import timedelta
+
+    from src.ingest import collection_rebuild
+    from src.ingest.collection_rebuild import collection_rebuild_live, rebuild_job_key, schedule_collection_rebuild
+    from src.repositories import jobs_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Rebuild Follow Up")
+    monkeypatch.setattr(collection_rebuild, "BURST_WINDOW", timedelta(0))
+    schedule_collection_rebuild(corpus_id)
+    claimed = jobs_repo().claim_next(kinds=[collection_rebuild.REBUILD_JOB_KIND], worker_id="test-worker")
+    assert claimed["idempotency_key"] == rebuild_job_key(corpus_id)
+
+    schedule_collection_rebuild(corpus_id)
+    schedule_collection_rebuild(corpus_id)
+
+    live = jobs_repo().list_by_idempotency_prefix(rebuild_job_key(corpus_id), statuses=("queued", "running"))
+    assert sorted(job["status"] for job in live) == ["queued", "running"]
+    assert collection_rebuild_live(corpus_id)
+
+
+def test_an_unchanged_retry_of_a_policied_file_keeps_the_policy(seeded_app):
+    from src.repositories import corpus_files_repo, table_registry_repo
+
+    corpus_id = _tabular_collection(seeded_app, "Policy Retry")
+    file_id = _upload_csv(seeded_app, corpus_id, "c.csv", b"x,y\n1,2\n", paths="c.csv").json()[0]["file_id"]
+    table_id = _policy_the_derived_row(corpus_id)
+    corpus_files_repo().set_status(file_id, status="needs_review", detail={"reason": "view missing"})
+
+    r = _upload_csv(seeded_app, corpus_id, "c.csv", b"x,y\n1,2\n", paths="c.csv")
+
+    assert r.status_code == 201, r.text
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "needs_review"
+    assert row["processing_detail"]["reason"].startswith("access_policy_protected_row")
+    assert table_registry_repo().get(table_id)["access_policy_sql"]

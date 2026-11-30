@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ShareRequestPanel } from './ShareRequestPanel'
 import { Providers, currentApi, json, notification, stubApi } from './testSupport'
+import { InRouter } from '../../../test-router'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -77,9 +78,11 @@ function mountPanel(rows: unknown[], extra: Record<string, () => Response> = {})
   })
   const onLeave = vi.fn()
   render(
-    <Providers>
-      <ShareRequestPanel api={currentApi()} item={ITEM} requestId="r1" onLeave={onLeave} />
-    </Providers>,
+    <InRouter>
+      <Providers>
+        <ShareRequestPanel api={currentApi()} item={ITEM} requestId="r1" onLeave={onLeave} />
+      </Providers>
+    </InRouter>,
   )
   return { calls, onLeave }
 }

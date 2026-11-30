@@ -501,10 +501,17 @@ def _erase_started(chat_id: str) -> bool:
         return True
 
 
+def _withheld_from_admins(session: Any) -> bool:
+    return (
+        getattr(session, "knowledge_repository_touched_at", None) is not None
+        or getattr(session, "private_since", None) is not None
+    )
+
+
 def chat_transcript_exportable(session: Any, owner: Mapping[str, Any] | None) -> bool:
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
         return False
-    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+    if _withheld_from_admins(session):
         return False
     if getattr(session, "channel_thread_id", None) or not owner or is_system_identity(owner):
         return False
@@ -580,7 +587,7 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
                 session.user_email,
             )
             return None
-        if getattr(session, "knowledge_repository_touched_at", None) is not None:
+        if _withheld_from_admins(session):
             _drop_withheld_export(_session_data_dir() / owner["id"], chat_id)
             return None
         if transcript_expired(session.last_message_at, get_session_transcripts_retention_days()):
@@ -640,9 +647,9 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         target.unlink(missing_ok=True)
         _watermark_path(target).unlink(missing_ok=True)
         return None
-    from src.source_access.session_audience import repository_touched
+    from src.source_access.session_audience import withheld_from_admins
 
-    if repository_touched(chat_id) or _erase_started(chat_id):
+    if withheld_from_admins(chat_id) or _erase_started(chat_id):
         _drop_withheld_export(target_dir, chat_id)
         return None
 

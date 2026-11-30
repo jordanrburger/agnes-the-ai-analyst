@@ -16,6 +16,8 @@ export interface RestrictedTable {
 
 export const REASON_MAX = 500
 
+export const tablesParam = (ids: readonly string[]) => [...new Set(ids)].sort().join(',')
+
 export const packageAccessCardKey = (slug: string, tables: string) =>
   ['package-access-card', slug, tables] as const
 

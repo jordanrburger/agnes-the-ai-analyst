@@ -131,7 +131,7 @@ class TestBackgroundRefreshSingleFlight:
         entered = threading.Event()
         release = threading.Event()
 
-        def fake_sync():
+        def fake_sync(**_kwargs):
             calls.append(1)
             entered.set()
             # Hold the run in flight until the test releases it. An
@@ -169,7 +169,7 @@ class TestBackgroundRefreshSingleFlight:
 
         calls = []
 
-        def flaky_sync():
+        def flaky_sync(**_kwargs):
             calls.append(1)
             if len(calls) == 1:
                 raise RuntimeError("upstream exploded")
@@ -189,7 +189,7 @@ class TestBackgroundRefreshSingleFlight:
         import app.api.keboola_semantic_layer_refresh as kslr
 
         calls = []
-        monkeypatch.setattr(kslr, "sync_semantic_layer", lambda: calls.append(1) or {"status": "ok"})
+        monkeypatch.setattr(kslr, "sync_semantic_layer", lambda **_kwargs: calls.append(1) or {"status": "ok"})
 
         with kslr.KEBOOLA_SEMANTIC_REFRESH.try_claim("sweep:keboola_conn-a") as claimed:
             assert claimed

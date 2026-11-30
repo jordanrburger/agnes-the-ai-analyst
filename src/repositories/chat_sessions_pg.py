@@ -23,7 +23,6 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.chat.types import ChatSession, Surface, validate_chat_session_id
-from src.repositories.ticket_pg import _insert_ticket, _revoke_session_tickets
 
 
 class RunnerOwnerClaim:
@@ -50,27 +49,6 @@ class RunnerOwnerClaim:
         if found and retirement:
             self._retiring_ref = (session_id, expected)
         return found
-
-    def issue_tickets(
-        self, session_id: str, expected: tuple[str, int, int], scopes: dict[str, str], *, replace: bool
-    ) -> dict[str, str] | None:
-        if not self.lock_ref(session_id, expected):
-            return None
-        owner = self._conn.execute(
-            sa.text(
-                "SELECT 1 FROM chat_owner WHERE chat_id = :id AND owner_gateway = :owner "
-                "AND generation = :generation AND lease_expires_at > clock_timestamp() "
-                "AND quiesce_generation IS NULL"
-            ),
-            {"id": session_id, "owner": self._owner_gateway, "generation": self._owner_generation},
-        ).first()
-        if owner is None:
-            return None
-        if replace:
-            _revoke_session_tickets(self._conn, session_id)
-        tickets = {key: _insert_ticket(self._conn, session_id, scope) for key, scope in scopes.items()}
-        self._transaction.commit()
-        return tickets
 
     def commit_retirement_intent(self) -> bool:
         if self._retiring_ref is None:
@@ -346,6 +324,22 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def find_agent_message_session(self, parent_id: str, agent_id: str, user_email: str) -> Optional[ChatSession]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE delegated_from = :parent AND agent_id = :agent "
+                        "AND lower(user_email) = lower(:email) AND archived = FALSE "
+                        "ORDER BY started_at DESC LIMIT 1"
+                    ),
+                    {"parent": parent_id, "agent": agent_id, "email": user_email},
+                )
+                .mappings()
+                .first()
+            )
+        return _row_to_session(row) if row else None
+
     def list_runtime_migration_sessions(self) -> list[ChatSession]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM chat_sessions ORDER BY id")).mappings().all()
@@ -548,6 +542,25 @@ class ChatSessionPgRepository:
             )
         return [_row_to_session(row) for row in (current, earlier) if row is not None]
 
+    def list_profile_conversations(
+        self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
+    ) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND profile = :profile "
+                        "AND profile_subject_id = :subject AND archived = FALSE "
+                        "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) "
+                        "ORDER BY COALESCE(last_message_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {"user_email": user_email, "profile": profile, "subject": profile_subject_id, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(row) for row in rows]
+
     def release_profile_subject(self, profile_subject_id: str) -> int:
         """Let go of the sessions that were building ``profile_subject_id``.
 
@@ -688,9 +701,7 @@ class ChatSessionPgRepository:
             return set()
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(
-                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"
-                ),
+                sa.text("SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"),
                 {"ids": list(session_ids), "email": user_email},
             ).all()
         return {r[0] for r in rows}
@@ -923,6 +934,16 @@ class ChatSessionPgRepository:
                 sa.text(
                     "SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND knowledge_repository_touched_at IS NOT NULL"
                 ),
+                {"ids": list(chat_ids)},
+            ).all()
+        return {row[0] for row in rows}
+
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if not chat_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND private_since IS NOT NULL"),
                 {"ids": list(chat_ids)},
             ).all()
         return {row[0] for row in rows}
@@ -1333,23 +1354,7 @@ class ChatSessionPgRepository:
         owner_gateway: str | None = None,
         owner_generation: int | None = None,
         expected_protocol_version: int | None = None,
-        new_protocol_version: int | None = None,
     ) -> bool:
-        if new_protocol_version is not None:
-            if type(new_protocol_version) is not int or new_protocol_version != 0:
-                raise ValueError("Only a pending fast contract may be published with new runner references")
-            if (
-                sandbox_id is None
-                or runner_pid is None
-                or owner_gateway is None
-                or owner_generation is None
-                or not (
-                    (expected_sandbox_id, expected_runner_pid, expected_protocol_version) == (None, None, None)
-                    or (expected_sandbox_id, expected_runner_pid, expected_protocol_version)
-                    == (sandbox_id, runner_pid, 0)
-                )
-            ):
-                return False
         with self._engine.begin() as conn:
             conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
@@ -1374,16 +1379,13 @@ class ChatSessionPgRepository:
                 or not owner["lease_live"]
             ):
                 return False
-            if new_protocol_version == 0 and (owner is None or owner["quiesce_generation"] is not None):
-                return False
             result = conn.execute(
                 sa.text(
                     "UPDATE chat_sessions SET sandbox_id = :sandbox, runner_pid = :pid, "
-                    "sandbox_paused_at = NULL, relay_protocol_version = CAST(:new_version AS integer) "
+                    "sandbox_paused_at = NULL, relay_protocol_version = NULL "
                     "WHERE id = :id AND sandbox_id IS NOT DISTINCT FROM :expected_sandbox "
                     "AND runner_pid IS NOT DISTINCT FROM CAST(:expected_pid AS integer) "
                     "AND relay_protocol_version IS NOT DISTINCT FROM CAST(:expected_version AS integer) "
-                    "AND (CAST(:new_version AS integer) IS NULL OR NOT archived) "
                     "AND ((CAST(:owner AS text) IS NULL AND NOT EXISTS "
                     "(SELECT 1 FROM chat_owner WHERE chat_id = :id AND lease_expires_at > now())) "
                     "OR EXISTS (SELECT 1 FROM chat_owner WHERE chat_id = :id AND owner_gateway = :owner "
@@ -1398,7 +1400,6 @@ class ChatSessionPgRepository:
                     "owner": owner_gateway,
                     "generation": owner_generation,
                     "expected_version": expected_protocol_version,
-                    "new_version": new_protocol_version,
                 },
             )
             return result.rowcount == 1
@@ -1435,6 +1436,18 @@ class ChatSessionPgRepository:
                         "WHERE sandbox_paused_at IS NOT NULL AND sandbox_paused_at < :cutoff"
                     ),
                     {"cutoff": paused_before},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
+
+    def list_agent_computer_sessions(self, agent_id: str) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM chat_sessions WHERE agent_id = :agent_id AND sandbox_id LIKE 'computer:%'"),
+                    {"agent_id": agent_id},
                 )
                 .mappings()
                 .all()

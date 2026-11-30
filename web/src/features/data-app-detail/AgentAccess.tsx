@@ -19,7 +19,9 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { SettingRow } from '../../patterns/SettingRow'
 import { toast } from '../../patterns/toast'
+import { useAgentAccessQuery } from './queries'
 import { agentAccessNeedsPostgres, agentViewsSwitchedOff, dataAppDetailApi } from './api'
+import { problemText } from './agentAccessProblems'
 import { AGENT_ACCESS_QUERY_KEY } from './keys'
 import type {
   AgentAccess,
@@ -35,24 +37,6 @@ const HELP =
 const WRITER = 'The agent that builds the app writes it into agnes-config/views.json.'
 const NEEDS_DESCRIPTION = `The app has no description for agents yet. ${WRITER}`
 const NEEDS_SYNC = 'The description changed. Sync to use it.'
-const READY = 'Ready. Agents can read this app.'
-const GENERIC_PROBLEM =
-  'The description in agnes-config/views.json has a problem. Ask the agent that builds the app to fix it, then deploy and sync again.'
-
-const PROBLEM_MESSAGES: Record<string, string> = {
-  manifest_missing: NEEDS_DESCRIPTION,
-  app_not_running:
-    'The app is not running, so its description could not be read. Start the app, then sync again.',
-  app_unreachable: 'The app could not be reached. Check that it is running, then sync again.',
-}
-
-function problemText(problem: AgentAccessProblem): string {
-  const known = PROBLEM_MESSAGES[problem.code]
-  if (known) return known
-  const detail = problem.detail
-  const message = typeof detail === 'string' ? detail : detail && detail.message
-  return typeof message === 'string' && /\s/.test(message) ? message : GENERIC_PROBLEM
-}
 
 function syncProblems(error: unknown): AgentAccessProblem[] {
   if (!(error instanceof ApiError)) return []
@@ -392,6 +376,22 @@ function KnowledgeDialog({
 const WARN_INK = 'tw:text-warning'
 const READY_INK = 'tw:text-success'
 
+function readyLine(allowed: { id: string }[] | null): { key: string; text: string; ink: string } {
+  if (allowed === null)
+    return { key: 'ready', text: 'Ready. Every agent can read this app.', ink: READY_INK }
+  if (allowed.length === 0)
+    return {
+      key: 'ready-none',
+      text: 'No agent can read this app. Pick one under Limit to these agents, or turn the limit off.',
+      ink: WARN_INK,
+    }
+  return {
+    key: 'ready',
+    text: `Ready. ${pluralize(allowed.length, 'agent')} from the list can read this app.`,
+    ink: READY_INK,
+  }
+}
+
 function statusLines(
   access: AgentAccess,
   problems: AgentAccessProblem[],
@@ -408,7 +408,7 @@ function statusLines(
     return [{ key: 'needs_description', text: NEEDS_DESCRIPTION, ink: 'tw:text-muted-foreground' }]
   if (access.status === 'needs_sync')
     return [{ key: 'needs_sync', text: NEEDS_SYNC, ink: 'tw:text-muted-foreground' }]
-  if (access.status === 'ready') return [{ key: 'ready', text: READY, ink: READY_INK }]
+  if (access.status === 'ready') return [readyLine(access.allowed_agents ?? null)]
   return []
 }
 
@@ -533,7 +533,27 @@ function AgentAudience({
       '',
     editable: isAdmin || (options.data ?? []).find((o) => o.id === a.id)?.mine === true,
   }))
-  const limit = save.isPending ? save.variables !== null : allowed !== null
+  const [picking, setPicking] = useState(false)
+  const [keepOne, setKeepOne] = useState(false)
+  const saved = allowed !== null
+  const limit = save.isPending ? save.variables !== null : saved || picking
+  const turn = (next: boolean) => {
+    setKeepOne(false)
+    if (next) {
+      setPicking(true)
+      return
+    }
+    setPicking(false)
+    if (saved) save.mutate(null)
+  }
+  const choose = (next: string[]) => {
+    if (next.length === 0) {
+      setKeepOne(saved)
+      return
+    }
+    setKeepOne(false)
+    save.mutate(next, { onSuccess: () => setPicking(false) })
+  }
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <SettingRow
@@ -545,7 +565,7 @@ function AgentAudience({
             aria-describedby={descriptionId}
             checked={limit}
             disabled={save.isPending}
-            onCheckedChange={(next) => save.mutate(next ? [] : null)}
+            onCheckedChange={turn}
           />
         )}
       />
@@ -558,10 +578,18 @@ function AgentAudience({
             disabled={save.isPending || options.isPending}
             placeholder={selected.length ? 'Add another agent' : 'Search agents, then pick'}
             allowClear
-            onValueChange={(next: string[]) => save.mutate(next)}
+            onValueChange={choose}
           />
-          {selected.length === 0 && (
-            <Note tone="neutral">No agent can read this app until you pick at least one.</Note>
+          {!saved && selected.length === 0 && (
+            <Note tone="neutral">
+              Pick at least one agent. Until you do, nothing changes and every agent can still read
+              this app.
+            </Note>
+          )}
+          {keepOne && (
+            <Note tone="warn">
+              Keep at least one agent here, or turn off the limit so every agent can read this app.
+            </Note>
           )}
           {chosen.length > 0 && (
             <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
@@ -593,11 +621,7 @@ export function AgentAccessBlock({
   const key = AGENT_ACCESS_QUERY_KEY(slug)
   const [infoOpen, setInfoOpen] = useState(false)
   const [problems, setProblems] = useState<AgentAccessProblem[]>([])
-  const query = useQuery({
-    queryKey: key,
-    queryFn: () => client.agentAccess(slug),
-    retry: false,
-  })
+  const query = useAgentAccessQuery(api, slug)
 
   const toggle = useMutation({
     meta: { errorShownInline: true },
@@ -605,7 +629,7 @@ export function AgentAccessBlock({
     onSuccess: (data, enabled) => {
       setProblems([])
       toast(
-        enabled ? 'Agents can now read this app.' : 'Agents can no longer read this app.',
+        enabled ? 'Agent access is on.' : 'Agent access is off. No agent can read this app.',
         'success',
       )
       void queryClient.invalidateQueries({ queryKey: key })
@@ -685,15 +709,16 @@ export function AgentAccessBlock({
         >
           {sync.isPending ? 'Syncing…' : 'Sync description'}
         </Button>
-        {!access.enabled && (
-          <span className="tw:text-xs tw:text-muted-foreground">
-            Turn on "Allow agents to read this app" to sync the description.
+        <Button type="button" variant="secondary" onClick={() => setInfoOpen(true)}>
+          What agents know
+        </Button>
+        {access.enabled ? (
+          <StatusLine access={access} problems={problems} />
+        ) : (
+          <span role="status" className="tw:text-xs tw:text-muted-foreground">
+            Off. No agent can read this app.
           </span>
         )}
-        <Button type="button" variant="secondary" onClick={() => setInfoOpen(true)}>
-          More info
-        </Button>
-        {access.enabled && <StatusLine access={access} problems={problems} />}
       </div>
       <KnowledgeDialog open={infoOpen} access={access} onClose={() => setInfoOpen(false)} />
     </div>

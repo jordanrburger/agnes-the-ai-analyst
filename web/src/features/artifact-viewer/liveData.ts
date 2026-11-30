@@ -143,6 +143,7 @@ export class LiveData {
   }
 
   frameLoaded() {
+    if (this.statusFlight) return
     void this.read()
   }
 

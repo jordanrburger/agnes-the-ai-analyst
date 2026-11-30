@@ -230,7 +230,7 @@ describe('ContributeSkillPage', () => {
 
   it('shows the failed state when groups cannot be loaded', async () => {
     mount({ [`GET ${GROUPS}`]: () => json({ detail: 'nope' }, 500) })
-    expect(await screen.findByText('Failed to load groups')).toBeInTheDocument()
+    expect(await screen.findByText(/Couldn't load the groups\./)).toBeInTheDocument()
   })
 })
 

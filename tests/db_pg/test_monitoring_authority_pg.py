@@ -21,7 +21,6 @@ def _configure_monitoring(*, enabled=True):
     config["features"]["inprocess_llm_runtime_enabled"] = False
     config["features"]["home_usage_numbers"] = True
     config["features"]["home_semantic_metric_numbers"] = True
-    config.setdefault("chat", {})["foundation_mcp_enabled"] = False
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text(yaml.safe_dump(config))
 

@@ -14,6 +14,7 @@ from src.directory.derive import HOLDING_EDIT_SQL, derive
 from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
 from src.directory.main_source import apply_main_renames
 from src.directory.pairing import recompute_departure
+from src.repositories.agent_place_pg import BUILT_AGENT_PREDICATE, ORPHAN_SOURCE
 from src.repositories.directory_pg import (
     _lock_all,
     _ranked_imports,
@@ -303,9 +304,9 @@ class DirectoryImportsPgRepository:
         with self._engine.connect() as conn:
             found = conn.execute(
                 sa.text(
-                    """SELECT lower(u.email), count(*) FROM agents a JOIN users u ON u.id = a.owner_user_id
-                       WHERE a.deleted_at IS NULL AND lower(u.email) = ANY(CAST(:emails AS text[]))
-                       GROUP BY 1"""
+                    f"SELECT lower(u.email), count(*) FROM {ORPHAN_SOURCE} "
+                    f"WHERE {BUILT_AGENT_PREDICATE} AND lower(u.email) = ANY(CAST(:emails AS text[])) "
+                    "GROUP BY 1"
                 ),
                 {"emails": sorted(emails)},
             ).all()

@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
+import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
 import {
   ExclusiveFacetFilter,
   IndexPage,
@@ -44,10 +45,14 @@ const STATUS_FACET: ExclusiveFacet = {
 
 const QUERY_BASE = ['admin-issues'] as const
 
-type AdminIssuesSearch = { report?: string }
+type AdminIssuesSearch = { report?: string; q?: string }
 
 function validateSearch(raw: Record<string, unknown>): AdminIssuesSearch {
-  return typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}
+  const { q } = listSearch(raw)
+  return {
+    ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
+    ...(q ? { q } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/issues')({
@@ -90,16 +95,21 @@ function AdminIssuesRoute() {
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const { report: openId } = Route.useSearch()
+  const { report: openId, q } = Route.useSearch()
   const navigate = Route.useNavigate()
+  const { term, setTerm } = useUrlSearchTerm()
 
   const openReport = (id: string | null) => {
-    void navigate({ resetScroll: false, search: id ? { report: id } : {}, replace: true })
+    void navigate({
+      resetScroll: false,
+      search: { ...(q ? { q } : {}), ...(id ? { report: id } : {}) },
+      replace: true,
+    })
   }
 
   const issues = useQuery({
-    queryKey: [...QUERY_BASE, status],
-    queryFn: () => client.list(status),
+    queryKey: [...QUERY_BASE, status, q ?? ''],
+    queryFn: () => client.list(status, q),
     refetchInterval: LIST_REFRESH_MS,
   })
 
@@ -191,6 +201,13 @@ function AdminIssuesRoute() {
             : undefined,
       }}
       notice={<MirrorGapNote gap={issues.data?.mirrorGap ?? []} />}
+      search={{
+        label: 'Search reports',
+        placeholder: 'Title, message, reporter or #number…',
+        value: term,
+        onChange: setTerm,
+        server: true,
+      }}
       filter={
         <ExclusiveFacetFilter
           facet={STATUS_FACET}
@@ -208,6 +225,8 @@ function AdminIssuesRoute() {
         columns: issueColumns(showCategory, {
           basePath: '/admin/issues',
           showTeam: (rows ?? []).some((r) => r.responder != null),
+          showTicket:
+            issues.data?.categorizes === true || (rows ?? []).some((r) => Boolean(r.external_key)),
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
@@ -229,7 +248,7 @@ function AdminIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? humanError(detail.error) : null}
+          failed={detail.isError ? detail : null}
           composer={composer}
           viewer="admin"
           participantsPanel={participantsPanel}

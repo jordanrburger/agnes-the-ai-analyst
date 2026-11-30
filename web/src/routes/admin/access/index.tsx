@@ -5,12 +5,14 @@ import { ListPanePage, SectionTabs } from '../../../patterns'
 import { useAccessByGroup } from '../../../features/admin-access/AccessByGroup'
 import { ACCESS_HEADER } from '../../../features/admin-access/header'
 import { BUILD_APPS } from '../../../features/admin-access/BuildApps'
+import { clearWhenChanged } from '../../../patterns/listState'
 
 type Dialog = 'new' | 'edit' | 'grant'
 type AccessSearch = {
   open?: string
   view?: 'service-managed'
   q?: string
+  members_q?: string
   dialog?: Dialog
   capability?: string
   elsewhere?: boolean
@@ -31,6 +33,7 @@ function validateSearch(raw: Record<string, unknown>): AccessSearch {
     open,
     view: raw.view === 'service-managed' ? raw.view : undefined,
     q: text(raw.q),
+    members_q: text(raw.members_q),
     dialog:
       dialog === 'new' || (open && (dialog === 'edit' || dialog === 'grant')) ? dialog : undefined,
     capability: text(raw.capability) === BUILD_APPS ? BUILD_APPS : undefined,
@@ -39,6 +42,7 @@ function validateSearch(raw: Record<string, unknown>): AccessSearch {
 
 export const Route = createFileRoute('/admin/access/')({
   validateSearch,
+  search: { middlewares: [clearWhenChanged('open', ['members_q'])] },
   component: AccessRoute,
 })
 

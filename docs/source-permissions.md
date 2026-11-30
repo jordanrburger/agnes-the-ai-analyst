@@ -926,32 +926,29 @@ again when BigQuery returns, before the rows are released. When two first
 reads race, exactly one marks the session and writes the
 `source_access.session_private` audit row.
 
-Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
-`@delegate` tool) follows the same rule in both directions:
+A conversation one agent opens in another agent (a child session, recorded
+in `delegated_from`) follows the same rule in both directions:
 
-- A private session may delegate only to the starter's own agent. Delegating
-  to someone else's agent is refused before the child is created, with
-  `status: "denied"` and `reason: "session_private"` in the result body, so
-  no message written from the private transcript reaches a session that
-  agent's owner or its PAT can read.
+- A private session may open a child only in the starter's own agent. Opening
+  one in someone else's agent is refused before the child is created, so no
+  message written from the private transcript reaches a session that agent's
+  owner or its PAT can read.
 - The child of a private session is created private, in the same insert,
   before any message is written to it.
-- The delegated answer is handed back only while the relation still holds:
-  a child that is private returns its answer only to a parent private to the
-  same starter; otherwise the result is `denied` with
-  `reason: "session_not_private"` and no answer.
+- A child's answer is handed back only while the relation still holds: a
+  child that is private returns its answer only to a parent private to the
+  same starter.
 
 | Entry point | Private session | Answer |
 |---|---|---|
 | `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
 | `GET /api/chat/sessions/{id}/messages` and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
-| `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
 | Admin session viewer (`GET /api/admin/sessions/{user}/{file}/transcript`, `/download`, `/api/admin/sessions/search`, `/api/admin/users/{id}/sessions/…`) | an admin | readable, as any other chat transcript; each read is audited (`session.transcript_view`, `session_download`, `admin.sessions_search`, `session_bulk_download`) |
 
 The mark is one conditional update that leaves a private session alone: a
-drive that races the first delegated read either marks the session first (and
+drive that races the first read either marks the session first (and
 the read is refused `session_not_private`) or finds it private and is refused
 `403 session_private` (the WebSocket closes `4403 session_private`) before its
 turn is delivered.
@@ -980,14 +977,10 @@ repository's boundary from moving when the passthrough rules move:
   `cos_thread`, `cos_helper` and `agent_exchange`, and any later origin whose
   output another person reads) never reads the repository, and neither does a
   session delegated from one, even when it has one starter and no other
-  participant. `agent_exchange` is the origin of a run that prepares an answer
-  for another person's agent (an agent task whose subject is an Agent Channel
-  thread); a session it consults inherits it. It reads passthrough sources like
-  `schedule`, and such a read makes the session private: `channel_reply_send`
-  then answers `409 approval_required`, so the answer reaches the other person
-  only after the owner approves it. A conversation that already read the
-  repository cannot ask another person's agent
-  (`409 exchange_from_repository_session`).
+  participant. `agent_exchange` is the origin of a run that answers another
+  person's agent; a session it consults inherits it. It reads passthrough
+  sources like `schedule`, and such a read makes the session private, so its
+  answer reaches the other person only after the owner approves it.
 
 A read of notes another person shares with the reader
 (`shared_with_me`, `shared_knowledge_search`, `shared_knowledge_read`, and

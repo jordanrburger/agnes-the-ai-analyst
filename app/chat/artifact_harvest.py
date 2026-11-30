@@ -39,7 +39,7 @@ value.
   ``manager.kill()`` tears the sandbox down.
 - ``app.chat.manager`` — at the end of EVERY interactive chat turn (#2268),
   as a background task off the ``done`` frame. A chat deliverable used to
-  exist only inside the engine's ephemeral sandbox, so ~30 min after the
+  exist only inside the ephemeral sandbox, so ~30 min after the
   last turn the idle reaper paused the session, the sandbox went, and the
   Files panel answered "No files here yet" for a conversation that had just
   produced a document. Harvesting per turn is what decouples the Files panel

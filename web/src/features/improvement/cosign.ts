@@ -11,7 +11,9 @@ export const cosignText = (proposal: CosignFields, domains: readonly Domain[]): 
     .map((id) => {
       const cosign = signed.get(id)
       const domain = domainLabel(domains, id)
-      return cosign ? `${domain}: approved by ${cosign.name ?? 'a curator'}` : `${domain}: waiting`
+      return cosign
+        ? `${domain}: approved by ${cosign.name ?? 'a domain owner'}`
+        : `${domain}: waiting`
     })
     .join(' · ')
 }

@@ -129,3 +129,86 @@ def test_reads_run_without_an_approval_card_and_writes_keep_it():
     for write in ("data_app_action_call", "data_app_ui_command"):
         assert write not in runner._READ_ONLY_AGNES_MCP_TOOLS
         assert write not in runner._READ_ONLY_FOUNDATION_MCP_TOOLS
+
+
+def _list_app_asks(monkeypatch, *, can_view: bool, chat: str | None = None, linked=None):
+    from unittest.mock import MagicMock
+
+    import app.api.chat as chat_api
+    import app.api.data_apps as data_apps
+
+    repo = MagicMock()
+    repo.list_profile_conversations.return_value = []
+    repo.get_session.return_value = linked
+    monkeypatch.setattr(chat_api, "_get_repo", lambda request: repo)
+    monkeypatch.setattr(data_apps, "_get_row_or_404", lambda slug, user=None: _row())
+    monkeypatch.setattr(data_apps, "_can_view", lambda user, row: can_view)
+    result = chat_api.list_sessions(
+        request=MagicMock(),
+        archived=False,
+        all_=False,
+        limit=None,
+        cursor=None,
+        profile="data-app-ask",
+        subject="cfo-daily-os",
+        version=None,
+        collapse=False,
+        chat=chat,
+        user={"id": "u-viewer", "email": "viewer@example.com"},
+    )
+    return result, repo
+
+
+def test_app_ask_conversations_are_listed_for_someone_who_can_open_the_app(monkeypatch):
+    result, repo = _list_app_asks(monkeypatch, can_view=True)
+    assert result == []
+    repo.list_profile_conversations.assert_called_once_with("viewer@example.com", "data-app-ask", "cfo-daily-os", 21)
+
+
+def test_app_ask_conversations_answer_404_without_access_to_the_app(monkeypatch):
+    with pytest.raises(HTTPException) as refused:
+        _list_app_asks(monkeypatch, can_view=False)
+    assert refused.value.status_code == 404
+
+
+def _linked(**overrides):
+    from types import SimpleNamespace
+
+    fields = {
+        "id": "chat_linked",
+        "user_email": "viewer@example.com",
+        "profile": "data-app-ask",
+        "profile_subject_id": "cfo-daily-os",
+        "archived": False,
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+def test_a_linked_app_ask_conversation_resolves_outside_the_newest_page(monkeypatch):
+    import app.api.chat as chat_api
+
+    linked = _linked()
+    monkeypatch.setattr(chat_api.session_audience, "hidden_under_view_as", lambda s, user: False)
+    monkeypatch.setattr(chat_api, "_project_sessions", lambda uid, rows, *rest: [s.id for s in rows])
+    result, repo = _list_app_asks(monkeypatch, can_view=True, chat="chat_linked", linked=linked)
+    assert result == ["chat_linked"]
+    repo.get_session.assert_called_once_with("chat_linked")
+    repo.list_profile_conversations.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"archived": True},
+        {"user_email": "someone.else@example.com"},
+        {"profile_subject_id": "other-app"},
+        {"profile": "workflow-designer"},
+    ],
+)
+def test_a_linked_app_ask_conversation_answers_nothing_when_it_is_not_a_live_one_about_the_app(monkeypatch, overrides):
+    import app.api.chat as chat_api
+
+    monkeypatch.setattr(chat_api, "_project_sessions", lambda uid, rows, *rest: [s.id for s in rows])
+    result, _repo = _list_app_asks(monkeypatch, can_view=True, chat="chat_linked", linked=_linked(**overrides))
+    assert result == []

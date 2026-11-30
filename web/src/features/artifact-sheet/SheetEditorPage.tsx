@@ -20,6 +20,7 @@ import { ImportSheetDialog, PublishSheetDialog, ResetSheetDialog } from './Sheet
 import { contentKind, sheetEditState, sheetEditors } from './sheetArtifact'
 import { NOTICES, SheetSync, refreshInPlace, settleWithin } from './sheetSync'
 import { SheetTopBar } from './SheetTopBar'
+import { CUT_LINK_HINT } from '../artifact-access/cutLink'
 
 type Engine = typeof import('./engine')
 
@@ -115,7 +116,9 @@ export function SheetEditorPage({
       <StateView
         state={missing ? 'not_found' : 'failed'}
         message={
-          missing ? 'This artifact does not exist, or you cannot see it.' : humanError(record.error)
+          missing
+            ? `This artifact does not exist, or you cannot see it. ${CUT_LINK_HINT}`
+            : humanError(record.error)
         }
         action={
           missing ? (
@@ -343,7 +346,7 @@ function SheetWorkspace({
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
-        height: height ? `${height}px` : '100dvh',
+        height: height ?? '100dvh',
       }}
     >
       <SheetTopBar

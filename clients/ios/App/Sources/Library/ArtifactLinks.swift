@@ -59,7 +59,7 @@ struct ArtifactLink: Equatable, Sendable {
     case .home: landed.pageID = nil
     case .page(let id): landed.pageID = id
     case .missing:
-      guard comment != nil else { throw APIError.invalidResponse }
+      guard comment != nil else { throw APIError.server(status: 404, code: "not_found", message: nil) }
       landed = ArtifactLink(ref: ref, comment: comment)
     }
     return landed
@@ -144,7 +144,33 @@ struct ArtifactLink: Equatable, Sendable {
   }
 }
 
+enum LinkOutcome {
+  case route(ArtifactRoute)
+  case signIn
+  case refused
+  case unreachable(String)
+}
+
 enum ArtifactLinkResolver {
+  static func outcome(
+    for link: ArtifactLink, api: AgnesAPI, resolve: (ArtifactLink, AgnesAPI) async throws -> ArtifactRoute
+  ) async -> LinkOutcome {
+    do {
+      return .route(try await resolve(link, api))
+    } catch APIError.unauthorized {
+      return .signIn
+    } catch let error as APIError {
+      switch error {
+      case .transport, .rateLimited, .invalidResponse: return .unreachable(error.userMessage)
+      case .server(let status, _, _) where status >= 500 || status == 408 || status == 429:
+        return .unreachable(error.userMessage)
+      default: return .refused
+      }
+    } catch {
+      return .unreachable(APIError.transport(error.localizedDescription).userMessage)
+    }
+  }
+
   static func route(for link: ArtifactLink, api: AgnesAPI) async throws -> ArtifactRoute {
     let id: String
     switch link.ref {
@@ -166,7 +192,9 @@ enum ArtifactLinkResolver {
       let check = {
         if let pageID {
           let versions = try await api.artifactPageVersions(id: info.id, pageID: pageID)
-          guard versions.contains(version) else { throw APIError.invalidResponse }
+          guard versions.contains(version) else {
+            throw APIError.server(status: 404, code: "version_not_found", message: nil)
+          }
         } else {
           try await api.requireArtifactVersion(id: info.id, number: version)
         }
@@ -210,22 +238,45 @@ enum ReaderOrigin {
   }
 }
 
+enum LinkMatch: Equatable {
+  case match(String)
+  case none
+  case ambiguous([String])
+
+  init(_ origins: [String]) {
+    switch origins.count {
+    case 0: self = .none
+    case 1: self = .match(origins[0])
+    default: self = .ambiguous(origins)
+    }
+  }
+}
+
 enum LinkAccounts {
   static func origin(
     for url: URL, accounts: [String], readerOrigins: [String: URL] = [:], readerHosts: [String: Set<String>] = [:]
   ) -> String? {
-    guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+    guard
+      case .match(let origin) = match(
+        for: url, accounts: accounts, readerOrigins: readerOrigins, readerHosts: readerHosts)
+    else { return nil }
+    return origin
+  }
+
+  static func match(
+    for url: URL, accounts: [String], readerOrigins: [String: URL] = [:], readerHosts: [String: Set<String>] = [:]
+  ) -> LinkMatch {
+    guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), !host.isEmpty else { return .none }
     if let match = accounts.first(where: { origin in
       URL(string: origin).map { RedirectGuard.sameOrigin(url, $0) } == true
     }) {
-      return match
+      return .match(match)
     }
     let parts = url.path.split(separator: "/")
-    guard parts.count >= 2, parts[0] == "p" else { return nil }
+    guard parts.count >= 2, parts[0] == "p" else { return .none }
     let declared = accounts.filter { readerOrigins[$0].map { RedirectGuard.sameOrigin(url, $0) } == true }
-    if !declared.isEmpty { return declared.count == 1 ? declared[0] : nil }
-    let learned = accounts.filter { readerHosts[$0]?.contains(host) == true }
-    return learned.count == 1 ? learned[0] : nil
+    if !declared.isEmpty { return LinkMatch(declared) }
+    return LinkMatch(accounts.filter { readerHosts[$0]?.contains(host) == true })
   }
 }
 
@@ -247,7 +298,7 @@ final class ArtifactLinkOpener {
 
   func open(
     _ url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void,
-    openOutside: @escaping @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+    openOutside: @escaping @MainActor (URL) -> Void = { HandOffs.shared.open($0) }
   ) {
     task?.cancel()
     generation += 1
@@ -265,26 +316,21 @@ final class ArtifactLinkOpener {
     let revision = app.loginRevision
     resolving = true
     task = Task { @MainActor [weak self, resolve] in
-      let outcome: Result<ArtifactRoute, Error>
-      do {
-        outcome = .success(try await resolve(link, api))
-      } catch {
-        outcome = .failure(error)
-      }
-      if case .failure(APIError.unauthorized) = outcome { app.expire(rejecting: api) }
+      let outcome = await ArtifactLinkResolver.outcome(for: link, api: api, resolve: resolve)
+      if case .signIn = outcome { app.expire(rejecting: api) }
       guard let self, !Task.isCancelled, self.generation == current,
         app.loginRevision == revision, app.session != nil, app.isCurrent(target)
       else { return }
       self.resolving = false
       self.task = nil
       switch outcome {
-      case .success(let route) where target.origin == app.session?.origin:
+      case .route(let route) where target.origin == app.session?.origin:
         push(route)
-      case .success(let route):
+      case .route(let route):
         app.showArtifact(route, in: target)
-      case .failure(APIError.unauthorized):
+      case .signIn:
         return
-      case .failure:
+      case .refused, .unreachable:
         openOutside(url)
       }
     }
@@ -331,6 +377,7 @@ private struct ArtifactLinkHandling: ViewModifier {
         \.openURL,
         OpenURLAction { url in
           guard let push, app.linkTarget(for: url) != nil else {
+            HandOffs.shared.note(url)
             return .systemAction
           }
           opener.open(url, app: app, push: push)

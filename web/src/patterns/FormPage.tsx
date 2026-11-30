@@ -5,6 +5,7 @@ import {
   FileUpload,
   FormGroup,
   Label,
+  RadioGroup,
   setServerFieldErrors,
   setSubmitError,
   TextInput,
@@ -35,6 +36,7 @@ import { ConfirmAction } from './ConfirmAction'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
+import { pageLoadFailed } from './LoadFailed'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PersonPicker, type PersonOption } from './PersonPicker'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
@@ -87,7 +89,12 @@ export type FormField =
         action?: FieldAction
       })
   | (FieldBase & { kind: 'toggle' })
-  | (FieldBase & { kind: 'select'; required?: boolean; options: SelectOption[] })
+  | (FieldBase & {
+      kind: 'select'
+      required?: boolean
+      options: SelectOption[]
+      loading?: boolean
+    })
   | (FieldBase & {
       kind: 'secret'
       state: SecretState
@@ -120,7 +127,22 @@ export type FormField =
       initial?: PersonOption | null
       placeholder?: string
     })
+  | (FieldBase & {
+      kind: 'choice'
+      required?: boolean
+      requiredMessage?: string
+      options: ChoiceOption[]
+      layout?: 'stack' | 'columns'
+      disabled?: boolean
+    })
   | (FieldBase & { kind: 'custom'; render: (field: CustomFieldProps) => ReactNode })
+
+export interface ChoiceOption {
+  value: string
+  label: string
+  body?: ReactNode
+  meta?: ReactNode
+}
 
 export interface CustomFieldProps {
   label: string
@@ -544,14 +566,72 @@ function SearchableSelect({
         filter={(option, query) => matchesAllTerms(option.label, query)}
         itemToStringLabel={(option) => option.label}
         itemToDisabled={(option) => !!option.unavailable}
+        isLoading={spec.loading}
         itemToLabel={(option) =>
-          option.unavailable ? `${option.label} · ${option.unavailable}` : option.label
+          option.hint ? (
+            <span className="tw:flex tw:flex-col">
+              <span>
+                {option.unavailable ? `${option.label} · ${option.unavailable}` : option.label}
+              </span>
+              <span className="tw:text-xs tw:text-muted-foreground">{option.hint}</span>
+            </span>
+          ) : option.unavailable ? (
+            `${option.label} · ${option.unavailable}`
+          ) : (
+            option.label
+          )
         }
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => {
           if (next) onChange(next.value)
         }}
       />
+      {help && <FormGroup.Help>{help}</FormGroup.Help>}
+      <FormGroup.Error errors={messages} />
+    </FormGroup>
+  )
+}
+
+function ChoiceField({
+  spec,
+  help,
+  value,
+  errors,
+  onChange,
+}: {
+  spec: Extract<FormField, { kind: 'choice' }>
+  help: ReactNode
+  value: FormValue
+  errors: readonly unknown[]
+  onChange: (value: string) => void
+}) {
+  const labelId = useId()
+  const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  const chosen = spec.options.some((option) => option.value === value) ? String(value) : null
+  return (
+    <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
+      <Label id={labelId}>
+        {spec.label}
+        {spec.required && <Label.Required />}
+      </Label>
+      <RadioGroup
+        aria-labelledby={labelId}
+        variant="radio-block"
+        orientation="vertical"
+        className={`form-page__choices form-page__choices--${spec.layout ?? 'stack'}`}
+        value={chosen}
+        disabled={spec.disabled}
+        onValueChange={(next: string) => onChange(next)}
+      >
+        {spec.options.map((option) => (
+          <RadioGroup.Item key={option.value} value={option.value} description={option.meta}>
+            <span className="form-page__choice">
+              <span>{option.label}</span>
+              {option.body && <span className="form-page__choice-body">{option.body}</span>}
+            </span>
+          </RadioGroup.Item>
+        ))}
+      </RadioGroup>
       {help && <FormGroup.Help>{help}</FormGroup.Help>}
       <FormGroup.Error errors={messages} />
     </FormGroup>
@@ -769,7 +849,15 @@ function FieldControl({
                   ? textError(spec, value)
                   : undefined,
             }
-          : undefined
+          : spec.kind === 'choice' && spec.required
+            ? {
+                onSubmit: ({ value, fieldApi }) =>
+                  isVisible(spec, scope.plain(fieldApi.form.state.values)) &&
+                  !spec.options.some((option) => option.value === value)
+                    ? (spec.requiredMessage ?? 'Choose one.')
+                    : undefined,
+              }
+            : undefined
       }
     >
       {(field) => {
@@ -854,6 +942,7 @@ function FieldControl({
                   compareTo={spec.compareTo}
                   compareLabel={spec.compareLabel}
                   tools={spec.tools}
+                  onValue={(value) => field.handleChange(value)}
                 />
               </Suspense>
             )
@@ -877,7 +966,7 @@ function FieldControl({
               />
             )
           case 'select':
-            if (spec.options.length > QUICK_FILTER_THRESHOLD)
+            if (spec.loading || spec.options.length > QUICK_FILTER_THRESHOLD)
               return (
                 <SearchableSelect
                   spec={spec}
@@ -899,6 +988,16 @@ function FieldControl({
                   hint: option.unavailable ?? option.hint,
                   disabled: !!option.unavailable,
                 }))}
+              />
+            )
+          case 'choice':
+            return (
+              <ChoiceField
+                spec={spec}
+                help={help}
+                value={field.state.value}
+                errors={field.state.meta.errors}
+                onChange={(next) => field.handleChange(next)}
               />
             )
           case 'person':
@@ -1453,7 +1552,7 @@ export function FormPage<T>({
     })
   }, [])
   if (query.isPending) return <PageSkeleton kind="form" label={loading} />
-  if (query.isError) return failed !== undefined ? <>{failed}</> : null
+  if (query.isError) return failed !== undefined ? <>{failed}</> : pageLoadFailed(query)
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
   const form = (

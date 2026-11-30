@@ -153,7 +153,6 @@ export function useAccessByGroup({
     setLocalDialog((current) => (current?.groupId === open ? current : undefined))
   }, [open])
   const accountTotal = overview.data?.account_total ?? 0
-  const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
 
   const showLocalDialog = (groupId: string, kind: GroupDialogKind) => {
     setLocalDialog({ groupId, kind })
@@ -213,7 +212,7 @@ export function useAccessByGroup({
         onNew={() => onSearch({ dialog: 'new' })}
         phone={narrow}
         pending={overview.isPending}
-        failed={failed}
+        failed={overview.isError ? overview : undefined}
         notice={
           buildApps && overview.data && offersBuildApps(overview.data) ? (
             <WhoBuildsApps

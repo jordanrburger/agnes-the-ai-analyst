@@ -9,6 +9,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from src.redaction import scrub
@@ -67,6 +68,8 @@ class Diag:
     message: str | None = None
     personal_credential: bool = False
     credential_unavailable: bool = False
+    retry_after: float | None = None
+    fresh_credential_refused: bool = False
 
     def stored(self) -> dict[str, Any]:
         return {
@@ -127,14 +130,31 @@ def _leaf_message(leaf: BaseException) -> str:
     return lines[0] if lines else ""
 
 
+def parse_retry_after(value: Any, now: datetime | None = None) -> float | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.isascii() and text.isdigit():
+        return float(text)
+    try:
+        at = parsedate_to_datetime(text)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return max(0.0, (at - (now or datetime.now(UTC))).total_seconds())
+
+
 def diagnose(
     exc: BaseException,
     phase: str | None = None,
     secrets: Iterable[str] = (),
     *,
     personal_credential: bool = False,
+    fresh_credential_refused: bool = False,
     http_status: int | None = None,
     credential_failure: bool = False,
+    retry_after: float | None = None,
 ) -> Diag | None:
     leaf = failure_leaf(exc)
     if leaf is None or type(leaf).__name__ == "_CallerAbort":
@@ -182,7 +202,14 @@ def diagnose(
         message=message,
         personal_credential=personal,
         credential_unavailable=unavailable,
+        retry_after=retry_after if status == 429 else None,
+        fresh_credential_refused=personal and fresh_credential_refused,
     )
+
+
+def http_status_of(exc: BaseException) -> int | None:
+    leaf = failure_leaf(exc)
+    return _http_status(leaf) if leaf is not None else None
 
 
 def is_auth_failure(exc: BaseException) -> bool:

@@ -22,7 +22,7 @@ export const warnUnreachedCuration = (
   if (!unreached) return
   const name = domainName(unreached.resource_id)
   toast.warning(
-    `${name} reaches nobody yet. Its curators review knowledge that no one receives until you share ${name} with a group.`,
+    `${name} reaches nobody yet. Its domain owners review knowledge that no one receives until you share ${name} with a group.`,
     {
       action: {
         label: `Share ${name}`,

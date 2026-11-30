@@ -1,6 +1,6 @@
 import type { PendingView } from './viewState'
 
-const MAX_STATE = 1200
+export const MAX_STATE = 1200
 const LINE = /^\[Your view of “([^”\n]{1,120})”: ([^\n]{1,1200})\]\n\n/
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').replace(/[[\]]/g, '').trim()

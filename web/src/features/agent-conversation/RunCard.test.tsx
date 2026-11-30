@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { FINISHED_WORD } from '../../patterns/statusWords'
 import { stopOffText } from '../agents-list/runStop'
@@ -82,20 +82,12 @@ describe('RunCard', () => {
   it('shows findings with their files and calls the handlers', async () => {
     const on = handlers()
     render(<RunCard card={card({})} on={on} />)
-    expect(screen.getByText('Found something')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /close\.csv/ })).toHaveAttribute(
       'href',
       '/files/close.csv',
     )
     await userEvent.click(screen.getByRole('button', { name: 'Ask about this' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Run details' }))
     expect(on.onAsk).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'r1' }))
-    expect(on.onDetails).toHaveBeenCalledWith('r1')
-  })
-
-  it('calls a run from before reports were recorded Finished, not a finding', () => {
-    render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
-    expect(screen.getByText(FINISHED_WORD)).toBeInTheDocument()
   })
 
   it('hides Ask about this in a read-only conversation', () => {
@@ -157,6 +149,13 @@ describe('RunCard', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Run again' }))
     expect(on.onRunAgain).toHaveBeenCalled()
+  })
+
+  it('leaves out Run again once the run schedule is deleted', () => {
+    const gone = item({ schedule_name: null, error: { text: 'It timed out.' } })
+    render(<RunCard card={card({ type: 'failed', items: [gone] })} on={handlers()} />)
+    expect(screen.getByText('It timed out.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
   })
 
   it('shows Running instead of actions while a rerun is working', () => {
@@ -364,16 +363,7 @@ describe('RunCard one-click fixes', () => {
   })
 })
 
-describe('RunCard · run reading switched on', () => {
-  beforeEach(() => {
-    const node = document.createElement('script')
-    node.id = 'agnes-bootstrap'
-    node.type = 'application/json'
-    node.textContent = JSON.stringify({ switches: { agents_inbox_next: true } })
-    document.body.appendChild(node)
-  })
-  afterEach(() => document.getElementById('agnes-bootstrap')?.remove())
-
+describe('RunCard · run reading', () => {
   it('collapses a long report until it is opened', async () => {
     const long = 'Revenue grew. '.repeat(60)
     render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} />)

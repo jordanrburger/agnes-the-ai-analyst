@@ -3,6 +3,7 @@ import { Badge } from '@keboola/design'
 import { RowActions, StatusMark, Timestamp, type Column } from '../../patterns'
 import type { SemanticSource } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { DEFAULT_SYNC_INTERVAL_HOURS, intervalLabel, settingsFromSource } from './modelSelection'
 
 export function searchText(s: SemanticSource): string[] {
   return [s.name ?? '', s.kind ?? '', s.adapter ?? '']
@@ -18,13 +19,6 @@ function fmtLastSync(s: SemanticSource) {
           <StatusMark tone="failed" label="Failed" />
         </span>{' '}
         · {when}
-      </>
-    )
-  }
-  if (s.last_sync_status === 'ok') {
-    return (
-      <>
-        <StatusMark tone="ready" label="Synced" /> · {when}
       </>
     )
   }
@@ -47,6 +41,18 @@ function fmtScanScope(s: SemanticSource) {
     <>
       {' '}
       · <span title="What this source's sync looks at.">{`scanned ${s.scan_scope}`}</span>
+    </>
+  )
+}
+
+function fmtSchedule(s: SemanticSource) {
+  const hours = settingsFromSource(s).sync_interval_hours
+  if (hours === DEFAULT_SYNC_INTERVAL_HOURS) return null
+  return (
+    <>
+      {' '}
+      ·{' '}
+      <span title="How often the scheduled sync imports this source.">{intervalLabel(hours)}</span>
     </>
   )
 }
@@ -118,7 +124,11 @@ export const SEMANTIC_SOURCE_COLUMNS: Column<SemanticSource>[] = [
     cell: (s) => {
       const enabled = s.enabled !== false
       return (
-        <StatusMark tone={enabled ? 'ready' : 'stopped'} label={enabled ? 'Enabled' : 'Disabled'} />
+        <StatusMark
+          tone={enabled ? 'ready' : 'unavailable'}
+          label={enabled ? 'Enabled' : 'Disabled'}
+          quiet
+        />
       )
     },
   },
@@ -128,6 +138,7 @@ export const SEMANTIC_SOURCE_COLUMNS: Column<SemanticSource>[] = [
     cell: (s) => (
       <>
         {fmtLastSync(s)}
+        {fmtSchedule(s)}
         {fmtScanScope(s)}
       </>
     ),
@@ -147,12 +158,14 @@ export function semanticSourceRowActions(
   syncing: boolean,
   toggling: boolean,
   onToken?: (s: SemanticSource) => void,
+  onEdit?: (s: SemanticSource) => void,
 ) {
   const enabled = s.enabled !== false
   return (
     <RowActions
       actions={[
         { label: syncing ? 'Syncing…' : 'Sync now', disabled: syncing, onClick: () => onSync(s) },
+        ...(onEdit ? [{ label: 'Edit', onClick: () => onEdit(s) }] : []),
         { label: enabled ? 'Disable' : 'Enable', disabled: toggling, onClick: () => onToggle(s) },
         ...(onToken && s.kind === 'git'
           ? [

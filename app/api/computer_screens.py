@@ -12,27 +12,21 @@ from app.api.computers import (
     _reader,
     owned_computer,
     require_computer_browser_enabled,
+    require_computer_browser_on,
     require_computers_enabled,
 )
 from app.auth.human_witnessed import deny_non_human
 from src.computers import login_store
-from src.computers.config import screens_enabled
 from src.computers.errors import ComputerError
 
 router = APIRouter(tags=["computers"])
 
 
-def require_computer_screens_enabled() -> None:
-    if not screens_enabled():
-        raise HTTPException(status_code=404, detail="computer_screens_disabled")
-
-
 _OWNER_GATES = [
     Depends(require_computers_enabled),
     Depends(require_computer_browser_enabled),
-    Depends(require_computer_screens_enabled),
 ]
-_EXTENSION_GATES = [Depends(require_computer_screens_enabled)]
+_EXTENSION_GATES = [Depends(require_computer_browser_on)]
 
 
 @contextmanager

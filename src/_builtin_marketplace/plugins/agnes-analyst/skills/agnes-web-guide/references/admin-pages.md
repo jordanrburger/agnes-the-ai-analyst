@@ -177,6 +177,11 @@ who receives it:
   waiting for a decision (Approve, or Decline with an optional reason); items
   leave it once decided. An agent with a waiting request shows a "Share
   pending" chip that leads there.
+- `/admin/service-workflows` — what runs for the whole instance: the service
+  workflows (each with its last and next run; New service workflow creates
+  one) and, read-only, Agnes's built-in jobs grouped by area with their
+  schedule and last run (a failed one is marked and links to its Inbox
+  alert). A service workflow opens at `/admin/service-workflows/{id}`.
 - `/admin/store/lint` — advisory quality findings on published skills (body
   size, weak trigger phrasing, likely duplicates). Never blocks publication.
   No sidebar row — reached from the Submissions queue's toolbar.

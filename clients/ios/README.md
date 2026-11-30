@@ -131,6 +131,7 @@ App/
       ArtifactQuery.swift           the views, sorts, filters, facets and the Recently opened rows of the Artifacts tab, Continue and Space order
       ArtifactBrowse.swift          the navigation of the Artifacts tab across a fold, its list and home models
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
+      UniversalLinks.swift          links tapped in other apps: one held link, its questions, and where it lands
       ReaderLinkGate.swift          whether a link activation in the reader may open something: a recent touch, the touched link, or a confirmation
     Availability/
       ServerWatch.swift             what the gateway answers while a server restarts, one probe per server
@@ -154,10 +155,6 @@ App/
       OfflineOpening.swift          the state machine of one open: online, saved, locked, closed
       OfflineFallback.swift         one open of the screen: the 4 s wait, the saved copy, late answers and denials
       OfflineReader.swift           the locked-down reader: scheme handler, layers, link gate, replay
-    Passages/
-      PassageText.swift             quotes, anchors and their places in the rendered text (the rules of review-helper.js and passage.js)
-      PassageScript.swift           the script in its own content world and the checks of everything it returns
-      PassageReader.swift           selection, marks, taps and Show in text of one loaded document
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
@@ -271,6 +268,39 @@ out nor clears notifications, and reads the session again at launch, on
 foreground and on a tap. The session item keeps
 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`; a retract push does not need
 it.
+
+### Universal links
+
+A `https://<reader host>/p/…` link tapped in another app opens here. The reader
+host serves `/.well-known/apple-app-site-association` while
+`push.apns.team_id` and `push.apns.topic` form a valid app id, whatever the push
+switch says; `app/artifacts/app_links.py` lists what stays in the browser
+(sub-paths that are not a document, and any URL with `reader`, `utm_*` or an
+access query) before it includes `/p/*`. The entitlements name the hosts
+explicitly; another instance's host needs its own entitlement and a new build.
+Apple caches the file, so a change can take a week to reach a phone; the app
+therefore classifies every link again.
+
+`UniversalLinks` holds one link, the newest, with one generation from receipt
+to presentation; sign-out, **Not now** and a tapped notification drop it, and it
+expires after 10 minutes. It waits while accounts cannot be read, the app is
+inactive, a sign-in runs or the notification explainer is up. An account is
+matched like any other link; with no match it waits for the saved copies and
+asks the servers once for their reader origins, at most 5 seconds. The artifact
+already on screen in the same version gets the Page, section or comment and
+keeps its reader; otherwise the reader is pushed onto the Agents tab. A presented
+sheet, an unsent chat message or an open conversation that a server switch would
+drop is left only after **Open**. A refusal opens the browser; a failed
+connection or a server that is away offers **Try again**. The browser always gets the original URL.
+So that Safari's sign-in does not bounce it back, `HandOffs` remembers in memory
+for two minutes that the app sent that share to the browser; a universal link
+for it then goes straight back, once. Every place that opens a URL outside goes
+through it; a sign-in or sign-out clears it. A held link expires also at a
+dialog's answer; a cancelled or failed sign-in started from the dialog drops it
+and a successful one retries it once. A sign-in that would drop an unsent message
+asks first. A discovery that fails is reported as unreachable, never as no
+account. The password gate sends the browser to the tapped link while the reader
+is on its Page and version. Nothing is stored on disk, and the custom scheme never navigates.
 
 ### Sign-in
 
@@ -675,6 +705,10 @@ stored binding does not undo a tombstone while a registration does, the
 foreground repair of a lost tombstone, the fallback without the App Group
 container, and sign-out tombstoning the binding before it is removed. Everything else is verified by running the app.
 
+`UniversalLinksTests` covers links tapped in other apps: a cold start, the newest link winning, sign-out, no account,
+several accounts, a refusal and a failed connection, an expired sign-in, the artifact on screen, an open sheet and an
+unsent message on another server.
+
 `OfflineArtifactTests` covers saved copies: unknown policy values, tokens and paths, partial and failed captures, a
 policy that changes, sign-out during a capture, accounts and servers apart, a crash before the manifest, an unreadable
 Keychain, the handler, the lock rule, checks and denials, the instance switch, the opening, links, and the layers failing closed.
@@ -827,6 +861,12 @@ that has expired at launch.
 
 ## Passages in the reader
 
+`PassageText`, `PassageScript` and `PassageReader` live in `AgnesCore` (`clients/macos/Sources/AgnesCore/Passages/`),
+shared with the Mac app's reader; each app keeps its own touch, click and menu handling. `PassageText` holds quotes,
+anchors and their places in the rendered text (the rules of `review-helper.js` and `passage.js`), `PassageScript` the
+script in its own content world and the checks of everything it returns, `PassageReader` the selection, marks, taps
+and Show in text of one loaded document.
+
 `PassageScript` runs in the content world `agnes-passages`, which the artifact's script cannot reach: it has its own
 globals and built-ins, and DOM getters are taken from the prototypes so a named form field cannot replace them. The
 only script message handler is registered in that world and carries one boolean, whether there is a selection. The
@@ -859,12 +899,15 @@ runs for a pull request.
 2. **App ID with Push Notifications.** In the Apple Developer account, Identifiers,
    make sure `com.keboola.agnes.ios` is an explicit App ID and has the
    **Push Notifications** capability enabled. Without it the export cannot
-   be signed with `aps-environment`. Only that capability is needed; leave
+   be signed with `aps-environment`. Leave
    **Broadcast Capability** off (it is for Live Activities broadcast
    channels, which the app does not use). Enabling the capability
    invalidates the App ID's existing provisioning profiles; the workflow's
    cloud signing (`-allowProvisioningUpdates`) creates new ones on the next
    build, and a local Xcode build with automatic signing does the same.
+   Enable **Associated Domains** on the same App ID: the workflow stops before
+   the upload when the app does not carry exactly the two `applinks:` hosts, or
+   its `application-identifier` is not `<team id>.com.keboola.agnes.ios`.
 3. **Notification extension and App Group.** Register the App Group
    `group.com.keboola.agnes.ios` (Identifiers, App Groups), the explicit App ID
    `com.keboola.agnes.ios.notification-service`, and enable **App Groups** with

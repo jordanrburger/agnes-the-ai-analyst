@@ -527,3 +527,26 @@ def test_a_registration_token_absent_reports_not_present(oauth_clients_repo, mon
     row = oauth_clients_repo.get("src-no-rat")
     assert row["registration_access_token"] is None
     assert row["registration_access_token_present"] is False
+
+
+def test_user_token_rejection_and_forced_expiry_respect_newer_sign_ins(user_tokens_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    user_tokens_repo.upsert(
+        "src-1", "user-1", "tok", refresh_token="r", expires_at=datetime.now(timezone.utc) + timedelta(hours=1)
+    )
+    before_sign_in = datetime.now(timezone.utc) - timedelta(minutes=5)
+    assert user_tokens_repo.mark_rejected("src-1", "user-1", written_before=before_sign_in) is False
+    assert user_tokens_repo.mark_expired("src-1", "user-1", written_before=before_sign_in) is False
+    from src.repositories.mcp_user_oauth_tokens_pg import MCPUserOAuthTokenPgRepository
+
+    on_pg = isinstance(user_tokens_repo, MCPUserOAuthTokenPgRepository)
+    assert user_tokens_repo.mark_expired("src-1", "user-1") is on_pg
+    if not on_pg:
+        return
+    row = user_tokens_repo.get("src-1", "user-1")
+    lifetime = (row["expires_at"] - row["updated_at"]).total_seconds()
+    assert row["expires_at"] <= datetime.now(timezone.utc) and 3500 < lifetime <= 3600
+    assert user_tokens_repo.mark_rejected("src-1", "user-1") is True
+    assert user_tokens_repo.get("src-1", "user-1")["rejected_at"] is not None
+    user_tokens_repo.upsert("src-1", "user-1", "new", refresh_token="r2")
+    assert user_tokens_repo.get("src-1", "user-1")["rejected_at"] is None

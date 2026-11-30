@@ -208,8 +208,13 @@ function SourceSettingsPage() {
               options: [
                 { value: 'stdio', label: 'Local process (stdio)' },
                 { value: 'http', label: 'Streamable HTTP' },
-                { value: 'sse', label: 'Server-sent events' },
+                {
+                  value: 'sse',
+                  label: 'Server-sent events',
+                  hint: 'Needs an approval before it runs.',
+                },
               ],
+              loading: false,
             },
             {
               kind: 'text',
@@ -754,6 +759,68 @@ function CustomFieldPage() {
 
 export const CustomField: Story = {
   render: () => <CustomFieldPage />,
+}
+
+function ChoiceFieldPage({ onSubmit }: { onSubmit: (values: FormValues) => Promise<void> }) {
+  return (
+    <FormPage<{ id: string }>
+      query={loaded({ id: 'r1' })}
+      header={() => ({ eyebrow: 'Contradiction', title: 'Which is right about “Churn”?' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'settle',
+          title: 'Settle it',
+          fields: [
+            {
+              kind: 'choice',
+              name: 'pick',
+              label: 'Which statement is right',
+              required: true,
+              requiredMessage: 'Pick one of the two statements.',
+              layout: 'columns',
+              options: [
+                {
+                  value: 'current',
+                  label: 'In the Brain now',
+                  body: 'Monthly churn is churned subscribers divided by active subscribers at the start of the month.',
+                  meta: 'Taught by Petr Svoboda',
+                },
+                {
+                  value: 'new',
+                  label: 'New, from Jana Nováková',
+                  body: 'Churn is counted from the contract date, not from the start of the month.',
+                  meta: 'Said 2 days ago',
+                },
+              ],
+            },
+          ],
+          values: { pick: '' },
+          submitLabel: 'Confirm',
+          onSubmit,
+        },
+      ]}
+      loading="Loading the request"
+      failed={<StateView state="failed" message="Could not load the request." />}
+    />
+  )
+}
+
+const choiceSubmitted = fn(async (_values: FormValues) => {})
+
+export const ChoiceField: Story = {
+  render: () => <ChoiceFieldPage onSubmit={choiceSubmitted} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    choiceSubmitted.mockClear()
+    await userEvent.click(await canvas.findByRole('button', { name: 'Confirm' }))
+    await canvas.findByText('Pick one of the two statements.')
+    await expect(choiceSubmitted).not.toHaveBeenCalled()
+    await userEvent.click(canvas.getByRole('radio', { name: /New, from Jana/ }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(choiceSubmitted).toHaveBeenCalledWith(expect.objectContaining({ pick: 'new' })),
+    )
+  },
 }
 
 const DATASETS = ['analytics', 'finance', 'marketing']

@@ -55,7 +55,7 @@ _PROPOSALS = [
 ]
 
 
-def _run(args, existing=None, proposals=None):
+def _run(args, existing=None, proposals=None, server_requires_name=False):
     posted: list[dict] = []
 
     def fake_get(path, **kwargs):
@@ -72,6 +72,8 @@ def _run(args, existing=None, proposals=None):
     def fake_post(path, json=None, **kwargs):
         if path.endswith("/classify"):
             return _resp(200, {"proposals": proposals or _PROPOSALS})
+        if server_requires_name and "exposed_name" not in json:
+            return _resp(422)
         posted.append(json)
         return _resp(201, {"tool_id": json["tool_id"]})
 
@@ -99,25 +101,32 @@ def test_include_mutating_registers_write_named_tools_as_mutating_passthrough():
     assert result.exit_code == 0, result.output
     pr = posted["create_pull_request"]
     assert pr["mode"] == "passthrough" and pr["mutating"] is True
-    assert pr["exposed_name"] == "lin.create_pull_request"
+    assert "exposed_name" not in pr and pr["tool_id"] == "src_1__create_pull_request"
+
+
+def test_an_older_server_that_requires_a_name_gets_one_chat_can_call():
+    result, posted = _run([], server_requires_name=True)
+    assert result.exit_code == 0, result.output
+    assert posted["get_issue"]["exposed_name"] == "lin_get_issue"
+    assert "get_issue → lin_get_issue" in result.output, result.output
 
 
 def test_already_registered_tools_are_left_alone():
-    result, posted = _run([], existing=[{"tool_id": "src_1.lin.get_issue"}])
+    result, posted = _run([], existing=[{"tool_id": "src_1__get_issue"}])
     assert result.exit_code == 0, result.output
     assert "get_issue" not in posted and "save_comment" in posted
     assert "already registered get_issue" in result.output
 
 
 def test_a_tool_registered_under_another_id_is_left_alone():
-    """The web builder and the source page register `<source>__<name>`; the CLI's
-    own id is `<source>.<exposed name>`. Comparing ids only never saw the first
-    kind, and registered the same upstream tool a second time."""
-    result, posted = _run([], existing=[{"tool_id": "src_1__get_issue", "original_name": "get_issue"}])
+    """An older CLI registered under `<source>.<exposed name>`; the web builder,
+    the source page and this command now use `<source>__<name>`. Comparing ids
+    only never saw the first kind, and registered the same upstream tool twice."""
+    result, posted = _run([], existing=[{"tool_id": "src_1.lin.get_issue", "original_name": "get_issue"}])
     assert result.exit_code == 0, result.output
     assert "get_issue" not in posted and "save_comment" in posted, list(posted)
     # It names the row that exists, not an id the command would have derived.
-    assert "already registered get_issue (src_1__get_issue)" in result.output, result.output
+    assert "already registered get_issue (src_1.lin.get_issue)" in result.output, result.output
 
 
 def test_a_registered_tool_without_an_input_schema_gets_the_upstream_one():

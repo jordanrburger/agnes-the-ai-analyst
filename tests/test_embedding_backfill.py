@@ -84,7 +84,7 @@ def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_e
     assert embedding_backfill.continue_backfill(result) is True
     (job,) = jobs_repo().list(kind="corpus-chunks-embed", limit=10)
     if rests:
-        assert job["run_after"].replace(tzinfo=None) == datetime(2026, 1, 1, 0, 2, 0)
+        assert job["run_after"].replace(tzinfo=None) == datetime(2026, 1, 1, 0, 2, 0)  # noqa: DTZ001
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,7 @@ import { ButtonInline } from '@keboola/design'
 import { Eye, Globe, Lock, KeyRound, Maximize2, PenLine, Plus, Users } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import type { adminAgentsApi } from '../admin-agents/api'
-import { MemberNames, Members } from './Members'
+import { MemberNames, Members, usePeopleSearch } from './Members'
 import type { ShareRequest } from './requests'
 import type { LineIcon, SummaryLine } from './reviewModel'
 
@@ -32,7 +32,8 @@ export function ApprovalLines({
   /** Lets the Who line expand the group's members (a group request in the panel). */
   people?: ShareRequest
 }) {
-  const [open, setOpen] = useState(false)
+  const restored = usePeopleSearch()
+  const [open, setOpen] = useState(restored.inline && restored.term.trim() !== '')
   return (
     <div className="rd-ifa" data-flat={flat ? '' : undefined} data-testid="approval-lines">
       {!flat && <h5>If you approve</h5>}

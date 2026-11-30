@@ -2,15 +2,9 @@ import pathlib
 import re
 
 from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+from scripts.ci.prompt_checks import text_sources
 from tests.test_mcp_tool_parity import STDIO_TOOL_NAMES
 
-SOURCES = [
-    "cli/templates/global_rails.md",
-    "cli/templates/global_rails_codex.md",
-    "config/claude_md_template.txt",
-    "cli/skills/agnes-data-querying.md",
-    *map(str, pathlib.Path("src/_builtin_marketplace").rglob("SKILL.md")),
-]
 EXEMPT = {
     "init",
     "update",
@@ -31,6 +25,9 @@ EXEMPT = {
     "fetch",
     "discuss",
     "cos",
+    "diagnose",
+    "setup",
+    "scripts",
 }
 COUNTERPART = {
     "catalog": {"catalog", "metrics_list", "metric_get"},
@@ -64,6 +61,9 @@ COUNTERPART = {
     "graph": {"graph_search", "graph_neighbors", "graph_claims"},
     "wallet": {"wallet_my_purchases", "wallet_status", "wallet_paid_fetch"},
     "memory": {"remember"},
+    "agent": {"agent_list", "agent_runs"},
+    "design-system": {"design_system_list", "design_system_get"},
+    "personal-agent": {"personal_agent_status", "personal_agent_rules"},
     "ask": {"agent_ask"},
     "chat": {"agent_ask"},
     "workflow": {"workflow_dsl", "workflow_list", "workflow_show", "workflow_validate", "workflow_create"},
@@ -72,7 +72,7 @@ COUNTERPART = {
 
 def _verbs() -> set[str]:
     verbs: set[str] = set()
-    for src in SOURCES:
+    for src in text_sources():
         text = pathlib.Path(src).read_text(encoding="utf-8")
         verbs |= set(re.findall(r"`agnes ([a-z-]+)", text))
     return verbs

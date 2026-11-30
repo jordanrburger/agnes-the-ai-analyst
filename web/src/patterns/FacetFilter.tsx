@@ -192,6 +192,7 @@ interface CatOptionsProps {
   counts?: Map<string, number>
   single?: boolean
   display?: (value: string) => string
+  valueInTitle?: boolean
   onToggle: (value: string) => void
   /** The options changed height; re-place them against the viewport. */
   onFilter: () => void
@@ -207,14 +208,20 @@ function CatOptions({
   counts,
   single = false,
   display = (v: string) => v,
+  valueInTitle = false,
   onToggle,
   onFilter,
 }: CatOptionsProps) {
   const [q, setQ] = useState('')
   const arrowFocus = useRef(false)
   const needle = q.trim()
-  const searchable = options.length > QUICK_FILTER_THRESHOLD
-  const hit = (v: string) => matchesAllTerms(display(v), needle)
+  const searchable = options.length > QUICK_FILTER_THRESHOLD || (valueInTitle && options.length > 1)
+  const hit = (v: string) => matchesAllTerms(valueInTitle ? [display(v), v] : display(v), needle)
+  const optionText = (v: string) => (
+    <span className="fbar-menu__opt-text" title={valueInTitle ? v : undefined}>
+      {display(v)}
+    </span>
+  )
   const shown = options.filter(hit).length
   const optClass = (v: string) =>
     [
@@ -277,7 +284,7 @@ function CatOptions({
           orientation="vertical"
           className="fbar-menu__radios"
           aria-label={label}
-          value={picked[0] ?? null}
+          value={picked[0] ?? ''}
           onValueChange={onToggle}
         >
           {options.map((v) => (
@@ -285,6 +292,7 @@ function CatOptions({
               className={optClass(v)}
               key={v}
               value={v}
+              aria-description={valueInTitle ? v : undefined}
               onFocus={() => {
                 arrowFocus.current = true
                 queueMicrotask(() => {
@@ -296,7 +304,7 @@ function CatOptions({
                 else if (!arrowFocus.current && picked.includes(v)) onToggle(v)
               }}
             >
-              <span className="fbar-menu__opt-text">{display(v)}</span>
+              {optionText(v)}
               {counts && <span className="fbar-menu__opt-n">{counts.get(v) ?? 0}</span>}
             </RadioGroup.Item>
           ))}
@@ -304,8 +312,12 @@ function CatOptions({
       ) : (
         options.map((v) => (
           <Label className={optClass(v)} key={v}>
-            <Checkbox checked={picked.includes(v)} onCheckedChange={() => onToggle(v)} />
-            <span className="fbar-menu__opt-text">{display(v)}</span>
+            <Checkbox
+              checked={picked.includes(v)}
+              onCheckedChange={() => onToggle(v)}
+              aria-description={valueInTitle ? v : undefined}
+            />
+            {optionText(v)}
             {counts && <span className="fbar-menu__opt-n">{counts.get(v) ?? 0}</span>}
           </Label>
         ))
@@ -652,6 +664,7 @@ export function FacetFilter<T>({
                       counts={optionCounts}
                       single={f.single}
                       display={facetDisplay(f, options)}
+                      valueInTitle={f.valueInTitle}
                       onToggle={(v) =>
                         onChange(
                           f.single
@@ -717,7 +730,7 @@ export function FacetChips<T>({
               variant="custom"
               color="custom"
               className="fbar-chip__edit"
-              title={full}
+              title={f.valueInTitle ? `${full} (${picked.join(', ')})` : full}
               aria-label={`Edit filter — ${full}`}
               onClick={() => onEdit?.(f.key)}
             >

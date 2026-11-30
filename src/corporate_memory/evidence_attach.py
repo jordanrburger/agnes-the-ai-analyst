@@ -33,11 +33,19 @@ def _gave_way_audit(proposal_id: str, rows: Sequence[dict]) -> None:
         )
 
 
-def attach_evidence(proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
+def add_evidence_in(proposal_id: str, evidence: Sequence[dict], *, conn: Connection) -> tuple[int, list[dict]]:
     proposals = improvement_proposals_repo()
-    with nullcontext(conn) if conn is not None else memory_items_repo().transaction() as c:
-        added = proposals.add_evidence(proposal_id, evidence, conn=c)
-        gave_way = proposals.give_way_kept_evidence(proposal_id, evidence, conn=c)
+    added = proposals.add_evidence(proposal_id, evidence, conn=conn)
+    return added, list(proposals.give_way_kept_evidence(proposal_id, evidence, conn=conn))
+
+
+def announce_gave_way(proposal_id: str, gave_way: Sequence[dict]) -> None:
     if gave_way:
         _gave_way_audit(proposal_id, gave_way)
+
+
+def attach_evidence(proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
+    with nullcontext(conn) if conn is not None else memory_items_repo().transaction() as c:
+        added, gave_way = add_evidence_in(proposal_id, evidence, conn=c)
+    announce_gave_way(proposal_id, gave_way)
     return added

@@ -399,6 +399,7 @@ def test_admin_shortcut_needs_every_reader_to_answer_all(repo, super_admin_on):
 
 def test_admin_whose_artifact_reader_is_partial_sees_documents_and_readable_anchors_only(repo):
     corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
     document_node = repo.create_node(type="client", natural_key="client:northwind", corpus_id=corpus_id)
     repo.add_claim(fact_id=document_node, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="doc")
     own = _evidence(repo, "artifact", _artifact(ADMIN, title="Mine"), name="Mine")

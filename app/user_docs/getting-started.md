@@ -100,8 +100,8 @@ its address.
 
 | Place | What it is for |
 |---|---|
-| [New chat](/chat) | Start a conversation with {{ brand }}. |
-| [Home](/home) | Your start page: ask a question, pick up recent work and see what needs you today. |
+| [Home](/dashboard) | Ask a question, pick up recent work and see what needs you today. Available when your instance has Home turned on. |
+| [New chat](/chat) | Start a conversation with {{ brand }}. When Home is on, choose **Ask or search** to start a new chat from the navigation. |
 | [Inbox](/inbox) | Everything waiting for you: requests for your approval, finished agent runs and other notifications. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
 | [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
@@ -142,8 +142,8 @@ type anything, it suggests a few questions to ask {{ brand }} about the page you
 are on, such as how agents work when you are on Agents. Choosing one starts a
 new chat with the question filled in, ready to send.
 
-When your instance has Home turned on, **Ask or search** at the top of the
-navigation replaces both **New chat** and **Search**, and opens the same box
+When your instance has Home turned on, **Ask or search** replaces both
+**New chat** and **Search**, and opens the same box
 with **Ctrl+K** or **Ctrl+Shift+O** (**Cmd+K** or **Shift+Cmd+O** on a Mac). It
 looks like the chat composer: type a question and press **Enter**, or choose
 the send button, and {{ brand }} starts a new chat and sends it straight away.
@@ -195,7 +195,8 @@ are typing):
   reporting turned on — see
   [Reporting a problem](/documentation/reporting-a-problem).
 - **How {{ brand }} works** and [Documentation](/documentation) — this
-  getting-started guide and the rest of the user guide.
+  getting-started guide and the rest of the user guide. Type in its search box
+  to find a page; results appear as you type.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
   you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and
@@ -214,8 +215,8 @@ Your account menu (your name or picture) holds your personal pages:
 - [Settings](/settings/profile) — one place for everything personal: your
   profile (details and your display name, the name other people see next to
   your work, also editable from the terminal with `agnes auth set-name "Your
-  Name"`; your email address stays the same, and signing in again does not
-  undo the change), notifications, connections (see
+  Name"`; it is plain text of at most 120 characters, your email address stays
+  the same, and signing in again does not undo the change), notifications, connections (see
   [Connecting your accounts](/documentation/connect-your-accounts)), what
   {{ brand }} remembers,
   the groups you belong to and your effective access, and the access tokens

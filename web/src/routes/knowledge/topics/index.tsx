@@ -84,13 +84,13 @@ const COLUMNS: Column<Topic>[] = [
       )
     },
   },
-  textColumn('area', 'Subject', (t: Topic) => t.area ?? NO_AREA, WIDTH.kind, HIDE_BELOW.kind),
+  textColumn('area', 'Domain', (t: Topic) => t.area ?? NO_AREA, WIDTH.kind, HIDE_BELOW.kind),
   statusColumn((t: Topic) => topicMark(t), null),
   textColumn('items', 'Items', itemsLine, WIDTH.updated, HIDE_BELOW.updated),
 ]
 
 const FACETS: Facet<Topic>[] = [
-  { key: 'area', label: 'Subject', values: (t) => [t.area ?? NO_AREA] },
+  { key: 'area', label: 'Domain', values: (t) => [t.area ?? NO_AREA] },
   { key: 'status', label: 'Status', values: (t) => [topicMark(t)?.label ?? 'Not reviewed'] },
   { key: 'flag', label: 'Attention', values: topicFlags },
 ]

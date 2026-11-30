@@ -19,10 +19,15 @@ const isPicked = (value: unknown): value is PickedCard =>
   typeof Reflect.get(value, 'card') === 'object' &&
   Reflect.get(value, 'card') !== null
 
+const upToDate = (picked: PickedCard): PickedCard =>
+  picked.card.kind === 'request_access' && picked.card.admin && picked.card.href
+    ? { ...picked, card: { ...picked.card, kind: 'setup_needed' } }
+    : picked
+
 export const loadPicked = (sessionId: string): PickedCard[] => {
   try {
     const parsed: unknown = JSON.parse(sessionStorage.getItem(storageKey(sessionId)) ?? '[]')
-    return Array.isArray(parsed) ? parsed.filter(isPicked) : []
+    return Array.isArray(parsed) ? parsed.filter(isPicked).map(upToDate) : []
   } catch {
     return []
   }

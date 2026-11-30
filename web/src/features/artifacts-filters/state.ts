@@ -43,7 +43,6 @@ function legacySel(view: unknown, sel: string | undefined): string | undefined {
 export const FACET_KEYS = [
   'kind',
   'hosting',
-  'type',
   'tags',
   'state',
   'data',

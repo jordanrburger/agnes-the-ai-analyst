@@ -39,6 +39,8 @@ ADMIN_GATED_TOOL_NAMES = {
     "semantic_source_add",
     "semantic_source_remove",
     "semantic_source_sync",
+    "semantic_source_update",
+    "semantic_source_preview",
 }
 
 _ADMIN_ROUTE_BUT_VISIBLE: dict[str, str] = {}

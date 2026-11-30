@@ -46,6 +46,7 @@ class SessionMemory:
     recipe: str = ""
     subject: Any = None
     notes_agent: dict | None = None
+    pages: dict | None = None
 
 
 def _budget() -> RulesBudget:
@@ -257,13 +258,13 @@ def organisation_subject(session: Any, owner: dict | None) -> Any:
     return _person(session, owner)
 
 
-def _organisation_ranked(subject: Any, as_of: datetime | None) -> list[dict] | None:
+def _organisation_bundle(subject: Any, as_of: datetime | None) -> dict | None:
     from app.api.memory import build_agent_bundle
 
     if subject is None:
         return None
     try:
-        return list(build_agent_bundle(subject, None, now=as_of, ranked_only=True).get("approved") or [])
+        return build_agent_bundle(subject, None, now=as_of, ranked_only=True)
     except Exception:
         logger.exception("session memory: organisation items could not be selected")
         return None
@@ -273,7 +274,10 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
     budget = _budget()
     as_of = getattr(session, "started_at", None)
     subject = organisation_subject(session, owner)
-    organisation = _organisation_ranked(subject, as_of)
+    bundle = _organisation_bundle(subject, as_of)
+    organisation = None if bundle is None else list(bundle.get("approved") or [])
+    pages = bundle.get("pages") if bundle is not None and isinstance(bundle.get("pages"), dict) else None
+    index_entry: dict = {"pages_index": True}
     notes_agent = personal_notes_agent(session, owner) if budget.total > 0 else None
     personal: list[dict] | None = None
     recipe = ""
@@ -299,18 +303,22 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
         except Exception:
             logger.exception("session memory: agent notes could not be read")
             agent_notes = []
-    costs: dict[int, int] = {}
+    costs: dict[int, int] = {id(index_entry): int((pages or {}).get("token_estimate") or 0)}
     for item in organisation or []:
         costs[id(item)] = organisation_tokens(item)
     for note in [*(personal or []), *agent_notes]:
         costs[id(note)] = note_tokens(note)
     typed = _without_repository_notes(personal or [])
     derived = [note for note in personal or [] if repository_derived(note)] if repository_capture_on() else []
-    ranked = {ORGANISATION: organisation or [], PERSONAL: typed, AGENT: agent_notes, REPOSITORY: derived}
+    company = [index_entry, *(organisation or [])] if pages is not None else organisation or []
+    ranked = {ORGANISATION: company, PERSONAL: typed, AGENT: agent_notes, REPOSITORY: derived}
     picks = allocate(budget, ranked, lambda entry: costs[id(entry)])
     owner_id = str(notes_agent["owner_user_id"]) if notes_agent is not None else ""
     if picks.get(REPOSITORY) and not claim_for_repository_notes(session, owner_id):
         picks = allocate(budget, {**ranked, REPOSITORY: []}, lambda entry: costs[id(entry)])
+    if not any(entry is index_entry for entry in picks[ORGANISATION]):
+        pages = None
+    picks[ORGANISATION] = [entry for entry in picks[ORGANISATION] if entry is not index_entry]
     chosen = {id(note) for note in [*picks[PERSONAL], *picks.get(REPOSITORY, [])]}
     return SessionMemory(
         budget=budget,
@@ -320,6 +328,7 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
         recipe=recipe,
         subject=subject,
         notes_agent=notes_agent,
+        pages=pages,
     )
 
 
@@ -342,13 +351,17 @@ def selection_for(session: Any, owner: dict | None = None) -> SessionMemory:
 
 
 def delivered_refs(selection: SessionMemory) -> list[tuple[str, int]]:
-    return [(item["id"], item["revision"]) for item in selection.organisation or [] if "revision" in item]
+    refs = [(item["id"], item["revision"]) for item in selection.organisation or [] if "revision" in item]
+    paged = [(str(ref[0]), int(ref[1])) for ref in (selection.pages or {}).get("refs") or [] if len(ref) == 2]
+    return list(dict.fromkeys([*refs, *paged]))
 
 
 def organisation_rule_files(selection: SessionMemory, decisions: Mapping | None = None) -> dict[str, str] | None:
     if selection.organisation is None:
         return None
-    return render_rule_files([], selection.organisation, writer=WRITER_SANDBOX, decisions=decisions)
+    return render_rule_files(
+        [], selection.organisation, writer=WRITER_SANDBOX, decisions=decisions, pages=selection.pages
+    )
 
 
 def note_files(selection: SessionMemory) -> dict[str, str]:

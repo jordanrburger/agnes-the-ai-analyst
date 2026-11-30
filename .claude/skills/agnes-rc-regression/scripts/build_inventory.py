@@ -39,6 +39,50 @@ CLI_OWNERS = {
     "update": "C6",
     "onboard": "C6",
 }
+CLI_DATA_COMMANDS = [
+    "admin",
+    "query",
+    "catalog",
+    "snapshot",
+    "pull",
+    "push",
+    "schema",
+    "describe",
+    "stack",
+    "sync",
+    "metrics",
+]
+FALLBACK = "C8"
+POST_COLLECTION_OWNER = "C5"
+PAGE_OWNER = "C1"
+FLAG_OWNER = "C7"
+CLI_ROOT_OWNER = "C6"
+CLI_DATA_OWNER = "C6"
+OWNER_RULES_VERSION = 1
+
+
+def owner_rules() -> dict:
+    return {
+        "version": OWNER_RULES_VERSION,
+        "fallback": FALLBACK,
+        "page": PAGE_OWNER,
+        "flag": FLAG_OWNER,
+        "api": {
+            "prefixes": list(API_PREFIXES),
+            "non_prefixed_owner": PAGE_OWNER,
+            "rules": [{"pattern": pattern, "owner": owner} for pattern, owner in API_OWNERS],
+            "unmatched_post": {
+                "owner": POST_COLLECTION_OWNER,
+                "applies_to": "openapi routes only",
+                "unless_path_ends_with": "}",
+            },
+        },
+        "mcp": {"rules": [{"pattern": pattern, "owner": owner} for pattern, owner in MCP_OWNERS]},
+        "cli": {
+            "root_owner": CLI_ROOT_OWNER,
+            "first_word": {**CLI_OWNERS, **{name: CLI_DATA_OWNER for name in CLI_DATA_COMMANDS if name not in CLI_OWNERS}},
+        },
+    }
 
 
 def owner_of(rules: list[tuple[str, str]], text: str, fallback: str) -> str:
@@ -54,7 +98,7 @@ def pages(src: Path):
                 "id": f"PAGE-{path.stem}",
                 "surface": "page",
                 "item": record["path"],
-                "owner": "C1",
+                "owner": PAGE_OWNER,
                 "source": "web/pages",
                 "note": flags,
             }
@@ -67,11 +111,11 @@ def api_routes(live: Path):
             if method.upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
                 continue
             if not path.startswith(API_PREFIXES):
-                owner = "C1"
+                owner = PAGE_OWNER
             else:
-                owner = owner_of(API_OWNERS, path, "C8")
-                if owner == "C8" and method == "post" and not path.rstrip("/").endswith("}"):
-                    owner = "C5"
+                owner = owner_of(API_OWNERS, path, FALLBACK)
+                if owner == FALLBACK and method == "post" and not path.rstrip("/").endswith("}"):
+                    owner = POST_COLLECTION_OWNER
             yield {
                 "id": f"API-{method.upper()}-{path}",
                 "surface": "api",
@@ -92,7 +136,7 @@ def hidden_routes(live: Path, known_ids: set[str]):
         if (method, path) in seen or f"API-{method}-{path}" in known_ids:
             continue
         seen.add((method, path))
-        owner = owner_of(API_OWNERS, path, "C8") if path.startswith(API_PREFIXES) else "C1"
+        owner = owner_of(API_OWNERS, path, FALLBACK) if path.startswith(API_PREFIXES) else PAGE_OWNER
         yield {
             "id": f"API-{method}-{path}",
             "surface": "ws" if route["kind"] == "ws" else "api",
@@ -115,7 +159,7 @@ def mcp_tools(live: Path):
             "id": f"MCP-{name}",
             "surface": "mcp",
             "item": name,
-            "owner": owner_of(MCP_OWNERS, name, "C8"),
+            "owner": owner_of(MCP_OWNERS, name, FALLBACK),
             "source": "registered",
             "note": "hidden from tools/list on the RC",
         }
@@ -124,7 +168,7 @@ def mcp_tools(live: Path):
             "id": f"MCP-{tool['name']}",
             "surface": "mcp",
             "item": tool["name"],
-            "owner": owner_of(MCP_OWNERS, tool["name"], "C8"),
+            "owner": owner_of(MCP_OWNERS, tool["name"], FALLBACK),
             "source": "tools/list",
             "note": "",
         }
@@ -134,25 +178,7 @@ def cli_commands(live: Path):
     for command in json.loads((live / "cli_commands.json").read_text()):
         name = command["name"]
         first = name.split(" ")[0]
-        owner = CLI_OWNERS.get(
-            first,
-            "C6"
-            if first
-            in {
-                "admin",
-                "query",
-                "catalog",
-                "snapshot",
-                "pull",
-                "push",
-                "schema",
-                "describe",
-                "stack",
-                "sync",
-                "metrics",
-            }
-            else "C8",
-        )
+        owner = CLI_OWNERS.get(first, CLI_DATA_OWNER if first in CLI_DATA_COMMANDS else FALLBACK)
         notes = (["hidden"] if command["hidden"] else []) + (
             ["options: " + " ".join(command["options"])] if command["options"] else []
         )
@@ -160,7 +186,7 @@ def cli_commands(live: Path):
             "id": f"CLI-{name.replace(' ', '.')}" if name else "CLI-root",
             "surface": "cli",
             "item": f"agnes {name}".strip(),
-            "owner": owner if name else "C6",
+            "owner": owner if name else CLI_ROOT_OWNER,
             "source": "cli",
             "note": "; ".join(notes),
         }
@@ -172,7 +198,7 @@ def flags(config: Path):
             "id": f"FLAG-{flag['name']}",
             "surface": "flag",
             "item": f"{flag['name']}={flag.get('value_label') if flag.get('value_label') is not None else flag['effective']}",
-            "owner": "C7",
+            "owner": FLAG_OWNER,
             "source": "server-config",
             "note": flag.get("source", ""),
         }
@@ -184,6 +210,11 @@ def main() -> None:
         "of the RC, each with an owning charter."
     )
     parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument(
+        "--owner-rules-out",
+        type=Path,
+        help="where to write the owner rules as JSON (default: $RUN/coverage/owner_rules.json, written on every run)",
+    )
     args = parser.parse_args()
     run = args.run_dir
     live = run / "coverage" / "live"
@@ -201,6 +232,8 @@ def main() -> None:
         writer = csv.DictWriter(handle, fieldnames=FIELDS)
         writer.writeheader()
         writer.writerows(rows)
+    rules_out = args.owner_rules_out or run / "coverage" / "owner_rules.json"
+    rules_out.write_text(json.dumps(owner_rules(), indent=1) + "\n")
     print(
         len(rows),
         "rows",

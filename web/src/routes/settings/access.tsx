@@ -7,6 +7,7 @@ import { myConnectionsApi } from '../../features/my-connections/api'
 import { accessSections } from '../../features/me-profile/sections'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { DetailPage, useLookNext } from '../../patterns'
+import { useFormSections } from '../../patterns/FormPage'
 
 export const Route = createFileRoute('/settings/access')({
   pendingComponent: SettingsPending,
@@ -28,6 +29,7 @@ function SettingsAccessRoute() {
     () => (mine.isError ? null : new Set((mine.data?.sources ?? []).map((source) => source.id))),
     [mine.data, mine.isError],
   )
+  const form = useFormSections()
 
   useEffect(() => {
     document.title = `Access — ${bootstrap.instance.name}`
@@ -46,7 +48,9 @@ function SettingsAccessRoute() {
         title: 'Access',
         subtitle: `What you can reach in ${brand}, and why.`,
       })}
-      sections={(profile) => accessSections({ profile, api, brand, access, connections })}
-    />
+      sections={(profile) => accessSections({ profile, api, brand, access, connections, form })}
+    >
+      {form.guard}
+    </DetailPage>
   )
 }

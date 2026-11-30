@@ -32,10 +32,11 @@ default.
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
-from typing import Optional, TypeVar
+from typing import Any, Optional, TypeVar
 
 ELEVATION_COOKIE = "agnes_elevation"
 
@@ -55,17 +56,27 @@ _elevation_caller: ContextVar[Optional[str]] = ContextVar("agnes_elevation_calle
 _T = TypeVar("_T")
 
 
-def run_unnarrowed(fn: Callable[[], _T]) -> _T:
+def _clear_narrowing() -> None:
     from app.auth import admin_gate, view_as
 
+    admin_gate._closed_subject.set(None)
+    view_as._active.set(None)
+    _elevation_paused.set(False)
+    _elevation_caller.set(None)
+
+
+def run_unnarrowed(fn: Callable[[], _T]) -> _T:
     def isolated() -> _T:
-        admin_gate._closed_subject.set(None)
-        view_as._active.set(None)
-        _elevation_paused.set(False)
-        _elevation_caller.set(None)
+        _clear_narrowing()
         return fn()
 
     return contextvars.copy_context().run(isolated)
+
+
+async def run_unnarrowed_async(make: Callable[[], Coroutine[Any, Any, _T]]) -> _T:
+    context = contextvars.copy_context()
+    context.run(_clear_narrowing)
+    return await asyncio.create_task(make(), context=context)
 
 
 def default_elevation() -> str:

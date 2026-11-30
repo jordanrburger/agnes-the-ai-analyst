@@ -141,6 +141,47 @@ def test_upsert_replaces_existing_row(repo):
     assert row["description"] == "updated"
 
 
+def test_create_refuses_an_existing_tool_id_and_leaves_the_row(repo):
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    assert (
+        repo.create(
+            tool_id="t1",
+            source_id="src1",
+            original_name="read_file",
+            exposed_name="first_name",
+            mode=PASSTHROUGH,
+            description="first",
+        )
+        is True
+    )
+    before = repo.get("t1")
+    assert (
+        repo.create(
+            tool_id="t1",
+            source_id="src1",
+            original_name="write_file",
+            exposed_name="second_name",
+            mode=PASSTHROUGH,
+            description="second",
+            enabled=False,
+        )
+        is False
+    )
+    assert repo.get("t1") == before
+    assert before["exposed_name"] == "first_name"
+
+
+def test_create_validates_mode_like_upsert(repo):
+    from src.repositories.tool_registry import MATERIALIZE
+
+    with pytest.raises(ValueError):
+        repo.create(tool_id="t1", source_id="src1", original_name="a", exposed_name="b", mode="bogus")
+    with pytest.raises(ValueError):
+        repo.create(tool_id="t1", source_id="src1", original_name="a", exposed_name="b", mode=MATERIALIZE)
+    assert repo.get("t1") is None
+
+
 def test_get_returns_none_for_missing_id(repo):
     assert repo.get("not-here") is None
 
@@ -180,6 +221,10 @@ def test_list_for_source_filters_and_excludes_other_sources(repo):
     src2_ids = {r["tool_id"] for r in repo.list_for_source("src2")}
     assert src1_ids == {"t1", "t2"}
     assert src2_ids == {"t3"}
+
+    repo.upsert(tool_id="t4", source_id="src1", original_name="a", exposed_name="a_copy", mode=PASSTHROUGH)
+    assert [r["tool_id"] for r in repo.list_named("src1", "a")] == ["t1", "t4"]
+    assert repo.list_named("src2", "a") == []
 
 
 def test_delete_removes_row(repo):

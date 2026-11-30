@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 export interface CodeTool {
   label: string
-  run: (value: string) => Promise<void>
+  run: (value: string) => Promise<string | void>
 }
 
 export interface CodeFieldProps {
@@ -18,14 +18,24 @@ export interface CodeFieldProps {
   compareTo?: string
   compareLabel?: string
   tools?: CodeTool[]
+  onValue?: (value: string) => void
 }
 
-function ToolButton({ tool, value }: { tool: CodeTool; value: string }) {
+function ToolButton({
+  tool,
+  value,
+  onValue,
+}: {
+  tool: CodeTool
+  value: string
+  onValue?: (value: string) => void
+}) {
   const [busy, setBusy] = useState(false)
   const run = async () => {
     setBusy(true)
     try {
-      await tool.run(value)
+      const next = await tool.run(value)
+      if (typeof next === 'string' && next !== value) onValue?.(next)
     } finally {
       setBusy(false)
     }
@@ -48,6 +58,7 @@ export default function CodeField({
   compareTo,
   compareLabel = 'Show changes',
   tools = [],
+  onValue,
 }: CodeFieldProps) {
   const [comparing, setComparing] = useState(false)
   const canCompare = compareTo !== undefined && compareTo !== value
@@ -94,7 +105,7 @@ export default function CodeField({
                 </ButtonInline>
               )}
               {tools.map((tool) => (
-                <ToolButton key={tool.label} tool={tool} value={value} />
+                <ToolButton key={tool.label} tool={tool} value={value} onValue={onValue} />
               ))}
             </span>
           )

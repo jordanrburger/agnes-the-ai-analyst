@@ -1,0 +1,2 @@
+### Changed
+- **New Copilot conversations no longer stay on a fixed lightweight model.** Every conversation without an explicitly chosen model now uses automatic model routing, including new private web chats, agent conversations and topics. A conversation that was started on the lightweight model keeps its history and switches to automatic routing with its next message. The lightweight conversation's model-discovery tool and its startup shortcut for the Agnes CLI are removed with it.

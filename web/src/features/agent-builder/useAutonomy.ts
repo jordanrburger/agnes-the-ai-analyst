@@ -315,6 +315,7 @@ export function useAutonomy(
     (facts.data?.runReview ?? 'off') !== 'off'
 
   return {
+    api,
     client,
     target,
     facts,

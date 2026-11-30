@@ -119,10 +119,12 @@ export const restoreArtifacts = (
 
 const WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
 
-export const overCapLabel = (count: number) => {
-  if (count <= MAX_ARTIFACTS) return ''
-  const extra = count - MAX_ARTIFACTS
-  return `${count} of ${MAX_ARTIFACTS} — remove ${WORDS[extra - 1] ?? String(extra)} to send`
+export const overCapLabel = (count: number, queued = 0) => {
+  const total = count + queued
+  if (total <= MAX_ARTIFACTS) return ''
+  const extra = total - MAX_ARTIFACTS
+  const held = queued > 0 ? ' with the queued message' : ''
+  return `${total} of ${MAX_ARTIFACTS}${held} — remove ${WORDS[extra - 1] ?? String(extra)} to send`
 }
 
 export const artifactWire = (items: readonly StagedArtifact[]) => items.map(({ ref }) => ({ ref }))

@@ -2,7 +2,7 @@ import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
 
 export const MIN_SHARE = 20
 export const MAX_SHARE = 80
-export const DEFAULT_SHARE = 40
+export const DEFAULT_SHARE = 45
 const KEY_STEP = 5
 const STORAGE_KEY = 'agnes.app-ask.share'
 
@@ -72,7 +72,7 @@ export function SplitHandle({
       aria-valuemax={MAX_SHARE}
       aria-valuenow={share}
       tabIndex={0}
-      className="tw:z-10 tw:h-1.5 tw:shrink-0 tw:cursor-ns-resize tw:touch-none tw:bg-transparent hover:tw:bg-muted focus-visible:tw:bg-muted"
+      className="tw:z-10 tw:flex tw:h-3 tw:shrink-0 tw:cursor-ns-resize tw:touch-none tw:items-center tw:justify-center tw:border-t tw:border-border tw:bg-background tw:hover:bg-muted tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
       onPointerDown={(event) => {
         if (event.button !== 0) return
         event.preventDefault()
@@ -91,6 +91,8 @@ export function SplitHandle({
         onChange(DEFAULT_SHARE)
         saveShare(DEFAULT_SHARE)
       }}
-    />
+    >
+      <span aria-hidden className="tw:h-1 tw:w-9 tw:rounded-full tw:bg-border" />
+    </div>
   )
 }

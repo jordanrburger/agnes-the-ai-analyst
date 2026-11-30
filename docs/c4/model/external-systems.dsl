@@ -130,10 +130,6 @@ huggingFaceHub = softwareSystem "Hugging Face Hub" "Model weights for the self-h
     tags "Vendor" "AI"
 }
 
-voiceModel = softwareSystem "Read-aloud voice model" "ZONOS3-Mini on Hugging Face at a pinned revision (or an internal mirror set in artifacts.read_aloud.model_url): two checksum-verified model files, about 1.1 GB, fetched once the first time audio is prepared." {
-    tags "Vendor" "AI"
-}
-
 packageIndex = softwareSystem "Python package index" "PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools." {
     tags "Vendor"
 }
@@ -206,11 +202,11 @@ x402Network = softwareSystem "x402 merchants and discovery" "Merchants selling a
     tags "Vendor"
 }
 
-e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can run turns in." {
+clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
     tags "Vendor"
 }
 
-clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
+appleAssociatedDomains = softwareSystem "Apple associated domains CDN" "Fetches /.well-known/apple-app-site-association from the artifacts host without credentials, caches it and gives it to iPhones that have the app, so artifact links open in it." {
     tags "Vendor"
 }
 

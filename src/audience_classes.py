@@ -163,9 +163,9 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> D
 
     - plain user dict: every class whose ``group_ids`` intersects the
       user's current group memberships (:func:`_group_based_classes`).
-    - admin user (the same god-mode check ``accessible_collection_ids``
-      applies, via ``app.auth.access.is_user_admin``): ALL classes of the
-      collection.
+    - admin user the admin bypass lets past document permissions
+      (``src.access_policy.is_admin_bypass``): ALL classes of the
+      collection, and the read is marked in the audit row.
     - a restricted ``Principal`` (``AgentPrincipal``,
       ``app.auth.session_principal.PRINCIPAL_TYPES``): default is the
       LEAST-privileged class only (the last entry of the ordered list) — an
@@ -194,16 +194,18 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> D
 
     admin = False
     if user_id:
-        from app.auth.access import is_user_admin
-        from src.rbac import _credential_surface
+        from src.access_policy import is_admin_bypass
 
-        admin = is_user_admin(user_id) and _credential_surface(caller) == "all"
+        admin = is_admin_bypass(caller)
 
     for collection_id in collection_ids:
         classes = class_map.get(collection_id)
         if not classes:
             continue
         if admin:
+            from src.audit_context import note_admin_bypass
+
+            note_admin_bypass(collections=[collection_id])
             result[collection_id] = frozenset(name for name, _ in classes)
         elif user_id:
             result[collection_id] = _group_based_classes(user_id, classes)

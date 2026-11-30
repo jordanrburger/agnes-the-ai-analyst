@@ -29,7 +29,7 @@ def approvals_env(tmp_path, monkeypatch, pg_engine):
 
     table_registry_repo().register(id="subs_tbl", name="subs", source_type="local", query_mode="local")
     profile_repo().save(
-        "subs",
+        "subs_tbl",
         {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]},
     )
     create_metric(metric_repo())
@@ -298,7 +298,7 @@ def test_approval_survives_reprojecting_the_same_document_and_lapses_on_change(a
         id="arr_tbl", name="arr_subs", source_type="local", query_mode="local", bucket="RAW", source_table="SUBS"
     )
     profile_repo().save(
-        "arr_subs",
+        "arr_tbl",
         {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]},
     )
     mirrored_id = "git/repo-a/retail/arr"

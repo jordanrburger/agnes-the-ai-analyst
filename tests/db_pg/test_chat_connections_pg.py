@@ -13,9 +13,10 @@ pytestmark = pytest.mark.pg_only
 
 SIGNED_IN = "src_crm"
 OTHER_TEAM = "src_payroll"
+TOKEN_TWIN = "src_crm_token"
 
 
-def _source(source_id: str, *members: str) -> str:
+def _source(source_id: str, *members: str, auth_method: str = "oauth", url: str | None = None) -> str:
     from src.repositories import (
         mcp_source_oauth_clients_repo,
         mcp_sources_repo,
@@ -29,8 +30,8 @@ def _source(source_id: str, *members: str) -> str:
         id=source_id,
         name=source_id.removeprefix("src_"),
         transport="http",
-        url=f"https://{source_id}.example.com/mcp",
-        auth_method="oauth",
+        url=url or f"https://{source_id}.example.com/mcp",
+        auth_method=auth_method,
         scope="per_user",
     )
     tool_registry_repo().upsert(
@@ -108,6 +109,9 @@ def test_the_agent_offers_the_next_step_for_each_case(world):
     connect = _card(world, session, source_id=SIGNED_IN)
     assert connect["kind"] == "connect" and connect["attach"] is True
     assert parse_qs(urlparse(connect["href"]).query) == {"origin": ["chat"], "session": [session.id]}
+    _source(TOKEN_TWIN, "owner1", auth_method="bearer", url=f"https://{SIGNED_IN}.example.com/mcp")
+    token = _card(world, session, source_id=TOKEN_TWIN)
+    assert (token["kind"], token["redirect"], token["oauth_setup_href"]) == ("connect", False, None)
     assert _card(world, session, service="payroll")["kind"] == "request_access"
     unknown = _card(world, session, service="Notion")
     assert (unknown["kind"], unknown["admin"], unknown["href"]) == ("not_registered", False, "/admin/mcp-sources")
@@ -248,24 +252,31 @@ def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselve
         assert response.status_code == 200, response.text
         return response.json()
 
-    shared_with_nobody = in_browser()
-    in_chat = _card(world, session, source_id=SIGNED_IN)
-    assert (in_chat["kind"], in_chat["admin"]) == (shared_with_nobody["kind"], False) == ("request_access", False)
-    assert (shared_with_nobody["admin"], shared_with_nobody["href"]) == (True, f"/admin/mcp-sources/{SIGNED_IN}")
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+
+    def in_paused_browser() -> dict:
+        return world.client.get(
+            "/api/v1/chat-connections/card",
+            params={"source_id": SIGNED_IN, "session": session.id},
+            headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"},
+        ).json()
+
+    not_set_up = in_browser()
+    setup = f"/admin/mcp-sources/{SIGNED_IN}"
+    assert (not_set_up["kind"], not_set_up["admin"], not_set_up["href"]) == ("setup_needed", True, setup)
+    assert _card(world, session, source_id=SIGNED_IN) == not_set_up
+    paused = in_paused_browser()
+    assert (paused["kind"], paused["admin"], paused["href"]) == ("setup_needed", False, "/settings/access#admin-mode")
     listed = world.client.get("/api/v1/chat-connections", params={"session": session.id}, headers=admin).json()
     assert listed["can_register"] is True
     assert {c["source_id"]: c["state"] for c in listed["connections"]}[SIGNED_IN] == "no_access"
 
     crm_team = user_groups_repo().get_by_name(f"team-{SIGNED_IN}")["id"]
     set_member_access(SIGNED_IN, group_ids=[crm_team], allow_writes=False, actor_id="admin1")
-    assert (in_browser()["admin"], in_browser()["href"]) == (True, None)
-    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
-
-    paused = world.client.get(
-        "/api/v1/chat-connections/card",
-        params={"source_id": SIGNED_IN, "session": session.id},
-        headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"},
-    ).json()
+    assert (in_browser()["kind"], in_browser()["admin"], in_browser()["href"]) == ("request_access", True, None)
+    in_chat = _card(world, session, source_id=SIGNED_IN)
+    assert (in_chat["kind"], in_chat["admin"]) == ("request_access", False)
+    paused = in_paused_browser()
     assert (paused["kind"], paused["admin"]) == ("request_access", False)
     filed = world.client.post(
         "/api/v1/connection-access-requests", json={"source_id": SIGNED_IN, "session_id": session.id}, headers=admin
@@ -276,6 +287,11 @@ def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselve
     )
     assert approved.status_code == 200, approved.text
     assert in_browser()["kind"] == "connect"
+    _source(TOKEN_TWIN, "admin1", auth_method="bearer", url=f"https://{SIGNED_IN}.example.com/mcp")
+    token = world.client.get(
+        "/api/v1/chat-connections/card", params={"source_id": TOKEN_TWIN, "session": session.id}, headers=admin
+    ).json()
+    assert (token["kind"], token["redirect"], token["oauth_setup_href"]) == ("connect", False, setup)
 
 
 def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_agent_run_can(world):

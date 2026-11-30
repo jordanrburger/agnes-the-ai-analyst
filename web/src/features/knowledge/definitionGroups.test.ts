@@ -144,7 +144,7 @@ describe('kinds in the list', () => {
   )
 
   it('labels each kind plainly', () => {
-    expect(kinds.map((r) => r.kindLabel)).toEqual(['Metric', 'Term', 'Ready answer'])
+    expect(kinds.map((r) => r.kindLabel)).toEqual(['Metric', 'Term', 'Certified query'])
   })
 
   it('gives every kind its own tone and glyph', () => {

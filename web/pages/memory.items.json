@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Items you receive",
+    "title": "Company memory I get",
     "chrome": "app",
     "guard": "corporate_memory_v2",
     "admin": false

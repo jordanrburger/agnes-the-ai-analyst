@@ -16,7 +16,7 @@ services:
       # - ./custom-connectors:/app/connectors/custom:ro  # Tier A: AI-generated connectors
     env_file: .env
     labels:
-      com.datadoghq.ad.checks: '{"openmetrics":{"init_config":{},"instances":[{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_chat_first_token_seconds":"chat.first_token_seconds"},{"agnes_chat_model_start_seconds":"chat.model_start_seconds"},{"agnes_sharepoint_content_stale_seconds":"sharepoint.content_stale_seconds"},{"agnes_sharepoint_content_unsynced":"sharepoint.content_unsynced"},{"agnes_sharepoint_acl_stale_seconds":"sharepoint.acl_stale_seconds"},{"agnes_sharepoint_crawl_stalled":"sharepoint.crawl_stalled"}],"rename_labels":{"role":"process_role"},"histogram_buckets_as_distributions":true,"collect_counters_with_distributions":true,"min_collection_interval":30,"timeout":10},{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_http_request_duration_seconds":"http.request.duration"},{"agnes_http_requests":"http.requests"}],"rename_labels":{"role":"process_role"},"exclude_labels":["replica"],"exclude_metrics_by_labels":{"status":["^[^5]"]},"collect_histogram_buckets":false,"min_collection_interval":30,"timeout":10},{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_artifact_searches":"artifact.searches"},{"agnes_search_model_calls":"search.model_calls"}],"rename_labels":{"role":"process_role"},"exclude_labels":["replica"],"collect_histogram_buckets":false,"min_collection_interval":30,"timeout":10}]}}'
+      com.datadoghq.ad.checks: '{"openmetrics":{"init_config":{},"instances":[{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_chat_first_token_seconds":"chat.first_token_seconds"},{"agnes_chat_model_start_seconds":"chat.model_start_seconds"},{"agnes_sharepoint_content_stale_seconds":"sharepoint.content_stale_seconds"},{"agnes_sharepoint_content_unsynced":"sharepoint.content_unsynced"},{"agnes_sharepoint_acl_stale_seconds":"sharepoint.acl_stale_seconds"},{"agnes_sharepoint_crawl_stalled":"sharepoint.crawl_stalled"}],"rename_labels":{"role":"process_role"},"histogram_buckets_as_distributions":true,"collect_counters_with_distributions":true,"min_collection_interval":30,"timeout":10},{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_http_request_duration_seconds":"http.request.duration"},{"agnes_http_requests":"http.requests"}],"rename_labels":{"role":"process_role"},"exclude_labels":["replica"],"exclude_metrics_by_labels":{"status":["^[^5]"]},"collect_histogram_buckets":false,"min_collection_interval":30,"timeout":10},{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_artifact_searches":"artifact.searches"},{"agnes_search_model_calls":"search.model_calls"},{"agnes_artifact_live_phase_seconds":"artifact.live_phase_seconds"},{"agnes_workflow_runs_open":"workflow.runs_open"},{"agnes_workflow_runs_oldest_open_age_seconds":"workflow.runs_oldest_open_age_seconds"},{"agnes_workflow_outcomes_unknown":"workflow.outcomes_unknown"},{"agnes_workflow_sweep_duration_seconds":"workflow.sweep_duration_seconds"},{"agnes_workflow_tick_duration_seconds":"workflow.tick_duration_seconds"},{"agnes_workflow_schedule_slots_skipped":"workflow.schedule_slots_skipped"}],"rename_labels":{"role":"process_role"},"exclude_labels":["replica"],"collect_histogram_buckets":false,"min_collection_interval":30,"timeout":10}]}}'
     environment:
       - DATA_DIR=/data
       # The tag this deployment follows, exactly as the image reference below
@@ -319,41 +319,6 @@ services:
       # default matches the default chat.docker_image tag. Same fail-closed
       # posture as the token: an empty prefix rejects every create.
       - CHAT_SANDBOX_IMAGE_PREFIX=${CHAT_SANDBOX_IMAGE_PREFIX:-agnes-chat-sandbox}
-      # kai-sandbox gateway (`/e2b/*`, services/apps_runner/kai_sandbox_gateway.py):
-      # the kai-agent turn engine's `keboola` sandbox backend runs its chat
-      # sandboxes as containers of KAI_SANDBOX_IMAGE on this host instead of
-      # E2B microVMs (docs/cloud-chat.md → "Sandbox backend: E2B or local
-      # Docker"). Off unless the key is set. The key MUST match ^e2b_[0-9a-f]+$
-      # (the engine's SDK refuses any other shape client-side) and equal the
-      # engine's SANDBOX_KEBOOLA_API_KEY. Soft-defaults for the same reason as
-      # APPS_RUNNER_TOKEN above; an empty key fails every gateway call closed.
-      - KAI_SANDBOX_GATEWAY_KEY=${KAI_SANDBOX_GATEWAY_KEY:-}
-      - KAI_SANDBOX_IMAGE=${KAI_SANDBOX_IMAGE:-}
-      # Per-agent sandbox templates (agent execution profiles): JSON
-      # {"<template>": "<image>"}; when set, an unmapped templateID is refused.
-      - KAI_SANDBOX_IMAGES=${KAI_SANDBOX_IMAGES:-}
-      - KAI_SANDBOX_DEFAULT_TEMPLATE=${KAI_SANDBOX_DEFAULT_TEMPLATE:-}
-      - KAI_SANDBOX_NETWORK=agnes-kai-sandbox
-      - KAI_SANDBOX_MEM_LIMIT=${KAI_SANDBOX_MEM_LIMIT:-}
-      - KAI_SANDBOX_CPUS=${KAI_SANDBOX_CPUS:-}
-      # The rest of the gateway's knobs. Listed for the same reason as
-      # APPS_RUNNER_DOCKER_TIMEOUT above — with no `env_file`, a value an
-      # operator puts in .env otherwise never reaches this process, so the
-      # knob is dead however well it is documented and unit-tested. Empty
-      # means "use the code's default" in every case.
-      - KAI_SANDBOX_PIDS_LIMIT=${KAI_SANDBOX_PIDS_LIMIT:-}
-      - KAI_SANDBOX_STATE_DIR=${KAI_SANDBOX_STATE_DIR:-}
-      - KAI_SANDBOX_DEFAULT_TIMEOUT_S=${KAI_SANDBOX_DEFAULT_TIMEOUT_S:-}
-      - KAI_SANDBOX_PAUSED_MAX_AGE_S=${KAI_SANDBOX_PAUSED_MAX_AGE_S:-}
-      - KAI_SANDBOX_READY_TIMEOUT_S=${KAI_SANDBOX_READY_TIMEOUT_S:-}
-      - KAI_SANDBOX_PROXY_READY_TIMEOUT_S=${KAI_SANDBOX_PROXY_READY_TIMEOUT_S:-}
-      - KAI_SANDBOX_ENVD_PORT=${KAI_SANDBOX_ENVD_PORT:-}
-      # Warm pool: how many pre-started sandbox containers to keep so a chat's
-      # first turn is a rename instead of a container start. 0 (the default)
-      # is off — each spare holds its share of the host's memory whether or
-      # not anyone chats, so it is sized per deployment.
-      - KAI_SANDBOX_WARM_POOL=${KAI_SANDBOX_WARM_POOL:-}
-      - KAI_SANDBOX_SPARE_MAX_AGE_S=${KAI_SANDBOX_SPARE_MAX_AGE_S:-}
       - DATA_DIR=/data
       - STATE_DIR=${STATE_DIR:-}
       # This sidecar configures logging itself (services/apps_runner/__main__.py)
@@ -394,14 +359,6 @@ services:
     # DOCKER_GID is set, the same fail-safe posture as the empty token.
     group_add:
       - "${DOCKER_GID:-999}"
-    # NOT on `agnes-apps`. It reaches every container it manages through the
-    # Docker socket and opens no socket to one, so being on the apps' bridge
-    # bought nothing and cost the thing AGN-001 is about: an app running its
-    # author's code could reach the one process holding that socket. Leaving
-    # it off closes that for apps still on the old bridge too — they are not
-    # migrated by an upgrade, only by their next deploy. `agnes-kai-sandbox`
-    # stays: the sandbox gateway does reach each sandbox's envd by IP.
-    networks: [default, agnes-kai-sandbox]
     restart: unless-stopped
     mem_limit: 512m
     cpus: 0.25
@@ -497,6 +454,7 @@ services:
       # only — the metadata endpoints and the private ranges below stay
       # denied, which is what keeps the Docker-socket sidecar out of reach.
       - EGRESS_ALLOW_HOSTS=*
+      - EGRESS_ALLOW_PORTS=80,443
       - EGRESS_LISTEN=0.0.0.0:3128
       - EGRESS_BLOCK_PRIVATE=1
     networks: [default, agnes-dataapps-internal]
@@ -515,45 +473,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-
-  # Development stand-in for the kai-agent turn engine, which lives outside
-  # this repository — so `chat.provider: kai-agent` had no way to be exercised
-  # locally at all, and the frame path it drives (renderer included) could
-  # only be tested by hand. Speaks the engine's SSE contract with scripted
-  # turns; no model, no key, no database. See docs/kai-agent-local-dev.md.
-  #
-  # NOT named `kai-agent`: that name belongs to the real engine, which a
-  # deployment runs as a compose service of its own (see the
-  # customer-instance module's docker-compose.kai-agent.yml overlay), and
-  # which the default `chat.kai_agent_url` (http://kai-agent:3000) therefore
-  # resolves to with no configuration at all. A fixture must not squat the
-  # production name: compose merges same-named services across the files in
-  # COMPOSE_FILE and the overlay would inherit the `command` below, launching
-  # the real engine image as this stub. Local dev points at the stub with
-  # `AGNES_CHAT_KAI_AGENT_URL` instead — one env var in a flow that already
-  # sets `KAI_HOST_JWT_SECRET`; see docs/kai-agent-local-dev.md.
-  #
-  # Gated behind its own profile too, so it can never appear in a stack that
-  # did not ask for it by name. NEVER enable this profile in production: it
-  # answers every turn with a canned script.
-  kai-agent-stub:
-    build: .
-    command: python -m services.kai_engine_stub
-    profiles: ["kai-stub"]
-    environment:
-      # Must match the Agnes process, or the stub rejects the host-minted
-      # session JWT exactly as the real engine would. Soft-default (`:-`)
-      # rather than required (`:?`): compose validates interpolation for the
-      # whole file before filtering profiles, so a hard requirement here
-      # would break every `docker compose up` that never selects this
-      # profile (the lesson from the apps-runner token, rolled back in #1007).
-      - KAI_HOST_JWT_SECRET=${KAI_HOST_JWT_SECRET:-}
-      - KAI_HOST_JWT_ISSUER=${KAI_HOST_JWT_ISSUER:-agnes}
-      - KAI_HOST_JWT_AUDIENCE=${KAI_HOST_JWT_AUDIENCE:-kai-agent}
-      # Pause between SSE records — the interleaving is the thing under
-      # observation, so it defaults to human-visible rather than instant.
-      - KAI_STUB_STEP_DELAY=${KAI_STUB_STEP_DELAY:-0.35}
-    restart: unless-stopped
 
   computers-runner:
     build: .
@@ -679,10 +598,3 @@ networks:
   agnes-dataapps-internal:
     name: agnes-dataapps-internal
     internal: true
-  # Bridge the kai-sandbox gateway's containers join (docs/cloud-chat.md →
-  # "Sandbox backend: E2B or local Docker"). apps-runner is attached so it can
-  # reach each sandbox's envd by IP; deliberately NOT `internal` — the sandbox
-  # reaches the LLM broker over the deployment's public origin exactly as an
-  # E2B sandbox does, and in-sandbox package installs need the internet.
-  agnes-kai-sandbox:
-    name: agnes-kai-sandbox

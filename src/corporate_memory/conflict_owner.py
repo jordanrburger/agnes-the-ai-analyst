@@ -7,7 +7,7 @@ from sqlalchemy.engine import Connection
 
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
-from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
+from src.repositories.memory_signals_pg import ARTIFACT_COMMENT_SOURCE, ORIGIN_EXPLICIT_CAPTURE
 
 RESOLVE_CONFLICT = "resolve_conflict"
 OWNER_UPDATE = "update"
@@ -159,9 +159,13 @@ def _reaches_only_the_organisation(proposal: dict[str, Any], item_ids: Sequence[
     return all(i is not None for i in found) and organisation_wide(proposal, [i for i in found if i is not None])
 
 
+def owner_words(origin: Any, source: Any) -> bool:
+    return origin == ORIGIN_EXPLICIT_CAPTURE and source != ARTIFACT_COMMENT_SOURCE
+
+
 def _from_note(proposal: dict[str, Any]) -> bool:
     stored = (proposal.get("payload") or {}).get(STATEMENT_AUTHOR_KEY)
-    return isinstance(stored, dict) and stored.get("origin") == ORIGIN_EXPLICIT_CAPTURE
+    return isinstance(stored, dict) and owner_words(stored.get("origin"), stored.get("source"))
 
 
 def decision_owner(proposal: dict[str, Any], *, conn: Connection | None = None) -> str | None:

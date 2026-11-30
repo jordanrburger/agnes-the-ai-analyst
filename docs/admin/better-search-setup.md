@@ -25,6 +25,16 @@ An agent can run these steps with the `agnes-search-setup` skill.
 | The customer's own server (vLLM, text-embeddings-inference, another server with the OpenAI embeddings shape) | Only to that server | The same keys as above |
 | A vendor API | Yes, to the vendor | The same keys. Not verified yet; the vendor must answer the OpenAI embeddings shape |
 
+What a change costs, and how to leave each variant:
+
+| Variant | Cost of changing the model to or from it | How to turn it off |
+|---|---|---|
+| Built-in `bge-m3` | Artifacts are embedded again while `better_search` is on. Collection chunks are embedded again when the vector length differs from the new model (`bge-m3` has 1024 numbers, `bge-small` 384) | `search.embeddings.builtin_model: bge-small`; artifact search alone: `better_search` off |
+| Built-in `bge-small` | The same rule | `better_search` off for artifact search; there is no lighter built-in model |
+| Our GPU, through the model gateway | The same rule, plus the time the server needs for the whole backlog | Empty `search.embeddings.url` and `.model`, and `search.reranker.url` and `.model` when a re-ranker is set (it keeps receiving queries and passages otherwise), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
+| The customer's own server | The same rule | The same steps |
+| A vendor API | Artifacts are embedded again with the vendor model while `better_search` is on, so their text goes to the vendor. Collection chunks go there only when their vector has another length than the model's; a vector of the same length stays | The same steps |
+
 An endpoint serves artifact search and collections at once. There is no separate
 setting for collections. The table applies to Postgres app-state instances only:
 the frozen DuckDB backend ignores the endpoint and always uses `bge-small`.
@@ -35,13 +45,38 @@ the frozen DuckDB backend ignores the endpoint and always uses `bge-small`.
 |---|---|---|
 | Model server host on the allowlist | `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, written by the `llm_base_url_host_allowlist` input of the `customer-instance` module | `host:port`. Whoever runs the server sets it, never an admin in the UI. Checked on save and before every call |
 | Embeddings address, model, dimensions | `search.embeddings.*` | Editable in `/admin/server-config` (Integrations → Artifact search) or with `agnes admin config apply`. Both url and model: with only one, search uses words only |
-| Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only |
+| Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only. With it, artifact search re-ranks its best candidates (`top_n`), and so does Collections search once `features.collections_rerank` is on (off by default: the text of those passages goes to the re-ranker, so turn it on only after the ranking harness of ADR 0015 has run on both corpora). A failing model leaves the order as it was |
 | API key of the model server | Vault row `search/api_key` | `agnes admin search-key set --value-stdin`, never part of a config file |
 | The artifact switch | `features.better_search` | Gates artifact indexing and search only. Collections use the model as soon as it is set |
+
+## The pgvector step
 
 The `vector` extension is optional. Without it, the artifact section vectors are
 kept as arrays and each app process ranks them in memory, up to
 `search.memory_max_sections`. Collection vectors are plain arrays in every case.
+
+On a database whose section column is still an array, the index sweep converts
+it to the `vector` type once `better_search` is on and a model is set. The sweep
+creates the extension itself when the Postgres server offers it; when the server
+does not, nothing is converted or deleted: the column stays an array and the sweep
+keeps indexing stale artifacts into it. A search or an indexed artifact
+queues the sweep, so the conversion can start without anyone running a command. It deletes every row of the section index, changes the column
+type and, for a model of up to 2,000 dimensions, builds the HNSW index; a larger
+model converts without the index. The artifacts are embedded again afterwards. A
+database that created the section column as `vector` (the extension could be
+created when the table was made) skips the deletion. No code path converts the
+column back to arrays, so a rollback of the model or of `better_search` does not
+undo it. A person approves it for the named instance before `better_search` goes
+on there.
+
+`agnes admin search-models check --throughput` times the model in use and gives
+hours for the collection backlog only. For artifacts it shows
+`artifacts_to_index` (up to 1000, only with the switch on) and no hours, and that
+number counts only the artifacts that are stale now: before the conversion it can
+be zero while every artifact is about to be embedded again. Take the number of
+live artifacts on the instance as an upper bound of the rebuild: trashed
+artifacts and imports in progress are not indexed. Run the check again once the
+new model is set to get that model's chunks per second.
 
 ## Steps
 
@@ -82,7 +117,7 @@ kept as arrays and each app process ranks them in memory, up to
    hours the rest would take.
 6. For artifact search, turn on `better_search` in `/admin/server-config`, or with
    `features: {better_search: true}` in the same file. It is a rollout switch, off
-   by default and separate from the model settings: a model alone never makes
+   by default (an instance created from the instance module starts with it on) and separate from the model settings: a model alone never makes
    artifact search semantic. Turn it on as part of a staged rollout, not as a
    side effect of the model setup (see
    [`feature-flags.md`](../feature-flags.md)).
@@ -123,5 +158,6 @@ model it has. Run the evaluation again before keeping the new model.
 Artifact search: turn the switch off. Search goes back to matching words and the
 index stays unused. Everything else: empty `search.embeddings.url` and `.model` to
 use the built-in model again (collection chunks are embedded again when the
-vector length differs, artifacts when `better_search` is on), or set
+vector length differs, artifacts when `better_search` is on), and empty
+`search.reranker.url` and `.model` to stop re-ranking, or set
 `builtin_model: bge-small` for the lighter model.

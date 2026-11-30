@@ -113,6 +113,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 
+from app.api._plain_name import is_plain_name, plain_name
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
 from app.resource_types import ResourceType
@@ -904,11 +905,6 @@ def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | 
     """
     from src.connection_specs import validate_connection_config
 
-    if source_type == "claude_enterprise":
-        from app.switches import switch_value
-
-        if not switch_value("claude_enterprise_analytics"):
-            raise HTTPException(status_code=409, detail="claude_enterprise_analytics_disabled")
     cfg = config or {}
     if not cfg:
         try:
@@ -1216,6 +1212,7 @@ async def create_connection(
     ``confirm_connection_change: true`` to apply. See
     :func:`_guard_default_repoint`.
     """
+    body = body.model_copy(update={"name": plain_name(body.name)})
     repo = await run_in_threadpool(source_connections_repo)
     if await run_in_threadpool(repo.get_by_name, body.name) is not None:
         raise HTTPException(status_code=409, detail="connection_name_exists")
@@ -1381,6 +1378,15 @@ def _update_connection_under_lease(
     existing_row = repo.get(connection_id)
     if existing_row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
+    if body.name is not None:
+        stored = existing_row.get("name") or ""
+        try:
+            name = None if body.name == stored else plain_name(body.name)
+        except HTTPException:
+            if body.name.strip() != stored.strip() or is_plain_name(stored):
+                raise
+            name = None
+        body = body.model_copy(update={"name": name})
     if body.name is not None:
         existing = repo.get_by_name(body.name)
         if existing is not None and existing["id"] != connection_id:
@@ -2808,12 +2814,9 @@ async def _test_claude_enterprise_connection(row: dict[str, Any]) -> dict[str, A
     """Connectivity check for a ``source_type='claude_enterprise'`` row: one minimal usage request
     with the stored key. A refused key and a missing key get their own sentence; the upstream text
     goes to the log only."""
-    from app.switches import switch_value
     from connectors.claude_enterprise.client import AnalyticsApiError, AnalyticsClient
     from connectors.claude_enterprise.settings import DEFAULT_BASE_URL
 
-    if not switch_value("claude_enterprise_analytics"):
-        return {"ok": False, "error": "Claude Enterprise usage sync is switched off on this instance."}
     api_key = await run_in_threadpool(connection_secrets_repo().get, row["id"])
     if not api_key:
         return {"ok": False, "error": "No API key is stored for this connection yet."}

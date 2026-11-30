@@ -45,13 +45,13 @@ describe('ProseView — states', () => {
     expect(screen.getByText('Failed to load')).toBeInTheDocument()
   })
 
-  it('renders nothing for a failure with no failed node', () => {
-    const { container } = view(
+  it('says the page failed to load when there is no failed node', () => {
+    view(
       'x',
       { failed: undefined },
       { isPending: false, isError: true, error: new ApiError('boom', 500) },
     )
-    expect(container).toBeEmptyDOMElement()
+    expect(screen.getByText(/Couldn't load this page\./)).toBeInTheDocument()
   })
 })
 
@@ -205,7 +205,7 @@ describe('ProseView — document', () => {
 
   it('opens an absolute link in a new tab without an opener', () => {
     view('[docs](https://example.com/x)')
-    const link = screen.getByRole('link', { name: 'docs' })
+    const link = screen.getByRole('link', { name: /^docs\b/ })
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   })

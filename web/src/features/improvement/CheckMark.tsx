@@ -1,4 +1,5 @@
 import { InfoTip, StatusMark, type StatusTone } from '../../patterns'
+import { autopilotOn } from './autopilot'
 import { checkState, type CheckKind, type CheckSubject } from './check-state'
 
 const CHECK_TONES: Record<Exclude<CheckKind, 'not_checked'>, StatusTone> = {
@@ -19,7 +20,7 @@ export const CheckMark = ({
   withReason?: boolean
 }) => {
   const state = checkState(proposal)
-  if (state.kind === 'not_checked') return null
+  if (autopilotOn() || state.kind === 'not_checked') return null
   return (
     <span className="tw:inline-flex tw:flex-col tw:gap-1">
       <span className="tw:inline-flex tw:items-center tw:gap-1">

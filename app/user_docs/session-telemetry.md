@@ -137,6 +137,27 @@ notice comes from what the last `agnes update` found, so it stops after you run
 `agnes telemetry enable`, and it is not repeated when you resume or compact a
 session.
 
+## Which Claude account a session ran under
+
+Claude Code reports the Claude organization it was signed in to. {{ brand }}
+uses it to label each Claude Code session as run under your company's **Claude
+Enterprise organization**, under **another account** (for example a personal
+subscription), or under **no account** (an API key, Bedrock or Vertex). Your
+[Activity center](/me/activity) shows the split for the period as **Claude
+account**, and the `claude_account` column of the `agnes_sessions` table holds
+`enterprise_org`, `other_account` or `no_account`. The organization id itself is
+not shown to you. Sessions from before the label existed, uploaded sessions,
+sessions from other tools and sessions whose client was signed in but reported
+no organization are not labelled: the column is empty and the Activity center
+counts them as **Not labelled**.
+
+An administrator names the Enterprise organization with
+`session_telemetry.enterprise_organization_ids` in `/admin/server-config`: the
+organization's UUID, shown in Claude under **Settings › Account ›
+Organization ID**.
+Until it is set, sessions that name an organization stay unlabelled, and
+sessions without one are still **No account**.
+
 ## When Claude Code sends nothing
 
 When the helper fails, Claude Code sends no telemetry at all and reports it
@@ -159,7 +180,7 @@ the helper script on the next `agnes telemetry enable` or `agnes update`.
 ## Check that it arrives
 
 `enabled: True` in `agnes telemetry status` only says that the clients are set
-up on this machine. When your administrator has turned on quiet telemetry,
+up on this machine. Unless your administrator has turned off quiet telemetry,
 `agnes telemetry status` also asks {{ brand }} when your telemetry last
 arrived and prints `last received: <time>`, or `last received: never` when
 none has.
@@ -190,12 +211,12 @@ them; the session stays listed with its token counts, models, timing and which
 tools, skills and subagents it used. See
 [Privacy and your data](/documentation/privacy-and-your-data).
 
-When your administrator has turned on *Apply the workspace export policy to
-telemetry*, a session started in a workspace whose
-`"session_content_export"` is `false` is marked private the same way as it starts.
-Content sent in the seconds before the mark is erased by it, not prevented. This
-covers only that workspace, and sessions in other folders are unaffected:
-`agnes telemetry status` says what applies in the folder you run it from.
+When your workspace policy sets `"session_content_export"` to `false`, a
+session started there is marked private as it starts. Content sent in the
+seconds before the mark is erased by it, not prevented. This covers only that
+workspace, and sessions in other folders are unaffected: `agnes telemetry
+status` says what applies in the folder you run it from. Agnes servers support
+this policy; `agnes update` installs the workspace hook that applies it.
 
 ### Cowork
 
@@ -211,8 +232,8 @@ marked private from inside it.
 
 You, in your [Activity center](/me/activity), and the administrators of this
 {{ brand }} instance, in their session overviews. Your sessions show up
-attributed to you because the token is yours. When your administrator has
-turned it on, **Download** on a session in the Activity center saves it as a
+attributed to you because the token is yours. Unless your administrator has
+turned it off, **Download** on a session in the Activity center saves it as a
 JSONL file, the same format an uploaded session has; nobody else can download
 your sessions there.
 
@@ -223,7 +244,7 @@ category labels and values are also available in an accessible data table.
 
 When your administrator has turned on session analysis, a session that has
 been quiet for 30 minutes is analysed like an uploaded one: what the task was,
-whether it succeeded and, with corporate memory on, the moments where you
+whether it succeeded and, with company memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is
 analysed once. See [Privacy and your data](/documentation/privacy-and-your-data).
 
@@ -237,7 +258,7 @@ and the tile then says what share of your sessions it counts (for example
 
 ## For administrators: is it arriving?
 
-With the `telemetry_health` switch on in [Instance settings](/admin/server-config),
+With the `telemetry_health` switch on (the default; [Instance settings](/admin/server-config)),
 the menu of the [Telemetry](/admin/telemetry) page opens **Telemetry health**.
 It answers three questions for one period (the last hour, 24 hours, 7 or 30
 days), and every section covers the same minutes:

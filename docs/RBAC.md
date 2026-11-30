@@ -57,7 +57,7 @@ agent's owner, each `granted_by` granter, a non-owner caller
 (`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
 a table through an agent or an app that they could not read directly.
 A person on a stack-scoped credential (an `agnes init` token, an MCP connector,
-the kai-agent web chat) is held to the same god-mode-free rule for the tables on
+the web chat) is held to the same god-mode-free rule for the tables on
 these two paths, admins included: an admin there reads the tables derived from the
 collections they created or are granted, not every collection's. The collections
 and their files still follow admin god-mode on that credential.
@@ -449,15 +449,8 @@ once: the Library (both `/library`'s index and each collection's own
 `/library/{slug}` page — an admin-only-visible row on the index carries a
 "Not shared with you" note, so an admin can tell it apart from an ordinary
 grant at a glance), the chat agent's `collections_*`/`knowledge_search`
-tools, and the `agnes pull` knowledge artifacts. An instance whose expectation is
-"what an admin uploads is for the whole workspace" can opt into
-`library.auto_share_admin_uploads: true` (env
-`AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS`; default false): a collection an
-admin creates via the Library/API is then granted to `Everyone` at creation.
-The grant is an ordinary `resource_grants` row — visible in `/admin/access`
-and revocable per collection in the Share dialog. Scope is deliberately
-narrow: non-admin uploads stay private, and chat file drops (which create
-private one-file artifacts through a separate path) are never auto-shared.
+tools, and the `agnes pull` knowledge artifacts. A collection an admin
+creates is private to them like anyone else's until they share it.
 
 ---
 
@@ -655,14 +648,13 @@ visibility (`src/rbac.py::can_access_table`, `get_accessible_tables`, which
 then returns the stack-resolved list instead of the admin sentinel, and
 `get_accessible_ids`), the marketplace plugins knowledge search searches,
 decision rights (`src/company_decisions/rights.py::user_holds_rights`) and
-the owner-or-admin checks on collections. A paused admin is then filtered by
-every [table access policy](table-access-policies.md#the-admin-bypass) like
+the owner-or-admin checks on collections all ask it, so a paused admin is
+filtered by every [table access policy](table-access-policies.md#the-admin-bypass) like
 an analyst, the same way a `surface='stack'` PAT already is, sees only the
 tables, plugins and collections their groups reach, reads the usage tables
 and hidden data packages only as their groups allow, and
 `GET /api/me/effective-access` shows them that stack-resolved, filtered
-view. With the switch off those paths follow Admin membership and the
-credential surface alone, as before. `tests/test_admin_elevation.py`
+view. `tests/test_admin_elevation.py`
 ratchets the direct `is_user_admin` and `is_admin_bypass` calls under
 `app/` and `src/` to the modules that hold them today (`require_admin`,
 curation, the pause toggle, admin pages and actions), so a new read path
@@ -749,7 +741,7 @@ who does not own the app, even if that admin is also a collaborator. The
 credential it issues carries the app owner's identity for 24 hours, so an agent
 token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
 draft on such a token but returns a URL with no credential. The app's owner and a
-collaborator who is not an admin keep both routes on their own connector and Kai
+collaborator who is not an admin keep both routes on their own connector and sandbox
 tokens, and a browser session and a stack PAT are unchanged.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
@@ -781,10 +773,7 @@ Admin god-mode on grants does not apply (ADR
 [0012](adr/0012-native-sandbox-foundation-mcp.md)). The one existing opening
 is a read-only admin route the broker replays under `chat_broker_admin_reads`.
 Co-sessions (participant intersection), agent sessions (`AgentPrincipal`) and
-channel threads never carry an admin identity at all. The embedded kai
-engine's tool token (`app/auth/run_identity.py`, `KAI_ENGINE`) carries no such
-claim, so a kai-engine chat's tools already act with the person's admin rights
-on the `stack` surface; nothing below changes that.
+channel threads never carry an admin identity at all.
 
 The person's admin status is reported separately from the chat's: `GET
 /api/me` (`whoami`) and `server_info` carry `person_is_admin` beside
@@ -793,23 +782,168 @@ the chat acts without their admin rights (`require_admin`, and
 `access_denied_detail` for a grant check such as Build apps) instead of "not
 enabled for your account".
 
-With the `chat_admin_reads` rollout switch on (needs `chat_broker_admin_reads`),
+With `chat_broker_admin_reads` on,
 `app.auth.admin_gate.chat_admin_reads_open` lifts the closure for one request
 when all hold: the method is GET or HEAD; the token is a plain identity token
 (`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
 that session is the person's own single-person web chat (surface `web`, not a
 co-session, no channel thread, not delegated, not an action-mode or workflow
-step, its user is the token's subject, and no agent or the person's own
-unrestricted agent). `AdminGateClosedMiddleware` and the token resolver ask
+step, its user is the token's subject) and its agent has admin tools on for
+that person (`src/agent_admin_tools.py`): an agent the person owns that is not
+narrowed (every mode `all`), with **Admin tools** turned on in its agent panel
+(`PUT /api/me/preferences/admin-tools/agents/{agent_id}`, stored per person and
+agent in `user_agent_admin_tools`). A person's default agent starts with them
+on, every other agent with them off, and a session with no agent follows the
+default agent; a narrowed agent or someone else's agent never has them. The
+same predicate decides admin writes and the broker's replay of read-only admin
+routes for the sandbox CLI, so the switch takes effect on the next request; the
+conversation's tool list and the agent's instructions follow on the next
+message (the Copilot session's context fingerprint carries the effective state,
+and a turn note tells the agent: on, read only, off on this instance, off, or
+not available for this agent). The outside-content observer keeps classifying a
+conversation's tool results while admin tools are off, so turning them back on
+does not skip content it read in the meantime. `AdminGateClosedMiddleware` and the token resolver ask
 this one function, so the CLI's replays and the tools' calls agree, and the
 `agnes-foundation` listing shows the admin tools marked read-only. The data
-surface stays `stack`. Any other method keeps the closure, so changes that need
-admin rights, including a grant check that only admin god-mode satisfies, are
-refused from a chat in every case: the chat's approval card is decided inside
-the sandbox, and a process the agent starts can reach the broker without it,
-so the card is not a server-side guarantee for an admin write. Each tool call
-writes `mcp.tool_call` with `params.chat_session_id`; a brokered CLI read
-writes its rows with `client_kind` `broker` and `params.broker_session_id`.
+surface stays `stack`. Each tool call writes `mcp.tool_call` with
+`params.chat_session_id`; a brokered CLI read writes its rows with
+`client_kind` `broker` and `params.broker_session_id`.
+
+Any other method keeps the closure unless admin changes from a chat are
+available. The runner's approval card inside the sandbox is not a
+server-side guarantee, because a process the agent starts can reach the broker
+without it. So a write is decided on the server, as described next (ADR
+[0019](adr/0019-chat-admin-delegation.md)).
+
+#### Categories and defaults
+
+When admin changes from a chat are available (they need
+`chat_broker_admin_reads` on and are unavailable while
+`data_apps.allow_same_origin` is on), every admin write from an eligible chat
+falls into one category. Each category has a policy read live from
+`chat_admin_policy.<category>` in `instance.yaml` (one switch each,
+`chat_admin_policy_<category>`, see [`feature-flags.md`](feature-flags.md)):
+`allow` runs it at once, `ask` holds it for the person, `deny` refuses it. The
+classification is the exact route table in `src/chat_admin_categories.py`
+(`ROUTE_CATEGORIES`), with `POST /api/jobs` classified by the job kind, so a
+new admin route fails `tests/test_chat_admin_categories.py` until it has a
+category.
+
+| Category | Default | Covers |
+|---|---|---|
+| `data_apps` | allow | create, change, deploy, restart and configure data apps, including creating one when Build apps comes only from the Admin role |
+| `tables` | allow | register, edit and sync tables and their metadata |
+| `jobs_routine` | allow | job kinds that only add or refresh |
+| `knowledge` | allow | corporate memory items, reviews, triage |
+| `semantic` | allow | semantic sources, links, metrics, certified queries |
+| `other_peoples_content` | ask | admin authority over other people's content (a setting only; no route maps here yet) |
+| `ownership_transfers` | ask | moving an agent, artifact or data app to another person |
+| `authority_graph` | ask | grants, group membership, Admin designation, data packages |
+| `accounts` | ask | people, service accounts, token revocation |
+| `secrets_and_sign_in` | ask | vault, connection and source secrets, sign-in configuration |
+| `instance_config` | ask | server configuration and switches |
+| `audit_trail` | ask | audit retention and export settings |
+| `deletes_and_purges` | ask | deletes, purges, garbage collection, and a job enqueue whose payload asks for a reset (`brain-pages-sync` with `reset: true`, the same check the job runs) |
+| `other_admin` | ask | every other admin write, including running and deploying scripts |
+
+#### The fixed core
+
+No policy opens these; the middleware answers 403 with "This cannot be done
+from a chat. Make the change yourself in the web app." A category set to
+`deny` answers "Your administrator does not let a chat make `<category>`
+changes. Make the change yourself in the web app."
+
+1. Break-glass super-admin authority: routes behind `require_transcript_access`
+   or `require_audit_log_access`, and `require_super_admin` routes while
+   super-admin mode is on (read live, so the answer follows the mode).
+2. Durable credentials: routes behind `require_session_token`, plus
+   `reset-password`, `set-password` and an invite through `POST /api/users`.
+3. Person-only actions: routes behind `require_human_credential` or
+   `require_own_person_credential`, or that call `_refuse_sandbox(` or
+   `person_agent_credential(` inline, which includes this feature's own
+   decision and clearing routes.
+4. Routes behind `require_admin_all_surface`, which answer 403 on a chat's
+   `stack` surface anyway.
+5. No self-escalation: a write to `chat_admin_policy`, `chat_admin_trust`,
+   `features.approval_levels`, `chat.broker_admin_reads`,
+   `data_apps.allow_same_origin` or `auth.allowed_domain` through
+   `POST /api/admin/server-config` or `POST /api/admin/configure`. A patch
+   that touches one of them is refused whole.
+
+#### Evaluation
+
+Deny, then ask, then allow; the most restrictive answer wins. A change is
+`ask` even when its category is `allow` while any of these holds:
+
+- the conversation is tainted (below);
+- the request uses an outside value (below);
+- it widens the calling chat's own reach: a grant to a group the person is in,
+  adding the person to a group, an ownership transfer naming the person, any
+  `authority_graph` route without a specific rule, or a write to an MCP source
+  listed in `trusted_connectors`;
+- the body cannot be parsed, or one of the checks fails (it fails to `ask`).
+
+Eligibility is the person's own single-person web chat (the same session
+admin reads accept), a live session, an admin person, a Postgres
+backend and a vault key; anything else gets today's refusal and no record.
+
+#### Trusted sources, taint and the value check
+
+Everything the model reads is classified where it passes the broker's model
+leg (`app/chat/outside_observer.py`, `app/chat/outside_content.py`). Trusted:
+Agnes's own data and tools, the person's own messages and uploads, connectors
+in `chat_admin_trust.trusted_connectors`, mail whose senders are all in
+`chat_admin_trust.trusted_email_domains` (default: the sign-in domains) from a
+connector in `mail_connectors`, and web pages and repositories under
+`chat_admin_trust.trusted_web_prefixes`. Everything else is untrusted,
+including a tool nobody classified. Reading untrusted content taints the
+conversation for the rest of it, and every `allow` becomes `ask`. Only the
+person can lift that, with **I have checked the content** (`POST
+/api/chat/sessions/{id}/outside-content/clear`, browser-only); clearing the
+chat's context also clears it.
+
+The value check (`app/chat/outside_values.py`) records, per conversation, the
+emails, hosts, identifiers and UUIDs that first appeared in untrusted results,
+as 8-byte truncated SHA-256 hashes of the first 256 KiB, at most 20,000 per
+conversation (reaching the cap fails closed). A request that carries one of
+them in a path, query or non-free-text body field goes to the card, unless the
+person typed it. Clearing the taint does not clear the values. It does not stop
+a paraphrased or re-encoded value, or a value the model assembled; see the ADR
+for the residual risks.
+
+#### The card, the trace and the routes
+
+An `ask` answers the chat `202` with `X-Agnes-Admin-Change: <id>` and holds the
+exact request, encrypted, for `chat.approval_timeout_seconds` (default 300). The
+card is rendered on the server and decided only by the person's browser session
+(`POST /api/chat/admin-changes/{id}/decision` with the shown digest: **Run it**
+or **Don't run**). A decision on a stale digest is 409, a second **Run it** is
+409 and nothing runs twice. Limits: three pending per conversation, ten per
+person, 20 holds per conversation per hour, a declined digest refused for ten
+minutes, three declines pause `ask` in that conversation for 30 minutes, bodies
+up to 64 KiB of JSON or empty.
+
+The chat's clients answer the agent at once and do not hold the call while the
+card waits, so no engine's per-call limit (`chat.per_tool_call_seconds`, which
+the Copilot engine applies to every MCP call and the sandbox applies to every
+command) can cut a change the person has not decided yet. A foundation tool
+answers `409 admin_change_waiting_on_card` with the request id and tells the
+agent to follow it with `admin_change_wait` (one wait of up to 25 seconds per
+call); the `agnes` CLI exits `2` with the same id and `agnes chat admin-change
+wait <id>` waits up to 50 seconds. When the person decides after the agent
+stopped checking, its next message starts with what happened to each card it
+was waiting on (`app/chat/admin_change_outcomes.py`: ran, declined, expired or
+did not complete, the last five in 48 hours).
+
+Every `allow` writes an admin change record, `chat.admin_change.run` with
+`policy=allow` and the category, a row in the conversation, one notification
+per turn, and an entry in `GET /api/me/admin-changes`. The six routes are in
+`app/api/chat_admin_changes.py`: the decision, `GET /api/chat/admin-changes/{id}`
+(the chat's long poll for the result), the per-conversation and per-person
+lists, and the outside-content state and clear routes. While admin changes from a chat
+are unavailable, every one of them answers `404 chat_admin_writes_disabled`,
+and so do `agnes chat admin-change wait` and the `admin_change_wait` tool that
+read through them.
 
 ---
 
@@ -828,6 +962,9 @@ typed into it. Two things change, and nothing more:
    rights that only a super admin hands out. A content admin keeps seeing
    Agnes usage: sessions, turns, tokens, cost, tools, adoption, the
    leaderboard and issue reports.
+3. **Full data access** (reading past a table's row policy and a document's
+   SharePoint permission) is a third right a super admin hands out, and
+   nobody holds it without a grant. See [Full data access](#full-data-access).
 
 **Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
 existing grants, `is_user_admin`, token scopes and directory mappings
@@ -916,6 +1053,57 @@ open to every signed-in person with their own session or personal access
 token; an agent, a service account or a chat or MCP credential is refused. The
 `super_admin_required` refusals on the artifact routes carry a `hint` that
 points there.
+
+### Full data access
+
+`full_data_access` is a third `ResourceType` of the same kind as the two rights
+below (family *capability*, `offered_on_access=False`, a singleton), granted
+only by a super admin through `guard_right_grant`, and it makes its holders
+protected accounts like the other two. It differs in one way: **a super admin
+does not hold it implicitly**. A super admin can grant it, also to themselves;
+the grant row is the record, and granting is audited like the other rights.
+
+With super admin mode on, the row-policy and document bypass holds only for a
+person with the right (`app/auth/super_admin.py::holds_full_data_access`, read
+by `src/access_policy.py::is_admin_bypass`, which also decides the SharePoint
+document read scope). Every other admin is filtered by [table access
+policies](table-access-policies.md#the-admin-bypass) and by their own
+SharePoint permissions, like any user. The grant bypass is a separate decision
+and stays: through `admin_reach`, an admin still sees and manages every table
+and collection without a package grant, and still edits a policy. The paths
+that read rows past a policy need the right too: the five policy preview
+routes (`app/api/admin.py`), `POST /api/query/hybrid`, and the direct `bq.`,
+`sf.`, `kbc.` and `dbx.` paths of `/api/query`, where an admin without the
+right is refused a policied target with the `*_path_policied` reason, exactly
+like an analyst. The routes refuse with `403 full_data_access_required`
+(`app/auth/access.py::require_full_data_access`). With super admin mode off
+nothing changes: `Admin` keeps the bypass. Every audit row written while a
+request reads past a policy or a document permission carries
+`params.admin_bypass` naming the tables or collections
+(`src/audit_context.py::note_admin_bypass`), in either mode: the policied
+tables of a query, a direct `bq.`, `sf.`, `kbc.` or `dbx.` path, `POST
+/api/query/hybrid` and the five preview routes, and the collections a
+SharePoint document read, a tiered collection's audience classes or a file
+preview passed. A read with no request has no audit row to carry the mark: a
+workflow run owned by an admin reads past a policy unmarked, because
+`src/workflows/data_sources.py` runs the query outside a request. The catalog
+profile route (`GET /api/catalog/profile/{table}`) does not use the bypass: it
+withholds the statistics of a policied table from an admin as from anyone. The
+hard boundary needs super admin mode.
+
+`full_data_access` is held only through a group whose members an admin chose.
+`holds_full_data_access` counts a membership only when its `source` is `admin`,
+`super_admin` or `cli_break_glass`; a member a directory sync, a Keboola or
+Okta sync, an owned group's owner or provisioning wrote does not hold it, and a
+grant to a group that has an owner or such a member is refused with `409
+unit_group_protected_right` (`refuse_full_data_access_on_unchosen_group`). An
+everyone-scoped grant does not count. The two older rights are unchanged. A
+holder who is not an admin gets nothing from the right: the bypass needs
+`admin_reach` as well.
+
+An admin writes row policies, so an admin can widen their own slice; that is an
+explicit change with a revision and an audit row. For SharePoint in document
+mode the boundary is hard, since Agnes cannot change SharePoint permissions.
 
 ### The two rights
 

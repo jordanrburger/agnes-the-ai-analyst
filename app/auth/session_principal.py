@@ -7,6 +7,16 @@ from typing import ClassVar, Union
 
 
 @dataclass(frozen=True)
+class ChannelAnswerPrincipal:
+    internal_tables_reachable: ClassVar[bool] = False
+
+    session_id: str
+    participant_user_ids: list[str]
+    participant_emails: list[str]
+    intersection: dict[str, frozenset[str]]
+
+
+@dataclass(frozen=True)
 class AgentPrincipal:
     """Auth subject of a live agent-scoped session (V1d).
 
@@ -49,6 +59,7 @@ class AgentPrincipal:
     caller_user_id: str | None = None
     caller_email: str | None = None
     action_mode: bool = False
+    channel_answer: bool = False
 
 
 @dataclass(frozen=True)
@@ -123,9 +134,10 @@ class MonitoringPrincipal:
     personal_email: str | None = None
 
 
-Principal = Union[AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal, MonitoringPrincipal]
+Principal = Union[ChannelAnswerPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal, MonitoringPrincipal]
 
 PRINCIPAL_TYPES: tuple[type, ...] = (
+    ChannelAnswerPrincipal,
     AgentPrincipal,
     DataAppViewerPrincipal,
     ChannelPrincipal,

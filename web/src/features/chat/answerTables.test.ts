@@ -9,6 +9,10 @@ import {
   writtenOut,
 } from './answerTables'
 import type { ToolPart } from './model'
+import {
+  allQueryAccessOffers,
+  queryAccessOffersOf,
+} from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 const lookup = (result: unknown, extra: Partial<ToolPart> = {}): ToolPart =>
@@ -116,6 +120,16 @@ describe('answer tables', () => {
     expect(both.get('s1')?.map((extra) => extra.kind)).toEqual(['table'])
     const alone = answerExtras([{ key: 's1', parts: [count] }], 'There are 1,204.')
     expect(alone.get('s1')?.[0]).toMatchObject({ kind: 'number', value: 1204 })
+    const metrics = (value: number) =>
+      `There are 1,204.\n\n\`\`\`agnes-view\n${JSON.stringify({ blocks: [{ type: 'metrics', items: [{ label: 'Sessions', value }] }] })}\n\`\`\``
+    expect(answerExtras([{ key: 's1', parts: [count] }], metrics(1204)).get('s1')).toBeUndefined()
+    expect(answerExtras([{ key: 's1', parts: [count] }], metrics(99)).get('s1')?.[0]?.kind).toBe(
+      'number',
+    )
+    const hidden = `There are 1,204.\n\n\`\`\`agnes-view\n${JSON.stringify({ blocks: [{ type: 'table', columns: [{ key: 'name' }], rows: [{ name: 'CZ', n: 1204 }] }] })}\n\`\`\``
+    expect(answerExtras([{ key: 's1', parts: [count] }], hidden).get('s1')?.[0]?.kind).toBe(
+      'number',
+    )
     const record = lookup(
       { columns: ['month', 'mrr'], rows: [['2026-10', 5]] },
       { tool_use_id: 'm' },
@@ -163,5 +177,135 @@ describe('spreadsheet exports', () => {
       'name,delta\n"\'=HYPERLINK(""x"")",-5\n\'@SUM(A1),-3.5\ntiny,-1e-7',
     )
     expect(tableTsv(table).split('\n')[1]).toBe('\'=HYPERLINK("x")\t-5')
+  })
+
+  it('draws no figure for a restricted result that is empty or all zero, and offers its package once', () => {
+    const row_scope = {
+      policied_tables: ['orders'],
+      restricted_tables: [
+        {
+          table: 'orders',
+          restricted_by: 'policy',
+          state: 'no_access',
+          request_access_packages: [{ slug: 'finance', name: 'Finance', url: 'https://x/p' }],
+        },
+      ],
+    }
+    const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
+    expect(answerTableOf(zero)).toBeNull()
+    expect(answerTableOf(lookup({ columns: ['n'], rows: [[7]], row_scope }))).not.toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
+    expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
+  })
+
+  it('draws no figure and offers no card for a restricted entry without packages', () => {
+    const row_scope = {
+      policied_tables: ['orders'],
+      restricted_tables: [{ table: 'orders', restricted_by: 'policy', state: 'no_access' }],
+    }
+    const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
+    expect(answerTableOf(zero)).toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([])
+    const labelled = lookup({ columns: ['region', 'n'], rows: [['EU', 0]], row_scope })
+    expect(answerTableOf(labelled)).toBeNull()
+    const partial = {
+      policied_tables: ['orders'],
+      restricted_tables: [{ table: 'orders', restricted_by: 'policy', state: 'partial' }],
+    }
+    const readable = lookup({
+      columns: ['status', 'code'],
+      rows: [['Pending', 0]],
+      row_scope: partial,
+    })
+    expect(answerTableOf(readable)).not.toBeNull()
+  })
+
+  it('reads the [restricted] lines of a Bash agnes query: no figure, and the package offered', () => {
+    const line = (table: string) =>
+      `[restricted] [{"table":"${table}","state":"no_access","card":"request","packages":[{"slug":"finance","name":"Finance"}]}]`
+    const grid = '┏━━━┓\n┃ n ┃\n┡━━━┩\n│ 0 │\n└───┘'
+    const sql = 'agnes query "SELECT COUNT(*) AS n FROM orders"'
+    const bash = (command: string, result: unknown) =>
+      lookup(result, { tool: 'Bash', args: { command } })
+
+    const unrestricted = bash(sql, grid)
+    expect(answerTableOf(unrestricted)).not.toBeNull()
+
+    const zero = bash(sql, `${grid}\n${line('orders')}`)
+    expect(answerTableOf(zero)).toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
+
+    const split = bash(sql, { stdout: grid, stderr: line('orders') })
+    expect(answerTableOf(split)).toBeNull()
+    expect(queryAccessOffersOf(split)).toHaveLength(1)
+
+    const several = bash(
+      'agnes describe orders',
+      `${line('orders')}\n[restricted] [not json]\n${line('budgets')}`,
+    )
+    expect(queryAccessOffersOf(several)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders', 'budgets'] },
+    ])
+
+    expect(queryAccessOffersOf(bash('cat notes.txt', line('orders')))).toEqual([])
+    expect(queryAccessOffersOf(bash(sql, '[restricted] [not json]'))).toEqual([])
+  })
+
+  it('reads row_scope from the sample of an MCP describe result', () => {
+    const describeResult = {
+      schema: { table_id: 'orders' },
+      sample: {
+        rows: [],
+        row_scope: {
+          restricted_tables: [
+            {
+              table: 'orders',
+              state: 'no_access',
+              request_access_packages: [{ slug: 'finance', name: 'Finance' }],
+            },
+          ],
+        },
+      },
+    }
+    const part = lookup(describeResult, {
+      tool: 'mcp__agnes__describe',
+      args: { table_id: 'orders' },
+    })
+    expect(queryAccessOffersOf(part)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
+  })
+
+  it('offers one card per package with the union of restricted tables not covered by an explicit card', () => {
+    const scope = (table: string) => ({
+      restricted_tables: [
+        { table, request_access_packages: [{ slug: 'finance', name: 'Finance' }] },
+      ],
+    })
+    const query = (id: string, table: string) =>
+      lookup({ columns: ['n'], rows: [[0]], row_scope: scope(table) }, { tool_use_id: id })
+    const offer = lookup(
+      {
+        status: 'shown',
+        package_access_card: {
+          kind: 'request_access',
+          destination: 'url',
+          package: { slug: 'finance', name: 'Finance', url: 'https://x/p' },
+          tables: [{ id: 'orders', name: 'orders', state: 'no_access' }],
+        },
+      },
+      { tool: 'mcp__agnes-foundation__package_access_offer', tool_use_id: 'o1' },
+    )
+    expect(allQueryAccessOffers([query('a', 'orders'), query('b', 'refunds')])).toMatchObject([
+      { offer: { slug: 'finance', tables: ['orders', 'refunds'] } },
+    ])
+    expect(
+      allQueryAccessOffers([query('a', 'orders'), query('b', 'refunds'), offer]),
+    ).toMatchObject([{ offer: { slug: 'finance', tables: ['refunds'] } }])
+    expect(allQueryAccessOffers([query('a', 'orders'), offer])).toEqual([])
   })
 })

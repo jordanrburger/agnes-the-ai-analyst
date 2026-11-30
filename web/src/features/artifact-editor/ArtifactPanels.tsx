@@ -42,6 +42,7 @@ export function ArtifactPanels({
     Promise.all([
       queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId), exact: true }),
       queryClient.invalidateQueries({ queryKey: ['artifact-viewer', artifactId] }),
+      queryClient.invalidateQueries({ queryKey: KEYS.contentsPages(artifactId) }),
     ])
   const closeShare = () => {
     setExtraDirty(false)

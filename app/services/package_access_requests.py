@@ -23,7 +23,7 @@ MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = (0.5, 1.5)
 OPEN_STATUSES = ("pending", "opened")
 SHOWN_STATUSES = ("pending", "opened", "declined")
-_PLACEHOLDERS = ("package", "package_id", "table", "user_email", "reason")
+_PLACEHOLDERS = ("package", "package_slug", "package_id", "table", "user_email", "reason")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -82,12 +82,15 @@ def template_problem(template: str) -> str | None:
     return None
 
 
-def build_url(template: str, *, package: str, package_id: str, tables: Iterable[str], email: str, reason: str) -> str:
+def build_url(
+    template: str, *, package: str, package_slug: str, package_id: str, tables: Iterable[str], email: str, reason: str
+) -> str:
     problem = template_problem(template)
     if problem:
         raise RequestRefused(409, "access_request_destination_invalid", problem)
     values = {
         "package": package,
+        "package_slug": package_slug,
         "package_id": package_id,
         "table": ",".join(tables),
         "user_email": email,
@@ -178,7 +181,8 @@ def form_url(row: dict, package: dict, email: str) -> str | None:
     try:
         return build_url(
             url_template(),
-            package=package["slug"],
+            package=package["name"],
+            package_slug=package["slug"],
             package_id=package["id"],
             tables=list(row["tables"] or []),
             email=email,
@@ -250,7 +254,8 @@ def create_request(
     if mode == URL:
         link = build_url(
             url_template(),
-            package=package["slug"],
+            package=package["name"],
+            package_slug=package["slug"],
             package_id=package["id"],
             tables=new_tables,
             email=email,

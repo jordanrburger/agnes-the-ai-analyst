@@ -79,6 +79,7 @@ class StepClaim:
     tool_forbidden: dict[str, list[str]] = field(default_factory=dict)
     loan: dict[str, Any] | None = None
     network: tuple[str, ...] = ()
+    data: dict[str, Any] | None = None
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -102,6 +103,7 @@ class StepClaim:
                 "tool_forbidden": self.tool_forbidden,
                 "loan": self.loan,
                 "network": list(self.network),
+                "data": self.data,
             },
         }
 
@@ -130,6 +132,9 @@ class StepClaim:
             network = body.get("network") or []
             if not isinstance(network, list) or not all(isinstance(h, str) for h in network):
                 return None
+            data = body.get("data")
+            if data is not None and not isinstance(data, dict):
+                return None
             return cls(
                 agent_id=agent_id,
                 run_id=str(body["run_id"]),
@@ -150,6 +155,7 @@ class StepClaim:
                 tool_forbidden={str(k): [str(x) for x in v] for k, v in forbidden.items()},
                 loan=body.get("loan") if isinstance(body.get("loan"), dict) else None,
                 network=tuple(network),
+                data=data,
             )
         except (KeyError, TypeError, ValueError):
             return None

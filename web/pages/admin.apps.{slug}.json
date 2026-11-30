@@ -1,0 +1,18 @@
+{
+  "path": "/admin/apps/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "App",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "data_app",
+    "guard": "data_apps"
+  },
+  "gate": {
+    "seed": "data-app-admin",
+    "settleMs": 1500
+  }
+}

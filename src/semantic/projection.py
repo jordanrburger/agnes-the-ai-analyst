@@ -1394,6 +1394,50 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
     return report
 
 
+def model_keys(document: dict) -> set[str]:
+    return {_model_key(m) for m in document.get("semantic_model") or [] if isinstance(m, dict)}
+
+
+def models_outside(document: dict, keys: set[str]) -> list[dict]:
+    return [m for m in document.get("semantic_model") or [] if isinstance(m, dict) and _model_key(m) not in keys]
+
+
+def dropped_models(previous: dict, current: dict) -> list[dict]:
+    return models_outside(previous, model_keys(current))
+
+
+def prune_dropped_tables(previous: dict, current: dict, *, source: str, source_ref: str | None) -> None:
+    dataset_links = load_dataset_links()
+    snapshot = RegistrySnapshot()
+    candidates = _stored_model_candidates(source, source_ref)
+
+    def tables(document: dict) -> set[str]:
+        return {
+            _column_table_id(dataset, source, _stored_model_id(candidates, model), dataset_links, snapshot)
+            for model in document.get("semantic_model") or []
+            if isinstance(model, dict)
+            for dataset in model.get("datasets") or []
+            if isinstance(dataset, dict)
+        }
+
+    dropped = tables(previous) - tables(current)
+    if not dropped:
+        return
+    claims = _sibling_column_claims(source, source_ref, set(), dataset_links, snapshot)
+    if claims is None:
+        logger.warning(
+            "Semantic projection (%s/%s): skipping the column prune for %d dropped table(s) — sibling claims "
+            "unavailable.",
+            source,
+            source_ref,
+            len(dropped),
+        )
+        return
+    _prune_columns(
+        _column_source(source), {table: set() for table in dropped}, keep_by_table=claims, source_ref=source_ref
+    )
+
+
 def _sibling_column_claims(
     source: str,
     source_ref: str | None,

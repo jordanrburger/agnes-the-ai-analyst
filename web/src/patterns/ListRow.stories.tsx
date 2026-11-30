@@ -71,6 +71,24 @@ export const TwoLineTitle: Story = {
   ),
 }
 
+export const Byline: Story = {
+  render: () => (
+    <div style={{ maxWidth: 560, padding: '0 8px' }}>
+      <ListRow
+        byline="Access request · 3 days ago"
+        mark={<KindTile kind="page" size={28} />}
+        title="Lea Moreau wants to open Hiring plan 2027"
+        note="You own this artifact"
+        action={
+          <Button variant="secondary" size="small">
+            Approve
+          </Button>
+        }
+      />
+    </div>
+  ),
+}
+
 export const Selected: Story = {
   render: () => (
     <Column>

@@ -21,6 +21,8 @@ export type PanelSpec =
   | { name: 'correction_confirm'; correctionId: string }
   | { name: 'question_ask'; askId: string }
   | { name: 'owner_digest' }
+  | { name: 'app_signal'; slug: string; signalId: string }
+  | { name: 'agent_flag'; flagId: string }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
   Partial<Pick<NotificationItem, 'target_type' | 'body'>>
@@ -33,6 +35,8 @@ export const QUESTION_ASK_TARGET = 'memory_question_ask'
 export function requestsHref(requestId: string): string {
   return `/admin/agents/requests#request-${encodeURIComponent(requestId)}`
 }
+
+const APP_VIEW_PATH = /^\/apps\/view\/([^/?#]+)/
 
 const THREAD_HASH = /^#rv-thread-([A-Za-z0-9_-]+)$/
 const REPLY_HASH = /^#rv-reply-([A-Za-z0-9_-]+)$/
@@ -104,6 +108,15 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   }
   if (item.kind === 'artifact_share') {
     return { name: 'share', artifactId, openUrl: item.url ?? null }
+  }
+  if (item.kind === 'agent_flag') {
+    return { name: 'agent_flag', flagId: artifactId }
+  }
+  if (item.kind === 'data_app_signal') {
+    const slug = APP_VIEW_PATH.exec(item.url ?? '')?.[1]
+    const signalId = artifactId.slice(artifactId.indexOf(':') + 1)
+    if (!slug || !signalId) return null
+    return { name: 'app_signal', slug: decodeURIComponent(slug), signalId }
   }
   return null
 }

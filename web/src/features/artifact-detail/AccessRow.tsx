@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { ListRow } from '../../patterns'
-import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { useNarrow } from '../../patterns/useNarrow'
 
 export interface AccessRowProps {
   title: ReactNode
@@ -12,7 +12,7 @@ export interface AccessRowProps {
 }
 
 export function AccessRow({ actions, ...row }: AccessRowProps) {
-  const stacked = useNarrow(SPLIT_QUERY)
+  const stacked = useNarrow('(max-width: 1023px)')
   const text = (
     <ListRow interactive={false} clamp={99} {...row} action={stacked ? undefined : actions} />
   )

@@ -92,11 +92,15 @@ def test_an_external_reporter_files_and_replays_return_the_first_result(env, mon
     assert [(r["via"]["name"], r["external_reporter"]) for r in queue] == [
         ("The fake connector", {"name": "Ana Outside"})
     ]
+    searched = env["client"].get("/api/admin/issues", params={"q": "ana OUTSIDE"}, headers=env["admin"]).json()
+    assert [r["id"] for r in searched["data"]] == [report["id"]]
     detail = _detail(env, report["id"])
     assert detail["via"]["name"] == "The fake connector"
     assert detail["external_reporter"] == {"name": "Ana Outside"}
+    assert detail["created_by_deleted"] is False
     (comment,) = detail["comments"]
     assert comment["author_kind"] == "reporter" and comment["author_id"] is None
+    assert comment["author_deleted"] is None
     assert comment["author_display_name"] == "Ana Outside" and comment["via"] == {"name": "The fake connector"}
 
 

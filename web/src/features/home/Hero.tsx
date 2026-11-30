@@ -1,8 +1,10 @@
-import { Card, DashboardHero, Link } from '@keboola/design'
+import { Card, DashboardHero } from '@keboola/design'
 import { KindTile, Note } from '../../patterns'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseHtml, type ServerSanitizedHtml } from '../../patterns/ProseView'
 import { ScrollToButton } from './parts'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface SupportPart {
   text: string | null
@@ -93,9 +95,14 @@ export function Hero({ name, brand, brandShort, onboarded, overviewHtml, support
         <Note tone="neutral" heading="Support">
           {support.map((part, index) =>
             part.href ? (
-              <Link key={index} href={part.href}>
+              <AppLink
+                key={index}
+                href={part.href}
+                external={!part.href.startsWith('mailto:')}
+                className={TEXT_LINK}
+              >
                 {part.text}
-              </Link>
+              </AppLink>
             ) : (
               <span key={index}>{part.text}</span>
             ),

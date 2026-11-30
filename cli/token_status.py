@@ -113,14 +113,25 @@ def service_account_renewal_hint(slug: str) -> str:
     )
 
 
+def format_duration(days: float) -> str:
+    seconds = abs(days) * 86400.0
+    if seconds >= 86400:
+        n, unit = round(abs(days)), "day"
+    elif seconds >= 3600:
+        n, unit = int(seconds // 3600), "hour"
+    elif seconds >= 60:
+        n, unit = int(seconds // 60), "minute"
+    else:
+        return "less than a minute"
+    return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
+
+
 def format_nudge(days_left: float, *, service_account: Optional[str] = None) -> str:
     """One-line stderr warning. `days_left` may be negative (already expired)."""
     action = service_account_renewal_hint(service_account) if service_account else "run `agnes auth login` to renew"
     if days_left <= 0:
         return f"agnes: token has expired — {action}."
-    n = max(1, round(days_left))
-    plural = "day" if n == 1 else "days"
-    return f"agnes: token expires in {n} {plural} — {action}."
+    return f"agnes: token expires in {format_duration(days_left)} — {action}."
 
 
 def format_status_line(token: str, *, now: Optional[datetime] = None) -> str:
@@ -138,12 +149,8 @@ def format_status_line(token: str, *, now: Optional[datetime] = None) -> str:
     if left is None:
         return f"valid until {date_str}"
     if left <= 0:
-        n = max(1, round(-left))
-        plural = "day" if n == 1 else "days"
-        return f"expired {n} {plural} ago ({date_str})"
-    n = max(1, round(left))
-    plural = "day" if n == 1 else "days"
-    return f"valid until {date_str} ({n} {plural})"
+        return f"expired {format_duration(left)} ago ({date_str})"
+    return f"valid until {date_str} ({format_duration(left)})"
 
 
 def _marker_path():

@@ -60,6 +60,7 @@ import {
   leftOutOf,
   leftOutText,
   outcomeLine,
+  allowedText,
   partialToast,
   personOutcomes,
   savePreview,
@@ -77,7 +78,7 @@ import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { pluralize, pluralWord } from '../../patterns/pluralize'
+import { pluralWord } from '../../patterns/pluralize'
 import { AccessEndField } from '../artifact-detail/AccessEndField'
 import { addPersonProblem } from '../artifact-detail/access'
 import { endSavedText, hasEnded } from '../artifact-detail/accessEnds'
@@ -605,12 +606,14 @@ export function ShareDialog({
           'error',
         )
       } else if (left.length > 0) {
-        toast(partialToast(left, !unchanged || hadExtras), 'warning')
-      } else if (approval) {
         toast(
-          `${pluralize(approval.approve_data.length, 'person', 'people')} can now see the numbers.`,
-          'success',
+          approval
+            ? `${allowedText(approval.approve_data.length)} ${partialToast(left, true)}`
+            : partialToast(left, !unchanged || hadExtras),
+          'warning',
         )
+      } else if (approval) {
+        toast(allowedText(approval.approve_data.length), 'success')
         setSavedAll(true)
       } else {
         toast(

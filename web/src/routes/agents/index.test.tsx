@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { AgentIndexRow } from '../../features/agents-list/model'
 import { whenShort } from '../../features/agents-list/when'
+import { SPLIT_QUERY } from '../../patterns/useNarrow'
 import { createAppRouter } from '../../router'
 
 const toastMock = vi.hoisted(() =>
@@ -23,6 +24,10 @@ vi.mock('../../patterns/toast', async (original) => ({
 
 const conversation = (name: string) =>
   screen.findByRole('region', { name: `Conversation with ${name}` })
+
+beforeAll(async () => {
+  await import('../../features/agents-list/AgentChat')
+})
 
 beforeEach(() => {
   toastMock.mockReset()
@@ -66,6 +71,7 @@ function agent(overrides: Partial<AgentIndexRow>): AgentIndexRow {
     id: 'a1',
     slug: 'close-checker',
     name: 'Close checker',
+    listed: true,
     role: 'Flags unreconciled ledger lines',
     status: 'ready',
     is_default: false,
@@ -396,20 +402,21 @@ describe('AgentsPage', () => {
   it('opens the agent panel when the conversation asks for it', async () => {
     mount({}, '/agents?open=a2', true)
     await conversation('Pipeline digest')
-    expect(screen.queryByRole('radio', { name: /Files/ })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Pipeline digest' })).toBeNull()
     await userEvent.click(
       await within(await conversation('Pipeline digest')).findByRole('button', {
         name: 'Agent panel',
       }),
     )
-    expect(await screen.findByRole('radio', { name: /Files/ })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Pipeline digest' })).toBeInTheDocument()
   })
 
   it('hands focus back into the conversation when the panel closes', async () => {
     mount({}, '/agents?open=a2', true)
     const region = await conversation('Pipeline digest')
     await userEvent.click(await within(region).findByRole('button', { name: 'Agent panel' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Close agent panel' }))
+    await screen.findByRole('dialog', { name: 'Pipeline digest' })
+    await userEvent.keyboard('{Escape}')
     await waitFor(() =>
       expect(document.activeElement).toBe(
         within(region).getByRole('button', { name: 'Agent panel' }),
@@ -2090,7 +2097,7 @@ describe('AgentsPage landing', () => {
       'matchMedia',
       (query: string) =>
         ({
-          matches: query === '(max-width: 1023px)',
+          matches: query === SPLIT_QUERY,
           media: query,
           addEventListener: () => undefined,
           removeEventListener: () => undefined,
@@ -2133,7 +2140,7 @@ describe('AgentsPage landing', () => {
 })
 
 describe('AgentsPage paint gate', () => {
-  it('shows the agent list from a link before the conversation paints, holding back the rest', async () => {
+  it('loads the schedules with the agent list from a link, since the conversation waits on them', async () => {
     let scheduleCalls = 0
     window.history.replaceState(null, '', '/agents?open=a1')
     onTestFinished(() => window.history.replaceState(null, '', '/'))
@@ -2153,9 +2160,9 @@ describe('AgentsPage paint gate', () => {
       true,
     )
     expect(await screen.findByRole('link', { name: /Partner deal-desk/ })).toBeInTheDocument()
-    expect(scheduleCalls).toBe(0)
-    await conversation('Close checker')
     await waitFor(() => expect(scheduleCalls).toBe(1))
+    await conversation('Close checker')
+    expect(scheduleCalls).toBe(1)
   })
 
   it('keeps a conversation opened by slug in place until it paints', async () => {
@@ -2179,7 +2186,6 @@ describe('AgentsPage paint gate', () => {
     )
     const region = await conversation('Partner deal-desk')
     await screen.findByRole('link', { name: /Pipeline digest/ })
-    expect(scheduleCalls).toBe(0)
     expect(history.location.search).toContain('open=partner')
     expect(screen.getByRole('region', { name: 'Conversation with Partner deal-desk' })).toBe(region)
     await waitFor(() => expect(history.location.search).toContain('open=a4'))

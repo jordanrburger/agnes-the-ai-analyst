@@ -256,10 +256,10 @@
     });
   }
 
-  function screenshotBlocked() {
+  function onPathUnder(el, attr) {
     var paths = [];
     try {
-      paths = JSON.parse(dlg.getAttribute("data-no-screenshot-paths") || "[]");
+      paths = JSON.parse(el.getAttribute(attr) || "[]");
     } catch (e) {
       paths = [];
     }
@@ -267,6 +267,15 @@
     return paths.some(function (prefix) {
       return here.indexOf(prefix) === 0;
     });
+  }
+
+  function screenshotBlocked() {
+    return onPathUnder(dlg, "data-no-screenshot-paths");
+  }
+
+  function syncThreadNote() {
+    var note = document.getElementById("issue-thread-note");
+    if (note) note.hidden = onPathUnder(note, "data-withheld-paths");
   }
 
   function syncScreenshotBox() {
@@ -306,6 +315,7 @@
       var fallback = document.getElementById("issue-fallback");
       if (fallback) fallback.hidden = true;
       syncScreenshotBox();
+      syncThreadNote();
       dlg.style.display = "";
       dlg.classList.add("is-open");
       var title = document.getElementById("issue-title");

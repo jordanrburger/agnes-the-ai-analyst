@@ -104,6 +104,7 @@ class _H2Server:
         self.connections = 0
         self.release = asyncio.Event()
         self._live: list[tuple[h2.connection.H2Connection, asyncio.StreamWriter]] = []
+        self._responders: set[asyncio.Future] = set()
 
     async def start(self) -> int:
         self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
@@ -136,7 +137,9 @@ class _H2Server:
                 for event in conn.receive_data(data):
                     if isinstance(event, h2.events.RequestReceived):
                         path = dict(event.headers)[b":path"].decode()
-                        asyncio.ensure_future(self._respond(conn, writer, event.stream_id, path))
+                        task = asyncio.ensure_future(self._respond(conn, writer, event.stream_id, path))
+                        self._responders.add(task)
+                        task.add_done_callback(self._responders.discard)
                     elif isinstance(event, h2.events.DataReceived):
                         conn.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
                 writer.write(conn.data_to_send())

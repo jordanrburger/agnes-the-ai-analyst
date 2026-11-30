@@ -6,7 +6,23 @@ thin provider modules that only need these stdlib-only helpers.
 
 import logging
 import os
+import re
 from dataclasses import dataclass
+
+MAX_SENDER_ADDRESS_CHARS = 254
+_MAX_SENDER_LOCAL_PART_CHARS = 64
+_SENDER_DOMAIN_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def valid_sender_address(value: object) -> bool:
+    from src.workflows.mail_send import valid_address
+
+    if not isinstance(value, str) or len(value) > MAX_SENDER_ADDRESS_CHARS or not valid_address(value):
+        return False
+    local_part, _, domain = value.rpartition("@")
+    return len(local_part) <= _MAX_SENDER_LOCAL_PART_CHARS and all(
+        _SENDER_DOMAIN_LABEL.fullmatch(label) for label in domain.split(".")
+    )
 
 
 def smtp_from_address() -> str:
@@ -39,7 +55,11 @@ def smtp_from_address() -> str:
         configured = None
     # The template's own placeholder is not a configured sender.
     if configured and configured != "noreply@example.com":
-        return str(configured)
+        if valid_sender_address(configured):
+            return str(configured)
+        logging.getLogger(__name__).warning(
+            "email.from_address is not one e-mail address; sending as noreply@example.com until it is corrected"
+        )
     return "noreply@example.com"
 
 

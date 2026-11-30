@@ -33,7 +33,7 @@ export const NoticeRow = ({
     ? { label: notice.action.label, run: notice.action.run }
     : notice.resumable && onContinue
       ? { label: 'Continue', run: onContinue }
-      : notice.retry && onRetry
+      : (notice.retry || notice.reask) && onRetry
         ? { label: notice.resendId ? 'Send again' : 'Ask again', run: onRetry }
         : null
   if (inline)

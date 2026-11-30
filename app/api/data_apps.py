@@ -57,7 +57,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -117,7 +117,14 @@ from src.data_apps.packages import (
     broad_share_risk,
     declared_package_ids_of,
 )
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
+from src.data_apps.runner_client import (
+    RunnerClient,
+    RunnerError,
+    RunnerUnavailable,
+    comes_back_on_wake,
+    plain_text_line,
+    up_timeout,
+)
 from src.data_apps.service_sharing import bind_confirmation_detail
 from src.data_apps.slug_check import slug_conflict, slug_format_refusal
 from src.data_apps.spec import (
@@ -178,6 +185,9 @@ def is_reserved_draft_branch(branch: str | None) -> bool:
 
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
+_STOP_PAUSED_AFTER_MIN = 60
+_STOP_PAUSED_AFTER_MAX = 172800
+_DRAFT_IDLE_TIMEOUT_S = 1800
 
 _FILES_CACHE_TTL_MIN = 0
 _FILES_CACHE_TTL_MAX = 86400
@@ -200,7 +210,17 @@ _DEPLOY_RECOVER_AFTER_S = 60
 # the spacing that keeps Docker's restart backoff from reading as a dead app.
 _RECONCILE_PENDING = "reconcile-pending"
 CONTAINER_GONE_DETAIL = "container gone; the app starts again on its next visit"
-_GONE_ERROR_DETAILS = frozenset({"container absent while state=running", "container absent", "absent"})
+CONTAINER_STOPPED_DETAIL = "container stopped; the app starts again on its next visit"
+PAUSE_RELEASED_DETAIL = "memory freed after the pause limit; the app starts again on its next visit"
+_DOWN_ERROR_DETAILS = frozenset(
+    {
+        "container absent while state=running",
+        "container absent",
+        "absent",
+        "container stopped while state=running",
+        "container stopped",
+    }
+)
 
 # Fallback values for keys instance.yaml's `data_apps:` block may omit —
 # mirrors the documented defaults in config/instance.yaml.example so an
@@ -231,6 +251,8 @@ _CONFIG_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "max_idle_timeout_s": 172800,
+    "stop_paused_after_s": 14400,
     "code_open_max_bytes": 524288,
     "code_tree_max_entries": 5000,
     "code_upload_max_file_bytes": 5242880,
@@ -834,6 +856,15 @@ def _purge_app_nav_pins(slug: str) -> None:
         logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
 
 
+def _purge_app_signals(app_id: str) -> None:
+    from src.data_apps import signals_service
+
+    try:
+        signals_service.purge_app(app_id)
+    except Exception as exc:
+        logger.warning("_purge_app_signals: cleanup failed for app %s: %s", app_id, exc)
+
+
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
     from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
 
@@ -1128,6 +1159,7 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     out["usage_tracking"] = usage.tracking_enabled(row)
     out["criticality"] = (row.get("criticality") or 3) if kind == "hosted" else None
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
+    out["sleep_limits"] = _sleep_limits(cfg) if kind == "hosted" else None
     out["parent_slug"] = None
     if row.get("is_draft") and row.get("parent_app_id"):
         parent = data_apps_repo().get(row["parent_app_id"])
@@ -1146,6 +1178,7 @@ _HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
     "repo_branch",
     "idle_timeout_s",
     "sleep_mode",
+    "stop_paused_after_s",
     "size",
 )
 
@@ -1277,6 +1310,17 @@ def _clamp_idle_timeout(value: int | None) -> int | None:
     return value
 
 
+def _clamp_stop_paused_after(value: int | None) -> int | None:
+    if value is None or value == 0:
+        return value
+    if value < _STOP_PAUSED_AFTER_MIN or value > _STOP_PAUSED_AFTER_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail=f"stop_paused_after_s must be 0 or between {_STOP_PAUSED_AFTER_MIN} and {_STOP_PAUSED_AFTER_MAX}",
+        )
+    return value
+
+
 def _clamp_files_cache_ttl(value: int | None) -> int | None:
     if value is None:
         return None
@@ -1300,7 +1344,9 @@ _RUNTIME_SETTING_FIELDS = (
 
 
 def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
-    return any(getattr(payload, field) is not None for field in _RUNTIME_SETTING_FIELDS)
+    return "stop_paused_after_s" in payload.model_fields_set or any(
+        getattr(payload, field) is not None for field in _RUNTIME_SETTING_FIELDS
+    )
 
 
 def _invalid_size(name: str) -> HTTPException:
@@ -1324,18 +1370,108 @@ def _require_admin_for_size(user: dict, name: str) -> None:
         raise _invalid_size(name)
 
 
+def _owner_idle_timeout_limit(cfg: dict) -> int:
+    try:
+        value = int(cfg.get("max_idle_timeout_s", _IDLE_TIMEOUT_MAX))
+    except (TypeError, ValueError):
+        return _IDLE_TIMEOUT_MAX
+    return max(_IDLE_TIMEOUT_MIN, min(value, _IDLE_TIMEOUT_MAX))
+
+
+def _owner_pause_allowed() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_owner_pause"))
+
+
+def _instance_stop_paused_after_s(cfg: dict) -> int:
+    default = _CONFIG_DEFAULTS["stop_paused_after_s"]
+    raw = cfg.get("stop_paused_after_s", default)
+    if isinstance(raw, bool):
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    if value <= 0:
+        return 0
+    return max(_STOP_PAUSED_AFTER_MIN, min(value, _STOP_PAUSED_AFTER_MAX))
+
+
+def _stop_paused_after_s(row: dict, cfg: dict) -> int:
+    value = row.get("stop_paused_after_s")
+    return _instance_stop_paused_after_s(cfg) if value is None else int(value)
+
+
+def _pause_held_longer(value: int | None, limit: int) -> bool:
+    if value is None or limit == 0:
+        return False
+    return value == 0 or value > limit
+
+
+def _sleep_limits(cfg: dict) -> dict:
+    return {
+        "max_idle_timeout_s": _owner_idle_timeout_limit(cfg),
+        "owner_pause_allowed": _owner_pause_allowed(),
+        "stop_paused_after_s": _instance_stop_paused_after_s(cfg),
+        "stop_paused_after_per_app": use_pg(),
+    }
+
+
+def _require_admin_for_sleep_setting(
+    user: dict,
+    cfg: dict,
+    idle_timeout_s: int | None,
+    sleep_mode: str | None,
+    stop_paused_after_s: int | None = None,
+) -> None:
+    limit = _owner_idle_timeout_limit(cfg)
+    above_limit = idle_timeout_s is not None and idle_timeout_s > limit
+    pause_refused = sleep_mode == "pause" and not _owner_pause_allowed()
+    pause_limit = _instance_stop_paused_after_s(cfg)
+    held_longer = _pause_held_longer(stop_paused_after_s, pause_limit)
+    if not (above_limit or pause_refused or held_longer):
+        return
+    from app.auth.elevation import admin_reach
+
+    if admin_reach(user):
+        return
+    if above_limit:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "idle_timeout_above_limit", "max_idle_timeout_s": limit},
+        )
+    if pause_refused:
+        raise HTTPException(status_code=403, detail={"error": "admin_required_for_pause"})
+    raise HTTPException(
+        status_code=403,
+        detail={"error": "stop_paused_after_above_limit", "stop_paused_after_s": pause_limit},
+    )
+
+
 def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) -> tuple[dict, dict, list[str]]:
     _reject_linked(row)
     updates: dict[str, Any] = {}
     changes: dict[str, Any] = {}
+    cfg = _effective_config()
     if payload.idle_timeout_s is not None:
         value = _clamp_idle_timeout(payload.idle_timeout_s)
         if value != row.get("idle_timeout_s"):
+            _require_admin_for_sleep_setting(user, cfg, value, None)
             updates["idle_timeout_s"] = value
             changes["idle_timeout_s"] = {"from": row.get("idle_timeout_s"), "to": value}
     if payload.sleep_mode is not None and payload.sleep_mode != row.get("sleep_mode"):
+        _require_admin_for_sleep_setting(user, cfg, None, payload.sleep_mode)
         updates["sleep_mode"] = payload.sleep_mode
         changes["sleep_mode"] = {"from": row.get("sleep_mode"), "to": payload.sleep_mode}
+    if "stop_paused_after_s" in payload.model_fields_set:
+        value = _clamp_stop_paused_after(payload.stop_paused_after_s)
+        if not use_pg():
+            raise RequiresPostgresBackend("data_app.stop_paused_after_s")
+        if value != row.get("stop_paused_after_s"):
+            _require_admin_for_sleep_setting(user, cfg, None, None, value)
+            updates["stop_paused_after_s"] = value
+            changes["stop_paused_after_s"] = {"from": row.get("stop_paused_after_s"), "to": value}
     if payload.files_cache_ttl_s is not None:
         value = _clamp_files_cache_ttl(payload.files_cache_ttl_s)
         if not use_pg():
@@ -2320,6 +2456,7 @@ class CreateDataAppRequest(BaseModel):
     external_url: str = ""
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    stop_paused_after_s: int | None = None
     size: str | None = None
 
 
@@ -2377,6 +2514,11 @@ class PatchDataAppRequest(BaseModel):
     confirm_broad_share: bool = False
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    stop_paused_after_s: int | None = Field(
+        default=None,
+        description="Seconds the app keeps its memory while paused before it is removed; 0 keeps it paused, "
+        "null uses the instance setting.",
+    )
     files_cache_ttl_s: int | None = None
     criticality: int | None = None
     size: str | None = None
@@ -2426,6 +2568,21 @@ class DataAppResources(BaseModel):
     cpus: float | None = None
 
 
+class DataAppSleepLimits(BaseModel):
+    """What an owner may choose for the app's sleep settings; an Admin is not bound by it."""
+
+    max_idle_timeout_s: int
+    owner_pause_allowed: bool
+    stop_paused_after_s: int = Field(
+        description="The instance's time a paused app keeps its memory, which an owner may shorten; 0 keeps "
+        "paused apps paused."
+    )
+    stop_paused_after_per_app: bool = Field(
+        description="Whether an app can carry its own `stop_paused_after_s`; false on DuckDB app-state, where "
+        "every app uses the instance's time."
+    )
+
+
 class DataAppSerialized(BaseModel):
     """Public shape of one data app row — mirrors ``_serialize()`` exactly,
     minus the dropped ``secrets_enc``/``service_token_id`` columns."""
@@ -2447,8 +2604,18 @@ class DataAppSerialized(BaseModel):
     mem_limit: str | None = None
     size: str | None = None
     resources: DataAppResources | None = None
+    sleep_limits: DataAppSleepLimits | None = Field(
+        default=None,
+        description="The longest idle timeout an owner may choose and whether an owner may choose pause mode; "
+        "null for a linked app.",
+    )
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    stop_paused_after_s: int | None = Field(
+        default=None,
+        description="This app's own time a paused app keeps its memory; null when it uses the instance setting "
+        "in `sleep_limits.stop_paused_after_s`.",
+    )
     files_cache_ttl_s: int | None = None
     criticality: int | None = None
     parent_app_id: str | None = None
@@ -2546,6 +2713,11 @@ class DataAppDetailOut(DataAppOut):
     last_deployment: DataAppLastDeploymentOut | None = None
     alerts_available: bool | None = None
     can_author: bool | None = None
+    opens_in_admin: bool | None = Field(
+        default=None,
+        description="True for a service app the caller reaches only as an admin (not shared with them); "
+        "its page is `/admin/apps/{slug}`. Absent otherwise.",
+    )
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -2643,6 +2815,14 @@ def _granted_data_app_slugs(user_id: str) -> set[str]:
     return {g["resource_id"] for g in grants_reaching_user(user_id) if g["resource_type"] == "data_app"}
 
 
+def opens_in_admin(user: dict, row: dict) -> bool:
+    from app.auth.access import is_admin_session
+
+    if service_account_of(row) is None or not is_admin_session(user):
+        return False
+    return row["slug"] not in _granted_data_app_slugs(user["id"])
+
+
 def _matches_query(app: dict, terms: list[str]) -> bool:
     haystack = _fold_text(
         " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
@@ -2712,7 +2892,7 @@ async def list_data_apps(
     repo = data_apps_repo()
     collaborating_ids = _collaborating_app_ids(user)
     personal_scope = caller_is_admin and view in ("mine", "shared")
-    granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
+    service_apps_need_a_share = not trashed and not instance_view
     if trashed:
         rows = repo.list(include_drafts=False, trashed_only=True)
     elif kind == "linked":
@@ -2731,11 +2911,17 @@ async def list_data_apps(
         rows = repo.list(include_drafts=False, ids=tagged_ids) if tagged_ids else []
     else:
         rows = repo.list(include_drafts=False)
+    needs_grants = caller_is_admin or (
+        service_apps_need_a_share and any(service_account_of(r) is not None for r in rows)
+    )
+    granted_slugs = await run_in_threadpool(_granted_data_app_slugs, user["id"]) if needs_grants else set()
     visible: list[tuple[dict, str]] = []
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
         if trashed and not _trash_visible_to(user, r):
+            continue
+        if service_apps_need_a_share and service_account_of(r) is not None and r["slug"] not in granted_slugs:
             continue
         collaborates = r["id"] in collaborating_ids
         mine = collaborates or r["owner_user_id"] == user["id"]
@@ -2945,8 +3131,18 @@ async def patch_data_app(
     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
 
     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,
-    ``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take
-    effect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
+    ``sleep_mode`` (``recreate``|``pause``), ``stop_paused_after_s`` and
+    ``files_cache_ttl_s`` take effect live. An owner may raise
+    ``idle_timeout_s`` only up to ``sleep_limits.max_idle_timeout_s``
+    (``403 idle_timeout_above_limit``) and may choose ``pause`` only while
+    ``sleep_limits.owner_pause_allowed`` is true (``403
+    admin_required_for_pause``); an Admin sets either on any app, and a value
+    an app already has stays. ``stop_paused_after_s`` is how long the app keeps
+    its memory while paused before its container is removed (0, or 60-172800;
+    ``null`` returns it to the instance's ``sleep_limits.stop_paused_after_s``).
+    An owner may set at most the instance's time, and 0 only where the instance
+    keeps paused apps paused (``403 stop_paused_after_above_limit``); Postgres
+    app-state only (501 otherwise). ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
     baked into the container, so the response carries ``redeploy_required``
     and ``redeploy_required_fields`` and a redeploy applies them. ``size`` is
     one of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin
@@ -3011,7 +3207,9 @@ async def patch_data_app(
             audience.enter_context(audience_lease(slug))
             row = repo.get_by_slug(slug) or row
         if _runtime_settings_requested(payload):
-            runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
+            runtime_updates, runtime_changes, redeploy_fields = await run_in_threadpool(
+                _plan_runtime_settings, row, payload, user
+            )
 
         # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
         # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
@@ -3220,8 +3418,14 @@ async def patch_data_app(
             new_files_cache_ttl_s = runtime_updates.pop("files_cache_ttl_s", None)
             if new_files_cache_ttl_s is not None:
                 repo.set_files_cache_ttl_s(slug, new_files_cache_ttl_s)
+            if "stop_paused_after_s" in runtime_updates:
+                repo.set_stop_paused_after_s(slug, runtime_updates.pop("stop_paused_after_s"))
             if runtime_updates:
                 repo.update(row["id"], **runtime_updates)
+            left_pause_mode = runtime_changes.get("sleep_mode", {}).get("from") == "pause"
+            if left_pause_mode and row.get("state") == "sleeping":
+                free = _free_paused_container_held if op_lease_holder is not None else _free_paused_container
+                await run_in_threadpool(free, repo, row, _left_pause_mode)
             log_safe(
                 user_id=user["id"],
                 action="data_app.settings_update",
@@ -3319,6 +3523,9 @@ async def create_data_app(
         raise HTTPException(status_code=400, detail="external_url_requires_linked")
     _validated_sleep_mode(payload.sleep_mode)
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
+    stop_paused_after_s = _clamp_stop_paused_after(payload.stop_paused_after_s)
+    if stop_paused_after_s is not None and not use_pg():
+        raise RequiresPostgresBackend("data_app.stop_paused_after_s")
 
     is_admin = is_user_admin(user["id"])
     requested_size = payload.size if payload.size not in (None, sizes.DEFAULT_SIZE) else None
@@ -3327,6 +3534,10 @@ async def create_data_app(
         _require_pg_for_size()
 
     cfg = _effective_config()
+    if not linked:
+        await run_in_threadpool(
+            _require_admin_for_sleep_setting, user, cfg, idle_timeout_s, payload.sleep_mode, stop_paused_after_s
+        )
     # Quota is admin-exempt, so the race this lease guards against (two
     # concurrent requests both observing count < max_apps_per_user) only
     # exists for non-admin callers — skip the lease entirely for Admin.
@@ -3358,8 +3569,8 @@ async def create_data_app(
                     owner_user_id=user["id"],
                     managed=False,
                 )
-            except (duckdb.ConstraintException, sa_exc.IntegrityError):
-                raise HTTPException(status_code=409, detail="slug_exists")
+            except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+                raise HTTPException(status_code=409, detail="slug_exists") from exc
             try:
                 await run_in_threadpool(_claim_fresh_slug, payload.slug)
             except Exception:
@@ -3385,13 +3596,15 @@ async def create_data_app(
             repo_url=payload.repo_url,
             repo_branch=payload.repo_branch,
         )
-        kwargs["idle_timeout_s"] = idle_timeout_s if idle_timeout_s is not None else cfg["default_idle_timeout_s"]
-        kwargs["sleep_mode"] = payload.sleep_mode if payload.sleep_mode is not None else cfg["default_sleep_mode"]
+        default_idle_timeout_s = min(cfg["default_idle_timeout_s"], _owner_idle_timeout_limit(cfg))
+        default_sleep_mode = cfg["default_sleep_mode"] if _owner_pause_allowed() else "recreate"
+        kwargs["idle_timeout_s"] = idle_timeout_s if idle_timeout_s is not None else default_idle_timeout_s
+        kwargs["sleep_mode"] = payload.sleep_mode if payload.sleep_mode is not None else default_sleep_mode
 
         try:
             app_id = repo.create(**kwargs)
-        except (duckdb.ConstraintException, sa_exc.IntegrityError):
-            raise HTTPException(status_code=409, detail="slug_exists")
+        except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+            raise HTTPException(status_code=409, detail="slug_exists") from exc
         try:
             await run_in_threadpool(_claim_fresh_slug, payload.slug)
         except Exception:
@@ -3400,6 +3613,8 @@ async def create_data_app(
 
         if requested_size is not None:
             repo.set_size(payload.slug, requested_size)
+        if stop_paused_after_s is not None:
+            repo.set_stop_paused_after_s(payload.slug, stop_paused_after_s)
 
         if payload.repo_mode == "internal":
             init_app_repo(payload.slug)
@@ -3499,6 +3714,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     out["can_edit"] = out["my_role"] != "viewer"
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
+    out["owner_name"] = (owner or {}).get("name") or None
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     person_id = _person_id(user)
     if person_id:
@@ -3508,6 +3724,8 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
+    if await run_in_threadpool(opens_in_admin, user, row):
+        out["opens_in_admin"] = True
     if out["can_edit"] and out["kind"] == "hosted":
         out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
     if out["kind"] == "hosted" and not row.get("is_draft") and out["my_role"] in ("owner", "admin") and use_pg():
@@ -3714,8 +3932,8 @@ async def _deploy_locked(
                 sha = fast_forward_live(slug, payload.sha)
             except ValueError as exc:
                 if "no commits to deploy" in str(exc):
-                    raise HTTPException(status_code=409, detail="deploy_empty_repo")
-                raise HTTPException(status_code=400, detail=str(exc))
+                    raise HTTPException(status_code=409, detail="deploy_empty_repo") from exc
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         # Deploy-time `agnes-config/tables.json` (soft-fail, never blocks the
         # deploy below): applied BEFORE `redeploy_current` so any table it
@@ -3773,17 +3991,17 @@ async def _deploy_locked(
             await run_in_threadpool(redeploy_current, row)
         except ServiceAccountUnavailableError as exc:
             raise service_account_unavailable(exc) from exc
-        except OwnerNotFoundError:
-            raise HTTPException(status_code=500, detail="owner_not_found")
-        except DraftParentMissingError:
-            raise HTTPException(status_code=409, detail="parent_not_found")
+        except OwnerNotFoundError as err:
+            raise HTTPException(status_code=500, detail="owner_not_found") from err
+        except DraftParentMissingError as err:
+            raise HTTPException(status_code=409, detail="parent_not_found") from err
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (RunnerUnavailable, RunnerError) as exc:
             # `redeploy_current` already recorded state=error + state_detail
             # via `_handle_runner_failure`; this only decides what the caller
             # of THIS request is told.
-            raise _runner_http_error(exc)
+            raise _runner_http_error(exc) from exc
 
         repo.record_deploy(row["id"], sha)
         repo.set_state(row["id"], "deploying", "starting")
@@ -3832,9 +4050,9 @@ async def mint_git_credential(
     user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
+    """Return a git clone URL for the app; for a PAT or browser caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
-    An Admin reaching someone else's app on an MCP connector, Kai engine or
+    An Admin reaching someone else's app on an MCP connector or
     chat token gets `403 sandbox_credential_not_allowed`, even when also a
     collaborator: that credential would carry the owner's identity and outlive
     the token that asked for it. The app's owner and a collaborator who is not
@@ -3868,8 +4086,8 @@ async def mint_git_credential(
     _reject_linked(row)
     try:
         url = await run_in_threadpool(_git_url_for_caller, row, request, user)
-    except OwnerNotFoundError:
-        raise HTTPException(status_code=500, detail="owner_not_found")
+    except OwnerNotFoundError as exc:
+        raise HTTPException(status_code=500, detail="owner_not_found") from exc
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
     return {"git_clone_url": url}
 
@@ -3924,14 +4142,14 @@ async def create_preview_grant(
             anchor_claims=request_credential_anchor_claims(request),
             secure=cookie_secure(request),
         )
-    except SlugNotCookieSafeError:
+    except SlugNotCookieSafeError as exc:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
         # is deliberate and side-effect-free — surface it as a clean 400, not
         # an unhandled 500. Caught by its dedicated type only: a blanket
         # ValueError catch also relabelled unrelated backend faults
         # (create_access_token claims, repo validation) as a bad app name;
         # those must keep surfacing as 500s (Devin Review on this PR).
-        raise HTTPException(status_code=400, detail="slug_not_cookie_safe")
+        raise HTTPException(status_code=400, detail="slug_not_cookie_safe") from exc
     expires_at = datetime.now(UTC) + timedelta(seconds=_PREVIEW_TOKEN_TTL_S)
     _audit(conn, user["id"], "data_app.preview_grant", f"data_app:{slug}", {})
     # Install the cookie via a real Set-Cookie response header, not just the JSON
@@ -3963,8 +4181,8 @@ async def create_draft(
     they're a ref + a registry row layered on top of the parent's); the
     clone URL handed back points at the parent's repo, since that's the repo
     the branch — and thus any push — actually lives in; it carries a minted
-    credential only for a PAT, browser or Kai-engine caller, and never for a
-    Kai engine token of an Admin who does not own the app
+    credential only for a PAT or browser caller, and never for a
+    chat token of an Admin who does not own the app
     (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes
@@ -3999,21 +4217,23 @@ async def create_draft(
     # must not change WHICH error a caller sees, only when.
     try:
         await run_in_threadpool(_require_owner_can_author, parent, _collaborator_subject(parent, user))
-    except OwnerNotFoundError:
-        raise HTTPException(status_code=500, detail="owner_not_found")
+    except OwnerNotFoundError as exc:
+        raise HTTPException(status_code=500, detail="owner_not_found") from exc
     draft_slug = _draft_slug(slug, payload.branch)
 
     repo = data_apps_repo()
     _refuse_taken_slug(draft_slug, user, repo)
     try:
+        cfg = await run_in_threadpool(_effective_config)
         draft_id = repo.create_draft(
             parent_app_id=parent["id"],
             slug=draft_slug,
             branch=payload.branch,
             owner_user_id=parent["owner_user_id"],
+            idle_timeout_s=min(_DRAFT_IDLE_TIMEOUT_S, _owner_idle_timeout_limit(cfg)),
         )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="slug_exists")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     latest_parent = repo.get_by_slug(slug, include_trashed=True)
     if latest_parent is None or latest_parent.get("trashed_at") is not None:
         repo.delete(draft_id)
@@ -4034,10 +4254,10 @@ async def create_draft(
 
     try:
         ensure_branch(slug, payload.branch, base="main")
-    except ValueError:
+    except ValueError as exc:
         repo.delete(draft_id)
-        raise HTTPException(status_code=409, detail="parent_has_no_main")
-    except subprocess.CalledProcessError:
+        raise HTTPException(status_code=409, detail="parent_has_no_main") from exc
+    except subprocess.CalledProcessError as exc:
         # Belt-and-braces: `_is_git_valid_branch` should already reject
         # everything `git update-ref` refuses, but if some other
         # git-invalid form ever slips past it, fail the same way (400
@@ -4045,7 +4265,7 @@ async def create_draft(
         # unhandled 500 and leaving an orphaned draft row that would turn a
         # retry into a misleading 409 `slug_exists`.
         repo.delete(draft_id)
-        raise HTTPException(status_code=400, detail="invalid_branch")
+        raise HTTPException(status_code=400, detail="invalid_branch") from exc
 
     try:
         # Push credential is against the PROD repo — and bound to the caller's
@@ -4053,14 +4273,14 @@ async def create_draft(
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
         git_url = await run_in_threadpool(_git_url_for_caller, parent, request, user)
-    except OwnerNotFoundError:
+    except OwnerNotFoundError as exc:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,
         # or a retry gets a misleading 409 `slug_exists`.
         repo.delete(draft_id)
         with contextlib.suppress(ValueError):
             delete_branch(slug, payload.branch)
-        raise HTTPException(status_code=500, detail="owner_not_found")
+        raise HTTPException(status_code=500, detail="owner_not_found") from exc
 
     _audit(
         conn,
@@ -4219,10 +4439,10 @@ def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> t
         raise HTTPException(status_code=409, detail="draft_behind")
     try:
         code_store.fast_forward_branch(slug, "main", head, expected_old=main)
-    except code_store.BranchMoved:
-        raise HTTPException(status_code=409, detail="draft_moved")
-    except code_store.CodeStoreError:
-        raise HTTPException(status_code=409, detail="draft_behind")
+    except code_store.BranchMoved as exc:
+        raise HTTPException(status_code=409, detail="draft_moved") from exc
+    except code_store.CodeStoreError as exc:
+        raise HTTPException(status_code=409, detail="draft_behind") from exc
     return main, head
 
 
@@ -4319,7 +4539,7 @@ async def stop_data_app(
             await run_in_threadpool(_runner().stop, slug, "recreate")
         except (RunnerUnavailable, RunnerError) as exc:
             await run_in_threadpool(_handle_runner_failure, repo, row["id"], exc)
-            raise _runner_http_error(exc)
+            raise _runner_http_error(exc) from exc
 
         repo.set_state(row["id"], "stopped")
         # Spec §8/§10: an explicit stop revokes the service token — unlike
@@ -4376,7 +4596,7 @@ async def trash_data_app(
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
                 except (RunnerUnavailable, RunnerError) as exc:
-                    raise _runner_http_error(exc)
+                    raise _runner_http_error(exc) from exc
             await run_in_threadpool(_stop_job_runs, current)
             _revoke_service_token(current)
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
@@ -4542,6 +4762,7 @@ async def _delete_data_app_row(
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
             await run_in_threadpool(_purge_app_nav_pins, slug)
+            await run_in_threadpool(_purge_app_signals, row["id"])
             _audit(
                 conn,
                 user["id"],
@@ -4587,6 +4808,7 @@ async def _delete_data_app_row(
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
         await run_in_threadpool(_purge_app_nav_pins, slug)
+        await run_in_threadpool(_purge_app_signals, row["id"])
 
         _audit(
             conn,
@@ -4657,7 +4879,7 @@ async def get_data_app_logs(slug: str, tail: int = 200, user: dict = Depends(get
     try:
         logs = await run_in_threadpool(_runner().logs, slug, tail)
     except (RunnerUnavailable, RunnerError) as exc:
-        raise _runner_http_error(exc)
+        raise _runner_http_error(exc) from exc
     return {"logs": logs}
 
 
@@ -4750,7 +4972,7 @@ def _readiness_cors_headers(request: Request, slug: str) -> dict[str, str]:
 
 
 @router.get("/{slug}/readiness")
-async def get_data_app_readiness(slug: str, request: Request, response: Response):
+async def get_data_app_readiness(slug: str, request: Request, response: Response, serving: bool = False):
     """Runner-backed readiness probe. Doubles as the wake-completion flip:
     when a `deploying` app's runner reports `ready`, this call itself
     transitions the row to `running` — the ingress proxy's holding page
@@ -4796,16 +5018,27 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     # Subdomain-mode poll: let THIS app's own origin read the answer.
     response.headers.update(_readiness_cors_headers(request, slug))
 
-    state, ready = await run_in_threadpool(settle_readiness, row)
-    return {"state": state, "ready": ready}
+    state, ready, checked = await run_in_threadpool(settle_readiness_checked, row, serving)
+    return {"state": state, "ready": ready, "checked": checked}
 
 
 def settle_readiness(row: dict) -> tuple[str, bool]:
+    state, ready, _checked = settle_readiness_checked(row)
+    return state, ready
+
+
+def settle_readiness_checked(row: dict, serving: bool = False) -> tuple[str, bool, bool]:
     state = row["state"]
     ready = False
+    checked = False
     if state in ("running", "deploying"):
         try:
-            ready = bool(_runner().status(row["slug"]).get("ready"))
+            if serving and state == "running":
+                status = _runner().status(row["slug"], serving=True)
+                ready = bool(status.get("ready")) and bool(status.get("serving"))
+            else:
+                ready = bool(_runner().status(row["slug"]).get("ready"))
+            checked = True
         except (RunnerUnavailable, RunnerError):
             ready = False
     if state == "deploying" and ready:
@@ -4813,7 +5046,7 @@ def settle_readiness(row: dict) -> tuple[str, bool]:
         state = "running"
     if ready:
         _finish_pending_deployment(row)
-    return state, ready
+    return state, ready, checked
 
 
 # Actions apps-runner may report through `record_runner_event` below — a
@@ -4874,8 +5107,8 @@ async def record_runner_event(
         raise HTTPException(status_code=400, detail="unknown_action")
     try:
         params_size = len(json.dumps(payload.params, default=str).encode("utf-8"))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="params_not_serializable")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="params_not_serializable") from exc
     if params_size > _MAX_RUNNER_EVENT_PARAMS_BYTES:
         raise HTTPException(status_code=400, detail="params_too_large")
     slug = payload.params.get("slug")
@@ -5024,12 +5257,90 @@ async def purge_trashed_data_apps(
     return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
 
 
-def _sleep_if_still_gone(repo: Any, app_id: str) -> bool:
+_PAUSE_REFUSAL_PREFIXES = ("docker_error:", "reap-idle stop failed: docker_error:")
+_PAUSE_REFUSALS = (("/unpause: ", "is not paused"), ("/pause: ", "is not running"))
+
+
+def _pause_refused(detail: str) -> bool:
+    return detail.startswith(_PAUSE_REFUSAL_PREFIXES) and any(
+        call in detail and refusal in detail for call, refusal in _PAUSE_REFUSALS
+    )
+
+
+def _down_error(row: dict) -> bool:
+    detail = row.get("state_detail") or ""
+    return detail in _DOWN_ERROR_DETAILS or (row.get("sleep_mode") == "pause" and _pause_refused(detail))
+
+
+def _down_detail(status: dict) -> str:
+    return CONTAINER_GONE_DETAIL if status.get("container") == "absent" else CONTAINER_STOPPED_DETAIL
+
+
+def _sleep_if_still_down(repo: Any, app_id: str, detail: str) -> bool:
     fresh = repo.get(app_id)
-    if fresh is None or fresh["state"] != "error" or fresh.get("state_detail") not in _GONE_ERROR_DETAILS:
+    if fresh is None or fresh["state"] != "error" or not _down_error(fresh):
         return False
-    repo.set_state(app_id, "sleeping", CONTAINER_GONE_DETAIL)
+    repo.set_state(app_id, "sleeping", detail)
     return True
+
+
+def _idle_since(row: dict) -> datetime | None:
+    stamps = [_aware_utc(row[key]) for key in ("last_request_at", "last_deploy_at") if row.get(key) is not None]
+    return max(stamps, default=None)
+
+
+def _left_pause_mode(row: dict) -> bool:
+    return row.get("sleep_mode") != "pause"
+
+
+def _asleep_since(row: dict) -> datetime | None:
+    stamp = row.get("asleep_since") or row.get("updated_at")
+    return _aware_utc(stamp) if stamp is not None else None
+
+
+def _pause_expired(row: dict, cfg: dict, now: datetime) -> bool:
+    if row.get("sleep_mode") != "pause" or row.get("state_detail") == PAUSE_RELEASED_DETAIL:
+        return False
+    hold = _stop_paused_after_s(row, cfg)
+    asleep_since = _asleep_since(row)
+    return hold > 0 and asleep_since is not None and (now - asleep_since).total_seconds() > hold
+
+
+def _free_paused_container_held(repo: Any, row: dict, eligible: Callable[[dict], bool]) -> bool:
+    fresh = repo.get(row["id"])
+    if fresh is None or fresh["state"] != "sleeping" or not eligible(fresh):
+        return False
+    try:
+        if _runner().status(row["slug"]).get("container") != "paused":
+            return False
+        _runner().stop(row["slug"], "recreate")
+    except (RunnerUnavailable, RunnerError) as exc:
+        logger.warning("could not free paused %s: %s", row["slug"], exc)
+        return False
+    repo.set_state(row["id"], "sleeping", PAUSE_RELEASED_DETAIL)
+    return True
+
+
+def _free_paused_container(repo: Any, row: dict, eligible: Callable[[dict], bool]) -> bool:
+    acquired, holder = try_acquire_op_lease(row["slug"])
+    if not acquired:
+        logger.info("leaving paused %s for the next sweep; another operation is in flight", row["slug"])
+        return False
+    try:
+        return _free_paused_container_held(repo, row, eligible)
+    finally:
+        release_op_lease(row["slug"], holder)
+
+
+def _release_long_paused(repo: Any, now: datetime) -> list[str]:
+    released: list[str] = []
+    for row in repo.list(state="sleeping", limit=100000):
+        if not _pause_expired(row, _effective_config(), now):
+            continue
+        if _free_paused_container(repo, row, lambda fresh: _pause_expired(fresh, _effective_config(), now)):
+            released.append(row["slug"])
+            logger.info("reap-idle: %s was paused past its limit; container removed", row["slug"])
+    return released
 
 
 @router.post("/reap-idle")
@@ -5065,12 +5376,10 @@ async def reap_idle_data_apps(
     reaped: list[str] = []
     now = datetime.now(UTC)
     for row in repo.list(state="running", limit=100000):
-        last_request_at = row.get("last_request_at")
-        if last_request_at is None:
+        idle_since = _idle_since(row)
+        if idle_since is None:
             continue
-        if last_request_at.tzinfo is None:
-            last_request_at = last_request_at.replace(tzinfo=UTC)
-        if (now - last_request_at).total_seconds() <= row["idle_timeout_s"]:
+        if (now - idle_since).total_seconds() <= row["idle_timeout_s"]:
             continue
         # Non-blocking: a row with a deploy/stop/wake already in flight is
         # left running and picked up on the next scheduler tick rather than
@@ -5151,28 +5460,6 @@ async def reap_idle_data_apps(
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 
-    # Reconcile `running` rows whose container is actually dead. A first-deploy
-    # crash loop is written to `running` (not `deploying`, see deploy_data_app),
-    # so the stale-deploying scan above never catches it: readiness reports
-    # ready:false forever and nothing flips the row. Bounded by the same start
-    # grace as the deploying scan (`updated_at` older than _DEPLOY_STALE_TIMEOUT_S)
-    # so a container that only just started is never second-guessed — a healthy
-    # running container still reports "running" here regardless of age, so only a
-    # genuinely dead ("stopped"/"absent") container is flipped to error.
-    #
-    # This works under the runtime's bounded `on-failure` policy
-    # (`MaximumRetryCount: 3`, see `services/apps_runner/api.py::up`), which is
-    # what ships today: while the daemon is still spending that retry budget a
-    # crash-looping container alternates between Docker `running` and
-    # `restarting`, and the runner folds `restarting` into "stopped", so the
-    # loop is caught mid-flight; once the budget is exhausted the doomed
-    # container settles as `exited` and reads "stopped" for good. A single
-    # transient restart also reads dead either way, which is why a dead reading
-    # still has to be confirmed by a second sweep before `error` is written
-    # (below). The bounded policy also means Docker does not bring a container
-    # back after a daemon or host restart, so a previously-live app settles as
-    # `exited` after a reboot, is reconciled to `error` here, and needs an
-    # explicit redeploy — the ingress proxy wakes only `sleeping` rows.
     reconciled: list[str] = []
     gone: list[str] = []
     for row in repo.list(state="running", limit=100000):
@@ -5289,9 +5576,9 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
-            if container == "absent":
-                await run_in_threadpool(repo.set_state, row["id"], "sleeping", CONTAINER_GONE_DETAIL)
-                logger.info("reap-idle: %s state=running but its container is gone; put to sleep", row["slug"])
+            if comes_back_on_wake(status):
+                await run_in_threadpool(repo.set_state, row["id"], "sleeping", _down_detail(status))
+                logger.info("reap-idle: %s state=running but container %s; put to sleep", row["slug"], container)
                 gone.append(row["slug"])
                 continue
             await run_in_threadpool(
@@ -5307,7 +5594,7 @@ async def reap_idle_data_apps(
             release_op_lease(row["slug"], holder)
 
     for row in await run_in_threadpool(repo.list, state="error", limit=100000):
-        if row.get("state_detail") not in _GONE_ERROR_DETAILS:
+        if not _down_error(row):
             continue
         if row.get("trashed_at") is not None or row.get("last_deploy_at") is None:
             continue
@@ -5316,23 +5603,27 @@ async def reap_idle_data_apps(
         except (RunnerUnavailable, RunnerError) as exc:
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
             continue
-        if status.get("container") != "absent":
+        if not comes_back_on_wake(status):
             continue
         acquired, holder = await run_in_threadpool(try_acquire_op_lease, row["slug"])
         if not acquired:
             continue
         try:
-            if await run_in_threadpool(_sleep_if_still_gone, repo, row["id"]):
-                logger.info("reap-idle: %s was in error because its container was gone; put to sleep", row["slug"])
+            if await run_in_threadpool(_sleep_if_still_down, repo, row["id"], _down_detail(status)):
+                logger.info("reap-idle: %s was in error because its container was down; put to sleep", row["slug"])
                 gone.append(row["slug"])
         finally:
             await run_in_threadpool(release_op_lease, row["slug"], holder)
 
-    _audit(
-        conn,
-        user["id"],
-        "data_app.reap_idle",
-        "data_app:*",
-        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone},
-    )
-    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone}
+    released = await run_in_threadpool(_release_long_paused, repo, now)
+
+    outcome = {
+        "reaped": reaped,
+        "timed_out": timed_out,
+        "recovered": recovered,
+        "reconciled": reconciled,
+        "gone": gone,
+        "released": released,
+    }
+    _audit(conn, user["id"], "data_app.reap_idle", "data_app:*", outcome)
+    return outcome

@@ -114,7 +114,11 @@ export function AnswerGridTable({
       <div className="chat-data__body">
         {rowCount >= SORT_FROM ? (
           <MarkdownTable sortable className="chat-data__sortable">
-            <Table className="chat-data__table" {...rest} />
+            <Table
+              className="chat-data__table"
+              containerClassName="chat-data__scroller"
+              {...rest}
+            />
           </MarkdownTable>
         ) : (
           <Table className="chat-data__table" {...rest} />

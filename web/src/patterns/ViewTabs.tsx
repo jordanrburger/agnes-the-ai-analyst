@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
+import { Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { Check, ChevronDown, Layers, Pencil, Plus } from '@keboola/design/icons'
 import { useRouter } from '@tanstack/react-router'
 import {

@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from src.artifacts.queries import CONCAT, RELATIVE_DATE, Fetch, _build_fetch, _fetch_caps, _fetch_error
+from src.artifacts.queries import (
+    CONCAT,
+    RELATIVE_DATE,
+    Fetch,
+    _build_fetch,
+    _fetch_caps,
+    _fetch_error,
+    decimal_type,
+)
 from src.query_inputs import InputRelation
 from src.semantic.certified_query import NAME_RE, CertifiedQueryError, ParamSpec
 
@@ -17,6 +27,7 @@ INPUT_NEEDS_CONNECTION = "input_needs_connection"
 INPUT_UNAVAILABLE = "input_unavailable"
 INPUT_TRUNCATED = "input_truncated"
 INPUT_TYPE_MISMATCH = "input_type_mismatch"
+INPUT_COLUMN_MISSING = "input_column_missing"
 INPUT_FAILED = "input_failed"
 RUN_CERTIFY = "certify"
 RUN_CHECK = "check"
@@ -166,6 +177,10 @@ def _require_own_login(fetch: Fetch, source: dict[str, Any], authority: Any) -> 
     from app.api.mcp_policy import sign_in_plan
     from src.agent_credentials import AgentCredentialUnavailable
 
+    if authority.channel_answer:
+        from src.source_access.channel_reach import CHANNEL_DATA_HINT
+
+        raise _refused(INPUT_FORBIDDEN, fetch, CHANNEL_DATA_HINT)
     reader = authority.driver_user_id if authority.driven_by_non_owner else authority.user_id
     try:
         signed_in, _ = sign_in_plan(source, authority)
@@ -178,6 +193,13 @@ def _require_own_login(fetch: Fetch, source: dict[str, Any], authority: Any) -> 
 
 
 def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
+    from src.request_memo import operation_memo
+
+    with operation_memo():
+        _admit_once(fetch, specs, user)
+
+
+def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
     from app.api.mcp_policy import caller_authority
     from app.services.passthrough_call import (
         FORBIDDEN,
@@ -186,14 +208,14 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
         PassthroughContext,
         check_passthrough,
     )
-    from src.artifacts.mcp_fetch import resolve_tool_id
+    from src.artifacts.mcp_fetch import passthrough_tool
     from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
-    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src import refresh_auth_cache
+    from src.repositories import mcp_sources_repo
 
     ref = fetch.tool_ref
-    source = mcp_sources_repo().get_by_name(fetch.source)
-    tool_id = resolve_tool_id(fetch.source, fetch.tool) if source is not None else None
-    tool = tool_registry_repo().get(tool_id) if tool_id else None
+    source = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), fetch.source)
+    tool = passthrough_tool(source, fetch.tool)
     if source is None or not source.get("enabled", True) or tool is None or not tool.get("enabled", True):
         raise _refused("input_unavailable", fetch, f"{ref} is not an enabled passthrough tool of an enabled MCP source")
     if str(source.get("scope") or "shared").lower() != "per_user":
@@ -210,7 +232,7 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
     if code is not None:
         raise _refused("input_arguments_invalid", fetch, str(message))
     context = PassthroughContext(authority=caller_authority(user), reader_credential_only=True)
-    outcome = check_passthrough(str(tool_id), first_page_arguments(checked), context)
+    outcome = check_passthrough(str(tool["tool_id"]), first_page_arguments(checked), context, loaded=(tool, source))
     if outcome.kind == OK:
         _require_own_login(fetch, source, context.authority)
         return
@@ -231,8 +253,69 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
 @dataclass(frozen=True)
 class FetchedInputs:
     relations: dict[str, InputRelation]
-    detail: dict[str, dict[str, int]]
+    detail: dict[str, dict[str, Any]]
     fetched_at: datetime
+    fingerprints: dict[str, dict[str, Any]]
+    reused: bool = False
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def _canonical_cell(value: Any, column_type: str) -> Any:
+    if value is None:
+        return None
+    if column_type in ("DATE", "TIMESTAMP"):
+        return value.isoformat()
+    if decimal_type(column_type) is not None:
+        return format(value if value else abs(value), "f")
+    if isinstance(value, float) and value == 0:
+        return 0.0
+    return value
+
+
+def rows_sha256(relation: InputRelation) -> str:
+    types = [column_type for _, column_type in relation.columns]
+    rows = sorted(
+        _canonical([_canonical_cell(value, column_type) for value, column_type in zip(row, types)])
+        for row in relation.rows
+    )
+    return hashlib.sha256(("[" + ",".join(rows) + "]").encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _fingerprint(relation: InputRelation, fetched_at: datetime) -> dict[str, Any]:
+    return {
+        "row_count": len(relation.rows),
+        "rows_sha256": rows_sha256(relation),
+        "fetched_at": fetched_at.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+    }
+
+
+def check_detail(fetched: FetchedInputs, certified: Any) -> dict[str, dict[str, Any]]:
+    baseline = certified if isinstance(certified, dict) else {}
+    detail: dict[str, dict[str, Any]] = {}
+    for name, read in fetched.detail.items():
+        mark = fetched.fingerprints[name]
+        before = baseline.get(name)
+        changed = None
+        if isinstance(before, dict):
+            changed = before.get("row_count") != mark["row_count"] or before.get("rows_sha256") != mark["rows_sha256"]
+        detail[name] = {
+            **read,
+            "rows_sha256": mark["rows_sha256"],
+            "fetched_at": mark["fetched_at"],
+            "changed": changed,
+        }
+    return detail
+
+
+def inputs_changed(check: dict[str, Any] | None) -> list[str]:
+    detail = (check or {}).get("detail")
+    inputs = detail.get("inputs") if isinstance(detail, dict) else None
+    if not isinstance(inputs, dict):
+        return []
+    return sorted(name for name, entry in inputs.items() if isinstance(entry, dict) and entry.get("changed") is True)
 
 
 def via(query_id: str) -> str:
@@ -281,6 +364,8 @@ def _run_admission(declared: dict[str, Fetch], specs: list[ParamSpec], owner: An
     from src.artifacts.mcp_fetch import AdmissionRefused
 
     def admit(fetch: dict[str, Any]) -> None:
+        if not enabled():
+            raise AdmissionRefused(UNAVAILABLE, "feature_disabled", "MCP inputs of certified queries are turned off")
         spec = declared.get(str(fetch.get("name")))
         if spec is None:
             raise AdmissionRefused(FORBIDDEN, "fetch_not_declared", "this call is not an input of the query")
@@ -315,20 +400,54 @@ def _failure(result: Any) -> CertifiedQueryError | None:
     return CertifiedQueryError(code, message, **extra)
 
 
+def _missing_columns(spec: Fetch, result: Any) -> list[str]:
+    if not result.row_count:
+        return []
+    return [str(column["name"]) for column in spec.columns if column["name"] not in result.present_columns]
+
+
+def _column_missing(spec: Fetch, missing: list[str]) -> CertifiedQueryError:
+    listed = ", ".join(missing)
+    noun = "column" if len(missing) == 1 else "columns"
+    return CertifiedQueryError(
+        INPUT_COLUMN_MISSING,
+        f"input {spec.name}: {noun} {listed} missing in every row of the answer; check the column path",
+        input=spec.name,
+        column=missing[0],
+        columns=missing,
+    )
+
+
+def _bound_fetches(declared: list[Fetch], values: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
+
+
+def bound_inputs(query: dict[str, Any], values: dict[str, Any]) -> list[dict[str, Any]]:
+    return _bound_fetches(normalize_inputs(query.get("inputs")), values)
+
+
+def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> tuple[frozenset[str], bool]:
+    from app.instance_config import artifacts_limits
+    from src.artifacts.mcp_fetch import walk_keys as keys_of
+
+    return keys_of(bound_inputs(query, values), datetime.now(UTC).date(), artifacts_limits())
+
+
 def fetch(
     query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
 ) -> FetchedInputs:
     from app.instance_config import artifacts_limits
     from app.services.passthrough_call import RunAttribution, reader_context
+    from src.artifacts import run_dispatch
     from src.artifacts.mcp_fetch import run_fetches
     from src.request_memo import without_request_memo
     from src.run_async import run_async
 
     declared = normalize_inputs(query.get("inputs"))
-    fetches = [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
+    fetches = _bound_fetches(declared, values)
     limits = artifacts_limits()
     attribution = RunAttribution(via=via(query["id"]), run_kind=run_kind, subject=SUBJECT)
-    with without_request_memo():
+    with without_request_memo(), run_dispatch.reused() as reused:
         run = run_async(
             run_fetches(
                 fetches,
@@ -339,16 +458,23 @@ def fetch(
                 admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
                 limits=limits,
                 context_factory=reader_context,
+                honour_retry_after=True,
             )
         )
-    fetched_at = datetime.now(UTC)
+    fetched_at = min([datetime.now(UTC), *reused])
     relations: dict[str, InputRelation] = {}
-    detail: dict[str, dict[str, int]] = {}
+    detail: dict[str, dict[str, Any]] = {}
     for spec in declared:
         result = run.fetches[spec.name]
         failure = _failure(result)
         if failure is not None:
             raise failure
+        missing = _missing_columns(spec, result)
+        if missing and run_kind in (RUN_CERTIFY, RUN_CHECK):
+            raise _column_missing(spec, missing)
         relations[spec.name] = InputRelation(columns=result.columns, rows=result.rows)
         detail[spec.name] = {"rows": result.row_count, "pages": result.pages}
-    return FetchedInputs(relations, detail, fetched_at)
+        if missing:
+            detail[spec.name]["missing_columns"] = missing
+    fingerprints = {name: _fingerprint(relation, fetched_at) for name, relation in relations.items()}
+    return FetchedInputs(relations, detail, fetched_at, fingerprints, bool(reused))

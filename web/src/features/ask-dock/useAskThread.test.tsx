@@ -3,14 +3,24 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { boundConversation } from '../agnes-panel/panel'
 import type { OpenSocket, SocketHandlers } from '../chat/stream'
-import { useAskThread } from './useAskThread'
+import { answersFrom, useAskThread } from './useAskThread'
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
 
 afterEach(() => vi.unstubAllGlobals())
 
-function setup({ bound }: { bound: boolean }) {
+function setup({
+  bound,
+  messages,
+  statuses = [],
+  onDone,
+}: {
+  bound: boolean
+  messages?: () => unknown[]
+  statuses?: string[]
+  onDone?: (turn: { chatId: string; turnId: string | null }) => void
+}) {
   const created: string[] = []
   const tickets: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -22,6 +32,8 @@ function setup({ bound }: { bound: boolean }) {
       created.push('new')
       return json({ id: 'new', ws_url: 'ws://localhost/new?ticket=first' })
     }
+    if (url.pathname.endsWith('/messages') && messages)
+      return json({ messages: messages(), next_cursor: null })
     if (url.pathname.endsWith('/messages'))
       return json({
         messages: [
@@ -35,7 +47,8 @@ function setup({ bound }: { bound: boolean }) {
       tickets.push(id)
       return json({ ws_url: `ws://localhost/${id}?ticket=fresh`, turn_in_flight: false })
     }
-    if (url.pathname.endsWith('/status')) return json({ state: 'idle', turns: [] })
+    if (url.pathname.endsWith('/status'))
+      return json({ state: statuses.shift() ?? 'idle', turns: [] })
     throw new Error(`Unexpected request: ${request.method} ${url.pathname}`)
   })
   const sockets: { handlers: SocketHandlers; sent: Record<string, unknown>[] }[] = []
@@ -58,6 +71,7 @@ function setup({ bound }: { bound: boolean }) {
       scope: 'a1',
       resume: (client) => boundConversation(client, 'a1'),
       start: (client) => client.createDiscuss('a1', true),
+      onDone,
       socket,
     }),
   )
@@ -112,5 +126,165 @@ it('lets the reader approve a tool mid-answer and finishes the answer', async ()
     status: 'done',
     text: 'Done.',
     approval: { decision: 'allow' },
+  })
+})
+
+it('turns a raw model failure into plain words instead of the runtime error', async () => {
+  const t = setup({ bound: false })
+  await waitFor(() => expect(t.hook.result.current.resuming).toBe(false))
+  void act(() => void t.hook.result.current.ask('can you edit this artifact?'))
+  await t.asked()
+  const raw =
+    'Failed to get response from the AI model; retried 5 times (total retry wait time: 5.00 seconds) Last error: Failed native model HTTP request: Server disconnected without sending a response.'
+  t.frame({ type: 'error', kind: 'runner_exception', message: raw, turn_id: 't1' })
+  const answer = t.hook.result.current.answer
+  expect(answer?.status).toBe('failed')
+  expect(answer?.error).not.toContain('HTTP request')
+  expect(answer?.error).toContain('Agnes')
+})
+
+it('restores a turn that failed as failed, not as a partial answer', () => {
+  const [answer] = answersFrom('c1', [
+    { id: 'm1', role: 'user', content: 'can you edit this artifact?', turn_id: 't1' },
+    {
+      id: 'm2',
+      role: 'assistant',
+      content: 'Starting…',
+      turn_id: 't1',
+      tool_calls: [
+        {
+          interrupted: true,
+          reason: 'turn_failed',
+          error_kind: 'engine_error',
+          error_message: 'Server disconnected without sending a response.',
+        },
+      ],
+    },
+  ])
+  expect(answer?.status).toBe('failed')
+  expect(answer?.error).not.toContain('Server disconnected')
+})
+
+it('keeps a turn that failed before writing anything', () => {
+  const answers = answersFrom('c1', [
+    { id: 'm1', role: 'user', content: 'Shorten the intro', turn_id: 't1' },
+    {
+      id: 'm2',
+      role: 'assistant',
+      content: '',
+      turn_id: 't1',
+      tool_calls: [{ interrupted: true, reason: 'turn_failed', error_kind: 'engine_error' }],
+    },
+  ])
+  expect(answers).toHaveLength(1)
+  expect(answers[0]?.status).toBe('failed')
+})
+
+it('shows the server’s own words when the conversation is closed, without a retry', async () => {
+  const t = setup({ bound: false })
+  await waitFor(() => expect(t.hook.result.current.resuming).toBe(false))
+  void act(() => void t.hook.result.current.ask('Fix the typo'))
+  await waitFor(() => expect(t.sockets.at(-1)?.sent.some((f) => f.type === 'user_msg')).toBe(true))
+  const msg = t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')!
+  const closed = 'Ask Agnes is turned off for this artifact, so this conversation is closed.'
+  t.frame({ type: 'error', kind: 'companion_access', message: closed })
+  t.frame({
+    type: 'user_message_nack',
+    client_msg_id: msg.client_msg_id,
+    reason: 'companion_access',
+  })
+  expect(t.hook.result.current.answer).toMatchObject({
+    status: 'failed',
+    error: closed,
+    retryable: false,
+  })
+})
+
+const SELECTION = {
+  exact: 'Bookings beat the weekly target',
+  prefix: '',
+  suffix: '',
+  target: { ref: 'a1', version: 1 },
+}
+
+it('resends a refused selection ask with the passage quoted in the message', async () => {
+  const t = setup({ bound: false })
+  await waitFor(() => expect(t.hook.result.current.resuming).toBe(false))
+  void act(
+    () =>
+      void t.hook.result.current.ask('shorten this passage', {
+        selection: SELECTION,
+      } as never),
+  )
+  await waitFor(() => expect(t.sockets.at(-1)?.sent.some((f) => f.type === 'user_msg')).toBe(true))
+  const first = t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')!
+  t.frame({
+    type: 'user_message_nack',
+    client_msg_id: first.client_msg_id,
+    reason: 'artifact_chat_disabled',
+  })
+  await waitFor(() =>
+    expect(t.sockets.at(-1)!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2),
+  )
+  const second = t.sockets.at(-1)!.sent.filter((f) => f.type === 'user_msg')[1]!
+  expect(String(second.text)).toContain('> Bookings beat the weekly target')
+  expect(second.selection).toBeUndefined()
+  expect(t.hook.result.current.answer).toMatchObject({
+    question: 'shorten this passage',
+    quote: 'Bookings beat the weekly target',
+    status: 'starting',
+  })
+})
+
+it('shows a refused message as failed instead of waiting forever', async () => {
+  const t = setup({ bound: false })
+  await waitFor(() => expect(t.hook.result.current.resuming).toBe(false))
+  void act(() => void t.hook.result.current.ask('What changed?'))
+  await waitFor(() => expect(t.sockets.at(-1)?.sent.some((f) => f.type === 'user_msg')).toBe(true))
+  const msg = t.sockets.at(-1)!.sent.find((f) => f.type === 'user_msg')!
+  t.frame({ type: 'user_message_nack', client_msg_id: msg.client_msg_id, reason: 'rate_limited' })
+  expect(t.hook.result.current.answer?.status).toBe('failed')
+  expect(t.hook.result.current.answer?.error).toBeTruthy()
+})
+
+it('picks a running turn back up after a reload and finishes it', async () => {
+  let done = false
+  const onDone = vi.fn()
+  const t = setup({
+    bound: true,
+    statuses: ['running', 'running', 'idle'],
+    onDone,
+    messages: () => [
+      { id: 'm1', role: 'user', content: 'change "31%" to "34%"', turn_id: 't9' },
+      ...(done ? [{ id: 'm2', role: 'assistant', content: 'Changed it.', turn_id: 't9' }] : []),
+    ],
+  })
+  await waitFor(() =>
+    expect(t.hook.result.current.answer).toMatchObject({
+      question: 'change "31%" to "34%"',
+      status: 'working',
+    }),
+  )
+  done = true
+  await waitFor(() => expect(t.hook.result.current.answer?.text).toBe('Changed it.'), {
+    timeout: 8000,
+  })
+  expect(onDone).toHaveBeenCalledWith({ chatId: 'old', turnId: 't9' })
+}, 10000)
+
+it('shows a resent selection ask with its quote after a reload', () => {
+  const [answer] = answersFrom('c1', [
+    {
+      id: 'm1',
+      role: 'user',
+      content:
+        'shorten this passage\n\nThe passage I mean, quoted from the page:\n> Bookings beat the target.',
+      turn_id: 't1',
+    },
+    { id: 'm2', role: 'assistant', content: 'Shortened.', turn_id: 't1' },
+  ])
+  expect(answer).toMatchObject({
+    question: 'shorten this passage',
+    quote: 'Bookings beat the target.',
   })
 })

@@ -36,7 +36,7 @@ import re
 
 #: The reader's own path (before the ``/_pub`` rewrite) of every live-data
 #: route: the manifest, one query, job status, refresh.
-_DATA_PATH = re.compile(r"^/p/[^/]+/(?:data(?:/.*)?|fetch-progress|head|presence/(?:ticket|visibility))$")
+_DATA_PATH = re.compile(r"^/p/[^/]+/(?:data(?:/.*)?|fetch-progress|head|similar|presence/(?:ticket|visibility))$")
 
 #: How long a browser may cache the preflight answer.
 MAX_AGE_SECONDS = 600

@@ -263,10 +263,12 @@ export const embedSrc = (
   number: number,
   other: number,
   code: string | undefined,
+  scheme?: 'light' | 'dark',
 ) => {
   const params = [
     ...(code ? [`c=${encodeURIComponent(code)}`] : []),
     ...(other !== number ? [`vs=${encodeURIComponent(String(other))}`] : []),
+    ...(scheme ? [`scheme=${scheme}`] : []),
   ]
   return `${readerUrl}/v/${encodeURIComponent(String(number))}/embed${params.length ? `?${params.join('&')}` : ''}`
 }

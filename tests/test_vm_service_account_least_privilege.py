@@ -260,13 +260,11 @@ EXPECTED_DEFINITIONS = {
     (".", "local.dispatcher_secrets"): "${local.dispatcher_any_enabled ? "
     "toset(compact([var.dispatcher_key_secret, "
     "var.dispatcher_vertex_sa_secret])) : toset([])}",
-    (".", "local.kai_agent_any_enabled"): "${anytrue([for inst in local.all_instances : inst.kai_agent_enabled])}",
-    (".", "local.kai_agent_secrets"): "${local.kai_agent_any_enabled ? "
-    "setsubtract(toset(compact([var.kai_agent_jwt_secret])), "
+    (".", "local.kai_agent_secrets"): "${setsubtract(toset(compact([var.kai_agent_jwt_secret])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), "
     "toset(var.runtime_secrets), local.dispatcher_secrets, "
-    "local.per_instance_oauth_secrets)) : toset([])}",
+    "local.per_instance_oauth_secrets))}",
     (
         ".",
         "local.otel_collector_any_enabled",
@@ -306,7 +304,7 @@ EXPECTED_DEFINITIONS = {
         "default": [],
         "type": "${list(object({name = string, machine_type = optional(string, "
         '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
-        'optional(number, 20), image_tag = optional(string, "dev"), '
+        'optional(number, 20), computers_disk_gb = optional(number, 0), image_tag = optional(string, "dev"), '
         'tls_mode = optional(string, "none"), domain = optional(string, '
         '""), deletion_protection = optional(bool, false), '
         "capacity_reservation = optional(bool, false), domain_alias = "
@@ -319,15 +317,7 @@ EXPECTED_DEFINITIONS = {
         '"1.0"), dispatcher_enabled = optional(bool, false), '
         "data_apps_enabled = optional(bool, false), "
         'data_apps_subdomain_base = optional(string, ""), artifacts_host = '
-        'optional(string, ""), kai_agent_enabled = optional(bool, false), '
-        'kai_sandbox_backend = optional(string, "e2b"), '
-        "kai_sandbox_gateway_enabled = optional(bool), "
-        "kai_sandbox_warm_pool = optional(number, 0), kai_agent_image = "
-        'optional(string, ""), kai_agent_mem_limit = optional(string, '
-        '"2g"), kai_agent_cpus = optional(string, "1.0"), '
-        'kai_agent_pg_mem_limit = optional(string, "1g"), '
-        "kai_agent_broker_mcp_enabled = optional(bool, false), "
-        "kai_agent_broker_otlp_enabled = optional(bool, false), "
+        'optional(string, ""), '
         'deployment_env = optional(string, ""), otel_collector_enabled = '
         "optional(bool, false), runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "
@@ -364,7 +354,7 @@ EXPECTED_DEFINITIONS = {
     (".", "var.prod_instance"): {
         "type": "${object({name = string, machine_type = optional(string, "
         '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
-        "optional(number, 50), deletion_protection = optional(bool, "
+        "optional(number, 50), computers_disk_gb = optional(number, 0), deletion_protection = optional(bool, "
         "false), capacity_reservation = optional(bool, false), image_tag = "
         'optional(string, "stable"), upgrade_mode = optional(string, '
         '"auto"), upgrade_schedule = optional(string, "*/5 * * * *"), '
@@ -379,15 +369,7 @@ EXPECTED_DEFINITIONS = {
         '"1.0"), dispatcher_enabled = optional(bool, false), '
         "data_apps_enabled = optional(bool, false), "
         'data_apps_subdomain_base = optional(string, ""), artifacts_host = '
-        'optional(string, ""), kai_agent_enabled = optional(bool, false), '
-        'kai_sandbox_backend = optional(string, "e2b"), '
-        "kai_sandbox_gateway_enabled = optional(bool), "
-        "kai_sandbox_warm_pool = optional(number, 0), kai_agent_image = "
-        'optional(string, ""), kai_agent_mem_limit = optional(string, '
-        '"2g"), kai_agent_cpus = optional(string, "1.0"), '
-        'kai_agent_pg_mem_limit = optional(string, "1g"), '
-        "kai_agent_broker_mcp_enabled = optional(bool, false), "
-        "kai_agent_broker_otlp_enabled = optional(bool, false), "
+        'optional(string, ""), '
         'deployment_env = optional(string, ""), otel_collector_enabled = '
         "optional(bool, false), runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "

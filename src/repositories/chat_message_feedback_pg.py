@@ -103,6 +103,38 @@ class ChatMessageFeedbackPgRepository:
         assert row is not None  # just inserted-or-updated in the same engine
         return row
 
+    def set_verdict(self, *, session_id: str, turn_id: str, user_id: str, verdict: str) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO chat_message_feedback
+                      (id, session_id, turn_id, user_id, verdict, source, created_at, updated_at)
+                    VALUES
+                      (:id, :session_id, :turn_id, :user_id, :verdict, 'user', current_timestamp, current_timestamp)
+                    ON CONFLICT (turn_id, user_id) DO UPDATE
+                      SET comment = CASE WHEN chat_message_feedback.verdict = EXCLUDED.verdict
+                                         THEN chat_message_feedback.comment END,
+                          reasons = CASE WHEN chat_message_feedback.verdict = EXCLUDED.verdict
+                                         THEN chat_message_feedback.reasons END,
+                          verdict = EXCLUDED.verdict,
+                          source = 'user',
+                          external_ref = NULL,
+                          updated_at = current_timestamp
+                    """
+                ),
+                {
+                    "id": str(uuid4()),
+                    "session_id": session_id,
+                    "turn_id": turn_id,
+                    "user_id": user_id,
+                    "verdict": verdict,
+                },
+            )
+        row = self.get(turn_id, user_id)
+        assert row is not None
+        return row
+
     def get(self, turn_id: str, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (

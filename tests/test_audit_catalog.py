@@ -84,7 +84,6 @@ KNOWN_DIRECT_LOG_CALLERS = frozenset(
         "app/api/graph.py",
         "app/api/initial_workspace.py",
         "app/api/jobs.py",
-        "app/api/kai.py",
         "app/api/knowledge_digests.py",
         "app/api/knowledge_search.py",
         "app/api/marketplace.py",

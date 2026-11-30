@@ -1,7 +1,9 @@
 import { Button, Checkbox, Label, RadioGroup, ToggleGroup } from '@keboola/design'
-import { ChevronDown, ChevronRight, Minus, Plus, X } from '@keboola/design/icons'
+import { Minus, Plus, X } from '@keboola/design/icons'
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -16,6 +18,7 @@ import { BranchItem, BranchList } from './BranchList'
 import { DialogShell } from './DialogShell'
 import { IconButton } from './IconButton'
 import { identityFor } from './identityColors'
+import { KindGlyph } from './KindGlyph'
 import { ListRow } from './ListRow'
 import { formatNumber } from './numberFormat'
 import { OrgChartMark } from './orgChartMark'
@@ -41,7 +44,9 @@ import {
   METRICS,
   TOP_MORE_ID,
   initialScroll,
-  layoutOrgChart,
+  layoutTrio,
+  mixLayouts,
+  type LayoutTrio,
   linkPath,
   moreId,
   pathExtent,
@@ -62,6 +67,10 @@ import {
 import {
   anchoredView,
   clampView,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  detailWeights,
+  type DetailWeights,
   fitReadable,
   fitView,
   flyView,
@@ -130,6 +139,7 @@ export interface OrgChartProps {
   exportKey?: OrgChartKey
   lensOn?: boolean
   fit?: boolean
+  controls?: ReactNode
 }
 
 export interface OrgChartMine {
@@ -141,7 +151,9 @@ export interface OrgChartMine {
 interface Parts {
   props: OrgChartProps
   layout: OrgChartLayout
+  trio: LayoutTrio
   colour: boolean
+  plain: boolean
 }
 
 const DIRECTIONS: Record<string, NavDirection> = {
@@ -165,12 +177,27 @@ function dotVars(dot: OrgChartDot): CSSProperties {
   return { '--oc-main': dot.main, '--oc-main-dark': dot.mainDark } as CSSProperties
 }
 
-const boxStyle = (box: ChartBox): CSSProperties => ({
-  left: box.x,
-  top: box.y,
-  width: box.w,
-  height: box.h,
-})
+const TrioContext = createContext<LayoutTrio | undefined>(undefined)
+
+function mixCss(far: number, mid: number, near: number): number | string {
+  return far === mid && mid === near
+    ? mid
+    : `calc((${far} * var(--oc-wf) + ${mid} * var(--oc-wm) + ${near} * var(--oc-wn)) * 1px)`
+}
+
+function useBoxStyle(box: ChartBox | undefined): CSSProperties | undefined {
+  const trio = useContext(TrioContext)
+  if (!box) return undefined
+  const mid = trio?.[1].byId.get(box.id) ?? box
+  const far = trio?.[0].byId.get(box.id) ?? mid
+  const near = trio?.[2].byId.get(box.id) ?? mid
+  return {
+    left: mixCss(far.x, mid.x, near.x),
+    top: mixCss(far.y, mid.y, near.y),
+    width: mixCss(far.w, mid.w, near.w),
+    height: mixCss(far.h, mid.h, near.h),
+  }
+}
 
 function dotCells(dots: readonly OrgChartDot[]): readonly (OrgChartDot | undefined)[] {
   if (!dots.some((dot) => dot.slot !== undefined)) return dots
@@ -214,11 +241,12 @@ export function OrgChartDots({
   )
 }
 
-function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity }) {
+function Card({ node, plain }: { node: OrgChartNode; plain: boolean }) {
+  const slim = Boolean(node.slim) && node.childCount === 0 && !node.group
   const shared = {
     card: true as const,
-    size: 'large' as const,
-    clamp: density === 'compact' ? 1 : 2,
+    size: slim ? undefined : ('large' as const),
+    clamp: plain || slim ? 1 : 2,
     'data-chart-id': node.id,
     mark: <OrgChartMark avatar={node.avatar} photoUrl={node.photoUrl} />,
     title: (
@@ -231,15 +259,33 @@ function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity 
             <OrgChartDots dots={node.dots} more={node.dotsMore} label={node.dotsLabel} />
           </>
         )}
+        {node.countsLabel && <span className="tw:sr-only">{`, ${node.countsLabel}`}</span>}
       </span>
     ),
-    sub: node.subtitle,
-    note: node.note,
+    sub: slim ? undefined : node.details?.length ? (
+      <>
+        <span className="org-chart__role">{node.subtitle}</span>
+        {node.details.map((line) => (
+          <span key={line} className="org-chart__detail">
+            {line}
+          </span>
+        ))}
+      </>
+    ) : (
+      node.subtitle
+    ),
+    note: slim ? undefined : node.note,
     noteTone: node.noteTone,
     tooltip: node.tooltip,
   }
   if (node.href !== undefined) return <ListRow {...shared} href={node.href} />
   return <ListRow {...shared} onClick={node.onOpen} />
+}
+
+function edgeCounts(node: OrgChartNode): { people: number; agents: number } {
+  const agents = node.agents ?? 0
+  const people = node.reports ?? 0
+  return people + agents > 0 ? { people, agents } : { people: node.childCount, agents: 0 }
 }
 
 function Toggle({
@@ -251,14 +297,16 @@ function Toggle({
   open: boolean
   props: OrgChartProps
 }) {
+  const { people, agents } = edgeCounts(node)
   return (
     <div className="org-chart__toggle">
-      <IconButton
-        variant="secondary"
-        size="icon-sm"
+      <button
+        type="button"
+        className="org-chart__count"
+        data-open={open || undefined}
         tabIndex={-1}
         aria-hidden
-        label={node.toggleLabel}
+        title={node.toggleLabel}
         onMouseDown={(event) => {
           event.preventDefault()
           event.currentTarget
@@ -268,8 +316,14 @@ function Toggle({
         }}
         onClick={() => props.onToggle(node.id, !open)}
       >
-        {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
-      </IconButton>
+        {people > 0 && <span>{formatNumber(people)}</span>}
+        {agents > 0 && (
+          <span className="org-chart__count-agents">
+            <KindGlyph kind="agent" size={12} />
+            {formatNumber(agents)}
+          </span>
+        )}
+      </button>
     </div>
   )
 }
@@ -296,9 +350,10 @@ function StateItem({
   onRetry: () => void
 }) {
   const failed = error !== undefined
+  const at = useBoxStyle(box)
   return (
     <BranchItem
-      style={box ? { ...boxStyle(box), position: 'absolute' } : undefined}
+      style={at ? { ...at, position: 'absolute' } : undefined}
       tree={{
         key: itemKey,
         level,
@@ -347,14 +402,10 @@ function MoreItem({
   onClick: () => void
   muted?: boolean
 }) {
+  const at = useBoxStyle(box)
   return (
     <BranchItem tree={{ key: itemKey, level, setSize, posInSet }}>
-      <div
-        className="org-chart__node"
-        data-more=""
-        data-muted={muted || undefined}
-        style={box ? boxStyle(box) : undefined}
-      >
+      <div className="org-chart__node" data-more="" data-muted={muted || undefined} style={at}>
         <ListRow muted title={title} onClick={onClick} />
       </div>
     </BranchItem>
@@ -418,6 +469,7 @@ function Branch({
   const { props, layout } = parts
   const node = props.tree.nodes.get(id)
   const box = layout.byId.get(id)
+  const at = useBoxStyle(box)
   if (!node || !box) return null
   const open = node.childCount > 0 && props.isOpen(id)
   const kept = props.stubs?.get(id)
@@ -443,7 +495,7 @@ function Branch({
     >
       <div
         className="org-chart__node"
-        style={node.unit ? { ...boxStyle(box), ...unitVars(node.unit) } : boxStyle(box)}
+        style={node.unit ? { ...at, ...unitVars(node.unit) } : at}
         data-kind={node.kind ?? 'card'}
         data-unit={(parts.colour && node.unit) || undefined}
         data-lead={id === props.start || undefined}
@@ -451,8 +503,9 @@ function Branch({
         data-muted={(node.muted && id !== props.selected) || undefined}
         data-heat={node.heat}
         data-selected={id === props.selected || undefined}
+        data-slim={(node.slim && node.childCount === 0 && !node.group) || undefined}
       >
-        <Card node={node} density="detailed" />
+        <Card node={node} plain={parts.plain} />
         {node.childCount > 0 && <Toggle node={node} open={open} props={props} />}
       </div>
       {open && (
@@ -488,15 +541,31 @@ function Branch({
 
 function Frame({ frame, node }: { frame: ChartFrame; node: OrgChartNode | undefined }) {
   const group = node?.group
+  const trio = useContext(TrioContext)
+  const find = (layout: OrgChartLayout | undefined) =>
+    layout?.frames.find((other) => other.id === frame.id) ?? frame
+  const far = find(trio?.[0])
+  const mid = find(trio?.[1])
+  const near = find(trio?.[2])
   return (
     <div
       className="org-chart__frame"
       aria-hidden
-      style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}
+      style={{
+        left: mixCss(far.x, mid.x, near.x),
+        top: mixCss(far.y, mid.y, near.y),
+        width: mixCss(far.w, mid.w, near.w),
+        height: mixCss(far.h, mid.h, near.h),
+      }}
     >
       <div
         className="org-chart__frame-head"
-        style={{ height: frame.head, '--org-chart-head-lines': FRAME_HEAD_LINES } as CSSProperties}
+        style={
+          {
+            height: mixCss(far.head, mid.head, near.head),
+            '--org-chart-head-lines': FRAME_HEAD_LINES,
+          } as CSSProperties
+        }
         title={[group?.title, group?.caption, group?.detail].filter(Boolean).join(' · ')}
       >
         <span>
@@ -537,7 +606,7 @@ function paletteOf(element: Element): ExportPalette {
   const read = (name: string, fallback = 'currentColor') =>
     style.getPropertyValue(name).trim() || fallback
   return {
-    background: read('--ds-surface-sunken', 'none'),
+    background: read('--ds-surface', 'none'),
     surface: read('--ds-surface'),
     accentSoft: read('--ds-kind-agent-soft'),
     selected: read('--ds-state-selected-bg'),
@@ -621,9 +690,12 @@ async function photoData(url: string): Promise<string | undefined> {
 }
 
 const PHOTO_POOL = 6
+const MOVE_MS = 340
+const MOVE_EASE = 'cubic-bezier(0.2, 0.7, 0.2, 1)'
+const SETTLE_MS = 160
 
 function stubText(node: OrgChartNode, kept: number): string {
-  return `+ ${formatNumber(stubCount(node, kept))} more here`
+  return `${formatNumber(stubCount(node, kept))} more`
 }
 
 async function photosFor(urls: readonly string[]): Promise<Map<string, string | undefined>> {
@@ -646,19 +718,30 @@ export function OrgChart(props: OrgChartProps) {
   const [choice, setChoice] = useState<ExportChoice>(DEFAULT_EXPORT)
   const [exportError, setExportError] = useState<string | undefined>(undefined)
   const hasMoreAtTop = top !== undefined
-  const layout = useMemo(
+  const plain = useMemo(() => ![...tree.nodes.values()].some((node) => node.note), [tree])
+  const detailLines = useMemo(
+    () => Math.max(0, ...[...tree.nodes.values()].map((node) => node.details?.length ?? 0)),
+    [tree],
+  )
+  const weights = useRef<DetailWeights>(detailWeights(1))
+  const [, settle] = useState(0)
+  const trio = useMemo(
     () =>
-      layoutOrgChart({
+      layoutTrio({
         tree,
         isOpen: props.isOpen,
         hasMoreAtTop,
         stubs: props.stubs,
         density,
+        plain,
+        detailLines,
       }),
-    [tree, props.isOpen, hasMoreAtTop, props.stubs, density],
+    [tree, props.isOpen, hasMoreAtTop, props.stubs, density, plain, detailLines],
   )
+  const layout = mixLayouts(trio, weights.current)
+  const exportLayout = trio[1]
   const zoomLabel = useRef<HTMLSpanElement>(null)
-  const parts: Parts = { props, layout, colour }
+  const parts: Parts = { props, layout, trio, colour, plain }
   const size = tree.roots.length + (top ? 1 : 0)
   const root = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -670,6 +753,9 @@ export function OrgChart(props: OrgChartProps) {
   const centred = useRef<string | undefined>(undefined)
   const last = useRef<{ layout: OrgChartLayout; view: ChartView } | undefined>(undefined)
   const pending = useRef<string | undefined>(undefined)
+  const settleTimer = useRef<number | undefined>(undefined)
+  const trioRef = useRef(trio)
+  trioRef.current = trio
   const goal = props.start && layout.byId.has(props.start) ? props.start : active
   const centre = goal !== undefined && goal === props.start
   const target = goal ? layout.byId.get(goal) : undefined
@@ -701,20 +787,70 @@ export function OrgChart(props: OrgChartProps) {
     [bounds],
   )
   const commit = useCallback(
-    (next: ChartView, animate = false) => {
+    (next: ChartView, animate = false, keep = true) => {
       const el = stage.current
       const box = bounds()
       if (!el || box.width === 0) return
-      const inside = clampView(
-        next,
-        { width: layoutRef.current.width, height: layoutRef.current.height },
-        box,
-      )
+      const before = layoutRef.current
+      const mix = detailWeights(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next.k)))
+      const moved = mix.some((weight, index) => weight !== weights.current[index])
+      const live = moved ? mixLayouts(trioRef.current, mix) : before
+      let wanted = next
+      if (moved && keep) {
+        const was = view.current
+        const zoomed = Math.abs(next.k - was.k) > 1e-6
+        const focus = zoomed
+          ? {
+              x: (next.x * was.k - was.x * next.k) / (was.k - next.k),
+              y: (next.y * was.k - was.y * next.k) / (was.k - next.k),
+            }
+          : { x: box.width / 2, y: box.height / 2 }
+        const point = { x: (focus.x - next.x) / next.k, y: (focus.y - next.y) / next.k }
+        const span = { width: box.width / next.k, height: box.height / next.k }
+        const id = pickAnchor(
+          before,
+          { left: point.x - span.width / 2, top: point.y - span.height / 2 },
+          span,
+        )
+        const from = id ? before.byId.get(id) : undefined
+        const to = id ? live.byId.get(id) : undefined
+        if (from && to) {
+          const relX = from.w > 0 ? (point.x - from.x) / from.w : 0
+          const relY = from.h > 0 ? (point.y - from.y) / from.h : 0
+          wanted = {
+            k: next.k,
+            x: focus.x - (to.x + relX * to.w) * next.k,
+            y: focus.y - (to.y + relY * to.h) * next.k,
+          }
+        }
+      }
+      const inside = clampView(wanted, { width: live.width, height: live.height }, box)
       view.current = inside
-      el.style.transition =
-        animate && !reducedMotion() ? 'transform 340ms cubic-bezier(0.2, 0.7, 0.2, 1)' : 'none'
+      const moving = animate && !reducedMotion()
+      el.style.transition = moving ? `transform ${MOVE_MS}ms ${MOVE_EASE}` : 'none'
       el.style.transform = `translate(${inside.x}px, ${inside.y}px) scale(${inside.k})`
       if (zoomLabel.current) zoomLabel.current.textContent = `${percent(inside)}%`
+      if (moved) {
+        weights.current = mix
+        layoutRef.current = live
+        last.current = { layout: live, view: inside }
+        const host = root.current
+        if (host) {
+          host.toggleAttribute('data-moving', moving)
+          host.style.setProperty('--oc-wf', String(mix[0]))
+          host.style.setProperty('--oc-wm', String(mix[1]))
+          host.style.setProperty('--oc-wn', String(mix[2]))
+        }
+        el.querySelectorAll('.org-chart__links path').forEach((path, index) => {
+          const link = live.links[index]
+          if (link) path.setAttribute('d', linkPath(link))
+        })
+        window.clearTimeout(settleTimer.current)
+        settleTimer.current = window.setTimeout(
+          () => settle((tick) => tick + 1),
+          moving ? MOVE_MS + SETTLE_MS : SETTLE_MS,
+        )
+      }
       paintMini(inside)
     },
     [bounds, paintMini],
@@ -723,7 +859,7 @@ export function OrgChart(props: OrgChartProps) {
   useChartGestures({ viewport, view: getView, commit })
 
   const fly = (id: string, animate = true) => {
-    const box = layout.byId.get(id)
+    const box = layoutRef.current.byId.get(id)
     if (!box) return false
     commit(flyView(box, bounds(), Math.max(view.current.k, 0.8)), animate)
     return true
@@ -799,7 +935,7 @@ export function OrgChart(props: OrgChartProps) {
     const from = id ? before.layout.byId.get(id) : undefined
     const to = id ? layout.byId.get(id) : undefined
     if (!from || !to || (from.x === to.x && from.y === to.y)) return
-    commit(anchoredView(from, to, current))
+    commit(anchoredView(from, to, current), false, false)
     last.current = { layout, view: view.current }
   })
 
@@ -815,6 +951,8 @@ export function OrgChart(props: OrgChartProps) {
   useEffect(() => {
     paintMini(view.current)
   }, [layout, paintMini])
+
+  useEffect(() => () => window.clearTimeout(settleTimer.current), [])
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     const direction = DIRECTIONS[event.key]
@@ -860,7 +998,7 @@ export function OrgChart(props: OrgChartProps) {
     const rect = { x: shown.x, y: shown.y, width: shown.w, height: shown.h }
     const ids = exportSelection(layout, tree.nodes, picked, rect, props.selected)
     const scoped = picked.scope === 'all' && !picked.onlyHighlighted && picked.agents
-    return scoped ? layout : cropLayout(layout, ids)
+    return scoped ? exportLayout : cropLayout(exportLayout, ids)
   }
   const cardsIn = (drawn: OrgChartLayout) => drawn.boxes.filter((box) => box.kind === 'card').length
   const exportFacts = (picked: ExportChoice) => {
@@ -876,7 +1014,7 @@ export function OrgChart(props: OrgChartProps) {
       problem: exportChoiceProblem(picked, {
         lensOn,
         selected: props.selected,
-        size: exportSize(exportExtent(mine?.drawn ?? layout, props.exportKey)),
+        size: exportSize(exportExtent(mine?.drawn ?? exportLayout, props.exportKey)),
         picked: mine?.cards ?? 0,
       }),
     }
@@ -919,6 +1057,13 @@ export function OrgChart(props: OrgChartProps) {
             ? dotCells(node.dots).map((dot) => (dot ? (dark ? dot.mainDark : dot.main) : null))
             : undefined,
           dotsMore: node.dotsMore,
+          counts:
+            node.childCount > 0
+              ? {
+                  ...edgeCounts(node),
+                  open: props.isOpen(at.id),
+                }
+              : undefined,
         })
       }
       const key: ExportKey | undefined = props.exportKey && {
@@ -982,60 +1127,22 @@ export function OrgChart(props: OrgChartProps) {
   const mine = props.mine
   const metrics = METRICS[density]
   return (
-    <div className="org-chart" data-density={density} data-colour={colour || undefined} ref={root}>
+    <div
+      className="org-chart"
+      data-density={density}
+      data-colour={colour || undefined}
+      style={
+        {
+          '--oc-wf': weights.current[0],
+          '--oc-wm': weights.current[1],
+          '--oc-wn': weights.current[2],
+        } as CSSProperties
+      }
+      ref={root}
+    >
       {props.summary && <div className="org-chart__summary">{props.summary}</div>}
-      <div className="org-chart__bar" role="toolbar" aria-label="Chart view">
-        <span className="org-chart__bar-group">
-          <IconButton
-            variant="secondary"
-            size="icon-sm"
-            label="Zoom out"
-            onClick={() => commit(zoomStep(view.current, -1, bounds()), true)}
-          >
-            <Minus aria-hidden size={14} />
-          </IconButton>
-          <span className="org-chart__zoom" aria-live="polite" ref={zoomLabel}>
-            100%
-          </span>
-          <IconButton
-            variant="secondary"
-            size="icon-sm"
-            label="Zoom in"
-            onClick={() => commit(zoomStep(view.current, 1, bounds()), true)}
-          >
-            <Plus aria-hidden size={14} />
-          </IconButton>
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() =>
-              commit(fitView({ width: layout.width, height: layout.height }, bounds()), true)
-            }
-          >
-            Fit
-          </Button>
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() => {
-              const box = bounds()
-              commit(zoomAt(view.current, 1, { x: box.width / 2, y: box.height / 2 }), true)
-            }}
-          >
-            100%
-          </Button>
-          {mine && (
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={() => {
-                if (!fly(mine.id)) mine.onFar?.()
-              }}
-            >
-              {mine.label}
-            </Button>
-          )}
-        </span>
+      <div className="org-chart__bar">
+        <span className="org-chart__bar-group">{props.controls}</span>
         <span className="org-chart__bar-group">
           <Button
             variant="secondary"
@@ -1074,67 +1181,127 @@ export function OrgChart(props: OrgChartProps) {
         <div
           ref={stage}
           className="org-chart__canvas"
-          style={{ width: layout.width, height: layout.height }}
+          style={{
+            width: mixCss(trio[0].width, trio[1].width, trio[2].width),
+            height: mixCss(trio[0].height, trio[1].height, trio[2].height),
+          }}
         >
-          <svg
-            className="org-chart__links"
-            width={layout.width}
-            height={layout.height}
-            aria-hidden
-            focusable="false"
-          >
-            {layout.links.map((link) => (
-              <path
-                key={link.to}
-                d={linkPath(link)}
-                data-ink={props.path.has(link.to) || undefined}
-              />
+          <TrioContext.Provider value={trio}>
+            <svg
+              className="org-chart__links"
+              width={Math.max(trio[0].width, trio[1].width, trio[2].width)}
+              height={Math.max(trio[0].height, trio[1].height, trio[2].height)}
+              aria-hidden
+              focusable="false"
+            >
+              {layout.links.map((link) => (
+                <path
+                  key={link.to}
+                  d={linkPath(link)}
+                  data-ink={props.path.has(link.to) || undefined}
+                />
+              ))}
+            </svg>
+            {layout.frames.map((frame) => (
+              <Frame key={frame.id} frame={frame} node={tree.nodes.get(frame.id)} />
             ))}
-          </svg>
-          {layout.frames.map((frame) => (
-            <Frame key={frame.id} frame={frame} node={tree.nodes.get(frame.id)} />
-          ))}
-          <BranchList
-            tree="root"
-            label={props.label}
-            className="org-chart__tree"
-            active={active}
-            onExpand={(key, open) => props.onToggle(key, open)}
+            <BranchList
+              tree="root"
+              label={props.label}
+              className="org-chart__tree"
+              active={active}
+              onExpand={(key, open) => props.onToggle(key, open)}
+            >
+              {tree.roots.map((id, index) => (
+                <Branch
+                  key={id}
+                  id={id}
+                  level={1}
+                  setSize={size}
+                  posInSet={index + 1}
+                  parts={parts}
+                />
+              ))}
+              {top?.busy || top?.error !== undefined ? (
+                <StateItem
+                  itemKey={TOP_MORE_ID}
+                  box={topBox}
+                  level={1}
+                  setSize={size}
+                  posInSet={size}
+                  loadingLabel={top.loadingLabel}
+                  error={top.busy ? undefined : top.error}
+                  retryLabel={props.retryLabel}
+                  onRetry={top.onMore}
+                />
+              ) : top ? (
+                <MoreItem
+                  itemKey={TOP_MORE_ID}
+                  box={topBox}
+                  level={1}
+                  setSize={size}
+                  posInSet={size}
+                  title={top.moreLabel}
+                  onClick={top.onMore}
+                />
+              ) : null}
+            </BranchList>
+          </TrioContext.Provider>
+        </div>
+        <div className="org-chart__zoombar" role="toolbar" aria-label="Chart view" data-chart-ui="">
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label="Zoom out"
+            onClick={() => commit(zoomStep(view.current, -1, bounds()), true)}
           >
-            {tree.roots.map((id, index) => (
-              <Branch
-                key={id}
-                id={id}
-                level={1}
-                setSize={size}
-                posInSet={index + 1}
-                parts={parts}
-              />
-            ))}
-            {top?.busy || top?.error !== undefined ? (
-              <StateItem
-                itemKey={TOP_MORE_ID}
-                box={topBox}
-                level={1}
-                setSize={size}
-                posInSet={size}
-                loadingLabel={top.loadingLabel}
-                error={top.busy ? undefined : top.error}
-                retryLabel={props.retryLabel}
-                onRetry={top.onMore}
-              />
-            ) : top ? (
-              <MoreItem
-                itemKey={TOP_MORE_ID}
-                box={topBox}
-                level={1}
-                setSize={size}
-                posInSet={size}
-                title={top.moreLabel}
-                onClick={top.onMore}
-              />
-            ) : null}
-          </BranchList>
+            <Minus aria-hidden size={14} />
+          </IconButton>
+          <span className="org-chart__zoom" aria-live="polite" ref={zoomLabel}>
+            100%
+          </span>
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label="Zoom in"
+            onClick={() => commit(zoomStep(view.current, 1, bounds()), true)}
+          >
+            <Plus aria-hidden size={14} />
+          </IconButton>
+          <Button
+            variant="invisible"
+            size="small"
+            onClick={() => {
+              const seen = bounds()
+              let fitted = fitView(layoutRef.current, seen)
+              for (let round = 0; round < 4; round += 1)
+                fitted = fitView(mixLayouts(trioRef.current, detailWeights(fitted.k)), seen)
+              commit(fitted, true, false)
+            }}
+          >
+            Fit
+          </Button>
+          <Button
+            variant="invisible"
+            size="small"
+            onClick={() => {
+              const box = bounds()
+              commit(zoomAt(view.current, 1, { x: box.width / 2, y: box.height / 2 }), true)
+            }}
+          >
+            100%
+          </Button>
+          {mine && (
+            <Button
+              variant="invisible"
+              size="small"
+              onClick={() => {
+                if (!fly(mine.id)) mine.onFar?.()
+              }}
+            >
+              {mine.label}
+            </Button>
+          )}
         </div>
         <svg
           className="org-chart__mini"

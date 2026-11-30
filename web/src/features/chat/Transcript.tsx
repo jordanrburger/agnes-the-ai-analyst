@@ -1,7 +1,10 @@
-import { ChatThinking, chatColumn } from '../../patterns'
+import type { ApiClient } from '../../api/client'
+import { ChatThinking, chatReading } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
+import { AgentExchangeLine } from './AgentExchangeLine'
+import { exchangePlan } from './agentExchange'
 import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
 import {
@@ -13,10 +16,12 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
-import { questionBefore } from './answerHandoff'
+import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
+import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
 import { openSetupIndex } from './openSetup'
@@ -70,10 +75,12 @@ export interface TranscriptProps {
   packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
+  runCardApi?: ApiClient
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
@@ -111,8 +118,12 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.message.id
+        : item.kind === 'admin_change_done'
+          ? `admin-change-done-${item.requestId}`
+          : item.message.id
     : ''
+
+const POINTER_FOCUS_MS = 100
 
 const lastClearedIndex = (items: readonly TranscriptItem[]) => {
   for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -149,10 +160,12 @@ export const Transcript = ({
   packageAccess,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
   runCards = [],
+  runCardApi,
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
@@ -190,6 +203,7 @@ export const Transcript = ({
     () => standingByMessage(state.items, state.liveStanding),
     [state.items, state.liveStanding],
   )
+  const exchanges = useMemo(() => exchangePlan(state.items), [state.items])
   const placedRuns = useMemo(
     () =>
       placeRuns(
@@ -203,8 +217,13 @@ export const Transcript = ({
     [runCards],
   )
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
-  const { ref, atBottom, onScroll, jump, reveal } = useStickToBottom(state, sent)
+  const { ref, atBottom, scrollable, onScroll, jump, reveal } = useStickToBottom(
+    state,
+    sent,
+    chatKey,
+  )
   const { hidden, flush } = useProgressive(state.items.length, chatKey)
+  const pointedAt = useRef(-Infinity)
   const clearedAt = lastClearedIndex(state.items)
   const lastCleared = state.items[clearedAt]
   const clearedId = lastCleared?.kind === 'cleared' ? lastCleared.cleared.id : null
@@ -227,7 +246,7 @@ export const Transcript = ({
       .flatMap(([, entries]) => entries)
       .flatMap((entry) => {
         const view = viewByKey.get(entry.key)
-        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
+        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
@@ -295,8 +314,12 @@ export const Transcript = ({
           key={itemKey(item)}
           expanded={expanded}
           onToggle={index === clearedAt ? toggleEarlier : null}
+          reason={item.cleared.reason}
         />
       )
+    }
+    if (item.kind === 'admin_change_done') {
+      return <AdminChangeDoneRow key={itemKey(item)} item={item} />
     }
     if (item.kind === 'notice') {
       return (
@@ -317,18 +340,23 @@ export const Transcript = ({
         />
       )
     }
-    const { message } = item
+    const step = exchanges[index]
+    const message = step?.message ?? item.message
+    const rowsAt = step?.rowsAt
     if (message.role === 'user')
       return (
         <Fragment key={message.id}>
-          <UserMessage
-            message={message}
-            viewer={viewer}
-            onRetry={onRetry}
-            onDiscard={onDiscard}
-            client={notes.client}
-            chatId={notes.chatId}
-          />
+          {(step?.rows ?? []).map((exchange) => (
+            <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
+          ))}
+          {!step?.hidden && (
+            <UserMessage
+              message={message}
+              viewer={viewer}
+              onRetry={onRetry}
+              onDiscard={onDiscard}
+            />
+          )}
           {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
             <StandingLine key={event.revisionId} event={event} context={notes} />
           ))}
@@ -358,6 +386,8 @@ export const Transcript = ({
             })()
           }
           question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          asked={message.producerRunId ? '' : askedBefore(state.items, index)}
+          replyAfter={replyAfter(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
@@ -373,12 +403,23 @@ export const Transcript = ({
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
+          documentPreview={documentPreview}
           paneErrored={paneErrored}
           onOpenApp={onOpenApp}
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
           resultOnly={resultOnly}
+          exchangeAt={
+            rowsAt && rowsAt.size > 0
+              ? (toolUseId) => {
+                  const exchange = rowsAt.get(toolUseId)
+                  return exchange ? (
+                    <AgentExchangeLine exchange={exchange} identity={identity} />
+                  ) : null
+                }
+              : undefined
+          }
         />
       </div>
     )
@@ -393,7 +434,7 @@ export const Transcript = ({
   }
 
   return (
-    <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
+    <div className="chat-transcript-frame tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
         onScroll={() => {
@@ -404,12 +445,32 @@ export const Transcript = ({
         }}
         className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
+        tabIndex={scrollable ? 0 : -1}
+        onPointerDown={() => {
+          pointedAt.current = performance.now()
+        }}
+        onPointerUp={() => {
+          pointedAt.current = performance.now()
+        }}
+        onKeyDown={() => {
+          pointedAt.current = -Infinity
+        }}
+        onFocus={(event) => {
+          if (event.target !== event.currentTarget) return
+          const pointed = performance.now() - pointedAt.current < POINTER_FOCUS_MS
+          pointedAt.current = -Infinity
+          if (pointed) event.currentTarget.dataset.pointerFocus = ''
+          else delete event.currentTarget.dataset.pointerFocus
+        }}
+        onBlur={(event) => {
+          if (event.target === event.currentTarget) delete event.currentTarget.dataset.pointerFocus
+        }}
         aria-live="polite"
         aria-label="Messages"
         aria-busy={revalidating || hidden > 0}
         inert={revalidating}
       >
-        <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatColumn}>
+        <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatReading}>
           {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
@@ -431,7 +492,7 @@ export const Transcript = ({
         working={state.turnInFlight}
         onClick={jump}
         label="Latest"
-        className="tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
+        className="chat-jump-latest tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
       />
     </div>
   )

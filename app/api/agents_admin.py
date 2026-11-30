@@ -17,6 +17,8 @@ agent) — token issuance requires all four scope modes to be `'selected'`.
 
 from __future__ import annotations
 
+import functools
+
 import contextlib
 import hashlib
 import json
@@ -48,12 +50,15 @@ from app.agents_model import (
     sharing_summaries,
 )
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
+from app.api._plain_name import plain_name
+from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.api.people_models import AgentAccountability
 from app.auth.access import (
     _allowed_ids_for_user,
     is_user_admin,
     require_agent_profiles_enabled,
+    require_resource_access,
     unrestricted_admin_reaches,
 )
 from app.auth.agent_management import (
@@ -89,6 +94,7 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
+from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.corporate_memory.scope_moves import promote as scope_promote
@@ -121,6 +127,7 @@ from src.repositories import (
     resource_grants_repo,
     store_entities_repo,
     use_pg,
+    user_agent_listings_repo,
     users_repo,
 )
 from src.request_memo import active as memo_active
@@ -1557,6 +1564,8 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "mine": mine,
                 "initials": agent_initials(r.get("name") or ""),
                 "model": r.get("model") or None,
+                "answer_max_usd": largest_answer_usd(answer_model(r.get("model"))),
+                "answer_model": model_label(answer_model(r.get("model"))),
                 "voice_enabled": str(r["id"]) in voice_enabled_ids,
             }
             if not mine:
@@ -1732,6 +1741,13 @@ class AgentIndexRow(BaseModel):
         default=False,
         description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
+    listed: bool = Field(
+        default=True,
+        description=(
+            "The agent shows in the caller's Agents list. Always true for the caller's own agents; an agent shared "
+            "with them is listed only once they add it (`PUT /api/v1/agents/{agent_id}/listing`)."
+        ),
+    )
     updated_at: str | None = None
     counts: AgentIndexCounts
     ownership: AgentIndexOwnership
@@ -1784,6 +1800,10 @@ class AgentsIndexResponse(BaseModel):
         default=False,
         description="Whether a running agent run can be stopped on this instance.",
     )
+    listing_available: bool = Field(
+        default=False,
+        description="Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
+    )
 
 
 def _ingredient_label(ref: str) -> str:
@@ -1798,6 +1818,7 @@ def _index_row(
     runs: RunStates,
     health: dict[str, dict[str, Any]],
     accountability: dict[str, dict[str, Any]] | None = None,
+    listings: dict[str, bool] | None = None,
 ) -> AgentIndexRow:
     card = d.get("card") if isinstance(d.get("card"), dict) else {}
     ownership = card.get("ownership") or {}
@@ -1824,6 +1845,7 @@ def _index_row(
         deletable=bool((management.get("delete") or {}).get("available")),
         voice_enabled=bool(d.get("voice_enabled")),
         personal_agent=bool(d.get("personal_agent")),
+        listed=_listed(d, listings),
         updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
         counts=AgentIndexCounts(
             **{
@@ -1848,6 +1870,27 @@ def _index_row(
         failed=d["id"] in runs.failed,
         stuck=bool(d.get("mine")) and (health.get(d["id"]) or {}).get("state") == "stuck",
     )
+
+
+def _listed(d: dict[str, Any], listings: dict[str, bool] | None) -> bool:
+    if d.get("mine") or d.get("is_default") or listings is None:
+        return True
+    return listings.get(d["id"], False)
+
+
+def _listings_for(user: dict) -> dict[str, bool] | None:
+    if not use_pg():
+        return None
+    return user_agent_listings_repo().for_user(user["id"], user.get("email") or "")
+
+
+class AgentListingRequest(BaseModel):
+    listed: bool
+
+
+class AgentListingResponse(BaseModel):
+    agent_id: str
+    listed: bool
 
 
 class AvatarLooksResponse(BaseModel):
@@ -1955,6 +1998,31 @@ def reset_agent_avatar(
     return look
 
 
+@router.put(
+    "/{agent_id}/listing",
+    response_model=AgentListingResponse,
+    dependencies=[Depends(require_resource_access(ResourceType.AGENT, "{agent_id}"))],
+)
+def set_agent_listing(
+    agent_id: str,
+    payload: AgentListingRequest,
+    user: dict = Depends(require_session_token),
+) -> AgentListingResponse:
+    """Add an agent shared with the caller to their Agents list, or take it off again.
+
+    Changes only the caller's own list, never the share: an agent left off the list still opens by its link and
+    still runs. The caller's own agents are always listed (400 `own_agent`). Needs a Postgres-backed instance
+    (501 otherwise).
+    """
+    if not use_pg():
+        raise _err(501, "listing_unavailable", "Choosing which shared agents to list needs a Postgres-backed instance")
+    row = _load_agent(agent_id, user, None, require_owner=False)
+    if row.get("owner_user_id") == user["id"] or row.get("is_default"):
+        raise _err(400, "own_agent", "Your own agents are always in your list")
+    listed = user_agent_listings_repo().set_listed(user["id"], row["id"], payload.listed)
+    return AgentListingResponse(agent_id=row["id"], listed=listed)
+
+
 @router.get("/index", response_model=AgentsIndexResponse, dependencies=[Depends(request_memo_scope)])
 def agents_index(
     request: Request,
@@ -1990,13 +2058,19 @@ def agents_index(
         _lap("chat_access")
         places = _accountability(rows, user)
         _lap("accountability")
+        listings = _listings_for(user)
+        _lap("listings")
         body = AgentsIndexResponse(
-            agents=[_index_row(d, names=names, runs=runs, health=health, accountability=places) for d in rows],
+            agents=[
+                _index_row(d, names=names, runs=runs, health=health, accountability=places, listings=listings)
+                for d in rows
+            ],
             attention_total=sum(runs.attention.values()),
             chat_enabled=chat_enabled,
             can_chat=can_chat,
             is_admin=is_admin,
             run_cancel_enabled=run_cancel_enabled(getattr(request.app.state, "chat_config", None)),
+            listing_available=use_pg(),
         )
         _lap("build")
     finally:
@@ -2859,14 +2933,29 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     refuse_undeletable(row)
     computer = await run_in_threadpool(_own_computer, row, user)
-    if computer is not None:
-        from app.api.computers import release_idle_conversations
-
-        await release_idle_conversations(computer["id"], str(row["id"]))
     await run_in_threadpool(delete_agent_profile, row, user)
+    from src.repositories import chat_session_repo
+
+    await end_runners(str(row["id"]), await run_in_threadpool(chat_session_repo))
     from src.computers import service as computers_service
 
     await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
+
+
+async def end_runners(agent_id: str, repo: Any) -> None:
+    from app.api.chat import forward_kill_to_owner
+    from app.chat.manager import AGENT_DELETED_KILL_REASON, end_agent_runners, get_current_chat_manager
+
+    unconfirmed = await end_agent_runners(
+        agent_id,
+        repo=repo,
+        forward_kill=functools.partial(forward_kill_to_owner, reason=AGENT_DELETED_KILL_REASON, confirm=True),
+        manager=get_current_chat_manager(),
+    )
+    if unconfirmed:
+        logger.warning(
+            "agent %s deleted; the gateways holding %s did not confirm stopping them in time", agent_id, unconfirmed
+        )
 
 
 @contextmanager
@@ -3008,6 +3097,9 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     """
     _unbind_agent_prompt(agent_id)
     withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
+    from src.agent_flags import close_for_agent
+
+    close_for_agent(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)
@@ -3278,9 +3370,12 @@ async def create_agent_token(
             "to be 'selected' — never for 'all'-mode agents",
         )
 
-    name = payload.name.strip()
-    if not name:
-        raise _err(400, "invalid_name", "name is required")
+    try:
+        name = plain_name(payload.name)
+    except HTTPException as refused:
+        raise _err(refused.status_code, "invalid_name", str(refused.detail)) from None
+    except NulCharacterRefused:
+        raise _err(422, "invalid_name", NUL_REFUSAL["detail"]) from None
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise _err(400, "invalid_expiry", "expires_in_days must be a positive integer")
     if payload.expires_in_days is not None and payload.expires_in_days > 3650:

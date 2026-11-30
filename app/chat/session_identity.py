@@ -53,6 +53,14 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
     """
     if session is None or owner is None:
         return owner
+    from src.source_access.channel_reach import channel_principal, is_channel_session
+
+    if is_channel_session(session):
+        try:
+            return channel_principal(session, owner)
+        except Exception:
+            logger.warning("session identity: channel narrowing failed — resolving to nothing", exc_info=True)
+            return None
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
         return owner

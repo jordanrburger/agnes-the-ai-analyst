@@ -203,10 +203,12 @@ export function useAgentLook(client: AgentsListApi, brand: string) {
     toast(words, 'success')
   }
   const save = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (change: Partial<GlassLook>) => client.setLook(target?.id ?? '', change),
     onSuccess: (look) => done(look, `Saved how ${name} looks.`),
   })
   const auto = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.resetLook(target?.id ?? ''),
     onSuccess: (look) => done(look, `Agnes picked a look for ${name}.`),
   })

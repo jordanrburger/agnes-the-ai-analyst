@@ -56,7 +56,7 @@ export function BrandPreview({ view }: { view: SettingsView }) {
           <p className="tw:m-0 tw:text-xs tw:uppercase tw:tracking-wide tw:text-muted-foreground">
             Browser tab
           </p>
-          <p className="tw:m-0 tw:truncate">
+          <p className="tw:m-0 tw:truncate" title={name}>
             <PreviewImage src={tabIcon} size={16} /> {name}
           </p>
         </div>

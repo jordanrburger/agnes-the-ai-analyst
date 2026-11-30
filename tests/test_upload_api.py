@@ -213,7 +213,7 @@ class TestFeatureCapabilities:
         caps = seeded_app["client"].get("/api/health").headers.get("X-Agnes-Accepts", "")
         return [t.strip() for t in caps.split(",")]
 
-    def test_feature_tokens_absent_by_default(self, seeded_app):
+    def test_feature_tokens_at_their_defaults(self, seeded_app):
         tokens = self._tokens(seeded_app)
         assert "claude-http-mcp" not in tokens
         assert "mcp-fast-start-windows" not in tokens

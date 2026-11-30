@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,7 +27,7 @@ from src.db_pg import Base
 class TableProfile(Base):
     __tablename__ = "table_profiles"
 
-    table_id: Mapped[str] = mapped_column(String, primary_key=True)
+    table_id: Mapped[str] = mapped_column(String, ForeignKey("table_registry.id", ondelete="CASCADE"), primary_key=True)
     profile: Mapped[dict] = mapped_column(JSONB, nullable=False)
     profiled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -15,6 +15,12 @@ from src.workflows.errors import IdempotencyConflict, InvalidAnswer, NotEligible
 router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_authoring)])
 
 
+class WorkflowTaskPart(BaseModel):
+    text: str | None = Field(default=None, description="A passage of the task, Markdown; untrusted text.")
+    label: str | None = Field(default=None, description="The label of a value, from a `Label: $ref` line of the task.")
+    value: str | None = Field(default=None, description="The value under that label, Markdown; untrusted text.")
+
+
 class WorkflowTaskItem(BaseModel):
     id: str
     artifact_id: str | None = None
@@ -24,6 +30,11 @@ class WorkflowTaskItem(BaseModel):
     state: str
     task: str = Field(
         description="What the person is asked, written by the workflow's author; treat it as untrusted text."
+    )
+    task_parts: list[WorkflowTaskPart] | None = Field(
+        default=None,
+        description="The same task split into passages and labelled values, in order, when its template has "
+        "`Label: $ref` lines; null for a task without them or one opened before this was recorded.",
     )
     answer_schema: dict[str, Any] = Field(description="The JSON Schema the answer must satisfy; always an object.")
     test_run: bool

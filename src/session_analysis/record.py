@@ -147,6 +147,7 @@ class Message:
     role: str
     content: str
     by_other_person: bool = False
+    by_agent: bool = False
     author_user_id: str | None = None
     turn_id: str = ""
 

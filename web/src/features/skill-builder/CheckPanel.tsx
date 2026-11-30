@@ -1,10 +1,11 @@
-import { Link } from '@keboola/design'
 import { BuilderItem } from '../../patterns/BuilderShell'
 import { StatusMark } from '../../patterns'
 import { checkRows } from './check'
 import { fieldLabel, isProblemField } from './problems'
 import { TYPES } from './types'
 import type { SkillBuilder } from './useSkillBuilder'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const TONE = { fail: 'failed', ok: 'ready' } as const
 
@@ -34,7 +35,9 @@ export function CheckPanel({ builder }: { builder: SkillBuilder }) {
                 {row.doc && (
                   <>
                     {' '}
-                    <Link href={row.doc}>docs</Link>
+                    <AppLink href={row.doc} external className={TEXT_LINK}>
+                      docs
+                    </AppLink>
                   </>
                 )}
               </span>

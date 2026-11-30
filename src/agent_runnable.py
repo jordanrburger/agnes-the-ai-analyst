@@ -60,6 +60,10 @@ def _ranked_matches(ref: str, pool: list[dict[str, Any]]) -> list[dict[str, Any]
     return matches
 
 
+def matching_agents(ref: str, pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return _ranked_matches(ref, pool)
+
+
 def match_agent(ref: str, pool: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     matches = _ranked_matches(ref, pool)
     if len(matches) == 1:

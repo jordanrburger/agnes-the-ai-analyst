@@ -39,6 +39,7 @@ from services.session_pipeline.lib import (
     thread_id_of,
 )
 from services.session_processors.telemetry_merge import held_by_another_owner, marked_private, store_owns_file
+from src.corporate_memory.autopilot import improve_at_once
 from src.corporate_memory.brain_links import definitions_for_record
 from src.corporate_memory.capture import (
     CaptureStatus,
@@ -530,19 +531,18 @@ class FacetsProcessor:
                 record.thread_id,
             )
         elif capture_memory and not self._held_back(record.thread_id):
-            _settle_capture(
+            captured = _guarded_capture(
                 record.thread_id,
-                _guarded_capture(
-                    record.thread_id,
-                    lambda: capture_memory_signals(
-                        facets,
-                        self._memory_extractor,
-                        model=extractor_model(self._memory_extractor) or self._model,
-                        arrived_at=arrived_at,
-                        deadline=_capture_deadline(),
-                    ),
+                lambda: capture_memory_signals(
+                    facets,
+                    self._memory_extractor,
+                    model=extractor_model(self._memory_extractor) or self._model,
+                    arrived_at=arrived_at,
+                    deadline=_capture_deadline(),
                 ),
             )
+            improve_at_once("analyst", record.thread_id, captured)
+            _settle_capture(record.thread_id, captured)
         return ProcessorResult(items_count=1)
 
     def _held_back(self, thread_id: str) -> bool:

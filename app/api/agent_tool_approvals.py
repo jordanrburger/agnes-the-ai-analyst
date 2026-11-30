@@ -108,17 +108,9 @@ def _reachable_passthrough_tools(agent: dict[str, Any], *, ignore_action_policy:
 
 
 def _instance_uses_engine(request: Request, agent: dict[str, Any]) -> bool:
-    from app.api.chat import _chat_config_for_delivery
     from app.chat.tool_runtime import runs_in_process
 
-    if runs_in_process(agent):
-        return True
-
-    try:
-        return _chat_config_for_delivery(request).provider == "kai-agent"
-    except Exception:
-        logger.warning("tool approvals: could not resolve the chat provider; assuming the kai engine", exc_info=True)
-        return True
+    return bool(runs_in_process(agent))
 
 
 def _approvable_foundation_names(engine: bool) -> list[str]:
@@ -135,7 +127,7 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
 
     hidden = feature_hidden_tool_names() | INTERACTIVE_SESSION_ONLY_TOOL_NAMES | PERSON_AGENT_TOOL_NAMES
     names = ta.approvable_agnes_tool_names(engine)
-    if not engine and ta.native_foundation_approvals_available():
+    if not engine:
         names = names | ta.approvable_native_foundation_tool_names()
     return sorted(
         n for n in names if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES

@@ -188,8 +188,11 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
 
 - Parameters use the certified query format: `name` (lowercase snake),
   `type` (`date`, `string`, `int`, `float`, `bool`), `default`, and `min`/`max`
-  or `allowed`. A date's `default`, `min` and `max` may be `"today"` or
-  `{"days_ago": N}`, resolved in UTC on every run.
+  or `allowed`. A date's `default`, `min` and `max` may be `"today"`,
+  `{"days_ago": N}`, `{"months_ago": N}` (first day of the month N months
+  back, `0` this month), `{"month_end_ago": N}` (last day of that month) or
+  `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
+  a negative N looks forward (`{"months_ago": -1}` is next month's first day).
 - Every parameter needs a `default`: the published snapshot binds the
   defaults, so `Agnes.data(name)` keeps working without a reader. Every date
   parameter needs a `min`, which bounds how far back a reader can go.
@@ -265,12 +268,20 @@ Editor can also read each query's `name`, `sql`, `description` and
 `max_rows` back from `artifact_data(id)`.
 
 **Certified query entries** (`{"name", "certified_query", "params"}`) follow the
-newest certified version of their query. Only when the person asks to keep the
+newest certified version of their query. A `date` param takes the same relative
+forms, stored as written and resolved at every run, so a dashboard that should
+move with the day never needs a fixed date: `"as_of": "today"`, or
+`"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` for the last 12
+closed months. When a new UTC day changes the resolved dates, the old numbers
+are hidden and the entry is refreshed on open. Only when the person asks to keep the
 version certified now, lock it: `artifact_data_settings(id,
 certified_locks={"name": true})` (CLI `--lock name`), or `"lock": true` on the
 entry when publishing. Once a newer version exists the numbers stay but are
 `unverified` (`locked_to_earlier_definition`). `false` unlocks; there is no way
-back to the earlier version, so ask first. This is not `artifact_lock`, which
+back to the earlier version, so ask first. When no row of a reader's answer
+had a column the query reads from an MCP input, the numbers stay but are
+`unverified` (`input_column_missing`), and `verification.missing_columns`
+(`{input: [columns]}`) names them. A lock is not `artifact_lock`, which
 locks the look.
 
 ## Read and refresh from the document
@@ -312,7 +323,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Freshness for the "Data as of" line and the Refresh button:
   // { refreshed_at, stale_seconds, oldest_refreshed_at, mode, can_refresh,
-  //   next_allowed_at, last_error, truncated, held, disconnected, queries }
+  //   next_allowed_at, last_error, truncated, missing_columns, held,
+  //   disconnected, queries }
   // With several queries `refreshed_at` is the newest and `stale_seconds` the
   // stalest; pair the age with `oldest_refreshed_at`, never with `refreshed_at`.
   const f = Agnes.freshness();
@@ -590,7 +602,8 @@ that answer pick:
 - `columns` — only what the page shows: `{name, path, type, required?}`
   where `path` is a dotted path inside one row (`user.login`; a key with an
   inner space works too, `movements.Net New.accounts`) and `type` is
-  `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`.
+  `VARCHAR`, `BIGINT`, `DOUBLE`, `DECIMAL(p,s)`, `BOOLEAN`, `DATE`,
+  `TIMESTAMP` or `JSON`; use `DECIMAL` for money.
   Mark `required: true` on the key you group or dedupe by: if the tool
   changes its answer and the field disappears, the fetch fails
   (`fetch_shape_changed`) instead of silently counting NULLs. A missing
@@ -686,12 +699,15 @@ was incomplete), `stale` (an earlier result is shown after a passing
 failure, with its original `refreshed_at`), `run_date` (the UTC date the
 `$relative_date` values were resolved for) and `refusal` (`{kind, source,
 source_id?, connect_url?}`) when the numbers are not shown.
-`Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`.
+`Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`, and
+lists certified-query input columns no row had as `missing_columns`
+(`[{query, column: "<input>.<column>"}]`).
 The reader status bar, which Agnes always shows whatever the `reader_menu`
 setting, already says `Connect <source> to see these numbers.` (with a
 `Connect <source>` link Agnes builds), `No access to <source> for these
-numbers.`, `Daily limit reached for these numbers.` and `Numbers may be
-incomplete.`; say the same next to the panel it concerns.
+numbers.`, `Daily limit reached for these numbers.`, `Numbers may be
+incomplete.` and `<query>: input column <input>.<column> is missing in every
+row, so this number is not verified.`; say the same next to the panel it concerns.
 
 A run over fetches can take tens of seconds. The status bar already shows
 `Fetching numbers from <sources>: N of M sources done, P pages received`

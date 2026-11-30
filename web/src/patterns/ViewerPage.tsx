@@ -68,6 +68,7 @@ export interface ViewerPageProps<T> {
   presentNotes?: (entity: T) => ReactNode
   onPresentKey?: (key: string) => void
   presentMode?: 'full' | 'window'
+  pageScroll?: boolean
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
@@ -185,12 +186,13 @@ export interface ViewerResize {
 
 const STAGE_MIN = 360
 
-function fit(width: Width, handle: HTMLElement, next: number): number {
+function fit(width: Width, handle: HTMLElement, next: number): number | null {
   const panel = handle.parentElement
   const shown = panel?.getBoundingClientRect().width ?? 0
   const stage = panel?.parentElement?.querySelector('.viewer-page__stage')?.getBoundingClientRect()
   const room = stage && stage.width > 0 ? shown + stage.width - STAGE_MIN : Infinity
-  return clamp(width, Math.min(next, Math.max(width.min, room)))
+  if (room < width.min) return null
+  return clamp(width, Math.min(next, room))
 }
 
 function useWidth(width: Width): ViewerResize {
@@ -202,14 +204,17 @@ function useWidth(width: Width): ViewerResize {
     },
     [],
   )
-  const commit = (handle: HTMLElement, next: number) => {
-    const value = fit(width, handle, next)
+  const save = (value: number) => {
     setPx(value)
     try {
       window.localStorage.setItem(width.key, String(value))
     } catch {
       return
     }
+  }
+  const commit = (handle: HTMLElement, next: number) => {
+    const value = fit(width, handle, next)
+    if (value !== null) save(value)
   }
   const shownWidth = (handle: HTMLElement) =>
     Math.round(handle.parentElement?.getBoundingClientRect().width || px)
@@ -223,12 +228,14 @@ function useWidth(width: Width): ViewerResize {
   }
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
-    drag.current.last = fit(
+    const next = fit(
       width,
       event.currentTarget,
       drag.current.px + (event.clientX - drag.current.x) * width.grows,
     )
-    setPx(drag.current.last)
+    if (next === null) return
+    drag.current.last = next
+    setPx(next)
   }
   const end = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
@@ -270,7 +277,7 @@ function useWidth(width: Width): ViewerResize {
         onPointerCancel={end}
         onLostPointerCapture={end}
         onKeyDown={onKeyDown}
-        onDoubleClick={(event) => commit(event.currentTarget, width.start)}
+        onDoubleClick={(event) => save(fit(width, event.currentTarget, width.start) ?? width.start)}
       />
     ),
   }
@@ -306,6 +313,7 @@ export function ViewerPage<T>({
   presentNotes,
   onPresentKey,
   presentMode = 'full',
+  pageScroll = false,
   loading,
   failed,
   notFound,
@@ -353,7 +361,11 @@ export function ViewerPage<T>({
   const reopen = tabs.find((t) => t.value === lastPanel) ?? tabs[0] ?? null
   const lead = onLeadingChange ? (leading?.(entity) ?? null) : null
   return (
-    <div className="viewer-page" ref={pageRef}>
+    <div
+      className="viewer-page"
+      ref={pageRef}
+      data-page-scroll={pageScroll && !present ? '' : undefined}
+    >
       <RecordBar
         back={head.back}
         crumbs={head.crumbs}

@@ -2,9 +2,11 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { guardOn } from '../../bootstrap'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 
 export type AgentBudget = components['schemas']['MandateView']
+export type AgentAdminTools = components['schemas']['AgentAdminTools']
 
 type ApprovalLevel = components['schemas']['AgentApprovalLevel']['effective']
 
@@ -55,6 +57,7 @@ const switchedOff = (error: unknown) => error instanceof ApiError && error.statu
 export function compactPanelApi(api: ApiClient) {
   const agentPath = (agentId: string) => ({ params: { path: { agent_id: agentId } } })
   const asksBefore = async (agentId: string): Promise<AsksBefore | null> => {
+    if (!guardOn('approval_levels')) return null
     try {
       return asksBeforeOf(
         await unwrap(
@@ -89,6 +92,15 @@ export function compactPanelApi(api: ApiClient) {
     return { ...value, asksBefore: asksBeforeOf(saved) }
   }
   return {
+    adminTools: (agentId: string): Promise<AgentAdminTools> =>
+      unwrap(api.GET('/api/me/preferences/admin-tools/agents/{agent_id}', agentPath(agentId))),
+    setAdminTools: (agentId: string, enabled: boolean): Promise<AgentAdminTools> =>
+      unwrap(
+        api.PUT('/api/me/preferences/admin-tools/agents/{agent_id}', {
+          ...agentPath(agentId),
+          body: { enabled },
+        }),
+      ),
     budgets: (agentId: string): Promise<AgentBudget[]> =>
       unwrap(
         api.GET('/api/v1/wallet/mandates', {

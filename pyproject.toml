@@ -136,7 +136,6 @@ server = [
     # the installed package at runtime, but the package must be on disk.
     "adbc-driver-snowflake>=1.0.0",
     "soxr>=0.5",
-    "soundfile>=0.12",
     "resvg-py>=0.5.0",
     "ironcalc==0.9.1+agnes.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "websockets>=13",
@@ -367,7 +366,7 @@ dev = [
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).
@@ -463,11 +462,12 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["F", "B006", "B017", "B023"]
+select = ["F", "B006", "B017", "B023", "B904", "PLE", "LOG", "RUF006", "DTZ"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/artifacts/test_summaries_service.py" = ["F811"]
 "tests/db_pg/test_artifact_page_review_pg.py" = ["F811"]
+"tests/db_pg/test_chat_admin_change_middleware_pg.py" = ["F811"]
 "tests/db_pg/test_graph_edges_pg.py" = ["F811"]
 "tests/db_pg/test_graph_merge_api_pg.py" = ["F811"]
 "tests/db_pg/test_graph_file_summary_pg.py" = ["F811"]
@@ -491,12 +491,11 @@ select = ["F", "B006", "B017", "B023"]
 "tests/test_chat_deck_preview_routes.py" = ["F811"]
 "tests/test_data_app_secrets_api.py" = ["F811"]
 "tests/test_data_app_settings_api.py" = ["F811"]
-"tests/test_kai_sandbox_profile_claim.py" = ["F811"]
 "tests/test_route_shadow_compare.py" = ["F811"]
 
 [tool.uv]
 dev-dependencies = [
-    "python-hcl2>=8.1.4",
+    "python-hcl2>=8.2.0",
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",
     "pytest-xdist>=3.0.0",

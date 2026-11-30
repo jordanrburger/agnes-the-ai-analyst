@@ -27,15 +27,19 @@ under review, every time:
    the rules and the answered questions (cite the `D<n>` you apply).
 3. `.claude/rules/ux-principles.md` and the entries it links in
    `docs/ux-principles/`: cite the slug you apply.
-4. `app/web/static/css/design-tokens.css`: the only source of valid `--ds-*`
+4. `.claude/rules/agents-ui.md` when the diff touches a file its `paths` list
+   (the Agents page, the agent conversation, the chat feature): the bar that
+   page holds for loading, alignment, text, touch, scrolling and focus. Cite
+   the rule number you apply.
+5. `app/web/static/css/design-tokens.css`: the only source of valid `--ds-*`
    variables.
-5. What is already enforced mechanically: list (do not read whole) the files
+6. What is already enforced mechanically: list (do not read whole) the files
    `web/src/patterns/*guard*.test.ts`, `web/src/patterns/ux-*.test.ts` and
    `web/src/design-system-baseline.test.ts`, and the custom `agnes/*` rules in
    `web/eslint.config.js`; open one only to check whether it already catches a
    finding. Do not re-report what a guard fails on; report what the guards
    cannot see.
-6. `web/ux-exemptions.json`: files exempted from a guard, with the reason. An
+7. `web/ux-exemptions.json`: files exempted from a guard, with the reason. An
    exempted file is not a finding for that rule.
 
 When this file and the catalogue disagree, the catalogue wins, and a decision

@@ -306,6 +306,8 @@ class EmailSend:
             return SendResult(
                 "unknown", output=known, provider_ref=provider_ref, error=outcome.detail, response_digest=digest
             )
+        if outcome.status == "not_sent":
+            return SendResult("not_sent", error=outcome.detail, response_digest=digest)
         return SendResult("rejected", error=outcome.detail, response_digest=digest)
 
 

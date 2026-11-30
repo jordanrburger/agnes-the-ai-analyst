@@ -1,4 +1,3 @@
-import { DotsLoader } from '@keboola/design'
 import { Note } from '../../patterns'
 import { elapsedLabel } from './format'
 import { useNow } from './hooks'
@@ -17,7 +16,6 @@ export function PendingBanner({
     <Note tone="warn" id="subdet-pending">
       {reviewState !== 'held' ? (
         <span>
-          <DotsLoader />{' '}
           <span>
             <strong>Review in progress</strong> — checks running against the bundle. Page
             auto-refreshes when verdict lands.

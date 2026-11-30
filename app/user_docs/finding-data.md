@@ -17,7 +17,7 @@ Open [Library](/library). It has a tab per kind and opens on the first one that 
 
 Skills, plugins and connections are in [Plugins](/plugins) (see [Skills and plugins](/documentation/skills-and-plugins)), and hosted apps on the [Apps](/apps) page.
 
-Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
+Tabs you have nothing in are hidden. **Semantic layer**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 
@@ -52,9 +52,11 @@ Open a package to see:
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
 
-If your organization measures how well its packages are kept with its own quality tool, and your admin has turned on quality reports, the package page also shows that tool's score in the facts under the title, named after the tool. Rest the pointer on it for a summary of its parts; click it for the full report: what the score is made of, the notice that limits it, recommendations, findings and when it was measured. Each table in the table list shows its own score, with a dashed ring when the score is provisional. {{ brand }} only shows the report; the tool computes it, usually once a week. A package the tool has not scored yet says Not scored yet.
+If your organization measures how well its packages are kept with its own quality tool, and your admin has turned on quality reports, the package page also shows that tool's score in the facts under the title, named after the tool. Rest the pointer on it for a summary of its parts; click it to open the full report in a panel beside the page: the notice that limits the score, recommendations, findings, what the score is made of and when it was measured. Each table in the table list shows its own score, with a dashed ring when the score is provisional. {{ brand }} only shows the report; the tool computes it, usually once a week. A package the tool has not scored yet says Not scored yet.
 
 To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
+
+In the catalog, a table of a package with a report carries its score and grade (`agnes catalog` shows the grade in the QUALITY column); the full report, with its recommendations and findings, is on the package page, and the assistant reads it from the table's description. On a table you can read the documentation of but not query, the table page shows no row count or size; it says access is documentation only.
 
 From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. When quality reports are turned on and the package has one, it also prints the score, the grade and the most important notice. `agnes library list` gives the package's id.
 
@@ -81,7 +83,7 @@ An access policy can hide a table's rows or some of its columns from you. When a
 
 A table read with your own permissions in the source shows "Your own access in the source decides whether you can query it." That is a neutral notice, not a lock: {{ brand }} cannot tell in advance whether the source lets you read it. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data shows no mark.
 
-When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. A refusal by the data source itself is reported the same way.
+When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. Asking for a sample of a table you have no access to answers the same way, not with an empty sample, in the table's Sample data window too. A refusal by the data source itself is reported the same way.
 
 ### Requesting access
 
@@ -89,7 +91,7 @@ When your admin has set up a place for requests, a data package page shows **Req
 
 After you ask, the table shows **Requested** with the date and, if your organization's system gave one, a request number and a link to follow it. When your admin's setup opens a request form instead, the table shows **Request opened** and you finish the request in that form, and **Open request form** brings it back with your details filled in if you closed the tab. Asking for more tables while one request is open files a request for the new tables only. A request that was turned down shows **Declined** with the note your organization left, and you can ask again. Once you can read the table, the note goes away. On the **Not shared with you yet** page, the same button asks for the whole package; without a place for requests it keeps **Copy request for your admin**.
 
-In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button.
+In a chat, when your agent meets a restricted table, whether through its data tool or by running a query in the terminal, it shows a card with the restricted tables and the same **Request access** button. When your admin hasn't set up a place for requests, the card only links the package page; ask the people who manage the data.
 
 ## Table detail pages
 
@@ -131,6 +133,8 @@ A collection you share with a group, or that an admin grants to one, gives that 
 
 The collection's owner and admins can always do both. A group starts as a Reader. To make it an Editor, open the collection's **Share** dialog and pick **Editor** next to the group, or ask an admin to run `agnes admin grant create <group> collection <collection id> --level edit`. Sharing with Everyone can only give Reader. As a Reader you see no drop zone and no delete buttons on the collection's page, and an upload, move or delete from the command line or the chat is refused with a message that says so. Renaming or deleting the collection itself stays with its owner and admins; with super admin mode on, only a super admin renames or deletes a collection another person owns. An admin working from a chat, an MCP connector or a default `agnes init` workspace is treated like any other member there: on another person's collection shared with them they get the group's level, and the collection's page offers them no Share or Manage controls. The browser, a regular personal access token or `agnes init --as-admin` keep the admin controls.
 
+Deleting a file or a whole collection takes it out of search at once. Its text and the graph claims taken from it are then deleted for good (for a collection, in the background), and cannot be restored. The stored file goes too, unless another file in the collection uses the same copy; then it stays until that file is deleted.
+
 ## Bringing a SharePoint folder up to date
 
 A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough. When your admin has switched SharePoint to the Document read model, you must also be able to open the folder itself in SharePoint; being able to open one file in it is not enough.
@@ -158,6 +162,14 @@ What to know:
 - A folder that the collection gets only through a whole SharePoint site, rather than through a library or a folder chosen by the admin, does not offer this button yet.
 
 From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
+
+## Organizing uploaded files
+
+In **Library → Files**, choose **New folder** to create an empty folder. Drag a file into the folder or choose **Move to folder…** in the file’s menu. A folder you create this way keeps its name and opens as a folder even if it contains only one file or you move its last file elsewhere.
+
+An older folder holding one file may still open as that file. Choose **⋯ → Open containing folder** on the file page to see the folder and its actions.
+
+To remove a folder you own, open its page and choose **⋯ → Delete folder**. The confirmation shows how many files it holds. Deleting the folder also deletes those files. Move any you want to keep before you confirm.
 
 ## Files and the knowledge graph
 
@@ -254,7 +266,9 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone. The file's page in the Library shows the name of the table it became under **Table**, with a button that copies it. In a workflow you pick the table by the file's name instead (see [Data for workflow agents](/documentation/workflow-data)).
+
+By default, the catalog description for an uploaded table includes the collection's name. People who can access the table through a data package can see that name.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 

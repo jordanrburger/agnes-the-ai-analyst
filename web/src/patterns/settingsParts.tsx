@@ -762,7 +762,7 @@ function Control(props: ControlProps) {
         aria-label={item.label}
         variant="button"
         orientation="horizontal"
-        value={value === null ? null : String(value)}
+        value={value === null ? '' : String(value)}
         disabled={disabled}
         onValueChange={(next: string) => onChange({ value: next })}
       >
@@ -809,7 +809,7 @@ function Control(props: ControlProps) {
             aria-label={item.label}
             variant="radio-block"
             orientation="vertical"
-            value={value === null || value === undefined ? null : String(value)}
+            value={value === null || value === undefined ? '' : String(value)}
             disabled={disabled}
             onValueChange={(next: string) => onChange({ value: next })}
           >

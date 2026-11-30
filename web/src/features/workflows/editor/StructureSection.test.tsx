@@ -352,7 +352,12 @@ describe('useStructure', () => {
     await answer(calls[0], previewOf(BASE, []))
     const node = [...hook.result.current.model!.info].find(([, meta]) => meta.stepKey)![0]
     const menu = hook.result.current.structure.cardMenu(node)
-    expect(menu.map((item) => item.label)).toEqual(['Move up', 'Move down', 'Move to…', 'Delete'])
+    expect(menu.map((item) => item.label)).toEqual([
+      'Move earlier',
+      'Move later',
+      'Move to…',
+      'Delete',
+    ])
     act(() => menu[3]!.onSelect!())
     expect(hook.result.current.editor.ops).toEqual([{ op: 'delete', step: 'draft' }])
     const [text, options] = vi.mocked(toast.success).mock.lastCall!

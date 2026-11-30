@@ -1,10 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  WORKFLOW_FIRST_ASK_MESSAGE as WORKFLOW_FIRST_ASK,
+  WORKFLOW_ASK_MESSAGE as WORKFLOW_ASK,
   WORKFLOW_FRAME_READY_MESSAGE,
+  WORKFLOW_CONVERSATION_MESSAGE,
   WORKFLOW_PROPOSED_MESSAGE,
-  WORKFLOW_SESSIONS_MESSAGE,
+  WORKFLOW_START_OVER_MESSAGE,
   WORKFLOW_WORKING_COPY_MESSAGE,
 } from '../chat/workflowPropose'
 import {
@@ -135,21 +136,33 @@ describe('Designer entry', () => {
 describe('Designer conversations', () => {
   const FRAME = `/chat?embedded=1&workflow=${WF_ID}&propose=1`
   const src = (region: HTMLElement) => region.querySelector('iframe')?.getAttribute('src')
-  const tell = (region: HTMLElement, earlier: boolean) =>
+  const tell = (region: HTMLElement, startOver: string) =>
     post(region.querySelector('iframe')!, {
-      type: WORKFLOW_SESSIONS_MESSAGE,
+      type: WORKFLOW_CONVERSATION_MESSAGE,
       artifactId: WF_ID,
-      earlier,
-      viewing: 'current',
+      startOver,
     })
+  const startOver = (region: HTMLElement) =>
+    within(region).getByRole('button', { name: 'Start over' })
 
-  it('starts a new conversation from its header, and a later question goes to that one', async () => {
-    const { view, region } = await openFrame()
-    fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
-    expect(src(region)).toBe(`${FRAME}&fresh=1`)
-    await act(() => view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
-    await waitFor(() => expect(src(region)).toContain('q='))
-    expect(src(region)).not.toContain('fresh')
+  it('starts over in the same conversation once there is something to forget', async () => {
+    const { region } = await openFrame()
+    expect(within(region).queryByRole('button', { name: /New conversation/ })).toBeNull()
+    expect(within(region).queryByRole('button', { name: /earlier conversation/ })).toBeNull()
+    expect(startOver(region)).toHaveAttribute('aria-disabled', 'true')
+    tell(region, 'busy')
+    expect(startOver(region)).toHaveAttribute('aria-disabled', 'true')
+    tell(region, 'ready')
+    await waitFor(() => expect(startOver(region)).not.toHaveAttribute('aria-disabled', 'true'))
+    const frame = region.querySelector('iframe')!
+    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
+    fireEvent.click(startOver(region))
+    expect(told).toHaveBeenCalledWith(
+      { type: WORKFLOW_START_OVER_MESSAGE, artifactId: WF_ID },
+      window.location.origin,
+    )
+    expect(region.querySelector('iframe')).toBe(frame)
+    expect(src(region)).toBe(FRAME)
   })
 
   it('hands the first message of a new workflow to its frame, never in the address', async () => {
@@ -160,49 +173,21 @@ describe('Designer conversations', () => {
     const frame = region.querySelector('iframe')!
     const told = vi.spyOn(frame.contentWindow!, 'postMessage')
     const firstAsks = () =>
-      told.mock.calls.filter(([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK)
+      told.mock.calls.filter(([data]) => (data as { type?: string }).type === WORKFLOW_ASK)
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
     post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
     expect(firstAsks()).toEqual([
       [
-        { type: WORKFLOW_FIRST_ASK, artifactId: WF_ID, text: 'Every Monday, tell finance' },
+        {
+          type: WORKFLOW_ASK,
+          artifactId: WF_ID,
+          id: 'send-1',
+          text: 'Every Monday, tell finance',
+          send: true,
+        },
         window.location.origin,
       ],
     ])
-    const toldFirst = (next: HTMLIFrameElement) => {
-      const spy = vi.spyOn(next.contentWindow!, 'postMessage')
-      post(next, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
-      return spy.mock.calls.some(
-        ([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK,
-      )
-    }
-    fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
-    expect(src(region)).toBe(`${FRAME}&fresh=1`)
-    expect(toldFirst(region.querySelector('iframe')!)).toBe(false)
-    tell(region, true)
-    fireEvent.click(
-      await within(region).findByRole('button', { name: 'Show earlier conversation' }),
-    )
-    fireEvent.click(
-      within(region).getByRole('button', { name: 'Back to the current conversation' }),
-    )
-    expect(src(region)).toBe(FRAME)
-    expect(toldFirst(region.querySelector('iframe')!)).toBe(false)
-  })
-
-  it('offers the earlier conversation once the chat has one, and goes back to the current one', async () => {
-    const { region } = await openFrame()
-    expect(within(region).queryByRole('button', { name: 'Show earlier conversation' })).toBeNull()
-    tell(region, true)
-    const earlier = await within(region).findByRole('button', { name: 'Show earlier conversation' })
-    earlier.focus()
-    fireEvent.click(earlier)
-    expect(src(region)).toBe(`${FRAME}&earlier=1`)
-    expect(within(region).getByText('Earlier conversation')).toBeTruthy()
-    const back = within(region).getByRole('button', { name: 'Back to the current conversation' })
-    expect(document.activeElement).toBe(back)
-    fireEvent.click(back)
-    expect(src(region)).toBe(FRAME)
-    expect(within(region).getByRole('button', { name: 'Show earlier conversation' })).toBeTruthy()
   })
 })
 
@@ -217,12 +202,55 @@ describe('Ask the designer', () => {
   })
 
   it('opens the designer with the message in the chat composer and drops it from the address', async () => {
+    window.sessionStorage.clear()
     const { view, frame } = await openFrame(`${PAGE}?designer=1&ask=notify`)
     expect(composerText(frame)).toBe('Change the step “Notify” (`notify`): ')
     expect(view.router.state.location.searchStr).not.toContain('ask')
   })
 
+  it('hands a later ask to the open frame instead of reloading it', async () => {
+    const { view, frame } = await openFrame()
+    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    await act(() => view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await waitFor(() =>
+      expect(told).toHaveBeenCalledWith(
+        {
+          type: WORKFLOW_ASK,
+          artifactId: WF_ID,
+          id: 'ask-1',
+          text: 'Change the step “Notify” (`notify`): ',
+          send: false,
+        },
+        window.location.origin,
+      ),
+    )
+    expect(screen.getByRole('dialog', { name: 'Designer' }).querySelector('iframe')).toBe(frame)
+    expect(composerText(frame)).toBeNull()
+  })
+
+  it('hands an ask to a designer reopened after it was closed, though numbering restarts', async () => {
+    const first = await openFrame()
+    const firstTold = vi.spyOn(first.frame.contentWindow!, 'postMessage')
+    post(first.frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await waitFor(() => expect(firstTold).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
+    fireEvent.click(bubble()!)
+    const frame = screen.getByRole('dialog', { name: 'Designer' }).querySelector('iframe')!
+    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await waitFor(() =>
+      expect(told).toHaveBeenCalledWith(
+        expect.objectContaining({ type: WORKFLOW_ASK, id: 'ask-1' }),
+        window.location.origin,
+      ),
+    )
+  })
+
   it('puts nothing in the composer for a link that names no step of the newest version', async () => {
+    window.sessionStorage.clear()
     const { frame } = await openFrame(`${PAGE}?designer=1&ask=nope`)
     expect(composerText(frame)).toBeNull()
   })

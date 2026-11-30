@@ -116,12 +116,19 @@ export function IndexSection<T>({
     : term !== '' ||
       filter?.active === true ||
       (facets ? appliedCount(facets.selection) > 0 : false)
+  const fetchedFor = search?.server === true ? (search.fetchedFor ?? '') : ''
   const narrowedOnServer =
-    !shared && (filter?.active === true || (search?.server === true && term !== ''))
+    !shared &&
+    (filter?.active === true || (search?.server === true && (term !== '' || fetchedFor !== '')))
   const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
   const loading = state === 'loading'
-  const showToolbar = !shared && (loading || state === 'ready' || state === 'nothing_found')
+  const showToolbar =
+    !shared &&
+    (loading ||
+      state === 'ready' ||
+      state === 'nothing_found' ||
+      (state === 'failed' && narrowedOnServer))
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
   const clearable =
     !shared &&

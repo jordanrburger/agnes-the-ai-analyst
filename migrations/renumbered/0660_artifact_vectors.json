@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0660_query_input_fingerprints",
+    "0661_agent_task_outside_origin"
+  ],
+  "stamp": "0662_artifact_vectors"
+}

@@ -8,8 +8,6 @@ One renderer, two runtimes — the same shape as ``app/chat/workspace_prompt.py`
 
 - the native/docker sandbox gets the files written into the user's chat
   workspace, which ``WorkdirManager`` links (or copies) into every session dir;
-- the embedded ``kai-agent`` engine mounts nothing, so ``app/api/kai.py`` packs
-  the SAME bytes into the workspace tarball at the same arcnames.
 
 Both go through :func:`render_memory_rule_files`, and both render through
 ``src/memory_rules.py`` — the module ``agnes pull`` renders through too, so a
@@ -125,8 +123,13 @@ def decisions_payload(subject: Any, user_email: str, now: datetime | None) -> di
 
 
 def _rendered(bundle: dict, decisions: dict | None = None) -> dict[str, str]:
+    pages = bundle.get("pages")
     return render_rule_files(
-        bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX, decisions=decisions
+        bundle.get("mandatory") or [],
+        bundle.get("approved") or [],
+        writer=WRITER_SANDBOX,
+        decisions=decisions,
+        pages=pages if isinstance(pages, dict) else None,
     )
 
 

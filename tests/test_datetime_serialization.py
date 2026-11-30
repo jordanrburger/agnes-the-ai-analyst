@@ -17,7 +17,7 @@ ISO_WITH_OFFSET = re.compile(
 
 
 def test_encode_naive_assumes_utc_emits_offset():
-    assert _encode_dt(datetime(2026, 5, 26, 12, 0, 0)) == "2026-05-26T12:00:00+00:00"
+    assert _encode_dt(datetime(2026, 5, 26, 12, 0, 0)) == "2026-05-26T12:00:00+00:00"  # noqa: DTZ001
 
 
 def test_response_renders_nested_datetimes_with_offset():
@@ -26,9 +26,9 @@ def test_response_renders_nested_datetimes_with_offset():
     @app.get("/probe")
     def probe():
         return {
-            "naive": datetime(2026, 5, 26, 12, 0, 0),
+            "naive": datetime(2026, 5, 26, 12, 0, 0),  # noqa: DTZ001
             "aware": datetime(2026, 5, 26, 12, 0, 0, tzinfo=timezone.utc),
-            "nested": {"items": [{"ts": datetime(2026, 5, 26, 12, 0, 0)}]},
+            "nested": {"items": [{"ts": datetime(2026, 5, 26, 12, 0, 0)}]},  # noqa: DTZ001
         }
 
     body = TestClient(app).get("/probe").json()
@@ -51,4 +51,4 @@ def test_the_app_labels_naive_datetimes_as_utc(shared_app):
     from fastapi.encoders import jsonable_encoder
 
     assert shared_app.router.default_response_class is AgnesJSONResponse
-    assert jsonable_encoder({"ts": datetime(2026, 5, 26, 12, 0, 0)}) == {"ts": "2026-05-26T12:00:00+00:00"}
+    assert jsonable_encoder({"ts": datetime(2026, 5, 26, 12, 0, 0)}) == {"ts": "2026-05-26T12:00:00+00:00"}  # noqa: DTZ001

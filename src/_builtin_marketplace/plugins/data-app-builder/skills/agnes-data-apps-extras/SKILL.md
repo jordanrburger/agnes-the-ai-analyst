@@ -405,6 +405,53 @@ outside the app (a webhook, a message, an export to another system) or
 redirect it to a test target, and say in the summary line that it was
 skipped.
 
+## 13. Agent description
+
+An app that agents should read ships `agnes-config/views.json`. Start from the
+template in `references/agent-views.md`, never from memory, so every app has
+the same shape. Then finish the setup yourself by tool call: publish,
+`data_app_agent_access_set(slug, enabled=true)` (the owner approves the card),
+`data_app_agent_access_sync(slug)`, and `data_app_agent_info(slug)` until it
+answers `ready`. A failed sync lists its `problems`: fix them, deploy, sync
+again. Repeat the sync and the `ready` check after every later deploy of an
+app with agent access on, whether or not `views.json` changed. Never ask the
+person to click anything for it.
+
+## 14. After it works: alerts, query cache, cost
+
+- **Alerts.** When the admin has Alerts on, tell the owner they can be told about
+  a deploy that succeeded or failed and about app errors (bell, Telegram, Slack
+  channel, signed webhook). `data_app_alerts_set` or `agnes app alerts set <slug>`
+  sets the events, the bell and Telegram; Slack channels and webhooks are added
+  separately with `data_app_alert_slack_channel_add` and
+  `data_app_alert_webhook_add` (CLI: `alerts slack add`, `alerts webhook add`).
+  Try it with `data_app_alerts_test`, and read
+  `data_app_alerts_deliveries` if nothing arrives. Never ask for or store a
+  webhook secret in the app's code; it is shown once. Drafts and linked apps have
+  no alerts.
+- **Query cache.** The same query by the same reader can be reused while the data
+  it reads is unchanged (default 60 seconds), and identical simultaneous queries
+  share one run. Queries over remote or internal tables are not stored, and
+  nondeterministic queries are not shared. Keep an app's queries stable and
+  parameterised instead of building a new string per request, and do not rely on
+  a result being fresh within that window.
+- **Query cost.** `data_app_query_cost` (or `agnes app query-cost <slug>`) shows
+  how long an app's queries ran and how much they scanned. Read it before
+  shipping a dashboard that runs many queries per page load. Per-person
+  attribution applies only to an app whose data identity is viewer; an app that
+  reads as its owner shows its usage under the owner. It names the people behind
+  the queries, so tell users it is recorded.
+
+## 15. Signals: what needs a person
+
+When the app watches something (a check, an approval queue, a KPI with a
+target), make it tell people: declare kinds of signal under `signals` in
+`agnes-config/views.json` and report what is open from a scheduled job, so it
+works while the app sleeps. Each open signal is an item in the person's Inbox
+and under Needs you on Home, and it resolves when the app stops reporting it.
+Ask the person which findings need someone to act, publish only those, and
+read `references/signals.md` before writing any of it.
+
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
@@ -418,5 +465,13 @@ skipped.
 - `references/caching.md` — caching `runQuery` results (TTL, owner identity
   only, refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
+- `references/agent-reads.md` — letting agents read the app's own data live, without a copy in the catalog.
 - `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
   container gets, and how its runs are recorded.
+- `references/agent-views.md` — the `agnes-config/views.json` template and rules
+  (views, metrics, charts, tabs, actions, UI targets).
+- `references/signals.md` — telling people what needs them: kinds in
+  `agnes-config/views.json`, reporting open signals from a scheduled job,
+  the optional read-only source action, and how people choose what they see.
+- `references/app-roles.md` — roles inside the app: Agnes passes the signed `X-Agnes-Viewer` header, the app maps
+  the viewer to its own roles and checks them on the server.

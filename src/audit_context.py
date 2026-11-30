@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -78,6 +78,19 @@ class _WriteCounter:
 
 _written: ContextVar["_WriteCounter | None"] = ContextVar("audit_written_count", default=None)
 
+ADMIN_BYPASS_NAMES_CAP = 20
+
+
+class _BypassNotes:
+    __slots__ = ("tables", "collections")
+
+    def __init__(self) -> None:
+        self.tables: set[str] = set()
+        self.collections: set[str] = set()
+
+
+_bypass: ContextVar["_BypassNotes | None"] = ContextVar("audit_admin_bypass", default=None)
+
 
 class _Attribution:
     __slots__ = ("client_kind", "identity")
@@ -90,6 +103,8 @@ class _Attribution:
 _attribution: ContextVar["_Attribution | None"] = ContextVar("audit_attribution", default=None)
 
 _broker_replay_session: ContextVar[str | None] = ContextVar("audit_broker_replay_session", default=None)
+
+_admin_change: ContextVar[tuple[str, str] | None] = ContextVar("audit_admin_change", default=None)
 
 
 def mark_request_start() -> None:
@@ -244,8 +259,26 @@ def broker_replay(session_id: str) -> Iterator[None]:
         _broker_replay_session.reset(token)
 
 
+def broker_replay_session() -> str | None:
+    return _broker_replay_session.get()
+
+
+@contextmanager
+def admin_change_attribution(change_id: str, session_id: str) -> Iterator[None]:
+    token = _admin_change.set((change_id, session_id))
+    try:
+        yield
+    finally:
+        _admin_change.reset(token)
+
+
 def apply_broker_replay_attribution(client_kind: str | None, params: dict | None) -> tuple[str | None, dict | None]:
     session_id = _broker_replay_session.get()
+    change = _admin_change.get()
+    if change is not None:
+        params = dict(params or {})
+        params.setdefault("admin_change_id", change[0])
+        params.setdefault("chat_session_id", change[1])
     if session_id is None:
         return client_kind, params
     enriched = dict(params or {})
@@ -263,7 +296,35 @@ def begin_request_write_tracking() -> None:
     every inner context copy sees and mutates.
     """
     _written.set(_WriteCounter())
+    _bypass.set(_BypassNotes())
     _attribution.set(_Attribution())
+
+
+def admin_bypass_noting() -> bool:
+    return _bypass.get() is not None
+
+
+def note_admin_bypass(*, tables: "Iterable[str]" = (), collections: "Iterable[str]" = ()) -> None:
+    notes = _bypass.get()
+    if notes is None:
+        return
+    notes.tables.update(str(t) for t in tables)
+    notes.collections.update(str(c) for c in collections)
+
+
+def apply_admin_bypass_attribution(params: "dict | None") -> "dict | None":
+    notes = _bypass.get()
+    if notes is None or not (notes.tables or notes.collections):
+        return params
+    enriched = dict(params or {})
+    mark: dict = {}
+    if notes.tables:
+        mark["tables"] = sorted(notes.tables)[:ADMIN_BYPASS_NAMES_CAP]
+    if notes.collections:
+        mark["collections"] = sorted(notes.collections)[:ADMIN_BYPASS_NAMES_CAP]
+        mark["collections_count"] = len(notes.collections)
+    enriched.setdefault("admin_bypass", mark)
+    return enriched
 
 
 def mark_audit_written() -> None:
@@ -304,5 +365,6 @@ def _reset_for_tests() -> None:
     _client_kind.set(None)
     _audit_identity.set(None)
     _written.set(None)
+    _bypass.set(None)
     _attribution.set(None)
     _broker_replay_session.set(None)

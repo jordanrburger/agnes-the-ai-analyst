@@ -27,6 +27,8 @@ Two surfaces, one router (``prefix="/api/v1/agents"``):
 
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -40,7 +42,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.api.agent_runtime import ScheduleRunOut
 from app.api.agent_settings_change_out import AgentSettingsChangeOut
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat import agent_jobs
@@ -95,6 +97,7 @@ _INTERVAL_MAX_MINUTES = 365 * 24 * 60
 #: matches (`mode`, `owner_user_id`, `owner_email`, `agent_id`, `prompt`).
 _JOB_KIND = "agent_response"
 _RAN_STATUSES = frozenset({"enqueued", "backlogged"})
+_OWNER_DEACTIVATED_STATUS = "owner_deactivated"
 
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
@@ -149,7 +152,7 @@ class AgentSchedulesOut(BaseModel):
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
-    if out.get("last_status") not in _RAN_STATUSES:
+    if out.get("last_status") not in _RAN_STATUSES and out.get("last_status") != _OWNER_DEACTIVATED_STATUS:
         out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
@@ -356,10 +359,10 @@ def create_schedule(
             )
         if outcome == "name_taken":
             raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
         # ::test_unique_name_per_agent_enforced_at_the_db_layer`.
-        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent") from exc
 
     row = repo.get(schedule_id)
     assert row is not None  # just created above, same transaction/connection
@@ -427,10 +430,10 @@ async def update_schedule(
             repo.update(schedule_id, reanchor_at=datetime.now(UTC) if cadence_changed else None, **updates)
         except ScheduleConflict as exc:
             if exc.code == "schedule_not_found":
-                raise _err(404, "schedule_not_found", "Schedule not found")
-            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
-        except (duckdb.ConstraintException, sa_exc.IntegrityError):
-            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
+                raise _err(404, "schedule_not_found", "Schedule not found") from exc
+            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent") from exc
+        except (duckdb.ConstraintException, sa_exc.IntegrityError) as err:
+            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent") from err
         audit_params: dict[str, Any] = {"fields": sorted(updates)}
         if "timezone" in updates:
             audit_params["timezone"] = updates["timezone"]
@@ -504,11 +507,7 @@ async def run_schedule_now(
     `agent_runs` there is no run to record or to show, so the DuckDB backend
     answers the typed `501`.
     """
-    agent = _load_agent_by_slug(slug, user)
-    row = agent_schedules_repo().get(schedule_id)
-    if row is None or row["agent_id"] != agent["id"]:
-        raise _err(404, "schedule_not_found", "Schedule not found")
-    started = _start_manual_run(row, agent, user)
+    agent, row, started = await asyncio.to_thread(_run_now, slug, schedule_id, user)
     log_safe(
         user_id=user["id"],
         action="agent_schedule.run_now",
@@ -517,6 +516,14 @@ async def run_schedule_now(
         result="success",
     )
     return started
+
+
+def _run_now(slug: str, schedule_id: str, user: dict) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    agent = _load_agent_by_slug(slug, user)
+    row = agent_schedules_repo().get(schedule_id)
+    if row is None or row["agent_id"] != agent["id"]:
+        raise _err(404, "schedule_not_found", "Schedule not found")
+    return agent, row, _start_manual_run(row, agent, user)
 
 
 def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
@@ -542,9 +549,9 @@ def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str
         job = _enqueue_schedule_job(
             row, agent, owner, idempotency_key=idempotency_key, manual=True, triggered_by_user_id=user["id"]
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("agent_schedule %s: Run now enqueue failed", row["id"])
-        raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.")
+        raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.") from exc
     existing = runs.get_by_job_id(job["id"])
     if job.get("deduped"):
         raise HTTPException(
@@ -567,6 +574,8 @@ def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str
 def _ensure_owner_conversation(owner: dict[str, Any], agent: dict[str, Any]) -> None:
     from app.chat.agent_conversations import ensure_main_for_run
 
+    if agent.get("is_default"):
+        return
     try:
         ensure_main_for_run(owner["email"], agent["id"])
     except Exception:
@@ -613,6 +622,8 @@ def _enqueue_schedule_job(
         "origin": "schedule",
     }
     _ensure_owner_conversation(owner, agent)
+    from app.chat.schedule_home import home_for_run
+
     run = {
         "id": f"run_{uuid.uuid4().hex[:16]}",
         "agent_id": agent["id"],
@@ -622,6 +633,7 @@ def _enqueue_schedule_job(
         "trigger_ref": row["id"],
         "triggered_by_user_id": triggered_by_user_id,
         "started_at": datetime.now(UTC),
+        "home_session_id": home_for_run(row, agent, owner),
     }
     if agent_jobs.durable_runs_enabled():
         job = agent_jobs.create_job(payload, run=run, idempotency_key=idempotency_key)
@@ -674,6 +686,14 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     last_run_at = row.get("last_run_at")
     last_run_iso = last_run_at.isoformat() if last_run_at else None
     if not is_table_due(row["schedule"], last_run_iso, now=now, tz=row.get("timezone")):
+        return False
+
+    owner = users_repo().get_by_id(agent["owner_user_id"])
+    if owner is not None and owner.get("active") is False:
+        if row.get("last_status") != _OWNER_DEACTIVATED_STATUS:
+            agent_schedules_repo().record_dispatch_result(
+                row["id"], _OWNER_DEACTIVATED_STATUS, job_id=row.get("last_job_id")
+            )
         return False
 
     from app.auth.run_identity import dispatch_guard
@@ -873,7 +893,7 @@ def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime
 
 
 @own_router.get("", response_model=OwnScheduleListOut)
-def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
+def list_own_schedules(principal: tuple[str, str, str] = Depends(require_reporting_session)):
     """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored cadence and `schedule_local` in the owner's time zone, or in the schedule's own time zone when it keeps one and the browser time zone switch is on (`timezone` names the zone of each row). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     zone_name, zone = _own_zone(owner_id, None)
@@ -904,7 +924,7 @@ def set_own_schedule(
         )
         schedule = _validate_schedule(converted)
     except ScheduleNotConvertible as exc:
-        raise _err(400, "invalid_schedule", str(exc))
+        raise _err(400, "invalid_schedule", str(exc)) from exc
     prompt = _validate_prompt(payload.prompt)
     proposal = _own_schedule_proposal(
         principal[0],
@@ -938,6 +958,9 @@ def set_own_schedule(
             raise _err(
                 409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry"
             ) from exc
+    from app.chat.schedule_home import home_schedules
+
+    home_schedules(agent, principal[0], [schedule_id])
     row = repo.get(schedule_id)
     if row is None:
         raise _err(409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry")

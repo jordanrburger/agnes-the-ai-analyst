@@ -98,8 +98,15 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     path.startsWith('/library') ||
     path === '/artefacts' ||
     (!named && (path.startsWith('/catalog') || (!showPlugins && path.startsWith('/marketplace'))))
+  const onBrainList =
+    knowledge &&
+    nav.can.brain_pages === true &&
+    path === '/artifacts' &&
+    query.get('origin') === 'brain'
   const knowledgeOn =
-    knowledge && (knowledgePaths || libraryPaths) && !(marketplace || dataPackages || plugins)
+    knowledge &&
+    (knowledgePaths || libraryPaths || onBrainList) &&
+    !(marketplace || dataPackages || plugins)
   const library =
     !knowledge &&
     (path.startsWith('/library') ||
@@ -117,7 +124,7 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     ['chats', path.startsWith('/chats')],
     ['agents', under(path, '/agents')],
     ['people', under(path, '/people')],
-    ['artifacts', path.startsWith('/artifacts') || (apps && appsInArtifacts)],
+    ['artifacts', (path.startsWith('/artifacts') && !onBrainList) || (apps && appsInArtifacts)],
     ['apps', apps],
     ['decisions', under(path, '/decisions') && !knowledge],
     ['knowledge', knowledgeOn],

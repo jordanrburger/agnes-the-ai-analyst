@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { ChevronLeftIcon, MessageSquare, SquareArrowOutUpRight } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter, useRouterState } from '@tanstack/react-router'
+import { useBlocker, useRouter, useRouterState } from '@tanstack/react-router'
 import {
   lazy,
   Suspense,
@@ -40,8 +40,8 @@ import {
   takeSnapshot,
 } from './earlyFrame'
 import { accessRequestHref, embedSrc, pageFrameKey, readingFrameKey } from './embed'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { GuestsDialog } from './GuestsDialog'
-import { ReadAloudTools, readAloudMenuItems, useReadAloud } from './readAloud'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
 import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
@@ -56,7 +56,8 @@ import { useRecordOpen } from '../artifact-detail/recentlyOpened'
 import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { NoticeSlot, bannerItems } from './banners'
-import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
+import { useVersionBannerShut } from './versionBannerShut'
+import { CommentComposer, CommentsBody, commentsQuery, useComments } from './CommentsPanel'
 import { CompareView } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
@@ -67,6 +68,7 @@ import {
   Lead,
   editLabel,
   Marks,
+  onlyOwnerCanOpen,
   ShareButton,
   VersionChip,
   versionWhen,
@@ -97,10 +99,18 @@ import { useTypedEdits } from './typedEdits'
 import { changedPages, draftKey } from '../artifact-editor/pages'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { validUntilDate } from '../artifact-detail/settings'
-import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
+import { Contents, pagesQuery, useSpaceTrail, type SpaceSearch } from './contents'
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
+import {
+  holdRestore,
+  keepsRestore,
+  readScroll,
+  writeScroll,
+  type RestoreHold,
+  type ScrollPlace,
+} from './scrollMemory'
 import {
   arrivalVersion,
   documentHash,
@@ -122,6 +132,9 @@ import {
   navigateRequest,
   openHref,
   openRequest,
+  bpReport,
+  parseBpEdge,
+  parseBpMarks,
   samePageLink,
   postToFrame as sendToFrame,
   requestId,
@@ -130,6 +143,8 @@ import {
   spaceTrailFor,
   translatedOf,
   userActivation,
+  type BpMark,
+  type BpSentence,
   type NavigateRequest,
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
@@ -140,6 +155,7 @@ import { offerItems } from './offer'
 import { WithShareOwnership } from '../share-dialog/useShareOwnership'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
+import { usePageScroll } from './usePageScroll'
 import {
   AGNES_PANEL,
   agnesWasOpen,
@@ -153,12 +169,28 @@ import {
 import type { AskAnswer } from '../ask-dock/useAskThread'
 import { ChangePill, LeaveComment, cantChange, commentFromQuestion } from './agnesExtras'
 import {
+  BRAIN_SUGGESTIONS_PANEL,
+  BrainSuggestionsPanel,
+  SUGGESTED_TEXT,
+  suggestionsNotice,
+  useBrainSuggestions,
+} from './BrainSuggestionsPanel'
+import {
+  SOURCE_PANEL,
+  ScrollFeed,
+  SourceCardPanel,
+  SourceNoteLayer,
+  useBrainSentences,
+  useSourceCard,
+} from './SourceNotes'
+import {
   AnswerEdits,
   changeWords,
   changesOf,
   refetchForTurn,
   headOf,
   readersSee,
+  turnFates,
   useWorkingCopy,
   useWorkingCopyTools,
   type Publisher,
@@ -265,6 +297,16 @@ function shareTarget(hash: string): boolean {
   return key === 'access-requests' || key === 'pd-share'
 }
 
+function opensAtPlace(location: { search: string; hash: string }): boolean {
+  const arrival = readArrival(location)
+  if (arrival.thread !== null || arrival.present) return true
+  return (
+    !shellHash(hashKey(location.hash)) &&
+    !shareTarget(location.hash) &&
+    documentHash(location.hash) !== ''
+  )
+}
+
 export interface ArtifactViewerState {
   page: Omit<ViewerPageProps<ArtifactView>, 'loading' | 'notFound' | 'failed'>
   overlays: ReactNode
@@ -281,6 +323,7 @@ export function useArtifactViewer(
   const narrow = useNarrow('(max-width: 767px)')
   const queryClient = useQueryClient()
   const [early] = useState(() => (enabled ? matchEarlyFrame(id, window.location) : null))
+  const scheme = useMotionEnv().dark ? 'dark' : 'light'
   const [adopted, setAdopted] = useState<HTMLIFrameElement | null>(null)
   const prepared = useMemo(
     () =>
@@ -309,6 +352,9 @@ export function useArtifactViewer(
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
+  const brain = viewer?.is_brain === true && !trashed
+  const brainRef = useRef(brain)
+  brainRef.current = brain
   const manage = at(viewer?.level, 'manage')
   const [openedFullPage, setOpenedFullPage] = useState<boolean | null>(null)
   const fullPage = openedFullPage ?? (data ? data.open_as === 'full_page' : null)
@@ -322,43 +368,42 @@ export function useArtifactViewer(
     staleTime: 60_000,
   })
   const redesigned = spaceContext.data?.settings_redesign_enabled === true
-  const spacesOn =
-    !!spaceContext.data?.knowledge_spaces_enabled && !!spaceContext.data?.space_reader_enabled
+  const viewerFlags = viewer && typeof viewer.has_pages === 'boolean' ? viewer : undefined
+  const pageFlags = spaceContext.data ?? viewerFlags
+  const flagsKnown = spaceContext.isSuccess || !!viewerFlags
+  const flagsPending = spaceContext.isPending && !viewerFlags
+  const spacesOn = !!pageFlags?.knowledge_spaces_enabled && !!pageFlags?.space_reader_enabled
   const trail = useSpaceTrail(api, id, data?.share_id, search, spacesOn)
-  const spaceHome = useSpaceHome(api, id, spacesOn && !!spaceContext.data?.is_space)
+  const spaceHome = useSpaceHome(api, id, spacesOn && !!pageFlags?.is_space)
   const navigationOff =
     !at(viewer?.level, 'manage') &&
     (trail.steps.length > 0
       ? trail.steps[0]!.navigation === false
-      : !!spaceContext.data?.is_space && spaceHome.data?.navigation_enabled === false)
+      : !!pageFlags?.is_space && spaceHome.data?.navigation_enabled === false)
   const steps = navigationOff ? [] : trail.steps
   const appearsIn = useQuery({
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => artifactDetailApi(api).spaces(id),
     enabled:
-      afterSecond &&
-      spacesOn &&
-      !navigationOff &&
-      trail.steps.length === 0 &&
-      !spaceContext.data?.is_space,
+      afterSecond && spacesOn && !navigationOff && trail.steps.length === 0 && !pageFlags?.is_space,
     staleTime: 60_000,
   })
   const contentsKnown =
     !early ||
-    (spaceContext.isSuccess &&
-      (spaceContext.data.has_pages ||
+    (flagsKnown &&
+      (!!pageFlags?.has_pages ||
         !spacesOn ||
         trail.steps.length > 0 ||
-        (spaceContext.data.is_space
+        (pageFlags?.is_space
           ? at(viewer?.level, 'manage') || spaceHome.isSuccess
           : appearsIn.isSuccess)))
   const readContents =
     !trail.pending &&
-    (!!spaceContext.data?.has_pages ||
+    (!!pageFlags?.has_pages ||
       (spacesOn &&
         !navigationOff &&
         (trail.steps.length > 0 ||
-          !!spaceContext.data?.is_space ||
+          !!pageFlags?.is_space ||
           (appearsIn.data?.data.length ?? 0) > 0)))
   const hasContents = contentsKnown ? readContents : early!.contents
   const [contentsChoice, setContentsChoice] = useState<boolean | null>(() => {
@@ -400,8 +445,8 @@ export function useArtifactViewer(
   })
   const versionRows = versions.data?.rows
   const threads = useQuery({
-    queryKey: VIEWER_KEYS.threads(id),
-    queryFn: client.threads,
+    ...commentsQuery(api, id, false),
+    select: (comments) => comments.data,
     enabled: data !== undefined && !trashed && afterFirst,
   })
   const owner = at(viewer?.level, 'owner')
@@ -491,6 +536,7 @@ export function useArtifactViewer(
   const mayComment = useRef<boolean | undefined>(undefined)
   const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
   const showing = picked ?? current
+  const versionBanner = useVersionBannerShut(id, showing)
   const [panel, setPanel] = useState<string | null>(
     () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
   )
@@ -530,8 +576,18 @@ export function useArtifactViewer(
   )
   const askedPage = search.page
   const onPage = !!askedPage && askedPage !== 'home'
-  const readAloudOn = bootstrap.artifacts?.read_aloud === true && !onPage
-  const readAloud = useReadAloud(api, id, showing, readAloudOn)
+  const scrollPlace: ScrollPlace = { artifactId: id, page: onPage ? askedPage : 'home' }
+  const scrollPlaceRef = useRef(scrollPlace)
+  scrollPlaceRef.current = scrollPlace
+  const restoreFor = useRef<string | null>(null)
+  const restoreTo = useRef<number | null>(null)
+  const restoring = useRef<RestoreHold | null>(null)
+  const restoreKey = `${scrollPlace.artifactId}:${scrollPlace.page}`
+  if (restoreFor.current !== restoreKey) {
+    restoreFor.current = restoreKey
+    restoring.current = null
+    restoreTo.current = opensAtPlace(window.location) ? null : readScroll(scrollPlace)
+  }
   useEffect(() => {
     anchored.current = new Set()
     setTranslated({})
@@ -629,7 +685,11 @@ export function useArtifactViewer(
     )
   }, [data, versionRows, threads.data, seen, id, head, bootstrap.user.id])
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+      queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
+    ])
 
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const router = useRouter()
@@ -819,6 +879,7 @@ export function useArtifactViewer(
   const [classicOpen, setClassicOpen] = useState(false)
   const [frameHeld, setFrameHeld] = useState(false)
   const [typedBusy, setTypedBusy] = useState(false)
+  const [tipShown, setTipShown] = useState(false)
   const [hintSeen, setHintSeen] = useState(() => ({
     html: editHintSeen('html'),
     markdown: editHintSeen('markdown'),
@@ -840,6 +901,13 @@ export function useArtifactViewer(
   useEffect(() => {
     if (embedding && savedState === 'saved') void refetchCopy()
   }, [embedding, savedState, savedRevision, refetchCopy])
+  const [typedHere, setTypedHere] = useState(false)
+  const copyKey = wc.copy?.id ?? null
+  useEffect(() => {
+    if (!handle) setTypedHere(false)
+    else if (savedState === 'saving' && !editorHeld) setTypedHere(true)
+  }, [handle, savedState, editorHeld])
+  useEffect(() => setTypedHere(false), [copyKey])
   const agnesOutcomes = useAgnesOutcomes(id)
   const agnesThread = useRef<Parameters<typeof lastTurnId>[0] | null>(null)
   const noteOutcome = (text: string) => {
@@ -872,13 +940,16 @@ export function useArtifactViewer(
     client: wc.client,
     brand,
     publisher,
+    onlyYou: !!data && onlyOwnerCanOpen(data, bootstrap.artifacts?.public_links !== false),
     onPublished: (version) => {
+      agnesOutcomes.recordFates(turnFates(wc.kept, { published: version }))
       noteOutcome(`Published as v${version}`)
       setPicked(null)
       setShownHead(version)
       void refresh()
     },
     onDiscarded: () => {
+      agnesOutcomes.recordFates(turnFates(wc.kept, 'discarded'))
       noteOutcome('Changes discarded')
       setPicked(null)
       setComparing(null)
@@ -890,7 +961,10 @@ export function useArtifactViewer(
     editor:
       embedTarget && handle
         ? {
-            status: handle.status.state === 'saved' && !wc.copy ? null : savedWord(handle.status),
+            status:
+              handle.status.state === 'saved' && (!wc.copy || !typedHere)
+                ? null
+                : savedWord(handle.status),
             publish: handle.publish,
             discard: handle.discard,
             rebase: handle.rebase,
@@ -900,8 +974,10 @@ export function useArtifactViewer(
   })
   const copyHead = wc.copy ? headOf(wc.copy) : null
   useEffect(() => {
-    if (copyHead !== null && head !== null && copyHead > head)
+    if (copyHead !== null && head !== null && copyHead > head) {
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) })
+    }
   }, [copyHead, head, id, queryClient])
   const copyOnScreen =
     !!wc.copy && !trashed && picked === null && !comparing && !(askedPage && askedPage !== 'home')
@@ -937,6 +1013,7 @@ export function useArtifactViewer(
           brand={brand}
           onRestored={() => void wc.query.refetch()}
           hold={embedTarget ? hold.around : undefined}
+          fate={answer.turnId ? agnesOutcomes.fates[answer.turnId] : undefined}
           past={
             answer !== thread.answer &&
             wc.query.isFetched &&
@@ -1006,6 +1083,7 @@ export function useArtifactViewer(
   }, [])
   const agnesOnRef = useRef(agnes.on)
   const copyShownRef = useRef(false)
+  const diffShownRef = useRef(true)
   agnesOnRef.current = agnes.on
   const openAgnes = () => {
     if (narrow) setPhoneContents(false)
@@ -1054,6 +1132,7 @@ export function useArtifactViewer(
     undo: undoOn,
     readonly: bootstrap.switches?.artifact_agnes_panel === true && !manage && !trashed,
     held: frameHeld && htmlKind && !embedTarget,
+    tipShown,
     editHint:
       !hintSeen[htmlKind ? 'html' : 'markdown'] && (beginOn || (agnesEdits && htmlKind && !onPage)),
     edit:
@@ -1064,6 +1143,7 @@ export function useArtifactViewer(
       picked === null &&
       (!!wc.copy || showing === head),
     quick: quickOn ? Object.keys(QUICK_PROMPTS) : [],
+    suggest: brain,
   }
   const typed = useTypedEdits({
     api,
@@ -1108,11 +1188,48 @@ export function useArtifactViewer(
   const scrollTo = useRef<number | null>(null)
   const typedRef = useRef(typed)
   typedRef.current = typed
+  useBlocker({
+    shouldBlockFn: async () => {
+      if (handleRef.current) {
+        await handleRef.current.flush().catch(() => false)
+        return false
+      }
+      if (!typedRef.current.editing && !typedRef.current.busy) return false
+      postToFrame({ type: 'pub-edit-flush' })
+      for (let waited = 0; waited < 5000; waited += 100) {
+        await new Promise((done) => window.setTimeout(done, 100))
+        if (!typedRef.current.editing && !typedRef.current.busy) break
+      }
+      return false
+    },
+    enableBeforeUnload: () =>
+      typedRef.current.editing ||
+      typedRef.current.busy ||
+      (handleRef.current !== null && handleRef.current.status.state !== 'saved'),
+  })
   useEffect(() => setTypedBusy(typed.busy), [typed.busy])
+  useEffect(() => {
+    const peek = (on: boolean) => sendToFrame(frameRef.current, { type: 'pub-peek', on })
+    const down = (event: KeyboardEvent) => {
+      if (event.key === 'Alt' && !event.ctrlKey && !event.metaKey) peek(true)
+    }
+    const up = (event: KeyboardEvent) => {
+      if (event.key === 'Alt') peek(false)
+    }
+    const blur = () => peek(false)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
   const frameExtraRef = useRef(frameExtra)
   frameExtraRef.current = frameExtra
   const frameExtraKey = JSON.stringify(frameExtra)
-  const askLabel = agnes.on ? (agnesEdits ? `Change with ${brand}` : `Ask ${brand} about this`) : ''
+  const askLabel = agnes.on ? `Ask ${brand}` : ''
   const askLabelRef = useRef(askLabel)
   askLabelRef.current = askLabel
   const hides = readerHides(data, viewer?.level)
@@ -1138,11 +1255,10 @@ export function useArtifactViewer(
     )
       autoPresent.current = { slide: null }
   }, [data, presentable, askedPage])
+  const pagesWanted = !!pageFlags?.has_pages || !!askedPage
   const pageList = useQuery({
-    queryKey: ['artifact-viewer', id, 'comment-pages'],
-    queryFn: () => artifactDetailApi(api).pages(id),
-    enabled: enabled && (!!spaceContext.data?.has_pages || !!askedPage),
-    staleTime: 60_000,
+    ...pagesQuery(api, id),
+    enabled: enabled && pagesWanted,
   })
   const changedList = useQuery({
     queryKey: EDITOR_KEYS.changed(id),
@@ -1156,6 +1272,49 @@ export function useArtifactViewer(
       null)
     : null
   const shownPage = onPage && viewedPage ? viewedPage.id : null
+  const brainArtifact = brain && !onPage ? id : null
+  const suggestions = useBrainSuggestions(api, brainArtifact)
+  const suggestionCount =
+    brainArtifact && !suggestions.isError ? (suggestions.data?.length ?? 0) : 0
+  const suggestionsGone = suggestions.isError || (suggestions.isSuccess && suggestionCount === 0)
+  useEffect(() => {
+    if (panel === BRAIN_SUGGESTIONS_PANEL && (brainArtifact === null || suggestionsGone))
+      setPanel(null)
+  }, [panel, brainArtifact, suggestionsGone])
+  const [sourceSid, setSourceSid] = useState<string | null>(null)
+  const [bpMarks, setBpMarks] = useState<{ marks: BpMark[]; edge: number | null } | null>(null)
+  const scrollFeed = useMemo(() => new ScrollFeed(), [])
+  const pageScroll = usePageScroll({
+    eligible:
+      !presenting && !comparing && (narrow || (panel === null && !(contentsOpen && hasContents))),
+    holding: presenting,
+    onOffset: (y) => {
+      scrolled.current = y
+      scrollFeed.set(0)
+      if (keepsRestore(restoring.current, y, Date.now())) return
+      restoring.current = null
+      writeScroll(scrollPlaceRef.current, y)
+    },
+  })
+  const pageScrollOn = useRef(pageScroll.active)
+  pageScrollOn.current = pageScroll.active
+  const sourceCard = useSourceCard(api, id, brainArtifact ? sourceSid : null, showing, head)
+  const brainSentences = useBrainSentences(api, brainArtifact, showing, head)
+  const bpSentencesRef = useRef<BpSentence[] | null>(null)
+  bpSentencesRef.current = brainSentences.data ?? null
+  useEffect(() => {
+    if (panel === null) setSourceSid(null)
+    else if (panel === SOURCE_PANEL && (brainArtifact === null || sourceSid === null))
+      setPanel(null)
+  }, [panel, brainArtifact, sourceSid])
+  const openSource = (sid: string) => {
+    if (panel === SOURCE_PANEL && sourceSid === sid) {
+      setPanel(null)
+      return
+    }
+    setSourceSid(sid)
+    setPanel(SOURCE_PANEL)
+  }
   const pageMissing = onPage && pageList.isSuccess && !viewedPage
   const pageVersion =
     viewedPage && search.page_version && search.page_version <= (viewedPage.latest_version ?? 0)
@@ -1182,8 +1341,16 @@ export function useArtifactViewer(
     translatedFrom: (t: { id: string }) => translated[t.id] ?? null,
     api,
     id: enabled && afterFirst ? id : '',
-    imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
+    imagesEnabled: !!pageFlags?.knowledge_spaces_enabled,
     pages: pageTitles,
+    allPages: flagsPending
+      ? undefined
+      : pageList.isSuccess
+        ? Object.keys(pageTitles).length > 0
+        : !!pageFlags?.has_pages,
+    pagesPending:
+      (!askedPage && !trashed && !artifact.isError && flagsPending) ||
+      (pagesWanted && pageList.isPending),
     onOpenPage: data?.url
       ? (pageId: string) =>
           void router.navigate({
@@ -1277,21 +1444,15 @@ export function useArtifactViewer(
   const passageRef = useRef(passageTarget)
   passageRef.current = passageTarget
   const canLink = passageTarget !== null
-  const canListen = readAloudOn && !!data?.url && !trashed && !comparing
-  const listenRef = useRef(canListen)
-  listenRef.current = canListen
-  const readAloudRef = useRef(readAloud)
-  readAloudRef.current = readAloud
   useEffect(() => {
     postToFrame({
       type: 'pub-config',
       comment: canComment,
       link: canLink,
       ask: askLabel,
-      listen: listenRef.current,
       ...frameExtraRef.current,
     })
-  }, [canComment, canLink, askLabel, frameExtraKey, canListen])
+  }, [canComment, canLink, askLabel, frameExtraKey])
   const anchorsRef = useRef(anchors)
   anchorsRef.current = anchors
   useEffect(() => {
@@ -1299,7 +1460,7 @@ export function useArtifactViewer(
   }, [anchors])
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
-  const { setPassage, setOffer, focus, showAll, setPlaces } = comments
+  const { setPassage, setOffer, setDraft, focus, showAll, setPlaces } = comments
   useEffect(() => setPlaces(null), [askedPage, setPlaces])
   const selectPassage = useRef(comments.select)
   selectPassage.current = comments.select
@@ -1333,18 +1494,27 @@ export function useArtifactViewer(
   }, [showing, setPassage, setOffer])
   const onFrameReady = useRef(() => {})
   onFrameReady.current = () => {
+    setFrameSelecting(false)
+    setBpMarks(null)
+    scrollFeed.set(0)
+    if (brainRef.current) postToFrame(bpReport(bpSentencesRef.current))
     postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
     postToFrame({
       type: 'pub-config',
-      comment: mayComment.current === true && !copyShownRef.current,
+      comment: mayComment.current === true && (!copyShownRef.current || diffShownRef.current),
+      commentChanged: !copyShownRef.current,
       link: passageRef.current !== null && !copyShownRef.current,
       ask: askLabelRef.current,
-      listen: listenRef.current,
       ...frameExtraRef.current,
     })
+    const restore = restoreTo.current
+    restoreTo.current = null
     if (scrollTo.current !== null) {
-      postToFrame({ type: 'pub-scroll-to', y: scrollTo.current })
+      pageScroll.restore(scrollTo.current, frameRef.current)
       scrollTo.current = null
+    } else if (restore !== null && !pendingReveal.current) {
+      restoring.current = holdRestore(restore, Date.now())
+      pageScroll.restore(restore, frameRef.current, true)
     }
     if (pendingReveal.current) {
       const tid = pendingReveal.current
@@ -1362,7 +1532,6 @@ export function useArtifactViewer(
         (msg.type === 'pub-comment' ||
           msg.type === 'pub-ask' ||
           msg.type === 'pub-select' ||
-          msg.type === 'pub-read-from' ||
           msg.type === 'pub-passage-link') &&
         (msg.page ?? null) !== shownPageRef.current
       )
@@ -1370,8 +1539,10 @@ export function useArtifactViewer(
       if (msg.type === 'pub-ready') onFrameReady.current()
       else if (msg.type === 'pub-comment') {
         const quote = framePassage(msg)
-        if (!quote || mayComment.current !== true || copyShownRef.current) return
+        if (!quote || mayComment.current !== true || msg.changed === true) return
         setPassage(quote)
+        if (msg.suggest === true && brainRef.current)
+          setDraft((now) => (now.trim() ? now : SUGGESTED_TEXT))
         setPanel('comments')
       } else if (msg.type === 'pub-ask') {
         const asked = framePassage(msg)
@@ -1383,21 +1554,20 @@ export function useArtifactViewer(
         }
         setAgnesPassage(asked)
         openAgnesRef.current()
+      } else if (msg.type === 'pub-select-clear') {
+        setFrameSelecting(false)
       } else if (msg.type === 'pub-select') {
         if (msg.pending === true) return
+        setFrameSelecting(true)
         const selected = framePassage(msg)
         if (!selected) return
         if (panelNow.current === AGNES_PANEL) {
           if (agnesOnRef.current && msg.page == null) setAgnesPassage(selected)
           return
         }
-        if (panelNow.current !== 'comments' || mayComment.current !== true || copyShownRef.current)
+        if (panelNow.current !== 'comments' || mayComment.current !== true || msg.changed === true)
           return
         selectPassage.current(selected)
-      } else if (msg.type === 'pub-read-from') {
-        const from = framePassage(msg)
-        if (!from || !listenRef.current || msg.page != null) return
-        readAloudRef.current.readFrom(from.exact, from.prefix)
       } else if (msg.type === 'pub-passage-link') {
         const target = passageRef.current
         const url = target && passageLink(target.url, target.version, target.page, msg.fragment)
@@ -1419,8 +1589,23 @@ export function useArtifactViewer(
         }
       } else if (msg.type === 'pub-edit-hint-shown') {
         markHintSeen()
+      } else if (msg.type === 'pub-edit-tip-shown') {
+        setTipShown(true)
       } else if (msg.type === 'pub-scroll') {
-        scrolled.current = Number(msg.y) || 0
+        if (pageScrollOn.current) return
+        const y = Number(msg.y)
+        scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
+        scrollFeed.set(scrolled.current)
+        const reported = typeof msg.page === 'string' ? msg.page : 'home'
+        if (reported !== scrollPlaceRef.current.page) return
+        if (msg.settled !== true && keepsRestore(restoring.current, scrolled.current, Date.now()))
+          return
+        restoring.current = null
+        writeScroll(scrollPlaceRef.current, scrolled.current)
+      } else if (msg.type === 'pub-bp-marks') {
+        if (msg.page != null) return
+        const marks = parseBpMarks(msg)
+        if (marks) setBpMarks({ marks, edge: parseBpEdge(msg) })
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
         focus(msg.tid)
         setPanel('comments')
@@ -1428,7 +1613,7 @@ export function useArtifactViewer(
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [setPassage, focus, setPlaces])
+  }, [setPassage, setDraft, focus, setPlaces, scrollFeed])
   const shownPageRef = useRef<string | null>(null)
   shownPageRef.current = shownPage
   const securityContext = `${bootstrap.user.id ?? ''}`
@@ -1603,12 +1788,29 @@ export function useArtifactViewer(
       ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
       : null
     const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
-    if (presentingRef.current && !slide) leavePresenting()
+    const listedPage = request.page
+      ? (pageList.data ?? []).find((p) => p.id === request.page)
+      : undefined
+    const wantedPage = request.page
+      ? (request.pageVersion ?? listedPage?.head_version ?? null)
+      : null
+    const inShown =
+      request.share === data.share_id &&
+      (request.page
+        ? onPage &&
+          shownPageRef.current === request.page &&
+          wantedPage !== null &&
+          wantedPage === pageVersion
+        : !onPage && (request.version ?? head) === showing)
+    if (presentingRef.current && !slide) {
+      if (inShown && !thread) pageScroll.forgetResume()
+      leavePresenting()
+    }
     if (request.share !== data.share_id) {
       const path = trail.pending ? [] : trail.steps.map((step) => step.shareId)
       const spaces = spaceTrailFor(
         path,
-        { shareId: data.share_id, isSpace: !!spaceContext.data?.is_space },
+        { shareId: data.share_id, isSpace: !!pageFlags?.is_space },
         request.share,
       )
       setNavigating(true)
@@ -1635,14 +1837,7 @@ export function useArtifactViewer(
       window.history.replaceState(window.history.state, '', `${pathname}${query}#${section}`)
     }
     if (request.page) {
-      const listed = (pageList.data ?? []).find((p) => p.id === request.page)
-      const wanted = request.pageVersion ?? listed?.head_version ?? null
-      if (
-        onPage &&
-        shownPageRef.current === request.page &&
-        wanted !== null &&
-        wanted === pageVersion
-      ) {
+      if (inShown) {
         inPlace()
         return
       }
@@ -1661,8 +1856,7 @@ export function useArtifactViewer(
         .finally(() => setNavigating(false))
       return
     }
-    const wanted = request.version ?? head
-    if (!onPage && wanted === showing) {
+    if (inShown) {
       inPlace()
       return
     }
@@ -1865,6 +2059,7 @@ export function useArtifactViewer(
     else pick(n)
   }
   const framed = useRef<{ id: string; revision: number } | null>(null)
+  const [frameSelecting, setFrameSelecting] = useState(false)
   const copyShown =
     !!wc.copy &&
     !onPage &&
@@ -1874,10 +2069,11 @@ export function useArtifactViewer(
     !embedTarget &&
     !(typed.editing && framed.current === null)
   copyShownRef.current = copyShown
+  diffShownRef.current = diffShown
   if (!wc.copy || !copyShown) framed.current = null
   else if (
     framed.current?.id !== wc.copy.id ||
-    (wc.copy.revision !== framed.current.revision && !typed.editing)
+    (wc.copy.revision !== framed.current.revision && !typed.editing && !frameSelecting)
   )
     framed.current = { id: wc.copy.id, revision: wc.copy.revision }
   const frameRevision = framed.current?.revision ?? 0
@@ -1933,7 +2129,7 @@ export function useArtifactViewer(
                       : null
                   }
                   artifactId={id}
-                  imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
+                  imagesEnabled={!!pageFlags?.knowledge_spaces_enabled}
                   owner={manage ? null : (viewer?.owner_name ?? '')}
                 />
               )
@@ -1958,6 +2154,19 @@ export function useArtifactViewer(
         />
       ),
     },
+    ...(brainArtifact && suggestionCount > 0
+      ? [
+          {
+            value: BRAIN_SUGGESTIONS_PANEL,
+            label: 'Suggested changes',
+            count: suggestionCount,
+            body: <BrainSuggestionsPanel api={api} artifactId={brainArtifact} />,
+          },
+        ]
+      : []),
+    ...(brainArtifact && sourceSid
+      ? [{ value: SOURCE_PANEL, label: 'Source', body: <SourceCardPanel query={sourceCard} /> }]
+      : []),
     ...(agnes.panel
       ? [
           classicOpen && embedTarget && handle?.classicBody
@@ -1991,6 +2200,12 @@ export function useArtifactViewer(
           lang,
         )
   const preparedKey = early ? readingFrameKey(early.version, null, 0, early.lang) : null
+  useEffect(() => {
+    setSourceSid(null)
+  }, [showing])
+  useEffect(() => {
+    if (brainArtifact) sendToFrame(frameRef.current, bpReport(brainSentences.data))
+  }, [brainArtifact, brainSentences.data])
   const frameless =
     artifact.isError ||
     (!!data &&
@@ -2034,7 +2249,11 @@ export function useArtifactViewer(
                 onHandle: setHandle,
                 onAgnes: askAgnes,
                 onComments: () => setPanel('comments'),
-                onPublished: () => {
+                onPublished: (version) => {
+                  if (version != null && wc.kept) {
+                    agnesOutcomes.recordFates(turnFates(wc.kept, { published: version }))
+                    noteOutcome(`Published as v${version}`)
+                  }
                   setPicked(null)
                   void refresh().then(() => setShownHead(null))
                 },
@@ -2046,6 +2265,10 @@ export function useArtifactViewer(
                   void wc.query.refetch()
                 },
                 onLeave: (reason) => {
+                  if (reason === 'discarded' && wc.kept) {
+                    agnesOutcomes.recordFates(turnFates(wc.kept, 'discarded'))
+                    noteOutcome('Changes discarded')
+                  }
                   const left = embedTarget.id
                   setEmbed(null)
                   setHandle(null)
@@ -2077,7 +2300,7 @@ export function useArtifactViewer(
         ? {
             label: 'Contents',
             body:
-              !contentsKnown && !spaceContext.isSuccess ? (
+              !contentsKnown && !flagsKnown ? (
                 <StateView state="loading" message="Loading the contents…" />
               ) : (
                 <Contents
@@ -2086,7 +2309,7 @@ export function useArtifactViewer(
                   title={a.title || 'Untitled artifact'}
                   url={a.url}
                   shareId={a.share_id}
-                  isSpace={!navigationOff && !!spaceContext.data?.is_space}
+                  isSpace={!navigationOff && !!pageFlags?.is_space}
                   trail={steps}
                   pageId={search.page}
                   changed={changedList.data ? isChanged : undefined}
@@ -2096,6 +2319,7 @@ export function useArtifactViewer(
           }
         : null,
     leadingOpen: contentsOpen,
+    pageScroll: pageScroll.active,
     onLeadingChange: setContentsOpen,
     presenting,
     onPresentingChange: (next: boolean) => {
@@ -2127,7 +2351,7 @@ export function useArtifactViewer(
           : onPage
             ? [...trail.crumbs, { label: a.title || 'Untitled artifact', href: homeHref() }]
             : trail.crumbs,
-      lead: <Lead space={!!spaceContext.data?.is_space} />,
+      lead: <Lead space={!!pageFlags?.is_space} />,
       title: onPage
         ? (viewedPage?.title ?? (pageMissing ? 'Page not found' : ''))
         : a.title || 'Untitled artifact',
@@ -2156,7 +2380,7 @@ export function useArtifactViewer(
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
             designFallback={designFallback}
-            space={!!spaceContext.data?.is_space}
+            space={!!pageFlags?.is_space}
             data={
               <DataMark
                 state={live.state}
@@ -2201,7 +2425,6 @@ export function useArtifactViewer(
       ) : undefined,
       tools: trashed ? undefined : (
         <>
-          {wcTools.node}
           {a.viewer?.edit && !editInPlace && editToolShown(a.viewer.edit, agnes.on && !onPage) && (
             <EditTool
               edit={a.viewer.edit}
@@ -2212,7 +2435,6 @@ export function useArtifactViewer(
               onReopen={reopenToEdit}
             />
           )}
-          {readAloudOn && a.url && <ReadAloudTools reader={readAloud} />}
           {a.url && !standalone() && (
             <IconButton
               label="Open full page in a new tab"
@@ -2242,13 +2464,22 @@ export function useArtifactViewer(
             Restore
           </Button>
         ) : undefined
-      ) : at(a.viewer?.level, 'owner') ? (
-        <ShareButton
-          artifact={a}
-          publicLinks={bootstrap.artifacts?.public_links !== false}
-          instanceName={bootstrap.instance.name}
-          onClick={() => setSharing(true)}
-        />
+      ) : at(a.viewer?.level, 'owner') || wcTools.node ? (
+        <>
+          {at(a.viewer?.level, 'owner') && (
+            <ShareButton
+              artifact={a}
+              publicLinks={bootstrap.artifacts?.public_links !== false}
+              instanceName={bootstrap.instance.name}
+              onClick={() => setSharing(true)}
+            />
+          )}
+          {wcTools.node && (
+            <span className="record-bar__tools record-bar__wide record-bar__commit">
+              {wcTools.node}
+            </span>
+          )}
+        </>
       ) : undefined,
       menu: [
         ...(embedVisible && handle
@@ -2271,7 +2502,6 @@ export function useArtifactViewer(
         ...viewerMenu(a, a.viewer, {
           brand,
           narrow,
-          readAloud: readAloudOn ? readAloudMenuItems(readAloud) : undefined,
           xlsxVersion: showing,
           present:
             !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')
@@ -2323,14 +2553,14 @@ export function useArtifactViewer(
                 }
               : undefined,
           space: spacesOn
-            ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
+            ? { isSpace: !!pageFlags?.is_space, open: () => setSettings('pd-space') }
             : undefined,
           copy,
           watch: () => setWatching(true),
           rename: () => setDialog({ kind: 'rename' }),
           versions: () => setSettings('pd-versions'),
           status:
-            narrow && !spaceContext.data?.is_space && (a.status === 'draft' || a.status === 'final')
+            narrow && !pageFlags?.is_space && (a.status === 'draft' || a.status === 'final')
               ? at(a.viewer?.level, 'manage')
                 ? {
                     label: a.status === 'final' ? 'Status: Final' : 'Status: Draft',
@@ -2374,6 +2604,9 @@ export function useArtifactViewer(
           <NoticeSlot
             items={[
               ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
+              ...(panel === BRAIN_SUGGESTIONS_PANEL
+                ? []
+                : suggestionsNotice(suggestionCount, () => setPanel(BRAIN_SUGGESTIONS_PANEL))),
               ...bannerItems({
                 draftBar:
                   !at(a.viewer?.level, 'manage') &&
@@ -2386,6 +2619,8 @@ export function useArtifactViewer(
                 head: head,
                 showingNote: onPage ? undefined : showingRow?.note,
                 onBackToCurrent: () => pick(null),
+                versionShut: versionBanner.shut,
+                onDismissVersion: versionBanner.dismiss,
                 published:
                   onPage || published === null || copyShown
                     ? null
@@ -2452,7 +2687,8 @@ export function useArtifactViewer(
             <ArtifactFrame
               key={viewedPage.id}
               sandbox={READING_FRAME_SANDBOX}
-              onFrame={frameFor.page}
+              onFrame={pageScroll.track(frameFor.page)}
+              fitHeight={pageScroll.height}
               bare
               title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
               seed={`${a.id}:${viewedPage.id}`}
@@ -2468,6 +2704,7 @@ export function useArtifactViewer(
                   reading: true,
                   utm: campaign,
                   lang,
+                  scheme,
                   hash: documentHash(window.location.hash),
                 })
               }
@@ -2515,6 +2752,7 @@ export function useArtifactViewer(
             bare
             title={`${a.title || 'Untitled artifact'}, unpublished changes`}
             seed={a.id}
+            swap
             loadKey={`wc:${wc.copy.id}:${frameRevision}:${diffShown ? 'changes' : ''}:${reloadTick}`}
             load={() => {
               const copy = wc.copy
@@ -2575,14 +2813,26 @@ export function useArtifactViewer(
         ) : (
           <ArtifactFrame
             sandbox={READING_FRAME_SANDBOX}
-            onFrame={frameFor.reading}
             bare
             title={`${a.title || 'Untitled artifact'}, version ${showing}`}
             seed={a.id}
             openHref={a.url ? withLanguage(a.url, lang) : a.url}
             accessHref={accessRequestHref(a.url)}
             loadKey={readingKey}
+            onFrame={pageScroll.track(frameFor.reading)}
+            fitHeight={pageScroll.height}
             prepared={readingKey === preparedKey ? prepared : null}
+            overlay={
+              brainArtifact && bpMarks ? (
+                <SourceNoteLayer
+                  feed={scrollFeed}
+                  marks={bpMarks.marks}
+                  edge={bpMarks.edge}
+                  active={panel === SOURCE_PANEL ? sourceSid : null}
+                  onOpen={openSource}
+                />
+              ) : undefined
+            }
             onState={(next) => {
               if (next === 'blocked' || next === 'failed') settleFrame()
             }}
@@ -2596,6 +2846,7 @@ export function useArtifactViewer(
                   reading: true,
                   utm: campaign,
                   lang,
+                  scheme,
                   hash: documentHash(window.location.hash),
                   onTicket: (value) => setTicket({ key: `${showing}`, value }),
                 },
@@ -2921,14 +3172,13 @@ function savedWord(status: SaveStatus): string {
   return statusWord(status)
 }
 
-const EDIT_HINT_KEY = 'artifact-viewer:edit-hint-seen'
+const EDIT_HINT_KEY = 'artifact-viewer:edit-peek-hint-seen'
 
 type EditHintKind = 'html' | 'markdown'
 
 function editHintSeen(kind: EditHintKind): boolean {
   try {
-    if (window.localStorage.getItem(`${EDIT_HINT_KEY}:${kind}`) === '1') return true
-    return kind === 'html' && window.localStorage.getItem(EDIT_HINT_KEY) === '1'
+    return window.localStorage.getItem(`${EDIT_HINT_KEY}:${kind}`) === '1'
   } catch {
     return false
   }

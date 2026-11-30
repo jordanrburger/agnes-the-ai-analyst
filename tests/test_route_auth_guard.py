@@ -301,14 +301,8 @@ def test_all_routes_authenticated():
     and the broker's ``require_broker_ticket`` (opaque short-lived ticket,
     not a user session — but still a real auth gate, per AC-G-ticket-reuse
     and AC-G-rbac-fidelity elsewhere in this suite).
-
-    ``app/api/kai.py``'s ``_require_session_credential`` is recognized on the
-    same footing: same opaque-credential store, resolved the same way, plus a
-    scope check that a broker ticket cannot satisfy. It is the embedded turn
-    engine's equivalent gate, not an exemption.
     """
     from app.api.broker import require_broker_ticket
-    from app.api.kai import _require_session_credential
     from app.api.otlp import require_otlp_principal
     from app.auth.access import require_admin
     from app.auth.dependencies import get_current_user, require_session_token
@@ -318,7 +312,6 @@ def test_all_routes_authenticated():
         get_current_user,
         require_session_token,
         require_broker_ticket,
-        _require_session_credential,
         require_otlp_principal,
     )
 
@@ -346,9 +339,6 @@ _RESOLVED_BEFORE_AUTH_OK: dict[str, str] = {
     "app.auth.provider_registry.require_provider.<locals>._dep": (
         "sign-in provider state is public anyway: GET /api/auth/login-options lists the enabled providers"
     ),
-    "app.api.kai._require_mcp_surface": (
-        "503 means the embedded engine is not on this instance; decided before any ticket is inspected on purpose"
-    ),
 }
 
 
@@ -366,7 +356,6 @@ def test_auth_resolves_before_feature_gates():
     takes ``Depends(get_current_user)`` (or ``require_admin`` on an
     admin-only surface), as ``require_artifacts_enabled`` does."""
     from app.api.broker import require_broker_ticket
-    from app.api.kai import _require_session_credential
     from app.api.otlp import require_otlp_principal
     from app.auth.access import require_admin
     from app.auth.dependencies import get_current_user, require_session_token
@@ -376,7 +365,6 @@ def test_auth_resolves_before_feature_gates():
         get_current_user,
         require_session_token,
         require_broker_ticket,
-        _require_session_credential,
         require_otlp_principal,
     )
 

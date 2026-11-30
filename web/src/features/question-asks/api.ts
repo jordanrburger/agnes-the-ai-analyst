@@ -47,7 +47,7 @@ export const SETTLED_TEXT: Record<string, string> = {
   dismissed: 'You dismissed this question.',
   expired: 'This ask has closed: it waited a week, or someone else settled the question.',
   escalated:
-    "You asked this area's Decision Owners to decide this question. They see it first in their decision requests.",
+    'You asked the people who decide for this domain to decide this question. They see it first in their decision requests.',
 }
 
 const ERROR_TEXT: Record<string, string> = {
@@ -58,8 +58,9 @@ const ERROR_TEXT: Record<string, string> = {
     'One of the marked questions is no longer worded like this one. Reload and mark them again.',
   answer_too_long: 'The answer is too long. Shorten it to 2,000 characters and send it again.',
   empty_answer: 'Type an answer before you send it.',
-  not_a_curator: "Only a curator of this question's area can ask its Decision Owners to decide it.",
-  reason_required: 'Say why the Decision Owners should decide it, then send it again.',
+  not_a_curator: "Only an owner of this question's domain can ask the people who decide for it.",
+  reason_required:
+    'Say why the people who decide for the domain should decide it, then send it again.',
   reason_too_long: 'The reason is too long. Shorten it to 280 characters and send it again.',
   request_routed_elsewhere:
     'This question already waits for a decision in another area. Ask an admin to move it there.',

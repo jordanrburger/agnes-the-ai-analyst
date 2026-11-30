@@ -25,7 +25,7 @@ def _group(name: str, *, member: str | None) -> str:
 def test_sharers_see_every_group_and_readers_only_their_own(tmp_path, monkeypatch, pg_engine):
     client, _ = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_uploader("uploader1")
-    _seed_collection(collection_id=COL, created_by="admin1")
+    _seed_collection(collection_id=COL, created_by="admin1", shared=False)
     _seed_corpus_file(corpus_id=COL, file_id="cf_n1")
     _seed_corpus_file(corpus_id=COL, file_id="cf_n2", sha256="sha2")
     _group("Finance pg", member="analyst1")

@@ -346,7 +346,7 @@ def test_connection_page_is_not_found_for_an_unreachable_source(seeded_app):
     )
 
 
-@pytest.mark.parametrize("engine", ["kai", "docker"])
+@pytest.mark.parametrize("engine", ["docker"])
 def test_an_admin_is_told_their_agents_get_no_tool_granted_to_none_of_their_groups(seeded_app, monkeypatch, engine):
     from app import switches
     from app.web import vocabulary

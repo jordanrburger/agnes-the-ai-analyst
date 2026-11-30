@@ -28,10 +28,13 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
+SAME_TOPIC_COSINE = {"bge-m3": 0.57, "bge-small": 0.70}
 LEGACY_BUILTIN = "bge-small"
 CPU_PERCENT_DEFAULT = 25
-TRANSITION_READY = False
+TRANSITION_READY = True
 SERVING_TTL_S = 30.0
+RETIRE_BATCH = 2000
+RETIRE_SECONDS = 20.0
 MAX_SEQ_LENGTH = 1024
 INDEX_TIMEOUT_S = 30.0
 _MAX_ENCODE_THREADS = 4
@@ -84,14 +87,16 @@ def _source_repos() -> list:
         corpus_chunks_repo,
         session_facet_embeddings_repo,
     )
+    from app.instance_config import get_session_analysis_clustering_config
     from src.knowledge_repository.indexer import VectorSource
+    from src.knowledge_repository.settings import feature_enabled as knowledge_repository_enabled
 
-    return [
-        corpus_chunks_repo(),
-        VectorSource(),
-        artifact_search_sections_repo(),
-        session_facet_embeddings_repo(),
-    ]
+    sources = [corpus_chunks_repo(), artifact_search_sections_repo()]
+    if knowledge_repository_enabled():
+        sources.append(VectorSource())
+    if get_session_analysis_clustering_config() is not None:
+        sources.append(session_facet_embeddings_repo())
+    return sources
 
 
 def _stored_serving(target: str) -> str:
@@ -145,6 +150,48 @@ def promote_if_complete() -> bool:
     return True
 
 
+def _retiring_sources() -> list:
+    from src.knowledge_repository.indexer import VectorSource
+    from src.knowledge_repository.settings import feature_enabled as knowledge_repository_enabled
+    from src.repositories import corpus_chunks_repo
+
+    sources = [corpus_chunks_repo()]
+    if knowledge_repository_enabled():
+        sources.append(VectorSource())
+    return sources
+
+
+def forget_retired() -> None:
+    from src.repositories import embedding_serving_repo
+
+    embedding_serving_repo().clear_retired()
+
+
+def retire_old_vectors(seconds: float = RETIRE_SECONDS, clock=time.monotonic) -> bool:
+    if not transition_enabled():
+        return False
+    from src.repositories import embedding_serving_repo
+
+    state = embedding_serving_repo()
+    target = target_model_key()
+    if state.get() != target:
+        state.clear_retired()
+        return False
+    if state.retired() == target:
+        return False
+    if state.serving_age_seconds() < 2 * SERVING_TTL_S:
+        return True
+    deadline = clock() + seconds
+    for source in _retiring_sources():
+        while clock() < deadline and state.get() == target:
+            if source.drop_retired_vectors(target, RETIRE_BATCH) < RETIRE_BATCH:
+                break
+        else:
+            return True
+    state.mark_retired(target)
+    return False
+
+
 def builtin_model_key() -> str:
     return serving_model_key()
 
@@ -170,6 +217,10 @@ def target_model_key() -> str:
 
 def builtin_min_cosine() -> float:
     return MIN_COSINE_DEFAULT[builtin_model_key()]
+
+
+def builtin_same_topic_cosine() -> float:
+    return SAME_TOPIC_COSINE[builtin_model_key()]
 
 
 def default_min_cosine() -> float:

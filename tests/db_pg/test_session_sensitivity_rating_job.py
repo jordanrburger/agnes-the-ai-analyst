@@ -866,3 +866,13 @@ def test_a_trickling_http_answer_ends_at_the_call_deadline_before_the_run_return
     late = "provider answer took longer than allowed"
     assert order == ["shutdown", late, "returned"]
     assert (result["errors"], job.row("slow")["error"]) == (1, late)
+
+
+def test_one_conversation_is_rated_at_once_while_still_running(job):
+    _append(job.engine, "s30", ["no, ARR excludes one-off fees", "noted"], NOW - timedelta(seconds=20))
+    _append(job.engine, "s31", ["another", "talk"], NOW - timedelta(seconds=20))
+    assert job.run()["rated"] == 0
+    assert job.run({"source": "analyst", "thread_id": "s30"})["rated"] == 1
+    assert job.row("s30")["decision"] == "normal"
+    assert job.row("s30")["content_seen_at"] is not None
+    assert job.row("s31") is None

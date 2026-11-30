@@ -1,10 +1,18 @@
-import { useMatch } from '@tanstack/react-router'
+import { useMatch, useRouterState } from '@tanstack/react-router'
+import { readBootstrap } from './bootstrap'
 import routeKinds from 'virtual:route-skeleton-kinds'
+import {
+  AgentsPageSkeleton,
+  headerMetaFor,
+  openFromLocation,
+  rememberedListRows,
+  rememberedPanelClosed,
+} from './features/agents-list/skeletons'
 import { PageSkeleton, type PageSkeletonProps } from './patterns/PageSkeleton'
 
 type RouteKind = (typeof routeKinds)[string]
 
-const SKELETON: Record<RouteKind, PageSkeletonProps> = {
+const SKELETON: Record<Exclude<RouteKind, 'agents'> | 'home-classic', PageSkeletonProps> = {
   page: { kind: 'page' },
   index: { kind: 'index' },
   detail: { kind: 'detail' },
@@ -15,17 +23,53 @@ const SKELETON: Record<RouteKind, PageSkeletonProps> = {
   builder: { kind: 'builder' },
   settings: { kind: 'form' },
   inbox: { kind: 'page' },
+  home: { kind: 'home' },
+  'home-classic': { kind: 'home', classic: true },
 }
 
 const routePath = (fullPath: string) =>
   fullPath.length > 1 ? fullPath.replace(/\/$/, '') : fullPath
 
-const skeletonFor = (fullPath: string): PageSkeletonProps => {
-  const kind = routeKinds[routePath(fullPath)]
-  return kind ? SKELETON[kind] : SKELETON.page
+const kindOf = (fullPath: string, pathname: string): RouteKind | undefined =>
+  routeKinds[routePath(fullPath)] ?? routeKinds[routePath(pathname)]
+
+const skeletonFor = (kind: RouteKind | undefined, focus: boolean): PageSkeletonProps => {
+  if (kind === 'home' && !focus) return SKELETON['home-classic']
+  return kind && kind !== 'agents' ? SKELETON[kind] : SKELETON.page
+}
+
+const served =
+  typeof document === 'undefined'
+    ? undefined
+    : document.querySelector<HTMLElement>('[data-page-skeleton]')?.dataset
+
+const servedKind = served && 'classic' in served ? 'home-classic' : served?.kind
+
+let focus: boolean | undefined
+
+function homeFocus(): boolean {
+  if (focus === undefined) {
+    try {
+      focus = readBootstrap().home?.focus ?? servedKind === 'home'
+    } catch {
+      focus = servedKind === 'home'
+    }
+  }
+  return focus
 }
 
 export function RoutePending() {
   const match = useMatch({ strict: false })
-  return <PageSkeleton {...skeletonFor(match.fullPath)} />
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const kind = kindOf(match.fullPath, pathname)
+  if (kind === 'agents')
+    return (
+      <AgentsPageSkeleton
+        rows={rememberedListRows()}
+        panelClosed={rememberedPanelClosed()}
+        meta={headerMetaFor(openFromLocation())}
+        open={openFromLocation() !== null}
+      />
+    )
+  return <PageSkeleton {...skeletonFor(kind, homeFocus())} />
 }

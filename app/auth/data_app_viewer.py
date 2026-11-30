@@ -453,6 +453,8 @@ def resolve_viewer_principal(
     owner = users_repo().get_by_id(row.get("owner_user_id") or "")
     if not owner:
         return None, "invalid_token"
+    if owner.get("active") is False:
+        return None, "data_app_owner_deactivated"
     if not can_view_data_app(viewer["id"], row):
         return None, "pat_scope_forbidden"
 

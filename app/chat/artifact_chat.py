@@ -22,7 +22,7 @@ follows the artifact's HEAD — no version is bound.
 
 Everything the companion enforces at every seam, a bound conversation
 enforces too, through :func:`is_artifact_bound` — the one predicate the
-manager, the WebSocket route, the kai-agent workspace, the token API, memory
+manager, the WebSocket route, the token API, memory
 writes and co-presence ask. Its validator :func:`validate_artifact_chat`
 runs the companion's order without the version check: restricted principal
 → readable (404) → the instance switch and the artifact's own
@@ -97,8 +97,7 @@ class ArtifactChatBinding:
     so "Rotate link" cuts a public-link reader off here as everywhere else);
     ``agent_id`` is the pin as of creation (``None`` = unpinned), and
     ``pin_fingerprint`` its name + instructions hash, present exactly when
-    pinned — the kai-agent provider compares it to refuse a persona it cannot
-    refresh.
+    pinned.
     """
 
     artifact_id: str

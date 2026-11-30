@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
-import { DetailPage } from '../../../../patterns'
+import { DetailPage, LoadFailed } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { sessionTranscriptApi, transcriptHint } from '../../../../features/admin-session-detail/api'
 import {
@@ -39,7 +39,7 @@ function AdminSessionDetailRoute() {
       sections={transcriptSections}
       aside={transcriptAside}
       loading="Loading transcript…"
-      failed={<StateView state="failed" message={hint ?? 'Failed to load this transcript.'} />}
+      failed={<LoadFailed what="this transcript" query={query} />}
       notFound={<StateView state="not_found" message={hint ?? "This session isn't available."} />}
     />
   )

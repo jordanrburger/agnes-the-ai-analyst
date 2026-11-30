@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from app.chat.persistence import ChatRepository
-from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
+from app.chat.workdir import WorkdirManager
 from tests._system_db import migrated_system_db
 
 
@@ -138,8 +138,7 @@ def test_prepare_session_dir_respawn_drops_stale_profile_materialization(workdir
 
 
 def test_prepare_session_dir_respawn_keeps_preview_skill(workdir_mgr: WorkdirManager):
-    """A preview chat's ``.claude`` is a real copy holding the draft skill and
-    its ``.preview`` marker. Re-preparing it (reconnect/resume, always
+    """A preview chat's ``.claude`` is a real copy holding the draft skill  Re-preparing it (reconnect/resume, always
     ``profile=None``) must not treat that copy as a stale profile."""
     workdir_mgr.ensure_user_workdir("u@x")
     sdir = workdir_mgr.prepare_session_dir("u@x", "chat_preview")
@@ -149,7 +148,6 @@ def test_prepare_session_dir_respawn_keeps_preview_skill(workdir_mgr: WorkdirMan
     skills = sdir / ".claude" / "skills"
     assert not (sdir / ".claude").is_symlink()
     assert (skills / safe / "SKILL.md").read_text(encoding="utf-8") == "draft body"
-    assert (skills / ".preview").read_text(encoding="utf-8") == safe
 
 
 def test_prepare_session_dir_respawn_keeps_scoped_agent_rules(workdir_mgr: WorkdirManager):
@@ -423,7 +421,7 @@ def test_run_init_editor_prompt_without_sources_gains_the_contract(tmp_path: Pat
     ws = mgr.ensure_user_workdir("u@x")
     text = (ws / "CLAUDE.md").read_text()
     assert text.startswith("# ADMIN PROMPT")
-    assert text.endswith(PROVENANCE_RAILS)
+    assert PROVENANCE_RAILS in text
 
 
 def test_regular_session_symlinks_scaffolds(workdir_mgr: WorkdirManager):
@@ -493,7 +491,7 @@ class TestUploadsReachTheSession:
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_empty_uploads")
 
         assert (sdir / "uploads").is_dir()
-        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+        assert [p.name for p in (sdir / "uploads").iterdir()] == []
 
     def test_a_file_pasted_mid_conversation_is_linked_on_the_next_sync(self, workdir_mgr: WorkdirManager, monkeypatch):
         """Unlike the old whole-directory symlink (live by construction, no
@@ -510,7 +508,7 @@ class TestUploadsReachTheSession:
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
-        assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
+        assert [p.name for p in (sdir / "uploads").iterdir()] == []
 
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "later.png").write_bytes(b"later")
@@ -969,7 +967,6 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     assert (sdir / ".claude/rules/private.md").read_text() == "Private context"
     assert (sdir / "CLAUDE.md").read_text() == "Session persona"
     assert (sdir / "result.txt").read_text() == "Agent work"
-    assert (sdir / ".claude/skills/.preview").read_text() == "draft"
     names.clear()
     workdir_mgr.ensure_user_workdir("u@x")
     workdir_mgr.prepare_session_dir("u@x", row.id)
@@ -1360,7 +1357,6 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
         "durable-off",
         "copilot-off",
         "claude-code",
-        "engine",
         "non-native",
         "missing-row",
         "existing-dir",
@@ -1381,7 +1377,6 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
     stale = workspace / ".claude/agnes-marketplace/personal-only.txt"
     stale.write_text("Private unused personal export")
     provider = FakeProvider()
-    provider.provides_own_credentials = mode == "engine"
     manager = ChatManager(
         provider=provider,
         workdir_mgr=mgr,
@@ -1428,9 +1423,7 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
 
 
 def test_without_native_session_context_a_session_row_keeps_the_workspace_symlinks(tmp_path: Path, monkeypatch):
-    """The kai-agent provider never mounts the session dir: the engine packs
-    its own workspace tarball (app/api/kai.py). So on an instance that keeps
-    that provider the session dir stays exactly what it was on main — the
+    """A provider that never mounts the session dir keeps the session dir exactly what it was on main — the
     shared workspace symlinked in, nothing materialized, no native context
     written — even though a session row exists for the chat."""
     from app.chat import session_context

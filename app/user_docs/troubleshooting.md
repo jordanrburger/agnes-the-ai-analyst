@@ -35,7 +35,7 @@ choose the right group.
 ## An answer looks wrong
 
 1. **Check the definition.** Many "wrong" numbers come from a different idea
-   of what the metric means. Open [Definitions](/semantic-layer) to see your
+   of what the metric means. Open [Semantic layer](/semantic-layer) to see your
    organization's official metrics and glossary terms. Then ask {{ brand }}
    which definition it used, for example "Which metric definition and which
    tables did you use for that?"
@@ -44,8 +44,8 @@ choose the right group.
    paid orders" or "Use the order date, not the ship date."
 3. **Check the data is fresh.** If the numbers look out of date, see
    [Data looks stale](#data-looks-stale-or-the-cli-won-t-sync) below.
-4. **Flag it.** Where you see thumbs up/down under an answer in chat, click
-   the thumbs-down (**Bad answer**) and add a short comment. From the CLI you
+4. **Flag it.** In chat, react to the answer with 👎 (hover the message or
+   right-click it), and add a short comment if a **What was wrong?** card opens. From the CLI you
    can flag an answer with:
 
    ```bash

@@ -1,4 +1,5 @@
-import { humanize, isObj, scheduleText } from './present'
+import { allStepNames, humanize, isObj, scheduleText, type StepTitles } from './present'
+import { pluralize } from '../../patterns/pluralize'
 import type { Definition } from './types'
 
 const STEP_VERBS: Record<string, string> = {
@@ -14,9 +15,13 @@ const SETTING_NAMES: Record<string, string> = {
   do: 'Steps',
 }
 
-export function stepChangeText(item: { name: string; change: string }): string {
+export function stepChangeText(
+  item: { name: string; change: string },
+  titles?: StepTitles,
+): string {
+  const name = titles?.get(item.name) ?? humanize(item.name)
   const verb = STEP_VERBS[item.change]
-  return verb ? `${verb}: ${humanize(item.name)}` : `${humanize(item.name)}: ${item.change}`
+  return verb ? `${verb}: ${name}` : `${name}: ${item.change}`
 }
 
 export function otherChangesText(other: string[]): string {
@@ -26,6 +31,48 @@ export function otherChangesText(other: string[]): string {
 function triggerOf(definition: Definition | null | undefined): Record<string, unknown> {
   const trigger = definition?.trigger
   return isObj(trigger) ? trigger : {}
+}
+
+function listed(items: readonly string[]): string {
+  if (items.length < 2) return items[0] ?? ''
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+function scheduleWhen(trigger: Record<string, unknown>): string {
+  const zone = typeof trigger.timezone === 'string' ? trigger.timezone : ''
+  return scheduleText(String(trigger.schedule), zone).replace(/, ([^,]+ time|UTC)$/, ' ($1)')
+}
+
+function startPhrases(definition: Definition, instance: boolean): string[] {
+  const trigger = triggerOf(definition)
+  const out: string[] = []
+  if (typeof trigger.schedule === 'string') out.push(scheduleWhen(trigger))
+  if (isObj(trigger.form)) return [...out, 'when someone fills in its form']
+  if (isObj(trigger.event) && typeof trigger.event.project === 'string')
+    out.push(
+      `when a Jira issue is created in ${trigger.event.project} (once its trigger is turned on)`,
+    )
+  out.push(instance ? 'when an admin presses Run now' : 'when you press Run now')
+  return out
+}
+
+export function activationHeadline({
+  returning,
+  instance,
+  target,
+}: {
+  returning: boolean
+  instance: boolean
+  target: Definition | null | undefined
+}): string {
+  const subject = returning ? 'Newer versions stay saved. This earlier version' : 'This version'
+  const who = instance ? 'as Agnes' : 'with your rights'
+  const what = target
+    ? `: ${pluralize(allStepNames(target).length, 'step')}, ${listed(startPhrases(target, instance))}`
+    : ''
+  const limit = instance ? ' It may only start its granted job.' : ''
+  const later = returning ? '' : ' A later version has to be activated again.'
+  return `${subject} will run ${who}${what}.${limit}${later}`
 }
 
 export function activationConsequences(
@@ -45,14 +92,9 @@ export function activationConsequences(
     if (was.webhook === true && will.webhook !== true)
       lines.push('The webhook will no longer start runs.')
   }
-  const trigger = triggerOf(target)
-  if (trigger.webhook === true)
+  if (triggerOf(target).webhook === true)
     lines.push(
       "If the workflow's webhook is turned on in Settings, anything that calls it will start this version.",
     )
-  if (typeof trigger.schedule === 'string') {
-    const when = scheduleText(trigger.schedule).replace(/ \((counted from activation)\)$/, ', $1')
-    lines.push(`Scheduled runs (${when}) will use this version.`)
-  }
   return lines
 }

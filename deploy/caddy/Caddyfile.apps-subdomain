@@ -31,6 +31,7 @@
 		output stdout
 		format filter {
 			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/)|/preview\?(?:[^#]*&)?find=)[^/?&#]+` ${1}REDACTED
 			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}

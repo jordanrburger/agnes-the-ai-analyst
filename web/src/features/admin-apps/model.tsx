@@ -1,17 +1,13 @@
 import { Badge } from '@keboola/design'
-import { useRouter } from '@tanstack/react-router'
-import type { Bootstrap } from '../../bootstrap'
-import {
-  StatusMark,
-  TitleCell,
-  Timestamp,
-  type Column,
-  type IndexOrdering,
-  type StatusMarkProps,
-} from '../../patterns'
-import type { AdminAppRow } from './api'
-import { identityKind, type IdentityKind } from '../data-app-detail/identityCopy'
+import { Property } from '../data-apps-index/AppDetailsPanel'
+import type { ArtifactRowData } from '../artifacts-filters/types'
+import type { AppsListFacet, AppsListOrdering } from '../data-apps-index/useAppsList'
+import { sortApps } from '../data-apps-index/state'
+import type { AppListApp } from '../data-apps-index/types'
+import { AppLink, Timestamp, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { identityKind, type IdentityKind } from '../data-app-detail/identityCopy'
+import type { AdminAppRow } from './api'
 
 const IDENTITY_WORDS: Record<IdentityKind, string> = {
   owner: 'owner',
@@ -19,58 +15,48 @@ const IDENTITY_WORDS: Record<IdentityKind, string> = {
   service_account: 'service account',
 }
 
-export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
-  {
-    id: 'idle',
-    label: 'Days unused',
-    compare: (a, b) => (b.idle_days ?? -1) - (a.idle_days ?? -1),
+export const ADMIN_SORTS = ['idle', 'name', 'owner'] as const
+
+const adminOf = (app: AppListApp): AdminAppRow | undefined => app.admin
+
+export const ADMIN_ORDERING: AppsListOrdering = {
+  items: [
+    { value: 'idle', label: 'Days unused' },
+    { value: 'name', label: 'Name' },
+    { value: 'owner', label: 'Owner' },
+  ],
+  fallback: 'idle',
+  sort: (apps, id) => {
+    if (id === 'name') return sortApps(apps, 'name')
+    if (id === 'owner') return [...apps].sort((a, b) => a.owner_email.localeCompare(b.owner_email))
+    return [...apps].sort((a, b) => (adminOf(b)?.idle_days ?? -1) - (adminOf(a)?.idle_days ?? -1))
   },
+}
+
+export const SERVICE_APP = 'Service app'
+export const NOT_SERVICE_APP = 'Not a service app'
+
+export const ADMIN_FACETS: AppsListFacet[] = [
+  { key: 'owner', label: 'Owner', values: (app) => [app.owner_email] },
   {
-    id: 'name',
-    label: 'Name',
-    compare: (a, b) => a.name.localeCompare(b.name),
-  },
-  {
-    id: 'owner',
-    label: 'Owner',
-    compare: (a, b) => a.owner_email.localeCompare(b.owner_email),
+    key: 'type',
+    label: 'Type',
+    values: (app) => [app.service_account ? SERVICE_APP : NOT_SERVICE_APP],
+    order: [SERVICE_APP, NOT_SERVICE_APP],
   },
 ]
 
-export function stateWord(row: AdminAppRow): string {
-  if (row.trashed_at) return 'in trash'
-  return row.kind === 'linked' ? 'linked' : row.state
-}
-
-export function searchText(row: AdminAppRow): string[] {
-  return [row.name, row.slug, row.owner_email]
-}
-
-const BADGE_COLOR = {
-  running: 'green-inverse',
-  deploying: 'blue-inverse',
-  sleeping: 'amber-inverse',
-} as const
-
-const HOSTED_MARK: Partial<Record<string, StatusMarkProps>> = {
-  running: { tone: 'ready', label: 'Running', quiet: true },
-  deploying: { tone: 'running', label: 'Deploying' },
-  sleeping: { tone: 'paused', label: 'Sleeping' },
-  stopped: { tone: 'stopped' },
-  error: { tone: 'failed' },
-}
-
-function StateCell({ row }: { row: AdminAppRow }) {
-  const context = useRouter().options.context as { bootstrap?: Bootstrap } | undefined
-  const marks = context?.bootstrap?.switches?.admin_apps_status_marks === true
-  if (row.trashed_at) return <StatusMark tone="stopped" label="In trash" />
-  const mark = marks && row.kind === 'hosted' ? HOSTED_MARK[row.state] : undefined
-  if (mark) return <StatusMark {...mark} />
-  if (row.kind === 'hosted' && row.state === 'error') return <StatusMark tone="failed" />
-  if (row.kind === 'hosted' && row.state === 'stopped') return <StatusMark tone="stopped" />
-  const color =
-    row.kind === 'hosted' ? BADGE_COLOR[row.state as keyof typeof BADGE_COLOR] : undefined
-  return <Badge color={color ?? 'gray-inverse'}>{stateWord(row)}</Badge>
+function IdentityCell({ app }: { app: AppListApp }) {
+  const account = app.service_account
+  if (!account) return <>{IDENTITY_WORDS[identityKind(app.data_identity)]}</>
+  return (
+    <span>
+      Runs as{' '}
+      <AppLink href={`/admin/service-accounts/${encodeURIComponent(account.id)}`}>
+        {account.name ?? 'a service account'}
+      </AppLink>
+    </span>
+  )
 }
 
 function idleText(days: number | null | undefined): string | null {
@@ -78,13 +64,13 @@ function idleText(days: number | null | undefined): string | null {
   return `unused for ${pluralize(days, 'day')}`
 }
 
-function LastUsedCell({ row }: { row: AdminAppRow }) {
-  if (row.kind === 'linked') return <span className="tw:text-muted-foreground">—</span>
-  const idle = idleText(row.idle_days)
+function LastUsedCell({ app }: { app: AppListApp }) {
+  if (app.kind === 'linked') return <span className="tw:text-muted-foreground">—</span>
+  const idle = idleText(adminOf(app)?.idle_days)
   return (
     <span className="tw:flex tw:flex-col">
-      {row.last_request_at ? (
-        <Timestamp value={row.last_request_at} />
+      {app.last_request_at ? (
+        <Timestamp value={app.last_request_at} />
       ) : (
         <span className="tw:text-muted-foreground">Never</span>
       )}
@@ -93,40 +79,71 @@ function LastUsedCell({ row }: { row: AdminAppRow }) {
   )
 }
 
-function OpensCell({ row }: { row: AdminAppRow }) {
-  if (row.opens_total === null || row.opens_total === undefined)
-    return <span className="tw:text-muted-foreground">—</span>
-  return (
-    <span>
-      {row.opens_total} / {row.opens_unique ?? 0}
-    </span>
-  )
-}
+const rowApp = (row: ArtifactRowData) => row.app as AppListApp
 
-export const COLUMNS: Column<AdminAppRow>[] = [
-  {
-    id: 'app',
-    header: 'App',
-    cell: (row) => (
-      <TitleCell href={`/apps/detail/${row.slug}`} title={row.name} description={row.slug} />
-    ),
-  },
-  { id: 'owner', header: 'Owner', cell: (row) => row.owner_email },
-  { id: 'state', header: 'State', cell: (row) => <StateCell row={row} /> },
+export const ADMIN_COLUMNS: Column<ArtifactRowData>[] = [
   {
     id: 'last_used',
     header: 'Last used',
-    cell: (row) => <LastUsedCell row={row} />,
-  },
-  {
-    id: 'opens',
-    header: 'Opens',
-    headTitle: 'Total opens / people who opened it',
-    cell: (row) => <OpensCell row={row} />,
+    cell: (row) => <LastUsedCell app={rowApp(row)} />,
+    col: { width: '140px' },
   },
   {
     id: 'identity',
     header: 'Data identity',
-    cell: (row) => IDENTITY_WORDS[identityKind(row.data_identity)],
+    cell: (row) => <IdentityCell app={rowApp(row)} />,
+    col: { width: '160px' },
   },
 ]
+
+export function AdminFacts({ app }: { app: AppListApp }) {
+  const admin = adminOf(app)
+  if (!admin) return null
+  return (
+    <>
+      {app.kind !== 'linked' && (
+        <Property label="Last used">
+          <LastUsedCell app={app} />
+        </Property>
+      )}
+      <Property label="Data identity">
+        <IdentityCell app={app} />
+      </Property>
+      {app.service_account && (
+        <Property label="Type">
+          <Badge color="teal-inverse">{SERVICE_APP}</Badge>
+        </Property>
+      )}
+      {app.kind !== 'linked' && (
+        <Property label="Tables">{pluralize(admin.tables, 'table')} collected</Property>
+      )}
+      {admin.trashed_at && (
+        <Property label="In trash">
+          <Timestamp value={admin.trashed_at} />
+          {admin.trashed_by_email ? ` · ${admin.trashed_by_email}` : ''}
+        </Property>
+      )}
+    </>
+  )
+}
+
+export function validateAdminAppsSearch(raw: Record<string, unknown>) {
+  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+  const sort = text(raw.sort)
+  const q = text(raw.q)
+  const state = text(raw.state)
+  const hosting = text(raw.hosting)
+  const owner = text(raw.owner)
+  const type = text(raw.type)
+  const sel = text(raw.sel)
+  return {
+    ...(q && { q }),
+    ...(state && { state }),
+    ...(hosting && { hosting }),
+    ...(owner && { owner }),
+    ...(type && { type }),
+    ...(sel && { sel }),
+    ...(raw.layout === 'list' && { layout: 'list' as const }),
+    ...(sort && sort !== 'idle' && (ADMIN_SORTS as readonly string[]).includes(sort) && { sort }),
+  }
+}

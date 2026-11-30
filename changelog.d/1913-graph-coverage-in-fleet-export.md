@@ -1,0 +1,2 @@
+### Added
+- **The fleet export says how much of an instance's documents the graph read.** A new `graph_coverage` table, one row per day: indexed documents from a connected source, documents with an extraction record, documents with a claim, and the totals of units, flagged units, table rows, quoted rows, tied rows and second-pass documents. Counts only; no document, collection or source name leaves the instance. See `app/user_docs/ops-export.md`.

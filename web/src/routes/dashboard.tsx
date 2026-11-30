@@ -4,8 +4,15 @@ import { chatPreparation } from '../features/chat/preparedChat'
 import { ALL_FEATURES, homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
 import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
-import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/dashboard/HomePage'
+import {
+  DayLead,
+  HomeBlocks,
+  HomeColumn,
+  daySignals,
+  useHomeSummary,
+} from '../features/dashboard/HomePage'
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
+import { usePinOrderSnapshot } from '../features/dashboard/Tiles'
 import { firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
 import { readRememberedPlace, returnPlace } from '../features/artifacts-filters/rememberedPlace'
@@ -14,6 +21,7 @@ import { routeEntryFor } from '../bootstrap'
 import { featureGate } from '../routeGate'
 import { leavesShell } from '../routePattern'
 import { LandingPage } from '../patterns/LandingPage'
+import { formatTimestamp } from '../patterns/timeFormat'
 import { toast } from '../patterns/toast'
 
 export const Route = createFileRoute('/dashboard')({
@@ -57,6 +65,7 @@ function DashboardRoute() {
     bootstrap.switches?.artifact_space_reader,
   )
   const guidedAdd = !!bootstrap.home?.guided_add
+  const column = !!bootstrap.home?.focus
   const client = useMemo(
     () =>
       homeDashboardApi(api, {
@@ -75,6 +84,14 @@ function DashboardRoute() {
   )
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
+  const [before, setBefore] = useState<HomeLayout | null>(null)
+  const pinOrder = usePinOrderSnapshot(client)
+  const [pinsBefore, setPinsBefore] = useState<string[] | undefined>(undefined)
+  const startArranging = () => {
+    setBefore(layout)
+    setPinsBefore(column ? pinOrder.take() : undefined)
+    setArranging(true)
+  }
   const [draft, setDraft] = useState<{ text: string; caret: number; at: number } | null>(null)
   const change = useCallback(
     (next: HomeLayout, message = 'Layout changed') => {
@@ -123,10 +140,13 @@ function DashboardRoute() {
             <CustomizeLink onClick={() => undefined} />
           </span>
         ) : (
-          <CustomizeLink onClick={() => setArranging(true)} />
+          <CustomizeLink onClick={startArranging} />
         )
       }
-      lead={<DayLead client={client} home={home} layout={layout} />}
+      variant={column ? 'column' : undefined}
+      still
+      eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
+      lead={column ? undefined : <DayLead client={client} home={home} layout={layout} />}
       hero={
         bootstrap.user.can_chat !== false ? (
           <Composer
@@ -136,6 +156,7 @@ function DashboardRoute() {
             day={daySignals(home, layout)}
             draft={draft}
             preparation={preparation}
+            column={column}
           />
         ) : undefined
       }
@@ -164,37 +185,73 @@ function DashboardRoute() {
               ...(Object.hasOwn(patch, 'cursor') ? { monitoring_cursor: patch.cursor } : {}),
             }),
             replace: true,
+            resetScroll: false,
           })
         }
       >
-        <HomeBlocks
-          client={client}
-          home={home}
-          isAdmin={!!bootstrap.user.is_admin}
-          layout={layout}
-          onCustomize={() => setArranging(true)}
-          askHref={askHref}
-          editing={arranging}
-          onLayout={change}
-          brand={brand}
-          onTrack={onTrack}
-          onAsk={
-            bootstrap.user.can_chat !== false
-              ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
-              : undefined
-          }
-        />
+        {column ? (
+          <HomeColumn
+            api={api}
+            client={client}
+            home={home}
+            isAdmin={!!bootstrap.user.is_admin}
+            layout={layout}
+            askHref={askHref}
+            editing={arranging}
+            onLayout={change}
+            brand={brand}
+            onTrack={onTrack}
+          />
+        ) : (
+          <HomeBlocks
+            client={client}
+            home={home}
+            isAdmin={!!bootstrap.user.is_admin}
+            layout={layout}
+            onCustomize={startArranging}
+            askHref={askHref}
+            editing={arranging}
+            onLayout={change}
+            brand={brand}
+            onTrack={onTrack}
+            viewer={bootstrap.user.id ? String(bootstrap.user.id) : undefined}
+            onAsk={
+              bootstrap.user.can_chat !== false
+                ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
+                : undefined
+            }
+          />
+        )}
+        {arranging && (
+          <HomeArrangeBar
+            layout={layout}
+            onLayout={change}
+            onReset={() => change(DEFAULT_LAYOUT)}
+            onDone={() => {
+              setBefore(null)
+              setPinsBefore(undefined)
+              setArranging(false)
+            }}
+            onCancel={
+              column
+                ? () => {
+                    const sections = !!before && JSON.stringify(before) !== JSON.stringify(layout)
+                    if (sections) update(before)
+                    const numbers = pinOrder.putBack(pinsBefore)
+                    if (sections || numbers) toast('Changes discarded', '', { id: 'home-layout' })
+                    setBefore(null)
+                    setPinsBefore(undefined)
+                    setArranging(false)
+                  }
+                : undefined
+            }
+            features={client.features}
+            numbers={{ client, brand, onTrack }}
+            column={column}
+            isAdmin={!!bootstrap.user.is_admin}
+          />
+        )}
       </MonitoringHome>
-      {arranging && (
-        <HomeArrangeBar
-          layout={layout}
-          onLayout={change}
-          onReset={() => change(DEFAULT_LAYOUT)}
-          onDone={() => setArranging(false)}
-          features={client.features}
-          numbers={{ client, brand, onTrack }}
-        />
-      )}
     </LandingPage>
   )
 }

@@ -10,6 +10,7 @@ function submission(extra: Partial<NotificationItem>): NotificationItem {
     reason: 'You submitted this item',
     created_at: '2026-10-07T08:00:00Z',
     needs_you: false,
+    upkeep: false,
     resolved_by_you: false,
     ...extra,
   }

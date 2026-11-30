@@ -284,7 +284,13 @@ export function RailHistory({
   }, [rows])
 
   useEffect(() => {
-    void import('../agentAvatars')
+    let mounted = true
+    void import('../agentAvatars').then(({ installAgentAvatars }) => {
+      if (mounted) installAgentAvatars()
+    })
+    return () => {
+      mounted = false
+    }
   }, [])
 
   useEffect(() => {

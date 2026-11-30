@@ -11,7 +11,7 @@ import {
 } from '../../../features/wallet/detail/person'
 import { useWalletShell } from '../../../features/wallet/shell/useWalletShell'
 import { personLabel } from '../../../features/wallet/ui'
-import { DetailPage, StateView } from '../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../patterns'
 
 export const Route = createFileRoute('/wallet/allowances/$user_id')({
   component: WalletPersonRoute,
@@ -45,7 +45,7 @@ function WalletPersonRoute() {
       sections={personSections(user_id)}
       aside={personAside}
       loading="Loading person…"
-      failed={<StateView state="failed" message="Failed to load this person." />}
+      failed={<LoadFailed what="this person" query={query} />}
       notFound={<StateView state="not_found" message={PERSON_NOT_FOUND} />}
     >
       {controls.dialogs}

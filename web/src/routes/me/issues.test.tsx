@@ -492,7 +492,8 @@ describe('MyIssuesPage follow-up ticket', () => {
     expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
     expect(within(panel).queryByText('Replies closed')).toBeNull()
     expect(within(panel).queryByText(/This report is closed/)).toBeNull()
-    expect(screen.getByText(/#42 · follows EXT-9 · Reported/)).toBeInTheDocument()
+    expect(screen.getByText('#42 · EXT-42 Export button does nothing')).toBeInTheDocument()
+    expect(screen.getByText(/^follows EXT-9 · Reported/)).toBeInTheDocument()
   })
 })
 
@@ -1324,6 +1325,14 @@ describe('Assigned to my teams', () => {
       {
         ...queue(true),
         'GET /api/issues/i1': () => json(detail),
+        'GET /api/issues/4': () => json({ detail: { error: 'issue_not_found' } }, 404),
+        'GET /api/issues/7': () =>
+          json({
+            ...DETAIL,
+            id: 'i7',
+            number: 7,
+            title: 'Table renders raw',
+          }),
         'POST /api/issues/i1/duplicate': async (req) => {
           posted = await req.json()
           detail = {
@@ -1349,10 +1358,15 @@ describe('Assigned to my teams', () => {
     await userEvent.click(await within(panel).findByRole('button', { name: 'Mark as duplicate…' }))
     const button = within(panel).getByRole('button', { name: 'Mark as duplicate' })
     expect(button).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.type(within(panel).getByLabelText('Duplicate of report'), '#7')
+    const field = within(panel).getByLabelText('Duplicate of report')
+    await userEvent.type(field, '#4')
+    await within(panel).findByText('No report #4 you can see.')
+    await userEvent.clear(field)
+    await userEvent.type(field, '#7')
+    await within(panel).findByText('#7 · Table renders raw')
     await userEvent.type(within(panel).getAllByLabelText('Reason').at(-1)!, 'same table')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Mark as duplicate' }))
-    await waitFor(() => expect(posted).toEqual({ of: '7', reason: 'same table', version: 3 }))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Mark as duplicate of #7' }))
+    await waitFor(() => expect(posted).toEqual({ of: 'i7', reason: 'same table', version: 3 }))
     await toastShown('Marked #42 a duplicate of #7. 1 person could not join #7.')
     await within(panel).findByText(/duplicate of #7, where it is tracked/)
     expect(within(panel).getByRole('button', { name: 'Open #7' })).toBeInTheDocument()

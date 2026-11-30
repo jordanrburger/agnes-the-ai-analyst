@@ -22,6 +22,10 @@ def test_profiles_persist_after_sync(tmp_path, monkeypatch, capsys):
     pq.parent.mkdir(parents=True)
     pq.write_bytes(b"x")
 
+    from src.repositories import profile_repo, table_registry_repo
+
+    table_registry_repo().register(id="demo.t1", name="t1", source_type="csv")
+
     fake_profile = {"rows": 3, "columns": [{"name": "a", "type": "BIGINT"}]}
 
     class FakeOrchestrator:
@@ -45,9 +49,7 @@ def test_profiles_persist_after_sync(tmp_path, monkeypatch, capsys):
     assert "[SYNC] Profiler skipped" not in err
     assert "[SYNC] Profiled 1 tables" in err
 
-    from src.repositories import profile_repo
-
-    saved = profile_repo().get("t1")
+    saved = profile_repo().get("demo.t1")
     assert saved is not None
     saved.pop("profiled_at", None)  # repo stamps persistence time
     assert saved == fake_profile

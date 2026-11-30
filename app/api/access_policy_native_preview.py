@@ -504,8 +504,8 @@ class NativePolicyPreview:
         budget = (max_bytes or DEFAULT_MAX_BYTES) // _SAMPLE_BUDGET_DIVISOR
         try:
             window = self._block_window(full_bytes, budget) or self._day_window(base_schema, full_bytes, budget)
-        except NativePreviewFailed:
-            raise _WindowUnavailable("sampling_unsupported")
+        except NativePreviewFailed as exc:
+            raise _WindowUnavailable("sampling_unsupported") from exc
 
         base_param: Any = None
         sample_bytes = 0
@@ -521,8 +521,8 @@ class NativePolicyPreview:
         if base_param is None:
             try:
                 sample_bytes = _bytes_of(self._dry_run(self.policied_sample_sql(), self._query_parameters(first)))
-            except NativePreviewFailed:
-                raise _WindowUnavailable("sampling_unsupported")
+            except NativePreviewFailed as exc:
+                raise _WindowUnavailable("sampling_unsupported") from exc
         cost = window.estimated_bytes + persona_count * sample_bytes
         if max_bytes and counts_estimate + cost > max_bytes:
             raise _WindowUnavailable("window_too_expensive")

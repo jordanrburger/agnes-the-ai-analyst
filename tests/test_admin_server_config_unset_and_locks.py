@@ -7,16 +7,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.api.admin import _EDITABLE_SECTIONS, _SECTIONS_REFUSING_LOCKED_SWITCHES
 from app.switches import SWITCHES
 
-LOCKED_SECTION_SWITCHES = {
-    s.name: s
-    for s in SWITCHES
-    if not s.editable
-    and s.config_keys
-    and (s.config_keys[0] not in _EDITABLE_SECTIONS or s.config_keys[0] in _SECTIONS_REFUSING_LOCKED_SWITCHES)
-}
+LOCKED_SECTION_SWITCHES = {s.name: s for s in SWITCHES if not s.editable and s.config_keys}
 
 
 def _auth(seeded_app) -> dict:
@@ -88,6 +81,7 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "memory_curator_tools",
         "memory_group_scoped_knowledge",
         "keboola_export_full_refresh",
+        "agents_inbox_next_enabled",
         "vertex_request_labels",
         "admin_queue_skips_linked_reports",
         "issue_reply_follow_up",
@@ -104,6 +98,8 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "new_version_notice",
         "product_events_unfinished_turns",
         "product_events_access_denials",
+        "claude_enterprise_analytics",
+        "settings_card_outcomes",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
@@ -199,7 +195,6 @@ def test_locked_switch_set_covers_the_reported_switches():
     assert {
         "agent_inbound_triggers",
         "agent_profiles",
-        "kai_broker_mcp_enabled",
     } <= set(LOCKED_SECTION_SWITCHES)
 
 

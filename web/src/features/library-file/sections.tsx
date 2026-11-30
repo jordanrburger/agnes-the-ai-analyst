@@ -1,9 +1,10 @@
 import { Button } from '@keboola/design'
-import { FileText, Info, Network, Share2 } from '@keboola/design/icons'
+import { FileText, Info, Network, Share2, Table2 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import {
   AccessCell,
   AppLink,
+  CopyValue,
   FactList,
   Timestamp,
   levelOfVisibility,
@@ -180,6 +181,7 @@ export const asideSections = (file: FilePage, ctx: AsideContext): DetailSection[
       icon: <Share2 aria-hidden size={ICON} />,
       body: access(file, ctx),
     },
+    ...tableSections(file),
     {
       id: 'details',
       title: 'Details',
@@ -187,4 +189,29 @@ export const asideSections = (file: FilePage, ctx: AsideContext): DetailSection[
       body: <FactList facts={rows} />,
     },
   ]
+}
+
+const tableSections = (file: FilePage): DetailSection[] => {
+  const tables = file.tables ?? []
+  return tables.length === 0
+    ? []
+    : [
+        {
+          id: 'tables',
+          title: tables.length > 1 ? 'Tables' : 'Table',
+          icon: <Table2 aria-hidden size={ICON} />,
+          body: (
+            <div className="tw:flex tw:flex-col tw:gap-3">
+              <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                {tables.length > 1
+                  ? 'Each sheet became a table. Query one by its name, in a workflow or with agnes query.'
+                  : 'This file became a table. Query it by its name, in a workflow or with agnes query.'}
+              </p>
+              {tables.map((table) => (
+                <CopyValue key={table.id} label="Table name" value={table.query_name} />
+              ))}
+            </div>
+          ),
+        },
+      ]
 }

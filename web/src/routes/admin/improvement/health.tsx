@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { FactStrip, IndexPage, IndexSection, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { CheckBudgetNote } from '../../../features/improvement/check-budget'
@@ -25,6 +25,7 @@ import { EmbeddingsNote } from '../../../features/improvement/EmbeddingsNote'
 import { HEALTH_PATH, REVIEW_GUIDE_MENU, RUNNING_ANCHOR } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useUrlSearchTerm, termParams } from '../../../patterns/listState'
 
 const DEFAULT_DAYS = 14
 
@@ -35,8 +36,12 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 
-function validateSearch(raw: Record<string, unknown>): { days?: number; q?: string } {
-  return { ...windowSearch(raw), ...termSearch(raw) }
+function validateSearch(raw: Record<string, unknown>): {
+  days?: number
+  q?: string
+  proposals_q?: string
+} {
+  return { ...windowSearch(raw), ...termSearch(raw), ...termParams(raw, ['proposals_q']) }
 }
 
 export const Route = createFileRoute('/admin/improvement/health')({
@@ -51,7 +56,7 @@ function HealthRoute() {
   const routed = Route.useSearch()
   const search = useMemo(() => validateSearch(routed), [routed])
   const days = search.days ?? DEFAULT_DAYS
-  const [unbackedSearch, setUnbackedSearch] = useState('')
+  const { term: unbackedSearch, setTerm: setUnbackedSearch } = useUrlSearchTerm('proposals_q')
   const pipeline = useQuery({
     queryKey: ['improvement', 'pipeline', days],
     queryFn: () => client.pipeline(days),
@@ -80,7 +85,10 @@ function HealthRoute() {
       tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={HEALTH_PATH} />}
       views={
         <ViewTabs
-          views={windowTabs(HEALTH_PATH, DEFAULT_DAYS, { q: search.q })}
+          views={windowTabs(HEALTH_PATH, DEFAULT_DAYS, {
+            q: search.q,
+            proposals_q: search.proposals_q,
+          })}
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({

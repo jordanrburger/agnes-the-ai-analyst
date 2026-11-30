@@ -166,6 +166,8 @@ export const WithItems: Story = {
         title: 'Friday accruals digest stopped at its spending limit',
         detail: 'Yesterday at 21:04',
         action: { label: 'Try again', onClick: () => {} },
+        secondary: { label: 'Open the run', href: '#run' },
+        more: [{ label: 'Raise the limit', href: '#limits' }],
         onDismiss: () => {},
       },
       {

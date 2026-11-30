@@ -110,7 +110,7 @@ def test_the_old_notifications_address_lands_in_the_inbox(seeded_app):
     assert kept.headers["location"] == "/inbox?tab=updates"
 
 
-def test_the_bell_counts_agents_with_the_agents_inbox_switch_alone(seeded_app, monkeypatch):
+def test_the_bell_counts_the_agents_waiting_on_you(seeded_app, monkeypatch):
     import app.web.router as router_mod
 
     headers = _auth(seeded_app["analyst_token"])
@@ -119,13 +119,4 @@ def test_the_bell_counts_agents_with_the_agents_inbox_switch_alone(seeded_app, m
     monkeypatch.setattr(router_mod, "_agent_attention_count", lambda user: 2)
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 1, 0))
 
-    monkeypatch.setattr(router_mod, "get_agents_inbox_next_enabled", lambda: False)
-    off = seeded_app["client"].get("/library", headers=headers).text
-    assert _nav(seeded_app["client"], headers)["bell"]["needs_you"] == 3
-    assert "data-agents-inbox-next" not in off
-
-    monkeypatch.setattr(router_mod, "get_agents_inbox_next_enabled", lambda: True)
-    monkeypatch.setitem(router_mod.templates.env.globals, "agents_inbox_next_enabled", lambda: True)
-    on = seeded_app["client"].get("/library", headers=headers).text
     assert _nav(seeded_app["client"], headers)["bell"]["needs_you"] == 5
-    assert "data-agents-inbox-next" in on

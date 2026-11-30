@@ -342,10 +342,38 @@ class ReadScope:
     known_readable: Any = _UNKNOWN
     extra_corpora: frozenset[str] = frozenset()
     anchors: SourceAnchorGate | None = None
+    managing: bool = False
 
     @property
     def sp_active(self) -> bool:
-        return self.sp_enforced and not self.bypass
+        if not self.sp_enforced:
+            return False
+        if self.bypass:
+            self._note_bypass_reach()
+            return False
+        return True
+
+    def _note_bypass_reach(self) -> None:
+        from src.audit_context import admin_bypass_noting, note_admin_bypass
+
+        if self.narrow_to is not None:
+            note_admin_bypass(collections=self.narrow_to)
+            return
+        if not admin_bypass_noting():
+            return
+        from src.request_memo import memoized
+
+        names = memoized(
+            ("sharepoint_collections_reached",),
+            lambda: frozenset(
+                row[0]
+                for row in self._execute(
+                    sa.text("SELECT DISTINCT corpus_id FROM corpus_files WHERE sp_origin = 'sharepoint'"), {}
+                )
+            ),
+            **({} if self.conn is None else {"on": self.conn}),
+        )
+        note_admin_bypass(collections=names)
 
     @property
     def _anchor_reads(self) -> AnchorReads:
@@ -381,7 +409,10 @@ class ReadScope:
         if self.known_readable is _UNKNOWN:
             from app.auth.access import accessible_collection_ids
 
-            ids = accessible_collection_ids(self.principal, self.conn)
+            if self.managing:
+                ids = accessible_collection_ids(self.principal, self.conn, withhold_private=False)
+            else:
+                ids = accessible_collection_ids(self.principal, self.conn)
         else:
             ids = self.known_readable
         if ids is None:
@@ -626,6 +657,10 @@ class ReadScope:
     def can_read_corpus(self, corpus_id: str) -> bool:
         if is_anchor_collection(corpus_id):
             return False
+        if self.sp_enforced and self.bypass:
+            from src.audit_context import note_admin_bypass
+
+            note_admin_bypass(collections=[corpus_id])
         readable = self.accessible_collection_ids
         return readable is None or corpus_id in readable
 
@@ -1600,6 +1635,10 @@ def _build(principal: Any, conn: Any, bypass: bool | LazyFlag) -> ReadScope:
         conn=conn,
         anchors=SourceAnchorGate(principal, conn) if use_pg() else None,
     )
+
+
+def read_scope_for_management(principal: Any, conn: Any = None) -> ReadScope:
+    return dataclasses.replace(read_scope_for_request(principal, conn), managing=True)
 
 
 def read_scope_for_user(user: Any, conn: Any = None) -> ReadScope:

@@ -14,6 +14,8 @@ bounds wall-clock cost.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from collections.abc import Iterable
@@ -152,6 +154,37 @@ def review_bundle(
     if second.get("error"):
         return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
     return {**second, "review_model": first_model, "first_opinion": first_opinion}
+
+
+def review_fingerprint(
+    plugin_dir: Path,
+    *,
+    type_: str,
+    name: str,
+    version: str,
+    description: str | None,
+    model: str,
+) -> str:
+    user_payload, coverage = build_review_payload(
+        plugin_dir,
+        type_=type_,
+        name=name,
+        version=version,
+        description=description,
+        platform_tools=platform_tools_named(plugin_dir),
+    )
+    enabled = routing.routing_enabled()
+    ai_config = _load_ai_config_or_none()
+    first_model = routing.resolve_route(
+        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
+    ).model
+    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
+    asked = json.dumps(
+        [GATES_SYSTEM_PROMPT, GATES_JSON_SCHEMA, first_model, second_model, user_payload, coverage],
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(asked.encode()).hexdigest()
 
 
 def second_opinion_route(ai_config: dict | None, *, enabled: bool) -> routing.RouteDecision:

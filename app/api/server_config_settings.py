@@ -367,6 +367,10 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if switch is not None:
             options = options or (list(switch.options) or None)
             default = switch.default if default is None else default
+            if switch.name == "scan_ocr":
+                from src.ingest.scan_ocr import scan_ocr_default
+
+                default = scan_ocr_default()
             entry = inventory.get(switch.name)
             if entry is not None:
                 if "value_label" in entry:

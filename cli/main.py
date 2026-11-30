@@ -78,6 +78,12 @@ def _stdio_server_fast_path() -> bool:
 if _stdio_server_fast_path():
     sys.exit(0)
 
+if sys.argv[1:] == ["hook", "open-items"]:
+    from cli.lib.open_items import run_stop_hook
+
+    run_stop_hook()
+    sys.exit(0)
+
 _prefer_http_proxy_over_unusable_socks()
 
 import typer
@@ -157,6 +163,7 @@ from cli.commands.marketplace import marketplace_app
 from cli.commands.mcp import mcp_app
 from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
+from cli.commands.open_items import open_items_app
 from cli.commands.onboarded import onboarded_app
 from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
@@ -644,6 +651,7 @@ app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_request_app, name="decision-request", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(open_items_app, name="open-items", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(metrics_app, name="metrics", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)

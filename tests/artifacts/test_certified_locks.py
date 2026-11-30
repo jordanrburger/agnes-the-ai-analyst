@@ -32,7 +32,15 @@ from tests.artifacts.test_certified_entries import (  # noqa: F401
     two_tables,
 )
 from tests.artifacts.test_certified_entries import SQL as FIRST_SQL
-from tests.artifacts.test_certified_input_entries import PLAIN_SQL, _refresh, joined, switch  # noqa: F401
+from tests.artifacts.test_certified_input_entries import (  # noqa: F401
+    MISSING,
+    NO_ID,
+    PLAIN_SQL,
+    _refresh,
+    _standing,
+    joined,
+    switch,
+)
 from tests.artifacts.test_certified_input_entries import pub as viewer_pub  # noqa: F401
 from tests.artifacts.test_fetch_live import cache, registry, upstream  # noqa: F401
 from tests.artifacts.test_verified_numbers import _metric_governance_on  # noqa: F401
@@ -343,6 +351,15 @@ def test_a_locked_entry_keeps_its_mcp_inputs(svc, live, viewer_pub, joined, upst
     switch["on"] = True
     _set(svc, viewer_pub, big=False)
     assert live.snapshot(viewer_pub, "big", viewer=VIEWER) is None
+
+
+def test_a_locked_entry_names_a_missing_input_column(svc, live, viewer_pub, joined, upstream):
+    _set(svc, viewer_pub, big=True)
+    joined["recertify"](PLAIN_SQL)
+    upstream.answer = NO_ID
+    assert _standing(_refresh(live, viewer_pub)["verification"]) == MISSING
+    verification = live.snapshot(viewer_pub, "big", viewer=VIEWER)["verification"]
+    assert _standing(verification) == MISSING and verification["behind"] is True
 
 
 def test_locking_a_name_again_for_another_query_replaces_the_lock(svc, certified, live, report, pg_engine):

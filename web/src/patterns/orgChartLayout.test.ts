@@ -459,7 +459,7 @@ describe('leaf reports around a spine', () => {
     const right = layout.links.find((link) => link.to === reports[reports.length - 1]?.id)
     expect(left?.x2).toBe((columns[0] ?? 0) + CARD_W)
     expect(right?.x2).toBe(columns[1])
-    expect(linkPath(left as NonNullable<typeof left>)).toContain(`H${spine}V`)
+    expect(linkPath(left as NonNullable<typeof left>)).toContain(`L${spine} `)
     expectNoOverlap(layout)
   })
 

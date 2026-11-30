@@ -196,11 +196,7 @@ class ChatRepository:
         private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
-        generated ``chat_<hex>`` one. Needed when an external turn engine
-        shares the row's key and constrains its shape: the embedded
-        ``kai-agent`` engine stores the chat id in a Postgres ``uuid`` column,
-        so ``chat_<hex>`` is rejected outright and the two sides could not key
-        off one value (``app/api/kai.py``). Omitted ⇒ generated, as before.
+        generated ``chat_<hex>`` one. Omitted ⇒ generated.
 
         ``profile_context`` (0171) is the companion binding; see the Postgres
         repository. On the frozen DuckDB backend it is REFUSED, not dropped.
@@ -595,6 +591,11 @@ class ChatRepository:
             return set()
         return self._sessions_pg.repository_touched_ids(chat_ids)
 
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.private_ids(chat_ids)
+
     def may_claim_private(
         self,
         chat_id: str,
@@ -816,7 +817,6 @@ class ChatRepository:
         owner_gateway: str | None = None,
         owner_generation: int | None = None,
         expected_protocol_version: int | None = None,
-        new_protocol_version: int | None = None,
     ) -> bool:
         if self._sessions_pg is not None:
             return self._sessions_pg.compare_and_set_runner_ref(
@@ -828,12 +828,7 @@ class ChatRepository:
                 owner_gateway=owner_gateway,
                 owner_generation=owner_generation,
                 expected_protocol_version=expected_protocol_version,
-                new_protocol_version=new_protocol_version,
             )
-        if new_protocol_version is not None:
-            if type(new_protocol_version) is not int or new_protocol_version != 0:
-                raise ValueError("Only a pending fast contract may be published with new runner references")
-            return False
         if owner_gateway is not None or owner_generation is not None:
             return False
         return (
@@ -882,6 +877,15 @@ class ChatRepository:
         rows = self._conn.execute(
             _SESSION_SELECT + " WHERE s.sandbox_paused_at IS NOT NULL AND s.sandbox_paused_at < ?" + _SESSION_GROUP,
             [paused_before],
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+
+    def list_agent_computer_sessions(self, agent_id: str) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_agent_computer_sessions(agent_id)
+        rows = self._conn.execute(
+            _SESSION_SELECT + " WHERE s.agent_id = ? AND s.sandbox_id LIKE 'computer:%'" + _SESSION_GROUP,
+            [agent_id],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 
@@ -1098,6 +1102,20 @@ class ChatRepository:
         self._conn.execute("DELETE FROM chat_sessions WHERE user_email = ?", [user_email])
         return n
 
+    def find_agent_message_session(self, parent_id: str, agent_id: str, user_email: str) -> ChatSession | None:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_agent_message_session(parent_id, agent_id, user_email)
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("agent messages (chat_sessions.delegated_from)")
+
+    def count_agent_messages_since(self, session_id: str, since: datetime) -> int:
+        if self._messages_pg is not None:
+            return self._messages_pg.count_agent_messages_since(session_id, since)
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("agent messages (chat_messages.sender_agent_id)")
+
     # --- messages ----------------------------------------------------------
 
     def append_message(
@@ -1120,6 +1138,8 @@ class ChatRepository:
         turn_id: str | None = None,
         client_msg_id: str | None = None,
         spend_usd: float | None = None,
+        sender_agent_id: str | None = None,
+        sender_session_id: str | None = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -1140,7 +1160,13 @@ class ChatRepository:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
                 spend_usd=spend_usd,
+                sender_agent_id=sender_agent_id,
+                sender_session_id=sender_session_id,
             )
+        if sender_agent_id or sender_session_id:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("agent messages (chat_messages.sender_agent_id)")
         # DuckDB app-state path: the two prompt-cache columns (migration
         # 0092), the three completion-timing columns (migration 0117),
         # `turn_id` (migration 0117) and `client_msg_id` (migration 0133)
@@ -1552,6 +1578,13 @@ class ChatRepository:
     def find_profile_sessions(self, user_email: str, profile: str, profile_subject_id: str) -> list[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.find_profile_sessions(user_email, profile, profile_subject_id)
+        return []
+
+    def list_profile_conversations(
+        self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
+    ) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_profile_conversations(user_email, profile, profile_subject_id, limit)
         return []
 
     def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None]]:

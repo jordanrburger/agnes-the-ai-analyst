@@ -94,7 +94,6 @@ function mount(
     artifacts: { public_links: true, default_visibility: 'instance', host: null },
     switches: {
       plugins_destination: false,
-      agents_inbox_next: false,
       artifact_recently_opened: recentlyOpened,
     },
   }

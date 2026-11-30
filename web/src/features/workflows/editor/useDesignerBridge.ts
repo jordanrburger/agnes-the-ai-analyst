@@ -11,6 +11,7 @@ import { WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE, savedVersionOf } fro
 import type { EditOp } from '../types'
 import { stepsOf } from './ops'
 import type { WorkflowEditor } from './useWorkflowEditor'
+import { proposalTaken, takeProposal } from './workingCopyStore'
 
 export const HIGHLIGHT_MS = 4_000
 
@@ -35,7 +36,12 @@ const NOT_UNDONE =
 export interface Proposal {
   ops: EditOp[]
   baseVersion: number
+  id: string | null
+  turn: string | null
 }
+
+const idOf = (value: unknown): string | null =>
+  typeof value === 'string' && value.length > 0 && value.length <= 200 ? value : null
 
 export function proposalOf(message: Record<string, unknown>, artifactId: string): Proposal | null {
   if (message.type !== WORKFLOW_PROPOSED_MESSAGE || message.artifactId !== artifactId) return null
@@ -44,7 +50,12 @@ export function proposalOf(message: Record<string, unknown>, artifactId: string)
     return null
   const ops = proposedOps(message.ops)
   if (!ops || !ops.every((op) => typeof op.op === 'string' && OP_KINDS.has(op.op))) return null
-  return { ops: ops as unknown as EditOp[], baseVersion }
+  return {
+    ops: ops as unknown as EditOp[],
+    baseVersion,
+    id: idOf(message.proposalId),
+    turn: idOf(message.turnId),
+  }
 }
 
 export function stepsTouched(ops: readonly EditOp[]): Set<string> {
@@ -163,6 +174,7 @@ export function useDesignerBridge({
       }
       const proposal = proposalOf(message, artifactId)
       if (!proposal) return
+      if (proposal.id && proposalTaken(artifactId, proposal.id)) return
       const current = editorRef.current
       if (proposal.baseVersion !== current.base) {
         toast.warning(
@@ -170,8 +182,9 @@ export function useDesignerBridge({
         )
         return
       }
-      const key = {}
-      const replaces = turn.current
+      if (proposal.id) takeProposal(artifactId, proposal.id)
+      const key = proposal.turn ? { turn: proposal.turn } : {}
+      const replaces = proposal.turn ? current.groupFor(proposal.turn) : turn.current
       turn.current = key
       const earlier = replaces && markRef.current?.key === replaces ? markRef.current : null
       const next: Mark = {

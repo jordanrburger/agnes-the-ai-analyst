@@ -52,7 +52,11 @@ function CopyShownValue({
         <CopyField.Label>{label}</CopyField.Label>
         <CopyField.Box>
           <CopyField.Children>
-            {secret ? <CopyField.Hidden>{value}</CopyField.Hidden> : value}
+            {secret ? (
+              <CopyField.Hidden>{value}</CopyField.Hidden>
+            ) : (
+              <span title={value}>{value}</span>
+            )}
           </CopyField.Children>
           {secret && <CopyField.Reveal />}
           <CopyField.Button />

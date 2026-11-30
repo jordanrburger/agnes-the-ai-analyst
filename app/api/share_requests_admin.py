@@ -93,6 +93,7 @@ class ShareRequestItem(BaseModel):
     requested_by: str
     requested_by_email: str
     requested_by_name: Optional[str] = None
+    requested_by_deleted: bool | None = None
     status: str
     decided_by: Optional[str] = None
     decided_by_email: Optional[str] = None
@@ -152,8 +153,9 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
         "requested_group_name": group_labels.group_label(group or {}) or row["requested_group_id"],
         "is_everyone": row["requested_group_id"] == carrier_group_id(),
         "requested_by": row["requested_by"],
-        "requested_by_email": (requester or {}).get("email") or row["requested_by"],
+        "requested_by_email": (requester or {}).get("email") or "",
         "requested_by_name": (requester or {}).get("name") or None,
+        "requested_by_deleted": requester is None,
         "status": row["status"],
         "decided_by": row.get("decided_by"),
         "decided_by_email": (decider or {}).get("email") if decider else None,
@@ -170,11 +172,14 @@ async def list_share_requests(
     resource_id: Optional[str] = None,
     limit: int = 100,
     skip: Annotated[int, Query(le=MAX_OFFSET)] = 0,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     user: dict = Depends(require_admin),
 ):
     """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
     e.g. ``?status=pending``. Omitted returns every decision, newest first —
-    the queue is also the audit trail of past approve/reject calls."""
+    the queue is also the audit trail of past approve/reject calls. ``q`` keeps
+    the requests whose agent or template name, its description or the person
+    who asked holds every word, ignoring case and accents."""
     statuses: Optional[List[str]] = None
     if status:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
@@ -185,7 +190,7 @@ async def list_share_requests(
     skip = max(0, int(skip))
 
     items, total = share_requests_repo().list_for_admin(
-        status=statuses, resource_type=resource_type, resource_id=resource_id, limit=limit, skip=skip
+        status=statuses, resource_type=resource_type, resource_id=resource_id, limit=limit, skip=skip, q=q
     )
     return {
         "data": _with_member_counts([_serialize(r) for r in items]),

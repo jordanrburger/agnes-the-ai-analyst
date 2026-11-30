@@ -45,7 +45,7 @@ def verified_human_turn(
     for message in chat_message_repo().list_recent_messages(session_id, limit=MESSAGE_SCAN):
         if message.id == turn.message_id:
             sender = str(message.sender_email or "").lower()
-            if message.role == "user" and sender in ("", email):
+            if message.role == "user" and sender in ("", email) and not message.sender_agent_id:
                 return {"agent_id": agent_id, "turn_id": turn.turn_id, "source_message_id": turn.message_id}
             break
     raise HumanTurnRefused("human_turn_required")

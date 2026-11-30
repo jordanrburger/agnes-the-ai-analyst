@@ -738,8 +738,8 @@ through the `databricks_metric_views` adapter
 (`connectors/databricks/semantic_ossie.py`), the same
 git/upload/connection pipeline every other semantic source uses — not a
 direct `metric_definitions` writer. The scheduled semantic
-refresh (`POST /api/admin/run-semantic-sources-refresh`, scheduler default:
-every 6 h, `SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL`) registers a
+refresh (`POST /api/admin/run-semantic-sources-refresh`, hourly, each source
+synced on its own `sync_interval_hours`, default 6 h) registers a
 configured workspace as a `connection`-kind semantic source the first time it
 runs (fixed id `databricks_default`) and syncs it on every sweep after that:
 

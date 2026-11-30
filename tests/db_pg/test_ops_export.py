@@ -100,6 +100,38 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of"],
     },
+    "graph_coverage": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "documents_total",
+            "documents_extracted",
+            "documents_with_claims",
+            "units",
+            "flagged_units",
+            "rows",
+            "rows_quoted",
+            "rows_tied",
+            "second_pass_documents",
+        ],
+        "primaryKey": ["instance", "as_of"],
+    },
+    "graph_onboarding": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "source_kind",
+            "connection_created_at",
+            "first_extraction_started_at",
+            "first_extraction_completed_at",
+            "first_node_at",
+            "first_graph_read_at",
+            "admin_changes_before_first_read",
+        ],
+        "primaryKey": ["instance", "as_of", "source_kind"],
+    },
     "search_index": {
         "columns": [
             "instance",
@@ -459,7 +491,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 9
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 11
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -528,6 +560,37 @@ def test_instance_chat_is_one_snapshot_row_of_engine_and_cap_settings(env):
     assert isinstance(row["daily_spend_cap_usd"], float) and isinstance(row["rate_messages_per_hour"], int)
 
 
+SWITCHES_TABLE = {
+    "columns": ["instance", "captured_at", "as_of", "switch_name", "value", "default_value", "source"],
+    "primaryKey": ["instance", "as_of", "switch_name"],
+}
+
+
+def test_instance_switches_uploads_one_row_per_switch_with_its_value_and_source(env, monkeypatch):
+    from app.instance_config import FEATURE_FLAGS
+    from app.instance_overlay import overlay_path, write_overlay_sections
+
+    monkeypatch.setitem(TABLES, "instance_switches", SWITCHES_TABLE)
+    write_overlay_sections(overlay_path(), {"features": {"google_group_source": True}})
+    assert _provision(env).status_code == 200
+
+    started = datetime.now(UTC).date()
+    assert runner.tick(force=True)["status"] == "ok"
+    finished = datetime.now(UTC).date()
+
+    header, *lines = env.storage.of("import", "instance_switches")[-1]["csv"]
+    assert header == SWITCHES_TABLE["columns"]
+    rows = [dict(zip(header, line, strict=True)) for line in lines]
+    by_name = {row["switch_name"]: row for row in rows}
+    assert len(by_name) == len(rows)
+    assert set(by_name) == {flag.name for flag in FEATURE_FLAGS}
+    row = by_name["google_group_source"]
+    assert (row["value"], row["default_value"], row["source"]) == ("true", "false", "overlay")
+    assert row["instance"] and row["captured_at"] and row["as_of"] in {started.isoformat(), finished.isoformat()}
+    assert {r["source"] for r in rows} <= {"overlay", "yaml", "env", "default", "preset"}
+    assert "invalid" not in {r["value"] for r in rows}
+
+
 def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, monkeypatch):
     import sqlalchemy as sa
 
@@ -584,6 +647,228 @@ def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monke
     assert [{k: v for k, v in row.items() if not k.startswith("ontology_")} for row in exported] == [
         {"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}
     ]
+
+
+def test_graph_coverage_counts_each_document_once_by_its_latest_record_and_names_nothing(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    coverage = (
+        "INSERT INTO extraction_coverage (id, connection_id, file_id, content_sha256, job_id, units, rows, "
+        "rows_quoted, rows_tied, flagged_units, second_pass, created_at) VALUES "
+        "('v1', 'k', 'f1', 'a', 'j1', 5, 10, 4, 3, 1, NULL, now() - interval '2 days'), "
+        "('v2', 'k', 'f1', 'b', 'j2', 7, 20, 8, 6, 2, '{\"status\": \"done\", \"calls\": 3}'::jsonb, now()), "
+        "('v3', 'k', 'f2', 'c', 'j1', 2, 0, 0, 0, 0, '{\"status\": \"not_needed\", \"calls\": 0}'::jsonb, now()), "
+        "('v4', 'k', 'f4', 'd', 'j1', 100, 100, 100, 100, 100, '{\"status\": \"done\", \"calls\": 5}'::jsonb, now())"
+    )
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        for table in ("extraction_coverage", "corpus_file_sources", "corpus_files", "graph_collection_stats"):
+            conn.execute(sa.text(f"DELETE FROM {table}"))
+        for file_id, status, anchored in (
+            ("f1", "indexed", True),
+            ("f2", "indexed", True),
+            ("f3", "indexed", False),
+            ("f4", "failed", True),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_files (id, corpus_id, filename, sha256, file_type, processing_status) "
+                    "VALUES (:id, 'c1', :id, 'x', 'txt', :status)"
+                ),
+                {"id": file_id, "status": status},
+            )
+            if anchored:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO corpus_file_sources (corpus_file_id, corpus_id, source_stable_id, source_doc_id) "
+                        "VALUES (:id, 'c1', :doc, :doc)"
+                    ),
+                    {"id": file_id, "doc": f"doc-{file_id}"},
+                )
+        conn.execute(sa.text(coverage))
+        conn.execute(
+            sa.text(
+                "INSERT INTO graph_collection_stats (corpus_id, nodes_count, claims_count, edges_count, "
+                "documents_with_claims) VALUES ('c1', 1, 1, 1, 2)"
+            )
+        )
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
+    _, off = read_instance_table("graph_coverage")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    columns, [on] = read_instance_table("graph_coverage")
+
+    assert on == {
+        "documents_total": 2,
+        "documents_extracted": 2,
+        "documents_with_claims": 2,
+        "units": 9,
+        "flagged_units": 2,
+        "rows": 20,
+        "rows_quoted": 8,
+        "rows_tied": 6,
+        "second_pass_documents": 1,
+    }
+    assert off[0]["documents_with_claims"] == 0 and off[0]["documents_extracted"] == 2
+    assert {column["name"] for column in columns if column["type"] != "integer"} == set()
+
+
+def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_changes_before_the_first_read(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import users_repo
+
+    users_repo().create(id="u1", email="u1@test.com", name="U1")
+    users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Svc")
+
+    def day(n):
+        return datetime(2026, 1, n, 12, tzinfo=UTC)
+
+    connections = [
+        ("k1", "one", "sharepoint", '{"scopes": [{"collection_id": "col1", "source_scope_id": "s"}]}', day(3)),
+        ("k2", "two", "sharepoint", "not json", day(5)),
+        ("k3", "three", "bigquery", "{}", day(8)),
+    ]
+    runs = [
+        ("r1", "k1", "failed", day(3), day(3)),
+        ("r2", "k1", "done", day(4), day(5)),
+        ("r3", "k1", "done", day(9), day(9)),
+        ("r4", "k1", "done", day(4), day(4) + timedelta(hours=1)),
+    ]
+    audit = [
+        ("a1", "u1", "instance_config.update", "success", day(2)),
+        ("a2", "u1", "instance_config.update", "success", day(4)),
+        ("a3", "svc1", "instance_config.update", "success", day(4)),
+        ("a4", "u1", "chat.tool_call", "success", day(4)),
+        ("a5", "u1", "instance_config.update", "error", day(4)),
+        ("a9", "u1", "graph.ingest", "success", day(5)),
+        ("a6", "u1", "graph.search", "success", day(7)),
+        ("a7", "u1", "instance_config.update", "success", day(9)),
+        ("a8", "u1", "graph.edges", "success", day(10)),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        for table in ("extraction_runs", "claims", "source_connections", "audit_log"):
+            conn.execute(sa.text(f"DELETE FROM {table}"))
+        for cid, name, kind, config, created in connections:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO source_connections (id, name, source_type, config, created_at) "
+                    "VALUES (:id, :name, :kind, :config, :created)"
+                ),
+                {"id": cid, "name": name, "kind": kind, "config": config, "created": created},
+            )
+        for rid, cid, status, started, finished in runs:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO extraction_runs (id, connection_id, status, started_at, finished_at, parent_run_id) "
+                    "VALUES (:id, :cid, :status, :started, :finished, :parent)"
+                ),
+                {
+                    "id": rid,
+                    "cid": cid,
+                    "status": status,
+                    "started": started,
+                    "finished": finished,
+                    "parent": "r2" if rid == "r4" else None,
+                },
+            )
+        for cid, corpus, created in (
+            ("q1", "col1", day(6)),
+            ("q2", "col1", day(8)),
+            ("q3", "other", day(4)),
+            ("q4", "col1", day(2)),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash, "
+                    "created_at) VALUES (:id, 'n1', 'f1', :corpus, 'x', 'q', :id, :created)"
+                ),
+                {"id": cid, "corpus": corpus, "created": created},
+            )
+        for event_id, user_id, action, result, moment in audit:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, user_id, action, result, timestamp) "
+                    "VALUES (:id, :user_id, :action, :result, :moment)"
+                ),
+                {"id": event_id, "user_id": user_id, "action": action, "result": result, "moment": moment},
+            )
+
+    from src.audit_events import CATALOG
+    from src.ops_export.instance_tables import GRAPH_READ_ACTIONS
+
+    assert {CATALOG[action].category for action in GRAPH_READ_ACTIONS} == {"read"}
+
+    columns, rows = read_instance_table("graph_onboarding")
+
+    assert [column["name"] for column in columns] == [
+        "source_kind",
+        "connection_created_at",
+        "first_extraction_started_at",
+        "first_extraction_completed_at",
+        "first_node_at",
+        "first_graph_read_at",
+        "admin_changes_before_first_read",
+    ]
+    assert {row["source_kind"]: row for row in rows} == {
+        "bigquery": {
+            "source_kind": "bigquery",
+            "connection_created_at": day(8),
+            "first_extraction_started_at": None,
+            "first_extraction_completed_at": None,
+            "first_node_at": None,
+            "first_graph_read_at": day(10),
+            "admin_changes_before_first_read": 1,
+        },
+        "sharepoint": {
+            "source_kind": "sharepoint",
+            "connection_created_at": day(3),
+            "first_extraction_started_at": day(4),
+            "first_extraction_completed_at": day(5),
+            "first_node_at": day(6),
+            "first_graph_read_at": day(7),
+            "admin_changes_before_first_read": 1,
+        },
+    }
+
+
+def test_the_extraction_runs_export_counts_pruned_runs_through_the_daily_summary(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import extraction_runs_repo
+
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM extraction_run_days"))
+        conn.execute(sa.text("DELETE FROM extraction_runs"))
+        for index, age in enumerate((60, 60, 59, 58, 2)):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO extraction_runs (id, connection_id, status, phase, started_at) "
+                    "VALUES (:id, 'c1', :status, 'ingest', now() - make_interval(days => :age))"
+                ),
+                {"id": f"r{index}", "status": "failed" if index == 1 else "done", "age": age},
+            )
+
+    def exported():
+        with engine.connect() as conn:
+            return conn.execute(sa.text("SELECT COALESCE(SUM(runs), 0) FROM ops_extraction_runs_daily")).scalar()
+
+    before = exported()
+    pruned = extraction_runs_repo().prune_history_batch(
+        "c1", before=datetime.now(UTC) - timedelta(days=30), keep=[], limit=100
+    )
+    with engine.connect() as conn:
+        detail = conn.execute(sa.text("SELECT count(*) FROM extraction_runs")).scalar()
+
+    assert (before, pruned, detail, exported()) == (5, 4, 1, 5)
 
 
 _ONTOLOGY_DOCUMENT = {

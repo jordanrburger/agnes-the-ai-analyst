@@ -4,7 +4,9 @@ import json
 
 import typer
 
-from cli.client import api_get, api_post, error_detail
+from urllib.parse import quote
+
+from cli.client import AdminChangeWaiting, api_get, api_post, error_detail
 
 admin_data_apps_app = typer.Typer(
     help="See every app, hand one to another owner, remove unused ones.",
@@ -41,10 +43,19 @@ def usage(
     days: int | None = typer.Option(
         None, "--days", min=1, max=365, help="Count opens in the last N days (default: all time)"
     ),
+    service: bool = typer.Option(
+        False, "--service", help="Only service apps: hosted apps bound to a service account, with the account"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every app with its owner, state, how long it has gone unused and its opens."""
-    resp = api_get(_API + "/usage", params={"days": days} if days else None)
+    """List every app with its owner, state, how long it has gone unused and its opens.
+
+    Service apps are listed here and in Admin > Apps; a person's own app list shows one only when it is shared
+    with them. Server-only: apps and their usage are server app-state, never pulled locally, so there is no
+    --scope; text output ends with `source: server`.
+    """
+    params = {**({"days": days} if days else {}), **({"service": "true"} if service else {})}
+    resp = api_get(_API + "/usage", params=params or None)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -53,16 +64,20 @@ def usage(
         typer.echo(json.dumps({**body, "apps": apps}, indent=2, default=str))
         return
     if not apps:
-        typer.echo("No apps on this instance.")
+        typer.echo("No service apps on this instance." if service else "No apps on this instance.")
+        typer.echo("source: server")
         return
-    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s} {'PEOPLE':>6s}")
+    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s} {'PEOPLE':>6s}  RUNS AS")
     for a in apps:
         opens = "-" if a.get("opens_total") is None else str(a["opens_total"])
         people = "-" if a.get("opens_unique") is None else str(a["opens_unique"])
         idle = "-" if a.get("idle_days") is None else f"{a['idle_days']}d"
         state = "in trash" if a.get("trashed_at") else a["state"]
-        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {state:10s} {idle:>7s} {opens:>6s} {people:>6s}")
-    typer.echo(f"{len(apps)} of {body['total']} apps.")
+        account = a.get("service_account") or {}
+        runs_as = account.get("name") or account.get("id") or ""
+        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {state:10s} {idle:>7s} {opens:>6s} {people:>6s}  {runs_as}")
+    typer.echo(f"{len(apps)} of {body['total']} {'service apps' if service else 'apps'}.")
+    typer.echo("source: server")
 
 
 @admin_data_apps_app.command("transfer")
@@ -165,19 +180,49 @@ def gc(
         False, "--trash", help="Work on apps that stayed in trash longer than data_apps.trash_retention_days"
     ),
     trash_days: int = typer.Option(0, "--trash-days", min=0, help="With --trash: days in trash instead of the setting"),
+    from_preview: str = typer.Option(
+        "",
+        "--from-preview",
+        help="Id of a preview that waited on a card in the chat and was run; delete what it found without a new preview",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Preview or remove unused apps, or apps left in trash.
 
     Without --delete it only previews. With --trash it works on apps that stayed in trash too long.
+    In a chat the preview can wait on a card: after it is run, repeat with --delete --from-preview <id>.
     """
     scope = (
         {"trash": True, **({"trash_days": trash_days} if trash_days else {})} if trash else {"idle_days": unused_days}
     )
-    preview = api_post(f"{_API}/gc", json={**scope, "dry_run": True})
+    if from_preview:
+        preview = api_get(f"/api/chat/admin-changes/{quote(from_preview, safe='')}")
+        if preview.status_code == 202:
+            typer.echo(
+                f"The preview still waits on its card. Run `agnes chat admin-change wait {from_preview}` "
+                "and repeat this command once it has run.",
+                err=True,
+            )
+            raise typer.Exit(2)
+    else:
+        try:
+            preview = api_post(f"{_API}/gc", json={**scope, "dry_run": True})
+        except AdminChangeWaiting as waiting:
+            if not delete:
+                raise
+            tables_flag = " --delete-tables" if delete_tables else ""
+            typer.echo(
+                "The preview waits for the person on a card in the chat and has not run. After it is run, delete "
+                f"what it found with: agnes admin apps gc --delete --from-preview {waiting.request_id}{tables_flag}",
+                err=True,
+            )
+            raise typer.Exit(2) from waiting
     if preview.status_code != 200:
         _fail(preview)
     found = preview.json()
+    if from_preview:
+        trash = bool(found.get("trash"))
+        scope = {"trash": True, "trash_days": found["idle_days"]} if trash else {"idle_days": found["idle_days"]}
     candidates = found["candidates"]
     if not delete:
         if as_json:

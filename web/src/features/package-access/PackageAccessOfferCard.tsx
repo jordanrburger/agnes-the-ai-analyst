@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { AppLink, ChatCard, ChatCardActions, ChatCardHead } from '../../patterns'
 import {
   packageAccessCardKey,
+  tablesParam,
   type PackageAccessCard,
   type PackageAccessClient,
   type RestrictedTable,
@@ -21,7 +22,7 @@ export function PackageAccessOfferCard({
   client: PackageAccessClient
 }) {
   const queryClient = useQueryClient()
-  const ids = card.tables.map((t) => t.id).join(',')
+  const ids = tablesParam(card.tables.map((t) => t.id))
   const key = packageAccessCardKey(card.package.slug, ids)
   const live = useQuery({
     queryKey: key,

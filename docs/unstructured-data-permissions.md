@@ -74,10 +74,7 @@ A collection is readable by:
 | members of the `Admin` group | god-mode short-circuit on every check |
 
 and by nobody else. A new collection is **private to its creator** until a
-grant exists — there is no implicit "everyone" default. (One narrow exception,
-off by default: `library.auto_share_admin_uploads` auto-shares a collection an
-*admin* creates in the Library to `Everyone`, revocable per collection in the
-Share dialog. Non-admin uploads are never auto-shared.)
+grant exists — there is no implicit "everyone" default, for admins too.
 
 ### How to write the grant
 

@@ -94,7 +94,7 @@ describe('AnswerMarkdown with block sealing switched off', () => {
 
   it('paints the whole answer at once, so a reference resolves across blocks', () => {
     mountWith(false)
-    expect(screen.getByRole('link', { name: 'the report' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /^the report\b/ })).toBeTruthy()
   })
 })
 

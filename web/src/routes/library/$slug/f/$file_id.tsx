@@ -7,11 +7,12 @@ import {
   chatHref,
   ConfirmAction,
   DetailPage,
+  LoadFailed,
   Note,
   type OverflowMenuItem,
 } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
-import { toast } from '../../../../patterns/toast'
+import { flashToast, toast } from '../../../../patterns/toast'
 import { copyText, publishedText } from '../../../../patterns/useCopy'
 import { FilePreviewDialog } from '../../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../../features/share-dialog/ShareDialog'
@@ -89,6 +90,7 @@ function FileRoute() {
         ? collections.remove(file.collection_id)
         : client.remove(file.collection_id, file.id),
     onSuccess: (_data, file) => {
+      flashToast(file.collection_single ? 'Collection deleted.' : 'File deleted.')
       window.location.assign(
         file.collection_single
           ? '/library'
@@ -153,6 +155,9 @@ function FileRoute() {
   }
 
   const menu = (file: FilePage): OverflowMenuItem[] => [
+    ...(file.collection_single && file.via_collection
+      ? [{ label: 'Open containing folder', href: collectionHref(file, '/') }]
+      : []),
     ...(file.source_url
       ? [{ label: 'Open in source', href: file.source_url, external: true }]
       : []),
@@ -237,7 +242,7 @@ function FileRoute() {
       }
       stickyAside
       loading="Loading file…"
-      failed={<StateView state="failed" message="Failed to load this file." />}
+      failed={<LoadFailed what="this file" query={query} />}
       notFound={<StateView state="not_found" message="This file no longer exists." />}
     >
       {page && previewing && (
@@ -308,7 +313,7 @@ function FileRoute() {
           title={`Delete “${page.filename}”?`}
           body={
             page.collection_single
-              ? `It’s the only file in ${page.collection_name}, so the collection goes too. It stops being searchable immediately, and this cannot be undone.`
+              ? `It’s the only file in ${page.collection_name}, so the collection goes too. It stops being searchable immediately, its text, stored copy and the graph claims taken from it are deleted, and this cannot be undone.`
               : 'It stops being searchable immediately, and this cannot be undone.'
           }
           confirmLabel="Delete"

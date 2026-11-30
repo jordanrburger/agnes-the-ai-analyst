@@ -144,7 +144,10 @@ def _said_at(record: ConversationRecord, quote: str) -> int:
         (
             index
             for index, message in enumerate(record.messages)
-            if message.role == "user" and not message.by_other_person and wanted in " ".join(message.content.split())
+            if message.role == "user"
+            and not message.by_other_person
+            and not message.by_agent
+            and wanted in " ".join(message.content.split())
         ),
         default=-1,
     )

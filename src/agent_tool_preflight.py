@@ -135,11 +135,15 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
     ),
     "mutating_not_allowed": (
         "This tool changes data and is not enabled for the groups this agent runs under.",
-        "Ask an admin to allow changes for those groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant <tool_id> --group <group> --allow-mutating` "
+        "(`agnes admin mcp tool list` shows the tool's id). Anyone else asks an admin.",
     ),
     "mutating_not_allowed_for_you": (
         "This tool changes data and your groups are not allowed to make changes with it.",
-        "Ask an admin to allow changes for one of your groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant <tool_id> --group <group> --allow-mutating` "
+        "(`agnes admin mcp tool list` shows the tool's id). Anyone else asks an admin.",
     ),
     "not_in_scope": (
         "{source} is outside this agent's connections.",
@@ -222,7 +226,7 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
 }
 
 
-Engine = Literal["kai", "docker", "unknown"]
+Engine = Literal["docker", "unknown"]
 Surface = Literal["interactive", "api"]
 Check = Literal["ok", "failed", "not_supported"]
 Status = Literal["available", "limited", "unavailable"]
@@ -276,11 +280,7 @@ def toolset_text(code: str, source_name: str | None = None) -> tuple[str, str]:
 
 
 def current_engine() -> str:
-    from app.chat.config import load_chat_config
-    from app.chat.kai_engine_files import is_engine_sandbox
-    from app.secrets import _state_dir
-
-    return "kai" if is_engine_sandbox(load_chat_config(_state_dir() / "instance.yaml")) else "docker"
+    return "docker"
 
 
 def _now() -> str:
@@ -318,11 +318,11 @@ def resolve_agent_toolset(
     except Exception:
         logger.warning("tool check: could not tell which engine agent %s runs on", agent.get("id"), exc_info=True)
         return _terminal("unknown", surface, "failed", "check_failed", shown_user)
-    if resolved_engine not in ("kai", "docker"):
+    if resolved_engine != "docker":
         return _terminal("unknown", surface, "not_supported", "not_supported", shown_user)
     from app.auth.run_identity import AgentRunIdentityError
 
-    engine_name: Engine = "kai" if resolved_engine == "kai" else "docker"
+    engine_name: Engine = "docker"
     try:
         out = _resolve_engine(engine_name, agent, evaluated_user_id, surface, viewer, authority)
     except AgentRunIdentityError as exc:
@@ -340,21 +340,6 @@ class _Membership:
     skipped: dict[str, str]
     asks_approval: Callable[[dict[str, Any], dict[str, Any] | None], bool]
     approval_frame: Callable[[dict[str, Any], dict[str, Any] | None], str]
-    approval_engine: bool
-
-
-def _kai_membership(agent: dict[str, Any], authority: Any) -> _Membership:
-    from app.api.mcp.tools_generator import http_members, passthrough_catalog, passthrough_mcp_tool
-
-    catalog = passthrough_catalog()
-    members = {row["tool_id"]: row for row in http_members(catalog, authority)}
-    return _Membership(
-        members=members,
-        skipped=dict(catalog.skipped),
-        asks_approval=lambda row, _source: not passthrough_mcp_tool(row).annotations.read_only_hint,
-        approval_frame=lambda row, _source: f"mcp__host__{row['exposed_name']}",
-        approval_engine=True,
-    )
 
 
 def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
@@ -370,7 +355,6 @@ def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
         skipped={**listing.skipped, **rejected},
         asks_approval=lambda row, source: read_only(_docker_approval_frame(row, source)) != row["tool_id"],
         approval_frame=_docker_approval_frame,
-        approval_engine=False,
     )
 
 
@@ -436,15 +420,14 @@ def _resolve_engine(
     engine: Engine, agent: dict[str, Any], person_id: str, surface: Surface, viewer: str, authority: Any
 ) -> ToolsetOut:
     from app.api.mcp_policy import connection_scope_ids, passthrough_access_verdict, passthrough_forward_verdict
-    from app.auth.run_identity import DOCKER_BROKER, KAI_ENGINE, diagnostic_authority, run_shape
+    from app.auth.run_identity import DOCKER_BROKER, diagnostic_authority, run_shape
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
     agent_id = str(agent["id"])
     if authority is None:
-        transport = KAI_ENGINE if engine == "kai" else DOCKER_BROKER
-        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, transport))
-    membership = (_kai_membership if engine == "kai" else _docker_membership)(agent, authority)
+        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, DOCKER_BROKER))
+    membership = _docker_membership(agent, authority)
     members = membership.members
     sources = {source["id"]: source for source in mcp_sources_repo().list_all()}
     rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)
@@ -602,10 +585,9 @@ def _row_status(
     from app.chat.tool_approvals import approved_grant_key_for_frame, tool_approval_keys_for_frame
 
     frame = membership.approval_frame(row, source)
-    engine = membership.approval_engine
-    if approved_grant_key_for_frame(frame, agent_id, engine=engine) is not None:
+    if approved_grant_key_for_frame(frame, agent_id) is not None:
         return "available", None, False
-    if not tool_approval_keys_for_frame(frame, agent_id, engine=engine):
+    if not tool_approval_keys_for_frame(frame, agent_id):
         return "limited", "approval_ambiguous", False
     return "limited", "approval_required", False
 

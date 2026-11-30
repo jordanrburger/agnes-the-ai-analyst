@@ -310,6 +310,14 @@
   min-height: 56px;
 }
 
+.chat-thread-header__leading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: -10px;
+  margin-inline-end: -8px;
+}
+
 .chat-thread-header__who {
   display: flex;
   flex: 1;
@@ -584,9 +592,10 @@ a.chat-agent-chip:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 45vh;
+  max-height: max(45vh, calc(100dvh - 200px));
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -756,7 +765,8 @@ a.chat-agent-chip:focus-visible {
   background: var(--ds-surface);
 }
 
-.chat-data__body {
+.chat-data__body,
+.chat-data__scroller {
   overflow-x: auto;
 }
 

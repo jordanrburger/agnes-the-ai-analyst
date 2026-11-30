@@ -65,6 +65,8 @@ export const NODES: FlowNodeSpec[] = [
     logo: 'Linear',
     title: 'Comment',
     detail: 'linear.create_comment',
+    note: 'Approved by: Reviewer agent',
+    noteTarget: 'right~approval',
     parent: 'fan',
     openable: true,
   },
@@ -111,10 +113,10 @@ export const RUN: Record<string, FlowStatus> = {
 }
 
 export const LANES: FlowLane[] = [
-  { id: 'people', label: 'People', color: 'violet' },
-  { id: 'agents', label: 'Agents', color: 'navy' },
-  { id: 'checks', label: 'Checks', color: 'amber' },
-  { id: 'actions', label: 'Actions', color: 'teal' },
+  { id: 'people', label: 'People', color: 'violet', glyph: 'person' },
+  { id: 'agents', label: 'Agents', color: 'navy', glyph: 'agent' },
+  { id: 'checks', label: 'Checks', color: 'amber', glyph: 'decision' },
+  { id: 'actions', label: 'Actions', color: 'slate', glyph: 'action' },
 ]
 
 const LANE_OF: Record<string, string> = {

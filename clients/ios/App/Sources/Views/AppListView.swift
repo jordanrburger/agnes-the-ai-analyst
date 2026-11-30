@@ -120,7 +120,7 @@ struct AppListView: View {
         ForEach(model.rows) { row in
           let target = openURL(row)
           Button {
-            if let target { UIApplication.shared.open(target) }
+            if let target { HandOffs.shared.open(target) }
           } label: {
             AppRowView(row: row, loader: loader, openable: target != nil)
           }

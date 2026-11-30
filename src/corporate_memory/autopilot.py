@@ -1,0 +1,382 @@
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from src.corporate_memory.scope import MemoryReader
+
+logger = logging.getLogger(__name__)
+
+AUTOPILOT_ACTOR = "agnes-autopilot"
+AUTOPILOT_NAME = "Agnes"
+HELD_CONFLICT = "conflict"
+HELD_DEFINED_TERMS = "defined_terms"
+HELD_WIDENS = "widens_item"
+HELD_ADMIN_ONLY = "admin_only"
+HELD_PROMOTION = "promotion"
+HELD_PASSED_TO_OWNERS = "passed_to_owners"
+HELD_RESTRICTED_SOURCE = "restricted_source"
+APPROVED = "approved"
+REJECTED = "rejected"
+SWEEP_LIMIT = 20
+MAX_SWEEP_LIMIT = 200
+JUDGE_TIMEOUT_SECONDS = 60.0
+TRIMMED_NOTE = "Kept only what the person said."
+REPAIRED_NOTE = "Kept what the stored fact already said."
+
+
+def autopilot_on() -> bool:
+    from app.instance_config import get_memory_config
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("brain_autopilot")) and get_memory_config() is not None
+    except Exception:
+        logger.warning("brain autopilot: could not read the switch; treated as off", exc_info=True)
+        return False
+
+
+def held_for_people(
+    proposal: dict[str, Any], *, target_scope: str | None = None, manifest_unknown: bool = False
+) -> str | None:
+    from src.corporate_memory.conflict_owner import is_conflict
+    from src.corporate_memory.policy import DEFINED_TERMS_KEY, holds_promotion, widened_scope
+    from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
+
+    payload = proposal.get("payload") or {}
+    if is_conflict(proposal) or proposal.get("action") == "resolve_conflict" or payload.get("conflict_item_ids"):
+        return HELD_CONFLICT
+    if payload.get(DEFINED_TERMS_KEY):
+        return HELD_DEFINED_TERMS
+    if widened_scope(proposal, target_scope) is not None:
+        return HELD_WIDENS
+    if payload.get("admin_only") is True:
+        return HELD_ADMIN_ONLY
+    if holds_promotion(proposal):
+        return HELD_PROMOTION
+    if payload.get(PASSED_TO_OWNERS_KEY):
+        return HELD_PASSED_TO_OWNERS
+    if manifest_unknown:
+        return HELD_RESTRICTED_SOURCE
+    return None
+
+
+def held_reason(proposal: dict[str, Any]) -> str | None:
+    from src.corporate_memory.proposal_dependencies import manifest_blocks_auto
+    from src.corporate_memory.review import _target_scope
+
+    return held_for_people(
+        proposal, target_scope=_target_scope(proposal), manifest_unknown=manifest_blocks_auto(proposal)
+    )
+
+
+@dataclass
+class Settled:
+    proposal_id: str
+    outcome: str
+    reason: str = ""
+    item_id: str | None = None
+    seconds: float = 0.0
+    trimmed: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "proposal_id": self.proposal_id,
+            "outcome": self.outcome,
+            "reason": self.reason,
+            "item_id": self.item_id,
+            "seconds": round(self.seconds, 2),
+            "trimmed": self.trimmed,
+        }
+
+
+@dataclass
+class Judging:
+    extractor: Any = None
+    neighbours: Callable[[str], list] | None = None
+    defined_terms: frozenset[str] | None = None
+    results: list[Settled] = field(default_factory=list)
+
+    def model(self):
+        if self.extractor is None:
+            from src.corporate_memory.llm_client import build_memory_extractor
+
+            self.extractor = build_memory_extractor()
+        return self.extractor
+
+    def terms(self) -> frozenset[str] | None:
+        if self.defined_terms is None:
+            from src.corporate_memory.source_gaps import load_defined_terms
+
+            loaded = load_defined_terms()
+            if loaded is None:
+                return None
+            self.defined_terms = loaded
+        return self.defined_terms
+
+    def nearest(self, query: str) -> list:
+        if self.neighbours is None:
+            from src.corporate_memory.retrieval import CandidateIndex, default_embedder, load_candidates
+
+            index = CandidateIndex(load_candidates(), embed=default_embedder())
+            self.neighbours = lambda text: [c for c, _ in index.rank(text) if c.kind == "item"]
+        return self.neighbours(query)
+
+
+def _target(proposal: dict[str, Any]) -> dict[str, Any] | None:
+    from src.repositories import memory_items_repo
+
+    target_id = proposal.get("target_id")
+    if not target_id:
+        return None
+    return memory_items_repo().get(str(target_id), reader=MemoryReader.organisation())
+
+
+def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=None,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{settled.proposal_id}",
+        params={
+            "decision": "approve" if settled.outcome == APPROVED else "reject",
+            "action": proposal.get("action"),
+            "item_id": settled.item_id,
+            "decided_as": "autopilot",
+        },
+        result="success",
+        client_kind="system",
+    )
+
+
+def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
+    from src.company_decisions.memory_conflicts import file_for_proposal
+    from src.corporate_memory.ai_judge import judge
+    from src.corporate_memory.review import ReviewError, decide, evidence_withdrawn
+    from src.corporate_memory.policy import DEFINED_TERMS_KEY
+    from src.corporate_memory.source_gaps import DEFINITIONS_UNREADABLE, defined_terms_named
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES, TARGET_KIND_MEMORY
+
+    started = time.monotonic()
+    judging = judging or Judging()
+
+    def done(outcome: str, reason: str = "", item_id: str | None = None) -> Settled:
+        result = Settled(proposal_id, outcome, reason, item_id, time.monotonic() - started)
+        judging.results.append(result)
+        return result
+
+    if not autopilot_on():
+        return done("skipped", "brain_autopilot off")
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
+    if proposal is None or proposal.get("status") not in OPEN_STATUSES:
+        return done("skipped", "not open")
+    if (proposal.get("target_kind") or TARGET_KIND_MEMORY) != TARGET_KIND_MEMORY:
+        return done("skipped", "not a memory proposal")
+    held = held_reason(proposal)
+    if held is not None:
+        if held == HELD_CONFLICT:
+            file_for_proposal(proposal_id)
+        return done("held", held)
+    if evidence_withdrawn(proposal_id):
+        return done("skipped", "evidence withdrawn")
+    if not any(row.get("withdrawn_at") is None for row in proposal.get("evidence") or []):
+        return done("skipped", "no visible evidence yet")
+    payload = proposal.get("payload") or {}
+    known = judging.terms()
+    terms = [DEFINITIONS_UNREADABLE] if known is None else defined_terms_named(payload.get("entities") or [], known)
+    if terms and proposal.get("action") != "retire":
+        improvement_proposals_repo().set_payload_value(proposal_id, DEFINED_TERMS_KEY, terms)
+        return done("held", HELD_DEFINED_TERMS)
+    query = f"{payload.get('title') or proposal.get('subject')}. {payload.get('statement') or ''}"
+    neighbours = [c for c in judging.nearest(query) if c.id != proposal.get("target_id")]
+    target = _target(proposal)
+    verdict = judge(
+        judging.model(),
+        proposal,
+        target=target,
+        neighbours=neighbours,
+        defined_terms=terms,
+        timeout_s=JUDGE_TIMEOUT_SECONDS,
+    )
+    if verdict is None:
+        return done("error", "the model gave no usable answer; the next sweep retries")
+    statement = str(payload.get("statement") or "")
+    if _edited_meanwhile(proposal_id, statement):
+        return done("skipped", "edited while being judged")
+    edits = None
+    if verdict.beyond_words or verdict.drops_stored:
+        retried = _judge_trimmed(judging, proposal, target, neighbours, terms, repair_update=verdict.drops_stored)
+        if retried is not None:
+            verdict, edits = retried
+    try:
+        result = decide(
+            proposal_id,
+            decision="approve" if verdict.approve else "reject",
+            actor_id=AUTOPILOT_ACTOR,
+            note=verdict.reason,
+            policy_decision="auto",
+            edits=edits,
+            expected_statement=statement if verdict.approve else None,
+        )
+    except ReviewError as exc:
+        logger.info("brain autopilot: proposal %s not settled: %s", proposal_id, exc.code)
+        return done("skipped", exc.code)
+    item = result.get("item") or {}
+    settled = done(APPROVED if verdict.approve else REJECTED, verdict.reason, item.get("id"))
+    settled.trimmed = edits is not None
+    _audit(settled, proposal)
+    logger.info(
+        "brain autopilot: proposal %s %s in %.1fs: %s", proposal_id, settled.outcome, settled.seconds, verdict.reason
+    )
+    return settled
+
+
+def _edited_meanwhile(proposal_id: str, statement: str) -> bool:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    current = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) or {}
+    now = str((current.get("payload") or {}).get("statement") or "")
+    return normalise_statement(now) != normalise_statement(statement)
+
+
+def _judge_trimmed(
+    judging: Judging,
+    proposal: dict[str, Any],
+    target: dict[str, Any] | None,
+    neighbours: list,
+    terms: list[str],
+    *,
+    repair_update: bool = False,
+) -> tuple[Any, dict[str, str] | None] | None:
+    from src.corporate_memory.ai_judge import Verdict, judge, repair, trim
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    payload = proposal.get("payload") or {}
+    rewrite = repair if repair_update else trim
+    trimmed = rewrite(judging.model(), proposal, target=target, timeout_s=JUDGE_TIMEOUT_SECONDS)
+    if not trimmed or normalise_statement(trimmed) == normalise_statement(str(payload.get("statement") or "")):
+        return None
+    second = judge(
+        judging.model(),
+        {**proposal, "payload": {**payload, "statement": trimmed}},
+        target=target,
+        neighbours=neighbours,
+        defined_terms=terms,
+        timeout_s=JUDGE_TIMEOUT_SECONDS,
+    )
+    if second is None:
+        return None
+    if not second.approve:
+        return second, None
+    note = REPAIRED_NOTE if repair_update else TRIMMED_NOTE
+    return Verdict(True, f"{note} {second.reason}".strip()), {"statement": trimmed}
+
+
+def settle_quietly(proposal_id: str, judging: Judging | None = None) -> Settled | None:
+    try:
+        return settle(proposal_id, judging)
+    except Exception:
+        logger.exception("brain autopilot: proposal %s could not be settled; the next sweep retries", proposal_id)
+        return None
+
+
+def open_memory_proposal_ids() -> list[str]:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import TARGET_KIND_MEMORY
+
+    rows = improvement_proposals_repo().open_for_target_kind(TARGET_KIND_MEMORY, reader=MemoryReader.organisation())
+    return [
+        str(r["id"]) for r in sorted(rows, key=lambda r: (r.get("created_at") is None, r.get("created_at"), r["id"]))
+    ]
+
+
+def rejudge_rejected(*, limit: int = SWEEP_LIMIT, extractor=None) -> dict[str, Any]:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import TARGET_KIND_MEMORY
+
+    if not autopilot_on():
+        return {"status": "skipped", "reason": "brain_autopilot off"}
+    proposals = improvement_proposals_repo()
+    ids = proposals.rejected_by(AUTOPILOT_ACTOR, target_kind=TARGET_KIND_MEMORY, reader=MemoryReader.organisation())
+    judging = Judging(extractor=extractor)
+    for proposal_id in ids[:limit]:
+        if proposals.reopen_rejected(proposal_id, decided_by=AUTOPILOT_ACTOR):
+            _audit_reopened(proposal_id)
+            settle_quietly(proposal_id, judging)
+    return _summary(judging, opened=len(ids), remaining=max(0, len(ids) - limit))
+
+
+def _audit_reopened(proposal_id: str) -> None:
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=None,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={"decision": "reopen", "decided_as": "autopilot"},
+        result="success",
+        client_kind="system",
+    )
+
+
+def _summary(judging: Judging, *, opened: int, remaining: int) -> dict[str, Any]:
+    counts = {APPROVED: 0, REJECTED: 0, "held": 0, "skipped": 0, "error": 0}
+    for result in judging.results:
+        counts[result.outcome] = counts.get(result.outcome, 0) + 1
+    return {
+        "status": "ok",
+        "open": opened,
+        "remaining": remaining,
+        **counts,
+        "results": [r.to_dict() for r in judging.results],
+    }
+
+
+def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=None) -> dict[str, Any]:
+    if not autopilot_on():
+        return {"status": "skipped", "reason": "brain_autopilot off"}
+    judging = Judging(extractor=extractor)
+    judged = 0
+    remaining = 0
+    ids = open_memory_proposal_ids()
+    for position, proposal_id in enumerate(ids):
+        if judged >= limit or (deadline is not None and time.monotonic() >= deadline):
+            remaining = len(ids) - position
+            break
+        result = settle_quietly(proposal_id, judging)
+        if result is None or result.outcome in (APPROVED, REJECTED, "error"):
+            judged += 1
+    return _summary(judging, opened=len(ids), remaining=remaining)
+
+
+def improve_at_once(source: str, thread_id: str, status: Any) -> bool:
+    from app.worker.kinds_corporate_memory import enqueue_conversation_improvement
+    from src.corporate_memory.capture import CaptureStatus
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    if status is not CaptureStatus.STORED or not autopilot_on():
+        return False
+    reader = MemoryReader.organisation()
+    try:
+        signals = memory_signals_repo()
+        waiting = signals.unconsumed_conversation(
+            source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
+        ) and signals.signals_for_conversation(
+            source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
+        )
+    except Exception:
+        logger.warning(
+            "brain autopilot: could not read signals of %s/%s; the hourly run picks them up",
+            source,
+            thread_id,
+            exc_info=True,
+        )
+        return False
+    return bool(waiting) and enqueue_conversation_improvement(source, thread_id)

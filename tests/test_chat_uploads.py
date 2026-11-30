@@ -385,7 +385,9 @@ def test_co_session_principal_rejected(data_dir: Path) -> None:
 
     app = FastAPI()
     app.include_router(chat_uploads_router)
-    principal = AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="u1", owner_email="a@test.com", intersection={})
+    principal = AgentPrincipal(
+        session_id="s1", agent_id="agent-restricted", owner_user_id="u1", owner_email="a@test.com", intersection={}
+    )
     app.dependency_overrides[require_chat_access] = lambda: principal
     c = TestClient(app, raise_server_exceptions=False)
 
@@ -645,132 +647,6 @@ def test_known_unsupported_shape_gets_a_plain_english_name(client: TestClient) -
 # ---------------------------------------------------------------------------
 # Response shape completeness
 # ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# delivery_warning (mid-conversation upload ceiling — TEAG-95)
-# ---------------------------------------------------------------------------
-
-
-def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> None:
-    """A file under the per-turn ceiling never gets a ``delivery_warning``.
-
-    The default test app has no ``chat_config`` on ``app.state``, so the
-    endpoint falls back to ``load_chat_config`` on a data dir with no
-    ``instance.yaml``; the engine provider is pinned explicitly so the ambient
-    ``AGNES_CHAT_PROVIDER`` cannot decide the outcome. The size check alone
-    must still gate the warning.
-    """
-    from app.chat.config import ChatConfig
-
-    client.app.state.chat_config = ChatConfig(provider="kai-agent")
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "data", "chat_id": "chat-test"},
-        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json().get("delivery_warning") is None
-
-
-def test_delivery_warning_present_for_big_engine_upload_on_a_live_chat(client: TestClient) -> None:
-    """A file over ``MAX_TURN_UPLOAD_BYTES``, on the engine provider, for a
-    ``chat_id`` that actually has a live sandbox right now, gets a warning.
-
-    Engine provider pinned explicitly, as above — this is the fix's core
-    case: a file too big to ride an engine turn used to succeed silently.
-    TEAG-213 additionally requires a REAL live sandbox for this exact
-    chat_id, claimed here via the same routing lease ``ChatManager`` uses —
-    not merely "some chat_id was sent".
-    """
-    from app.chat import routing
-    from app.chat.config import ChatConfig
-    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
-
-    client.app.state.chat_config = ChatConfig(provider="kai-agent")
-    chat_id = "chat-teag213-live"
-    assert routing.claim_session(chat_id, "gw-test", ttl_s=60) is True
-    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "data", "chat_id": chat_id},
-        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body.get("delivery_warning"), f"expected a delivery_warning, got: {body}"
-    assert str(MAX_TURN_UPLOAD_BYTES // 1024) in body["delivery_warning"]
-    # The existing next-step hint is unaffected by the new field.
-    assert body.get("hint")
-
-
-def test_delivery_warning_absent_on_docker_provider(client: TestClient) -> None:
-    """The docker provider bind-mounts uploads live, so no ceiling applies."""
-    from app.chat import routing
-    from app.chat.config import ChatConfig
-    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
-
-    client.app.state.chat_config = ChatConfig(provider="docker")
-    chat_id = "chat-teag213-docker"
-    routing.claim_session(chat_id, "gw-test", ttl_s=60)
-    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "data", "chat_id": chat_id},
-        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json().get("delivery_warning") is None
-
-
-def test_delivery_warning_absent_on_a_brand_new_chat(client: TestClient) -> None:
-    """TEAG-213: the bug this fixes. A brand-new, never-opened chat has no
-    live sandbox to warn about yet — even though TEAG-212 now requires the
-    client to always send a real ``chat_id`` (created up front, before the
-    first turn), that id has claimed no routing lease, so a big upload on
-    the engine provider must NOT warn about a running conversation that
-    doesn't exist.
-    """
-    from app.chat.config import ChatConfig
-    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
-
-    client.app.state.chat_config = ChatConfig(provider="kai-agent")
-    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "data", "chat_id": "chat-teag213-brand-new"},
-        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json().get("delivery_warning") is None
-
-
-def test_delivery_warning_absent_for_chat_with_no_live_sandbox(client: TestClient) -> None:
-    """A ``chat_id`` that exists (has history) but has no sandbox live right
-    now must not warn either: the next turn just spawns a fresh sandbox,
-    which pulls the whole workspace tarball, so a big file is fine — "has
-    this chat started" is not the same question as "is a sandbox live for it
-    right now"."""
-    from app.chat.config import ChatConfig
-    from app.chat.persistence import ChatRepository
-    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
-    from app.chat.types import Surface
-    from src.db import get_system_db
-
-    repo = ChatRepository(get_system_db())
-    chat = repo.create_session(user_email=TEST_USER["email"], surface=Surface.WEB)
-    repo.append_message(session_id=chat.id, role="user", content="hello")
-    repo.append_message(session_id=chat.id, role="assistant", content="hi")
-    client.app.state.chat_repo = repo
-    client.app.state.chat_config = ChatConfig(provider="kai-agent")
-    big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "data", "chat_id": chat.id},
-        files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json().get("delivery_warning") is None
 
 
 def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: Path, monkeypatch) -> None:
@@ -1147,26 +1023,6 @@ def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
     finally:
         conn.close()
     assert meta == [(2, "Uploaded file: cities.csv")]
-
-
-def test_delivery_warning_for_a_big_document_says_its_text_will_be_passed(client: TestClient) -> None:
-    from app.chat import routing
-    from app.chat.config import ChatConfig
-    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
-
-    client.app.state.chat_config = ChatConfig(provider="kai-agent")
-    chat_id = "chat-big-document-live"
-    assert routing.claim_session(chat_id, "gw-test", ttl_s=60) is True
-    big = b"%PDF-1.4\n" + b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
-    resp = client.post(
-        "/api/chat/uploads",
-        data={"kind": "document", "chat_id": chat_id},
-        files={"file": ("cim.pdf", io.BytesIO(big), "application/pdf")},
-    )
-    assert resp.status_code == 200, resp.text
-    warning = resp.json().get("delivery_warning")
-    assert warning and "extracted text" in warning
-    assert "start a new conversation" not in warning
 
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

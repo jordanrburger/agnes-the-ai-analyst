@@ -7,8 +7,8 @@ requires: desktop_app_download
 ---
 
 The {{ brand }} app for macOS is a native window for your Mac: chat with your
-agents, browse your Library and your agents, and open the rest of {{ brand }}
-in your browser. It carries its own copy of the `agnes` command-line tool (the
+agents, browse your Library and your agents, read artifacts, and open the rest
+of {{ brand }} in your browser. It carries its own copy of the `agnes` command-line tool (the
 CLI) and works through it, so it sees exactly what that CLI's login can see.
 There is nothing else to install.
 
@@ -27,7 +27,7 @@ install the CLI as described in
 [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code).
 
 The app's built-in CLI runs only the commands the app itself needs: signing in,
-your library, chats, agents, artifacts, channels and the inbox. Other commands,
+your servers, your library, chats, agents, artifacts, channels and the inbox. Other commands,
 such as `agnes query` and `agnes pull`, answer that they are not part of the
 app's built-in CLI. To use them, install the full CLI from **Set up your tools** on the
 **Home** page of your {{ brand }} server.
@@ -64,6 +64,57 @@ The app uses the CLI's sign-in, and its account menu says which state it is in:
   the app again. If you chose your own CLI in the app's Settings, check that
   path, or clear it to use the bundled CLI. When the CLI runs but its stored
   sign-in is damaged, **Sign in…** replaces it.
+
+## Reading artifacts
+
+**Artifacts** opens a home in the app. **Continue reading** shows what you
+opened last, with a dot on the ones someone else changed since. **Spaces**
+shows your Spaces, and **All Spaces** lists every Space you can open, with a
+search by name. Below them are your artifacts as cards with a preview image,
+or as a list. Choose what to show (**All I can see**, **My work**, **Sent to
+me**, **Watching**), search, sort and filter as on the web, and use **Load
+more** for older ones. While the page stays open it updates itself about
+once a minute.
+
+An artifact opens in the app, not in your browser. **Back** and **Forward**
+move between what you opened, the **Pages** menu switches between an
+artifact's pages, and a Space opens to its own index. When a newer version is
+published, the app says so and offers to reload. A link to another artifact
+on the same server opens in the app too; any other link opens in your
+browser. The share menu copies the link, opens the artifact in your browser,
+or shows **Details**: its versions, its comments, **Watch** or **Stop
+watching**, and a text view.
+
+**Comments** opens a panel beside the artifact with its comments, by status.
+You can reply, add a comment on the document and, when you are allowed to,
+mark a comment addressed, dismiss it or reopen it.
+
+To comment on a passage, select the text and choose **Comment on selection**
+in the toolbar or in the right-click menu. The panel opens with the quoted
+passage above the comment box; **Comment on the whole document instead**
+removes it. While the panel is open, passages with open comments are
+highlighted in the artifact, and clicking one opens its comment. **Show in
+text** on a passage comment, including an addressed or dismissed one, scrolls
+to it, or says why it cannot: the passage changed, is not on screen, or
+appears more than once.
+
+## Several servers
+
+The app can be signed in to more than one {{ brand }} server and shows one
+at a time. The server menu, opened from the server's name in the app, lists
+each server you are signed in to with your email, marks the one on screen
+and, with more than one, how many items need you on each.
+
+- **Switch servers** by choosing another one in the menu. The app reloads
+  every page for that server; the others stay signed in.
+- **Add a server** with **Add server…**: enter its address, finish signing in
+  in your browser, and the app switches to it. The servers you already use
+  stay signed in.
+- A server whose sign-in expired offers **Sign in again**.
+- **Sign out of** signs out of the server on screen only.
+
+Each server is one profile of the CLI, so a terminal using the same CLI sees
+the same servers.
 
 ## Downloading the app
 
