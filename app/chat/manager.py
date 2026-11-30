@@ -893,7 +893,13 @@ def _requires_verified_retirement(session: Any) -> bool:
 AGENT_DELETED_KILL_REASON = "agent_deleted"
 
 
-async def end_agent_runners(agent_id: str, *, repo: Any, manager: ChatManager | None = None) -> None:
+async def end_agent_runners(
+    agent_id: str,
+    *,
+    repo: Any,
+    forward_kill: Callable[[str], Awaitable[bool]],
+    manager: ChatManager | None = None,
+) -> list[str]:
     from app.chat.computer_provider import ComputerSandboxProvider
 
     if manager is not None:
@@ -904,6 +910,7 @@ async def end_agent_runners(agent_id: str, *, repo: Any, manager: ChatManager | 
                 logger.warning("agent %s: conversation %s could not be ended", agent_id, chat_id, exc_info=True)
     provider = getattr(manager, "_computer_provider", None) or ComputerSandboxProvider()
     here = routing.this_gateway_id() if manager is not None else None
+    unconfirmed: list[str] = []
     for session in await asyncio.to_thread(repo.list_agent_computer_sessions, agent_id):
         lock = manager._get_session_lock(session.id) if manager is not None else contextlib.nullcontext()
         async with lock:
@@ -911,16 +918,15 @@ async def end_agent_runners(agent_id: str, *, repo: Any, manager: ChatManager | 
                 continue
             owner = await asyncio.to_thread(routing.owner_of, session.id)
             if owner is not None and owner != here:
-                try:
-                    await inbound.publish_control(session.id, "kill", reason=AGENT_DELETED_KILL_REASON)
-                except inbound.InboundPublishFailed:
-                    logger.warning("agent %s: the kill of %s could not reach gateway %s", agent_id, session.id, owner)
+                if not await forward_kill(session.id):
+                    unconfirmed.append(session.id)
                 continue
             try:
                 await provider.destroy(sandbox_id=session.sandbox_id)
                 await asyncio.to_thread(repo.clear_sandbox_ref, session.id)
             except Exception:
                 logger.warning("agent %s: runner %s could not be ended", agent_id, session.sandbox_id, exc_info=True)
+    return unconfirmed
 
 
 def agnes_server_url(provider: str = "") -> str:
