@@ -14228,7 +14228,8 @@ class ChatManager:
         by ``object_key``, so the common case — a session whose last turn
         already harvested — costs one directory listing.
         """
-        await self.harvest_session_now(chat_id)
+        if reason != AGENT_DELETED_KILL_REASON:
+            await self.harvest_session_now(chat_id)
         await self.kill(chat_id, reason=reason)
 
     def is_live_here(self, chat_id: str) -> bool:

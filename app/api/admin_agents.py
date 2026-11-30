@@ -241,7 +241,7 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     # can never drift apart in what they clean up.
     import anyio
 
-    from app.api.agents_admin import _cascade_delete_agent_resources, end_runners
+    from app.api.agents_admin import _cascade_delete_agent_resources, agent_delete_fence, end_runners
     from src.repositories import chat_session_repo
 
     row = _load_agent_for_delete(agent_id)
@@ -273,7 +273,8 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     # of this agent authenticates whatever happens below. On a retry of a
     # half-finished delete the row is already a tombstone and this is a no-op.
     if row.get("deleted_at") is None:
-        agents_repo().soft_delete(agent_id)
+        with agent_delete_fence(agent_id):
+            agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
 
     sync_owner_declines(agent_id)

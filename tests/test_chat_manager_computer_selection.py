@@ -520,3 +520,17 @@ def test_deleting_an_agent_ends_its_runners_live_left_behind_and_on_another_gate
     assert forwarded == [remote.id] and "computer:c1:remote" not in destroyed
     assert unconfirmed == [remote.id], "a teardown the owning gateway did not confirm stops the delete"
     assert "computer:c1:other" not in destroyed
+
+
+def test_a_forwarded_kill_for_a_deleted_agent_skips_the_output_harvest(wired, monkeypatch):
+    from app.chat.manager import AGENT_DELETED_KILL_REASON
+
+    mgr, _docker, _computer, _ = wired
+    harvest = AsyncMock()
+    monkeypatch.setattr(mgr, "harvest_session_now", harvest)
+    monkeypatch.setattr(mgr, "kill", AsyncMock())
+
+    asyncio.run(mgr._remote_kill("chat_x", reason=AGENT_DELETED_KILL_REASON))
+    assert harvest.await_count == 0
+    asyncio.run(mgr._remote_kill("chat_x", reason="remote_kill"))
+    assert harvest.await_count == 1
