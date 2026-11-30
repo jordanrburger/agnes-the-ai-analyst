@@ -31,7 +31,9 @@
   box-shadow: var(--ds-shadow-lg);
 }
 
-:root:not([data-look='next']) .composer:not([data-footer]) .composer__box:not([data-disabled]):focus-within,
+:root:not([data-look='next'])
+  .composer:not([data-footer])
+  .composer__box:not([data-disabled]):focus-within,
 :root:not([data-look='next']) .composer[data-footer] > .ai-beam:focus-within {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
