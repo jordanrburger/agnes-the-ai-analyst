@@ -23,7 +23,7 @@ const deletesAgent = (row: SettingsChange) =>
   row.status === 'applied' &&
   row.changes.some((change) => change.field === 'lifecycle' && change.after === DELETE_ACTION_LABEL)
 
-const refreshAgent = (
+export const refreshAgent = (
   queryClient: QueryClient,
   agentId: string,
   host: AgentConversationHost | null,
