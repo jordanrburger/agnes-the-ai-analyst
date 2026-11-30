@@ -93,8 +93,10 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
     from src.agent_chat_setup.switch import opens_ready
     from src.repositories import agent_conversation_repo
 
+    from src.agent_chat_setup.names import is_placeholder_name
+
     greeting = str(agent.get("greeting") or "").strip()
-    if opens_ready():
+    if opens_ready() and not is_placeholder_name(agent.get("name")):
         text = ready_greeting(agent)
         client_msg_id = f"agent-greeting-{agent['id']}"
     elif open_questions(agent):
@@ -140,15 +142,33 @@ def ready_turn_note(agent: dict[str, Any], session_id: str) -> str:
 
 
 def setup_turn_note(agent_id: str, session_id: str) -> str:
-    from src.agent_chat_setup.switch import enabled, opens_ready
-    from src.repositories import agents_repo, chat_message_repo
+    from src.agent_chat_setup.names import is_placeholder_name
+    from src.agent_chat_setup.switch import enabled
+    from src.repositories import agents_repo
 
     if not enabled():
         return ""
     agent = agents_repo().get_by_id(agent_id)
     if agent is None:
         return ""
-    if opens_ready():
+    note = _open_setup_note(agent, agent_id, session_id)
+    return f"{note}{NAMES_ITSELF}" if is_placeholder_name(agent.get("name")) else note
+
+
+NAMES_ITSELF = (
+    "[Your name is still `New agent`. When the person tells you your job, save it, and in the same "
+    "`agent_settings_update` call set `name` to a short name for that job (two to four words, at most 40 "
+    "characters, no quotes) and `role` to one line on what you do. Tell them your new name in one sentence and "
+    "that they can rename you. A request that is not your job does not name you.]"
+)
+
+
+def _open_setup_note(agent: dict[str, Any], agent_id: str, session_id: str) -> str:
+    from src.agent_chat_setup.names import is_placeholder_name
+    from src.agent_chat_setup.switch import opens_ready
+    from src.repositories import chat_message_repo
+
+    if opens_ready() and not is_placeholder_name(agent.get("name")):
         return ready_turn_note(agent, session_id)
     if not open_questions(agent):
         return ""

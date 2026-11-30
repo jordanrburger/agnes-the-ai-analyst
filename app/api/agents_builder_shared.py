@@ -131,7 +131,9 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
         # PERMANENT draft the builder happily renames: without this exemption
         # the rule would relocate that address and never freeze it again.
         return None
-    if (before.get("status") or "") != "draft":
+    from src.agent_chat_setup.names import is_placeholder_name
+
+    if (before.get("status") or "") != "draft" and not is_placeholder_name(before.get("name")):
         return None
     current = before.get("slug") or ""
     if not _slug_tracks_name(current, before.get("name")):

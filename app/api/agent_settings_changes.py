@@ -1129,9 +1129,24 @@ def wait_reason(
         return UNATTENDED
     if _stops_this_turn(values, agent, session_id):
         return PAUSES
+    if _names_itself(values, agent, current):
+        return None
     critical = is_critical(values, current)
     waits = level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
     return level.ask_mark(owner, str(agent["id"])) if waits == level.ASK_LEVEL else waits
+
+
+NAMING_FIELDS = frozenset({"name", "role", "instructions", "check_before"})
+
+
+def _names_itself(values: dict[str, Any], agent: dict[str, Any], current: dict[str, Any]) -> bool:
+    from src.agent_chat_setup.names import is_placeholder_name
+
+    if not is_placeholder_name(agent.get("name")) or "name" not in values:
+        return False
+    if "check_before" in values and current.get("check_before"):
+        return False
+    return {key for key in values if not key.startswith("_")} <= NAMING_FIELDS
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
