@@ -91,6 +91,7 @@ export function useDataAppDetailPage(
   const summaries = useSectionSummaries(
     api,
     query.data,
+    bootstrap.user.id,
     query.data && !query.data.trashed_at
       ? sectionVisibility(query.data, { canManage, agentAccess })
       : undefined,

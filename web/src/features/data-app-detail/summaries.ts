@@ -1,5 +1,6 @@
 import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
+import { ownerNameOf, readsAs, whoCanOpen } from './accessWords'
 import type {
   AgentAccess,
   AppSignals,
@@ -35,6 +36,18 @@ export const agentsSummary = (access: AgentAccess): string => {
   if (allowed.length === 0) return 'On · no agent picked'
   return joined('On', pluralize(allowed.length, 'agent'))
 }
+
+export const accessSummary = (app: Pick<DataAppDetail, 'visibility'>): string =>
+  whoCanOpen(app.visibility)
+
+export const identitySummary = (app: DataAppDetail, isOwner: boolean): string =>
+  readsAs({
+    dataIdentity: app.data_identity,
+    isOwner,
+    ownerName: ownerNameOf(app),
+    serviceAccountName: app.service_account?.name ?? null,
+    serviceAccountActive: app.service_account?.active ?? null,
+  })
 
 export const signalsSummary = (signals: AppSignals): string =>
   signals.declared && signals.kinds.length > 0

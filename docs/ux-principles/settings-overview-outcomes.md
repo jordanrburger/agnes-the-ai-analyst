@@ -12,10 +12,12 @@
 
 **Enforcement:**
 
-- spa: review only. Artifact management (`features/artifact-detail/useSettingsSections.tsx`) shows saved values in section summaries and promotes reach and validity problems above the collapsed settings; `SectionCard` keeps the summary visible while its body is folded.
+- spa: `SectionCard` keeps the summary (`meta`) visible while its body is folded. Guard: `web/src/patterns/ux-settings-overview-outcomes.test.ts` fails a section in `routes/` or `features/` that may start collapsed (`collapsible: 'closed'`, or a condition that can give `'closed'`, on a `DetailPage` section or a `SectionCard`) whose `meta` is missing or fixed text, unless its id names an activity, history or usage section (`RECORD_SECTION` in `web/src/patterns/ux-detectors/settings-overview-outcomes.ts`) or the section is listed in `web/ux-exemptions.json` under its file. An exempted section is `not-settings` (it holds no saved value: instructions, a related-record list, a computed readout) or `debt`, and the number of `debt` sections only goes down. Artifact management (`features/artifact-detail/useSettingsSections.tsx`) and the data app page (`features/data-app-detail/summaries.ts`) show saved values in their summaries; artifact management also promotes reach and validity problems above the collapsed settings.
 - jinja: review only. Touched management pages distinguish saved summaries from pending form values and surface actionable problems outside collapsed forms.
 
 **Known gaps:**
 
 - A summary must not invent facts or expose information the caller cannot read; that stays a role-aware review.
-- No guard yet: a collapsed section whose summary is missing or a fixed string could be caught structurally.
+- The guard sees that a summary is computed, not that it states the saved value; a computed sentence about the section's purpose passes and stays a review.
+- A section that starts open, and a problem hidden inside an open section, are not checked.
+- Every `debt` entry in `web/ux-exemptions.json`.

@@ -1504,7 +1504,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'access',
       icon: <Users aria-hidden size={16} />,
       title: 'People & access',
-      meta: 'Who can open it and who can change sharing',
+      meta: summary?.access ?? 'Who can open it and who can change sharing',
       collapsible: 'closed',
       body: (
         <AccessSection
@@ -1521,7 +1521,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'identity',
       icon: <Database aria-hidden size={16} />,
       title: 'Data identity',
-      meta: 'Whose data the app shows its viewers',
+      meta: summary?.identity ?? 'Whose data the app shows its viewers',
       collapsible: 'closed',
       body: (
         <IdentitySection

@@ -10,10 +10,12 @@ import {
 import { NO_SECTIONS, type SectionVisibility } from './sectionVisibility'
 import {
   FILES_UNAVAILABLE_SUMMARY,
+  accessSummary,
   agentsSummary,
   environmentSummary,
   failedJobs,
   filesSummary,
+  identitySummary,
   jobsSummary,
   runtimeSummary,
   signalsSummary,
@@ -23,6 +25,8 @@ import type { DataAppDetail, DataAppJob } from './types'
 import { useFilesQuery } from './useFilesQuery'
 
 export interface SectionSummaries {
+  access?: string
+  identity?: string
   agents?: string
   signals?: string
   settings?: string
@@ -36,6 +40,7 @@ export interface SectionSummaries {
 export const useSectionSummaries = (
   api: ApiClient,
   app: DataAppDetail | undefined,
+  userId: string,
   visible: SectionVisibility = NO_SECTIONS,
 ): SectionSummaries => {
   const slug = app?.slug ?? ''
@@ -47,6 +52,9 @@ export const useSectionSummaries = (
   const files = useFilesQuery(api, slug, visible.files)
   const jobList = visible.jobs ? (jobs.data?.data ?? []) : []
   return {
+    access: visible.settings && app ? accessSummary(app) : undefined,
+    identity:
+      visible.settings && app ? identitySummary(app, app.owner_user_id === userId) : undefined,
     agents: visible.agents && agents.data ? agentsSummary(agents.data) : undefined,
     signals: visible.signals && signals.data ? signalsSummary(signals.data) : undefined,
     settings: visible.settings && app ? runtimeSummary(app) : undefined,
