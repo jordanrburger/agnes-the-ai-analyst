@@ -10,6 +10,7 @@ One-click Claude Code setup flow (no terminal needed):
 Bundle structure (unzipping creates a ready-to-open Claude Code workspace)::
 
   agnes-cowork-setup-<ts>/
+  ├── README.txt                ← setup token ID prefix and where to find it
   ├── agnes-bundle.json         ← setup token + server URL (visible to Claude tools)
   ├── setup.py                  ← pure stdlib fallback (no pip required)
   ├── .claude/
@@ -1330,6 +1331,7 @@ def _build_bundle_zip(
     Structure::
 
         <folder_name>/
+        ├── README.txt                ← setup token ID prefix and where to find it
         ├── agnes-bundle.json         ← pre-baked PAT + setup token + server URL
         ├── setup.py                  ← one-time setup (writes .agnes-creds.json)
         ├── agnes.py                  ← pure-stdlib CLI; Claude calls via Bash tool
@@ -1373,15 +1375,19 @@ def _build_bundle_zip(
             f"{folder_name}/README.txt",
             textwrap.dedent(f"""\
                 Agnes Cowork setup bundle
-                Setup token prefix: {setup_token_prefix}
+                Setup token ID prefix: {setup_token_prefix}
 
-                To find this bundle's active setup token, call GET /api/user/setup-tokens
-                while signed in as the bundle owner. Look for the ID starting with
-                {setup_token_prefix}.
+                While signed in as the bundle owner, open the setup-token list at
+                {server_url}/api/user/setup-tokens
+                Look for the ID starting with {setup_token_prefix}. The list shows only
+                unused, unexpired setup tokens.
 
-                In Agnes, open API & CLI > Personal access tokens and find
-                "Agnes Cowork Setup (auto-generated)" with the same prefix. After exchange,
-                look for "Agnes Cowork (bundle {setup_token_prefix})" in the same list.
+                Open {server_url}/settings/api and look under Personal access tokens.
+                Find "Agnes Cowork Setup (auto-generated)" with the same prefix. After
+                exchange, look for "Agnes Cowork (bundle {setup_token_prefix})".
+
+                For a leaked bundle, see "Connecting your AI tools" in Agnes documentation.
+                {server_url}/documentation/connect-your-tools
             """),
         )
         zf.writestr(f"{folder_name}/setup.py", _bundle_setup_py(server_url))

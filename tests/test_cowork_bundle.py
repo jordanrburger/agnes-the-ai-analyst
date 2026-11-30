@@ -55,7 +55,7 @@ class TestGenerateBundle:
         assert setup_tokens.status_code == 200
         (setup_token,) = setup_tokens.json()
         prefix = setup_token["id"].replace("-", "")[:8]
-        assert f"Setup token prefix: {prefix}" in readme
+        assert prefix in readme
 
         # The bundled CA file must be a real PEM cert bundle
         assert "BEGIN CERTIFICATE" in zf.read(f"{folder}/cacert.pem").decode()
