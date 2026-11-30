@@ -292,6 +292,25 @@ def test_empty_reads_all_only_when_every_in_list_sits_under_its_is_null_guard(wh
 
 
 @pytest.mark.parametrize(
+    ("sql", "reads_all"),
+    [
+        (
+            "SELECT a FROM s WHERE ($p IS NULL OR x IN ($p)) "
+            "AND NOT EXISTS (SELECT 1 FROM t WHERE $p IS NULL OR y IN ($p))",
+            False,
+        ),
+        ("SELECT a FROM s WHERE x IN (SELECT y FROM t WHERE $p IS NULL OR y IN ($p))", False),
+        ("SELECT (SELECT MAX(y) FROM t WHERE $p IS NULL OR y IN ($p)) AS m FROM s", False),
+        ("WITH c AS (SELECT a FROM s WHERE $p IS NULL OR x IN ($p)) SELECT a FROM c", True),
+        ("SELECT a FROM (SELECT a FROM s WHERE $p IS NULL OR x IN ($p)) d", True),
+        ("SELECT a FROM s WHERE $p IS NULL OR x IN ($p) UNION ALL SELECT a FROM t", True),
+    ],
+)
+def test_empty_reads_all_trusts_a_guard_only_where_its_rows_reach_the_result(sql, reads_all):
+    assert empty_list_reads_all(parse_template(sql), "p") is reads_all
+
+
+@pytest.mark.parametrize(
     "where",
     ["($p ISNULL OR x IN ($p))", "($p NOTNULL AND x IN ($p))"],
 )

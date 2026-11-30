@@ -894,6 +894,7 @@ _FILTER_HARNESS = r"""
 const vm = require('node:vm');
 const COMPONENTS = __COMPONENTS__;
 const SCENARIO = __SCENARIO__;
+const DATA = __DATA__;
 
 class El {
   constructor(tag) {
@@ -1141,6 +1142,39 @@ const scenarios = {
     return {newRuns: runs.slice(before), late: late.textContent};
   },
 
+  async late_date_target() {
+    entries = {s: {parameters: [{name: 'accounts', type: 'string', default: 'Z'}]}, d: {parameters: [{name: 'accounts', type: 'date', default: '2026-01-01'}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'd', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
+  async float_bytes() {
+    DATA.forEach((c, i) => {
+      entries['q' + i] = {parameters: [{name: 'f', type: 'float', default: 0.5}, {name: 'p', type: 'string[]', default: [], all: true}]};
+      tables['f' + i] = {columns: ['v'], rows: [[c.x]]};
+    });
+    const pairs = DATA.map((c, i) => {
+      make('agnes-kpi', {query: 'q' + i, value: 'value'}, 'k' + i);
+      const f = make('agnes-filter', {param: 'f', for: 'k' + i, 'options-query': 'f' + i, 'options-column': 'v'});
+      const p = make('agnes-filter', {param: 'p', for: 'k' + i, options: c.members.join(','), multiple: ''});
+      return {f, p, c};
+    });
+    await settle();
+    const out = [];
+    for (const {f, p, c} of pairs) {
+      await pick(f, String(c.x));
+      c.members.forEach(m => tick(p, m));
+      out.push(button(p, 'Apply').disabled);
+    }
+    return out;
+  },
+
   async default_outside_options() {
     entries = {s: {parameters: [{name: 'accounts', type: 'string[]', default: ['A'], all: true}]}};
     make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
@@ -1189,12 +1223,14 @@ scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.e
 """
 
 
-def _filter(scenario: str) -> dict:
+def _filter(scenario: str, data: object = None) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to execute the report components")
-    script = _FILTER_HARNESS.replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text())).replace(
-        "__SCENARIO__", json.dumps(scenario)
+    script = (
+        _FILTER_HARNESS.replace("__DATA__", json.dumps(data))
+        .replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text()))
+        .replace("__SCENARIO__", json.dumps(scenario))
     )
     run = subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", timeout=20, check=False)
     assert run.returncode == 0, run.stderr
@@ -1305,3 +1341,26 @@ def test_a_data_sync_with_the_same_options_keeps_the_control_and_its_focus():
 def test_a_single_select_never_lists_more_than_the_cap():
     result = _filter("single_select_stays_within_the_cap")
     assert result == {"count": 200, "kept": True}
+
+
+def test_a_component_added_later_refuses_a_report_value_that_is_not_its_type():
+    result = _filter("late_date_target")
+    assert result["newRuns"] == []
+    assert "This number does not support Accounts filtering" in result["late"]
+
+
+def test_the_size_check_encodes_numbers_exactly_like_the_server():
+    cases = []
+    expected = []
+    for x in (1e-7, 1e16, 2.5, 0.1, 123456789.123, 1.5e-5, 1e21, 0.0001):
+        sent = int(x) if x.is_integer() and abs(x) < 1e21 else x
+        base = ["a" * 1000, "b" * 1000, "c" * 1000, "d" * 1000]
+
+        def size(k, sent=sent, base=base):
+            return len(json.dumps({"f": sent, "p": [*base, "e" * k]}, sort_keys=True, separators=(",", ":")))
+
+        k = next(k for k in range(1, 1000) if size(k) == 4096)
+        for extra in (0, 1):
+            cases.append({"x": x, "members": [*base, "e" * (k + extra)]})
+            expected.append(size(k + extra) > 4096)
+    assert _filter("float_bytes", cases) == expected

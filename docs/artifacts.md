@@ -1247,7 +1247,10 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   the manifest marks a list parameter `"all": true` only when it has an `IN`
   occurrence and every other occurrence sits in the other branch of an `OR`
   that has `$p IS NULL` as a direct operand and is reached from `WHERE` or
-  `HAVING` through `AND` and parentheses only. On an artifact SQL entry
+  `HAVING` through `AND` and parentheses only, in a `SELECT` whose rows reach
+  the result (the statement, a CTE, a derived table in `FROM`/`JOIN` or a
+  `UNION` branch of one; never inside `EXISTS`, an `IN` subquery or a scalar
+  subquery). On an artifact SQL entry
   (`bind(..., portable_strings=True)` from `reader_params.bind_entry`, so
   defaults too) a string value containing an apostrophe is rendered as
   `CONCAT('O', CHR(39), 'Brien')`, so no emitted literal holds a quote

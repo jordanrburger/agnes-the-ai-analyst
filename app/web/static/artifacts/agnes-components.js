@@ -387,7 +387,8 @@
     if (type === "int") { return Number.isSafeInteger(value); }
     if (type === "float") { return typeof value === "number" && isFinite(value); }
     if (type === "bool") { return typeof value === "boolean"; }
-    return true;
+    if (type === "date") { return typeof value === "string" && ISO_DATE.test(value); }
+    return false;
   }
 
   function fitsDeclaration(spec, value) {
@@ -1042,7 +1043,25 @@
     return Array.isArray(value) ? JSON.stringify(value.map(valueKey).sort()) : valueKey(value);
   }
 
+  function pyNumber(value) {
+    var text = JSON.stringify(value);
+    if (/^-?\d+$/.test(text) || !isFinite(value)) { return text; }
+    var parts = Math.abs(value).toExponential().split("e");
+    var digits = parts[0].replace(".", "");
+    var exponent = Number(parts[1]);
+    var sign = value < 0 ? "-" : "";
+    if (exponent < -4 || exponent >= 16) {
+      var mantissa = digits.length > 1 ? digits.charAt(0) + "." + digits.slice(1) : digits;
+      var power = String(Math.abs(exponent));
+      return sign + mantissa + "e" + (exponent < 0 ? "-" : "+") + (power.length < 2 ? "0" + power : power);
+    }
+    if (exponent < 0) { return sign + "0." + new Array(-exponent).join("0") + digits; }
+    if (digits.length <= exponent + 1) { return sign + digits + new Array(exponent + 2 - digits.length).join("0") + ".0"; }
+    return sign + digits.slice(0, exponent + 1) + "." + digits.slice(exponent + 1);
+  }
+
   function pyJson(value) {
+    if (typeof value === "number") { return pyNumber(value); }
     if (Array.isArray(value)) { return "[" + value.map(pyJson).join(",") + "]"; }
     if (value && typeof value === "object") {
       return "{" + Object.keys(value).sort().map(function (key) { return pyJson(key) + ":" + pyJson(value[key]); }).join(",") + "}";
