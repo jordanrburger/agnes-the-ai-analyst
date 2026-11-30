@@ -13,7 +13,7 @@ wins; fix the skill.
 One instance embeds artifact search and collections with one model at a time. A
 configured endpoint (`search.embeddings.url` and `.model`) serves both; empty, the
 built-in model of the image does (`search.embeddings.builtin_model`: `bge-small`
-while the rollout switch `bge_m3_default` is off, `bge-m3` once it is on or set explicitly). Notes, corporate memory and session analysis always
+while the rollout switch `bge_m3_default` is off, `bge-m3` once it is on or set explicitly; an instance created from the instance module starts with it on). Notes, corporate memory and session analysis always
 use the built-in model, so their text stays on the instance; say so when the
 person asks what leaves the instance.
 
@@ -73,7 +73,8 @@ person asks what leaves the instance.
    names the cause, the `hint` names the step, and `paused after N failures` means
    searches skip that model for a while (a good check ends it). Fix it before going on.
 8. **Verify the effect.** `features.better_search` is a separate rollout switch,
-   off by default. This skill never turns it on or off: that belongs to a staged
+   off by default, except on an instance created from the instance module, which
+   starts with it on. This skill never turns it on or off: that belongs to a staged
    rollout the person runs, with approval. Before that person flips it on an
    instance, say that a section index still stored as arrays is converted once
    when the server offers the `vector` extension, and cannot be converted back

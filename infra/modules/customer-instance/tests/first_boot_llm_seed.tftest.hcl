@@ -119,3 +119,12 @@ run "a_region_the_application_would_refuse_is_refused_at_plan" {
 
   expect_failures = [var.prod_instance]
 }
+
+run "every_new_instance_starts_with_better_search_and_bge_m3_on" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(base64decode(local.instance_branding_b64["agnes-prod"])).features == { better_search = true, bge_m3_default = true }
+    error_message = "the first-boot seed must switch better_search and bge_m3_default on"
+  }
+}
