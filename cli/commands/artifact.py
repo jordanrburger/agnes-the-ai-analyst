@@ -34,6 +34,7 @@ from cli.fixed_width import column_width, fixed_width_row
 from cli.lib import access_end
 from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.missing_columns import qualified
@@ -1404,23 +1405,26 @@ def list_artifacts(
         )
         best = r.get("best_section") or {}
         if best.get("page_id"):
-            typer.echo(f"{detail_indent}page: {' '.join(str(best.get('page_title') or best['page_id']).split())[:100]}")
+            page_title = " ".join(str(best.get("page_title") or best["page_id"]).split())[:100]
+            typer.echo(f"{detail_indent}page: {terminal_plain(page_title)}")
         address = _section_address(best)
         if best.get("section_id") and best.get("page_title") and best.get("page_id"):
             address += f"  [page {best['page_id']}]"
         if best.get("heading") or address:
             heading = " ".join(str(best.get("heading") or "").split())[:100]
-            typer.echo(f"{detail_indent}section: {heading}{address}")
+            typer.echo(f"{detail_indent}section: {terminal_plain(heading + address)}")
         snippet = r.get("search_snippet")
         if snippet:
-            line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
-            typer.echo(f"{detail_indent}…{html.unescape(line)}…")
+            excerpt = html.unescape(snippet.replace("<mark>", "[").replace("</mark>", "]"))
+            line = " ".join(excerpt.split())
+            typer.echo(f"{detail_indent}…{terminal_plain(line)}…")
         head_summary = r.get("head_summary")
         if head_summary and not snippet:
             line = " ".join(str(head_summary).split())
-            typer.echo(f"{detail_indent}{line[:100] + ('…' if len(line) > 100 else '')}")
+            summary = line[:100] + ("…" if len(line) > 100 else "")
+            typer.echo(f"{detail_indent}{terminal_plain(summary)}")
         if r.get("share_url"):
-            typer.echo(f"{detail_indent}{r['share_url']}")
+            typer.echo(f"{detail_indent}{terminal_plain(r['share_url'])}")
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
