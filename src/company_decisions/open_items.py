@@ -4,8 +4,8 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 
 TWO_ANSWERS = "two_answers"
@@ -141,7 +141,20 @@ _CALCULATION = re.compile(
 
 def _defined_in(text: str, term: str) -> bool:
     folded = _fold(text)
-    return _fold(term) in folded and any(pattern.search(folded) for pattern in _defining_patterns(term))
+    if _fold(term) not in folded:
+        return False
+    if any(pattern.search(folded) for pattern in _defining_patterns(term)):
+        return True
+    for part in re.split(r"(?<=[.;!?])\s+", folded):
+        label = re.match(r"\W*" + re.escape(_fold(term)) + r"\s*:", part)
+        if label is not None and (
+            _CALCULATION.search(part, label.end()) is not None or _ARITHMETIC.search(part, label.end()) is not None
+        ):
+            return True
+    return False
+
+
+_ARITHMETIC = re.compile(r"[\w)](?:\s*[+/×÷]\s*|\s+-\s+)[\w(]")
 
 
 def defines_term(text: str, term: str) -> bool:
