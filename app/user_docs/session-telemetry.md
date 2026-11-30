@@ -146,9 +146,10 @@ subscription), or under **no account** (an API key, Bedrock or Vertex). Your
 [Activity center](/me/activity) shows the split for the period as **Claude
 account**, and the `claude_account` column of the `agnes_sessions` table holds
 `enterprise_org`, `other_account` or `no_account`. The organization id itself is
-not shown to you. Sessions from before the label existed, uploaded sessions and
-sessions from other tools are not labelled: the column is empty and the
-Activity center counts them as **Not labelled**.
+not shown to you. Sessions from before the label existed, uploaded sessions,
+sessions from other tools and sessions whose client was signed in but reported
+no organization are not labelled: the column is empty and the Activity center
+counts them as **Not labelled**.
 
 An administrator names the Enterprise organization with
 `session_telemetry.enterprise_organization_ids` in `/admin/server-config`: the
