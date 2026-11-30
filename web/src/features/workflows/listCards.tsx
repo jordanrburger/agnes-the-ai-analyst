@@ -218,7 +218,11 @@ export function WorkflowPreview({ row }: { row: WorkflowListItem }) {
             </>
           ) : null}
         </span>
-        <WorkflowDiagramPreview row={row} fallback={<StepFlow row={row} />} />
+        <WorkflowDiagramPreview
+          row={row}
+          fallback={<StepFlow row={row} />}
+          loading={<StepFlow row={row} limit={2} />}
+        />
         <span className="tw:mt-auto tw:grid tw:grid-cols-2 tw:gap-3">
           {state.kind !== 'active' || scheduled ? (
             <Fact label="Next run">

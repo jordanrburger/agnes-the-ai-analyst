@@ -31,9 +31,11 @@ function modelOf(preview: WorkflowListItem['preview']) {
 export function WorkflowDiagramPreview({
   row,
   fallback,
+  loading,
 }: {
   row: WorkflowListItem
   fallback: ReactNode
+  loading?: ReactNode
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(FALLBACK_SCALE)
@@ -90,13 +92,19 @@ export function WorkflowDiagramPreview({
       className="tw:relative tw:min-h-0 tw:flex-1 tw:overflow-hidden tw:rounded-md tw:bg-card"
     >
       {drawn ? null : (
-        <div className="tw:absolute tw:inset-0 tw:overflow-hidden tw:p-2">{fallback}</div>
+        <div className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:overflow-hidden tw:p-2">
+          {loading ?? fallback}
+        </div>
       )}
       {near ? (
         <div
           inert
           aria-hidden
-          className="tw:pointer-events-none tw:absolute tw:left-0 tw:top-0"
+          className={
+            drawn
+              ? 'tw:pointer-events-none tw:absolute tw:left-0 tw:top-0'
+              : 'tw:pointer-events-none tw:invisible tw:absolute tw:left-0 tw:top-0'
+          }
           style={frame}
         >
           <Suspense fallback={null}>
