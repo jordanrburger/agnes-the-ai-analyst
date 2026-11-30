@@ -9,6 +9,7 @@ import os
 import sys
 import time
 import tempfile
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from src.artifacts import search_models
 from src.ingest import retrieval as r
 from src.ingest.chunking import chunk_text
-from src.ingest.embeddings import embed_query, embed_texts
+from src.ingest import embeddings as local_embeddings
 from tests.remote import _corpus
 
 MODES = ("lexical-only", "minmax", "raw", "max", "floor0.3")
@@ -40,6 +41,28 @@ def reranker_from_env() -> search_models.RerankerConfig | None:
     )
 
 
+def remote_embedder():
+    url = os.environ.get("EVAL_EMBED_URL", "").strip()
+    if not url:
+        return local_embeddings.embed_texts, local_embeddings.embed_query
+    model = os.environ.get("EVAL_EMBED_MODEL", "BAAI/bge-m3")
+    key = os.environ.get("EVAL_EMBED_KEY") or os.environ.get("EVAL_RERANKER_KEY", "")
+
+    def texts(batch: list[str]) -> list[list[float]]:
+        out: list[list[float]] = []
+        for i in range(0, len(batch), 32):
+            body = json.dumps({"model": model, "input": batch[i : i + 32]}).encode()
+            request = urllib.request.Request(
+                url, body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+            )
+            with urllib.request.urlopen(request, timeout=120) as response:
+                out += [d["embedding"] for d in sorted(json.load(response)["data"], key=lambda d: d["index"])]
+        return out
+
+    return texts, lambda query: texts([query])[0]
+
+
+embed_texts, embed_query = remote_embedder()
 RERANKER = reranker_from_env()
 if RERANKER:
     MODES += (RERANK_MODE,)

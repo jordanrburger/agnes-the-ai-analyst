@@ -21,6 +21,9 @@ the production `rerank()`, so the prompt wrapping and the answer parsing are the
 runs. The host allowlist is skipped, because the harness runs outside an instance. The `high/medium/low`
 column of this row still reads the fused scores and means nothing for it.
 
+`EVAL_EMBED_URL` (an OpenAI-style `/v1/embeddings` endpoint, with `EVAL_EMBED_MODEL`, default `BAAI/bge-m3`, and
+`EVAL_EMBED_KEY`, default the re-ranker key) replaces the local model, so the run needs no `embeddings` extra.
+
 This is the benchmark `features.collections_rerank` waits for: run both corpora, English and the Czech/Slovak
 sets, and turn the switch on only if the row beats `minmax` on paraphrases without losing identifiers.
 
