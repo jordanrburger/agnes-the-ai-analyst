@@ -78872,6 +78872,11 @@
             "default": 0,
             "title": "Tables Kept",
             "type": "integer"
+          },
+          "trash": {
+            "default": false,
+            "title": "Trash",
+            "type": "boolean"
           }
         },
         "required": [

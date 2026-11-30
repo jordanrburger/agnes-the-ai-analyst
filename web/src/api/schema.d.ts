@@ -39807,6 +39807,7 @@ export interface components {
             skipped?: string[];
             tables_deleted: number;
             tables_kept: number;
+            trash: boolean;
         };
         GoneExtraction: {
             row: components["schemas"]["FacetRow"];
