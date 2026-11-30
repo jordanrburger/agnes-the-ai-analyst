@@ -167,3 +167,9 @@ def tools_named(repo: Any, source_id: Any, tool_name: Any) -> Any:
     return refresh_cached(
         ("tool_registry.list_named", source_id, tool_name), lambda: repo.list_named(source_id, tool_name), on=repo
     )
+
+
+def tools_for_source(repo: Any, source_id: Any) -> Any:
+    return refresh_cached(
+        ("tool_registry.list_for_source", source_id), lambda: repo.list_for_source(source_id), on=repo
+    )
