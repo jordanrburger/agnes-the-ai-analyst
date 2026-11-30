@@ -40,7 +40,7 @@ DEFAULT_PAT_TTL_DAYS = 90
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
 _SELF_SERVICE_SCOPE_ERROR = (
-    "scope must be 'general' or 'bootstrap-analyst'; a telemetry token is issued only by "
+    "scope must be 'general' or 'bootstrap-analyst'. For a personal telemetry token, use "
     "POST /auth/tokens/telemetry (agnes telemetry enable)"
 )
 TOKEN_NAME_MAX_LENGTH = PLAIN_NAME_MAX_LENGTH
