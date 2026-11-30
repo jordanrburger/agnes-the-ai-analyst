@@ -27,11 +27,15 @@ SELECT DISTINCT
        a.end_half_day
   FROM directory_absences a
   JOIN directory_people p ON p.id = a.person_id
-  LEFT JOIN users u
-    ON lower(u.email) = lower(p.primary_email) AND COALESCE(u.kind, 'human') NOT IN ('service', 'system')
+  LEFT JOIN LATERAL (
+        SELECT x.name, x.deactivated_at IS NULL AND x.active IS NOT FALSE AS active
+          FROM users x
+         WHERE lower(x.email) = lower(p.primary_email) AND COALESCE(x.kind, 'human') NOT IN ('service', 'system')
+         ORDER BY (x.deactivated_at IS NULL AND x.active IS NOT FALSE) DESC, x.created_at NULLS LAST, x.id
+         LIMIT 1
+       ) u ON true
   LEFT JOIN user_org_attributes o ON o.email = lower(p.primary_email)
- WHERE o.email IS NOT NULL
-    OR (u.id IS NOT NULL AND u.deactivated_at IS NULL AND u.active IS NOT FALSE)
+ WHERE o.email IS NOT NULL OR u.active
 """
 
 EVERY_DIRECTORY_PERSON = """

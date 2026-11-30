@@ -376,9 +376,9 @@ def can_access_table(
     from src.table_retirement import retirement_of
 
     if isinstance(user, PRINCIPAL_TYPES):
-        from connectors.internal.access import is_internal_table, withheld_from_principal
+        from connectors.internal.access import is_internal_table, withheld_from_sessions
 
-        if withheld_from_principal(table_id, user):
+        if withheld_from_sessions(table_id):
             return False
 
         # Deliberate carve-out (spec §2) for the CHAT principals (co-session
@@ -688,16 +688,16 @@ def get_accessible_tables(
     retired = retired_table_ids()
     if isinstance(user, PRINCIPAL_TYPES):
         from app.resource_types import ResourceType
-        from connectors.internal.access import INTERNAL_TABLES, withheld_from_principal
+        from connectors.internal.access import INTERNAL_TABLES, withheld_from_sessions
 
         result = [
             t
             for t in user.intersection.get(ResourceType.TABLE.value, frozenset())
-            if not withheld_from_principal(t, user) and t not in retired
+            if not withheld_from_sessions(t) and t not in retired
         ]
         if getattr(user, "internal_tables_reachable", False):
             for t in INTERNAL_TABLES:
-                if not withheld_from_principal(t.registry_id, user) and t.registry_id not in result:
+                if not withheld_from_sessions(t.registry_id) and t.registry_id not in result:
                     result.append(t.registry_id)
         return result
 

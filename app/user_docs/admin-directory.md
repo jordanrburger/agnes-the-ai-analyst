@@ -560,8 +560,9 @@ shows and no one else: a person hidden from People, departed or listed only by
 an identity provider is left out, and the table is empty while the People
 section is switched off. People joins one person's overlapping or adjacent
 absences into one stretch; the table keeps each absence as its source sent it.
-Chat and agent sessions cannot read the table; they find who is away with the
-directory search. Agnes grants the package to Everyone when it creates
+Chat, Slack channel and agent sessions, and a hosted app that queries as its
+viewer, cannot read the table; they find who is away with the directory search.
+A workflow step reads it as the workflow's owner. Agnes grants the package to Everyone when it creates
 it, because everyone who signs in already sees these absences on People; narrow
 it on the Access page if you need to. A grant to Everyone never reaches a
 service account, so a service workflow reads the table only once you grant the

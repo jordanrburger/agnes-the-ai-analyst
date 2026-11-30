@@ -2325,6 +2325,8 @@ class TestAbsences:
     def test_the_agnes_absences_table_reads_the_live_rows_and_follows_the_people_switch(
         self, tmp_path, monkeypatch, pg_engine
     ):
+        import sqlalchemy as sa
+
         from connectors.internal.registry import ensure_internal_package_seeded, ensure_internal_tables_registered
         from src.repositories import users_repo
 
@@ -2335,6 +2337,13 @@ class TestAbsences:
         )
         assert only_here.status_code == 200, only_here.text
         users_repo().create(id="solo1", email="solo@test.com", name="Solo")
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO users (id, email, name, created_at) "
+                    "VALUES ('solo2', 'Solo@test.com', 'Solo Later', now() + interval '1 day')"
+                )
+            )
         alias = client.post(
             "/api/admin/directory/people/solo@test.com/aliases",
             json={"email": "solo.hr@test.com"},
