@@ -97,6 +97,8 @@ describe('settings-overview-outcomes: detector', () => {
   { id: 'b', meta: summary?.files ?? 'Uploads the app can read', collapsible: 'closed', body: b },
   { id: 'c', meta: <>{count} rules</>, collapsible: 'closed', body: b },
   { id: 'd', meta: on ? 'On' : 'Off', collapsible: 'closed', body: b },
+  { id: 'e', meta: <Timestamp value={savedAt} />, collapsible: 'closed', body: b },
+  { id: 'f', meta: <span title={name}>Owner</span>, collapsible: 'closed', body: b },
 ]`
     expect(collapsedWithoutSummary(source)).toEqual([])
   })

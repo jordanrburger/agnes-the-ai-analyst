@@ -19,5 +19,6 @@
 
 - A summary must not invent facts or expose information the caller cannot read; that stays a role-aware review.
 - The guard sees that a summary is computed, not that it states the saved value; a computed sentence about the section's purpose passes and stays a review.
+- A summary computed in a helper can still be blank while its data loads or after a failed read; the guard sees only the call.
 - A section that starts open, and a problem hidden inside an open section, are not checked.
 - Every `debt` entry in `web/ux-exemptions.json`.

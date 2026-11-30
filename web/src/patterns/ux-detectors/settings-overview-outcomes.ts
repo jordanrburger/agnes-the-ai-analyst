@@ -38,11 +38,18 @@ const isEmpty = (inner: ts.Expression): boolean =>
   ts.isVoidExpression(inner) ||
   (ts.isStringLiteralLike(inner) && inner.text.trim() === '')
 
+const hasNoValues = (attributes: ts.JsxAttributes): boolean =>
+  attributes.properties.every(
+    (a) => ts.isJsxAttribute(a) && (!a.initializer || ts.isStringLiteral(a.initializer)),
+  )
+
 const isStaticJsx = (node: ts.JsxChild): boolean =>
   ts.isJsxText(node) ||
-  (ts.isJsxElement(node) && node.children.every(isStaticJsx)) ||
+  (ts.isJsxElement(node) &&
+    hasNoValues(node.openingElement.attributes) &&
+    node.children.every(isStaticJsx)) ||
   (ts.isJsxFragment(node) && node.children.every(isStaticJsx)) ||
-  ts.isJsxSelfClosingElement(node)
+  (ts.isJsxSelfClosingElement(node) && node.attributes.properties.length === 0)
 
 type Kind = 'empty' | 'fixed' | 'value'
 

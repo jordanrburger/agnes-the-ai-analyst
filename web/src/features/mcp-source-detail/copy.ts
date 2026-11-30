@@ -62,7 +62,10 @@ export function subtitleText(source: MCPSourceDetail): string {
 }
 
 export function settingsSummary(source: MCPSourceDetail): string {
-  return `${source.transport} · ${endpointText(source)} · ${source.enabled ? 'Enabled' : 'Disabled'}`
+  const target = source.transport === 'stdio' ? source.command : source.url
+  return [source.transport, target, source.enabled ? 'Enabled' : 'Disabled']
+    .filter((part): part is string => Boolean(part))
+    .join(' · ')
 }
 
 export function vaultStatus(source: MCPSourceDetail): { text: string; tone: 'ok' | 'muted' } {
