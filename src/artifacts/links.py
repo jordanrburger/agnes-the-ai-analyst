@@ -51,7 +51,7 @@ MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
 OUTLINE_UNAVAILABLE = "outline_unavailable"
 _search_index_rests: dict[str, float] = {}
-_templates_seen: dict[str, tuple[int, int]] = {}
+_templates_seen: dict[str, tuple[float, ...]] = {}
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -815,7 +815,11 @@ def _detect_templates(config: EmbeddingsConfig) -> None:
     from src.artifacts import templates
 
     try:
-        signature = _sections_repo().template_signature(config.fingerprint)
+        signature = (
+            *_sections_repo().template_signature(config.fingerprint),
+            templates.nearby_template_min_artifacts(),
+            templates.nearby_template_similarity(),
+        )
         if _templates_seen.get(config.fingerprint) == signature:
             return
         outcome = templates.detect(config)

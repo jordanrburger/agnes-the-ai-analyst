@@ -1463,7 +1463,7 @@ def test_template_detection_runs_again_only_after_the_sections_changed(
 
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 3)
-    links._templates_seen.clear()
+    monkeypatch.setattr(links, "_templates_seen", {})
     copies = [_create(c, me, f"Component {n}", f"Done|omega{FILLER}", f"Other|plain{FILLER}") for n in "ABCD"]
     _indexed(*copies)
 
@@ -1482,3 +1482,22 @@ def test_template_detection_runs_again_only_after_the_sections_changed(
     _indexed(_create(c, me, "Component E", f"Done|omega{FILLER}", f"Other|plain{FILLER}"))
     links._detect_templates(_config())
     assert flagged() == 10
+
+    edited = c.post(
+        f"/api/artifacts/{copies[0]}/versions",
+        json={"base_version": 1, "markdown": f"# Component A\n\n## Done\n\nalpha{FILLER}\n\n## Other\n\nplain{FILLER}"},
+        headers=me,
+    )
+    assert edited.status_code == 201, edited.text
+    _indexed(copies[0])
+    links._detect_templates(_config())
+    assert flagged() == 9
+
+    assert c.delete(f"/api/artifacts/{copies[1]}", headers=me).status_code == 204
+    run_index_job({"artifact_id": copies[1]})
+    links._detect_templates(_config())
+    assert flagged() == 4
+
+    monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 4)
+    links._detect_templates(_config())
+    assert flagged() == 0
