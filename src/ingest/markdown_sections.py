@@ -4,6 +4,8 @@ import re
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_COMMENT = re.compile(r"^\s*<!--.*-->\s*$")
+LINE_BREAK = re.compile(r"\r\n|[\r\n\x0b\x0c]")
 PATH_SEPARATOR = " > "
 SECTION_VERSION = 1
 
@@ -30,6 +32,13 @@ def _closes(line: str, fence: tuple[str, int]) -> bool:
     return len(stripped) >= size and set(stripped) == {char}
 
 
+def _opening_cut(lines: list[str]) -> int:
+    cut = len(lines)
+    while cut and (not lines[cut - 1].strip() or _COMMENT.match(lines[cut - 1])):
+        cut -= 1
+    return cut
+
+
 def markdown_sections(text: str) -> list[tuple[str | None, str]]:
     trail: list[tuple[int, str]] = []
     sections: list[tuple[str | None, str]] = []
@@ -41,7 +50,7 @@ def markdown_sections(text: str) -> list[tuple[str | None, str]]:
         if body:
             sections.append((PATH_SEPARATOR.join(title for _, title in trail) or None, body))
 
-    for line in text.splitlines():
+    for line in LINE_BREAK.split(text):
         if fence is not None:
             current.append(line)
             if _closes(line, fence):
@@ -54,8 +63,11 @@ def markdown_sections(text: str) -> list[tuple[str | None, str]]:
             continue
         if found := heading(line):
             level, title = found
+            cut = _opening_cut(current)
+            opening = current[cut:]
+            del current[cut:]
             flush()
-            current = [line]
+            current = [*opening, line]
             trail = [(lvl, name) for lvl, name in trail if lvl < level]
             trail.append((level, title))
             continue

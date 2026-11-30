@@ -2078,10 +2078,12 @@ def _refuse_managed_document_change(collection_id: str) -> None:
         raise HTTPException(status_code=409, detail="collection_source_managed")
 
 
-def _require_uploadable_collection(collection_id: str) -> None:
-    if not file_corpora_repo().get(collection_id):
+def _require_uploadable_collection(collection_id: str) -> dict:
+    corpus = file_corpora_repo().get(collection_id)
+    if not corpus:
         raise HTTPException(status_code=404, detail="collection_not_found")
     _refuse_source_managed_upload(collection_id)
+    return corpus
 
 
 def _refuse_source_managed_upload(collection_id: str) -> None:
@@ -2214,7 +2216,7 @@ async def upload_files(
     otherwise disagree silently (live-verified: a rename recomputing a
     provenance header purged claims that were never re-sent).
     """
-    await run_in_threadpool(_require_uploadable_collection, collection_id)
+    corpus = await run_in_threadpool(_require_uploadable_collection, collection_id)
 
     # Positional pairing is only safe when the lists line up 1:1.
     if paths is not None and len(paths) != len(files):
@@ -2739,10 +2741,14 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if managing_source is not None and managing_source.get("source_type") == "confluence_service":
         _refuse_source_managed(managing_source, operation="move")
     with _collection_write_lease(target_id):
-        return _move_checked_file(collection_id, file_id, target_id, user)
+        return _move_checked_file(
+            collection_id, file_id, target_id, user, source=source, target=target, target_is_folder=target_is_folder
+        )
 
 
-def _move_checked_file(collection_id: str, file_id: str, target_id: str, user) -> dict:
+def _move_checked_file(
+    collection_id: str, file_id: str, target_id: str, user, *, source: dict, target: dict, target_is_folder: bool
+) -> dict:
     cf_repo = corpus_files_repo()
     fc_repo = file_corpora_repo()
     managing = source_managing_connection(target_id)

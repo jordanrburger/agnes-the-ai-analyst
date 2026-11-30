@@ -41,7 +41,6 @@ _MAX_ENCODE_THREADS = 4
 _CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
 _CGROUP_CPU_PRESSURE = Path("/sys/fs/cgroup/cpu.pressure")
 _CGROUP_CPU_STAT = Path("/sys/fs/cgroup/cpu.stat")
-CPU_PERCENT_MAX_DEFAULT = 50
 CPU_PERCENT_STEP = 25
 PRESSURE_BUSY_PERCENT = 5.0
 THROTTLED_BUSY_SHARE = 0.05
@@ -81,9 +80,9 @@ def background_cpu_ceiling() -> int:
     try:
         from app.instance_config import get_value
 
-        ceiling = int(get_value("search", "embeddings", "background_cpu_percent_max", default=CPU_PERCENT_MAX_DEFAULT))
+        ceiling = int(get_value("search", "embeddings", "background_cpu_percent_max", default=floor))
     except Exception:
-        return max(floor, CPU_PERCENT_MAX_DEFAULT)
+        return floor
     return min(100, max(floor, ceiling))
 
 

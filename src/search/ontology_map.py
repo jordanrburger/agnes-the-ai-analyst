@@ -114,7 +114,7 @@ def clear_cache() -> None:
     _cache.update(at=0.0, value=None)
 
 
-def readable_terms(rows: Iterable[Mapping[str, Any]], principal: Any, conn: Any) -> list[Term]:
+def readable_terms(rows: Iterable[dict[str, Any]], principal: Any, conn: Any) -> list[Term]:
     from app.api.semantic_models import _can_read_model
     from src.repositories.graph_resolution_pg import ontology_models_from_rows
 

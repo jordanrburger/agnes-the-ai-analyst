@@ -660,7 +660,9 @@ def _try_pdf(path: str) -> tuple[str, PageStarts] | None:
 def extract_text_content(text: str, file_type: str | None, name: str = "", *, image_count: int = 0) -> ExtractResult:
     ext = _ext_of(name, file_type)
     if ext in _MARKDOWN_EXTS:
-        return markdown_result(text, image_count=image_count)
+        result = markdown_result(text, image_count=image_count)
+        result.page_starts = marker_page_starts(text, source_kind(name, ext))
+        return result
     if ext in _PLAIN_EXTS or ext == "":
         starts = marker_page_starts(text, source_kind(name, ext))
         return ExtractResult(full_text=text, image_count=image_count, page_starts=starts)
@@ -688,7 +690,9 @@ def extract_text(path: str, file_type: str | None = None, *, name: str | None = 
     page_kind = source_kind(name, ext) if ext in _PLAIN_EXTS else None
     if page_kind is not None:
         text = _read_text_exactly(path)
-        return ExtractResult(full_text=text, page_starts=slide_starts(text) if page_kind == "slides" else [])
+        result = markdown_result(text) if ext in _MARKDOWN_EXTS else ExtractResult(full_text=text)
+        result.page_starts = slide_starts(text) if page_kind == "slides" else []
+        return result
 
     doc = _try_docling(path)
     if doc is not None and doc.full_text.strip():

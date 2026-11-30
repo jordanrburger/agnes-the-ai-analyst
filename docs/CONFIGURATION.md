@@ -515,7 +515,7 @@ arrays and each app process ranks them in memory, up to
 |------|----------------------|---------|
 | Built-in model of the image (`bge-small` or `bge-m3`) | `search.embeddings.builtin_model` | empty: `bge-small`, or `bge-m3` with the switch `bge_m3_default` on |
 | Share of a CPU the background embedding of stored texts always keeps on the built-in model, 1 to 100 (the floor) | `search.embeddings.background_cpu_percent` | `25` |
-| Ceiling of that share for each background job while the app container is idle, 1 to 100 (two jobs can run at once): it rises by 25 points after each run that saw no task waiting for CPU and no throttling, and returns to the floor at the first that did; equal to the floor keeps it fixed | `search.embeddings.background_cpu_percent_max` | `50` |
+| Ceiling of that share for each background job while the app container is idle, 1 to 100 (two jobs can run at once): it rises by 25 points after each run that saw no task waiting for CPU and no throttling, and returns to the floor at the first that did; equal to the floor keeps it fixed | `search.embeddings.background_cpu_percent_max` | the floor (`25`) |
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |

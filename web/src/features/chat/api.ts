@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
-import { ApiError, errorDetail } from '../../api/errors'
+import { ApiError } from '../../api/errors'
 import type { components, paths } from '../../api/schema'
 import type { UploadRow } from './attachments'
 import type { BadAnswerReason } from './badAnswer'

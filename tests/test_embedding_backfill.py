@@ -100,10 +100,12 @@ def cgroup(monkeypatch, tmp_path):
     settings: dict[tuple[str, ...], int] = {}
     monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: settings.get(keys, default))
 
-    def configure(*, cpus: int = 2, floor: int = 25, ceiling: int = 25) -> None:
+    def configure(*, cpus: int = 2, floor: int = 25, ceiling: int | None = 25) -> None:
         files["cpu.max"].write_text(f"{cpus * 100000} 100000\n")
         settings[("search", "embeddings", "background_cpu_percent")] = floor
-        settings[("search", "embeddings", "background_cpu_percent_max")] = ceiling
+        settings.pop(("search", "embeddings", "background_cpu_percent_max"), None)
+        if ceiling is not None:
+            settings[("search", "embeddings", "background_cpu_percent_max")] = ceiling
 
     def sample(waiting: float = 0.0, periods: int = 100, throttled: int = 0) -> None:
         files["cpu.pressure"].write_text(
@@ -142,6 +144,9 @@ def test_the_pace_rises_while_the_container_is_idle_and_falls_back_when_tasks_wa
     files["cpu.pressure"].unlink()
     files["cpu.stat"].unlink()
     assert round(embeddings.background_rest_seconds(40.0), 1) == 120.0
+    for floor in (10, 25, 60):
+        configure(floor=floor, ceiling=None)
+        assert embeddings.background_cpu_ceiling() == floor
 
 
 def test_a_first_run_that_was_throttled_rests_at_the_floor(cgroup):
