@@ -2177,7 +2177,7 @@ How a chat answer with one headline number is shown: the answer in one sentence,
 _Avoid_: KPI card, answer tile, business mode
 
 **Reaction**:
-An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. The agent learns about new and taken-back reactions at the start of its next turn and does not answer them. A 👍 or 👎 also records the answer's rating.
+An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. When the conversation is idle, a new reaction starts a short turn: the agent does what it offered when the reaction says yes, and otherwise stays silent. Reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
 _Avoid_: Like, vote, thumbs (for the reaction itself)
 
 **Reply**:
