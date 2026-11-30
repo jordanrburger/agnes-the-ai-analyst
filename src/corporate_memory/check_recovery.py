@@ -94,6 +94,15 @@ def same_as_item(action: str | None, target_id: str | None, statement: str | Non
     return item is not None and normalise_statement(item.get("statement") or "") == normalise_statement(statement)
 
 
+def unrevised_recheck(proposal: Mapping) -> bool:
+    from src.corporate_memory.recheck_runner import RECHECK_ACTOR
+
+    payload = proposal.get("payload") or {}
+    return proposal.get("created_by") == RECHECK_ACTOR and same_as_item(
+        proposal.get("action"), proposal.get("target_id"), payload.get("statement")
+    )
+
+
 def flag_for_person(proposal_id: str, reason: str) -> bool:
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY

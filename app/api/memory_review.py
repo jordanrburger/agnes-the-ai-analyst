@@ -80,6 +80,7 @@ from src.corporate_memory.review import (
     edit_statement,
     merge_proposals,
     retire_item,
+    settled_by_retiring,
 )
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
@@ -706,6 +707,11 @@ class MemoryItemOpenProposalOut(BaseModel):
     statement: str
     role: Literal["target", "conflict"] = Field(
         description="`target`: the proposal changes or retires this item; `conflict`: it names this item as conflicting."
+    )
+    closes_on_retire: Literal["approve", "reject"] | None = Field(
+        None,
+        description="How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an "
+        "unchanged proposal filed because the item's check stopped passing; null when it stays in Review.",
     )
 
 
@@ -1818,6 +1824,7 @@ def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenPro
             title=str((row.get("payload") or {}).get("title") or row["subject"]),
             statement=str((row.get("payload") or {}).get("statement") or ""),
             role="target" if row.get("target_id") == item_id else "conflict",
+            closes_on_retire=settled_by_retiring(row, item_id),
         )
         for row in rows
         if reviewer.sees_proposal(row)
@@ -2607,8 +2614,9 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     """Retire a memory item so it is no longer delivered. Its history is kept.
 
     A curator retires only an item whose domains are all domains they curate. Open retire proposals for the item
-    close as applied, since what they propose is done, and a proposal opened because the item's re-check failed
-    closes as rejected, since retiring is one of the two answers it asks for; other open proposals stay in Review.
+    close as applied, since what they propose is done, and an unchanged proposal opened because the item's re-check
+    failed closes as rejected, since retiring is one of the two answers it asks for; other open proposals stay in
+    Review. Each item's `open_proposals` says which way retiring closes each one (`closes_on_retire`).
     Retiring an item that is already retired answers `409 target_not_active` and still closes any of those proposals
     left open.
     """

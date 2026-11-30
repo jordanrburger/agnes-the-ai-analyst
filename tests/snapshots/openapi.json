@@ -100555,6 +100555,22 @@
             "title": "Action",
             "type": "string"
           },
+          "closes_on_retire": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "reject"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an unchanged proposal filed because the item's check stopped passing; null when it stays in Review.",
+            "title": "Closes On Retire"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -288543,7 +288559,7 @@
     },
     "/api/memory/items/{item_id}/retire": {
       "post": {
-        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done, and a proposal opened because the item's re-check failed\ncloses as rejected, since retiring is one of the two answers it asks for; other open proposals stay in Review.\nRetiring an item that is already retired answers `409 target_not_active` and still closes any of those proposals\nleft open.",
+        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done, and an unchanged proposal opened because the item's re-check\nfailed closes as rejected, since retiring is one of the two answers it asks for; other open proposals stay in\nReview. Each item's `open_proposals` says which way retiring closes each one (`closes_on_retire`).\nRetiring an item that is already retired answers `409 target_not_active` and still closes any of those proposals\nleft open.",
         "operationId": "retire_memory_item_api_memory_items__item_id__retire_post",
         "parameters": [
           {

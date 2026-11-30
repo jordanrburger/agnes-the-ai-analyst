@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from src.corporate_memory.recheck_runner import RECHECK_ACTOR
 from src.corporate_memory.scope import MemoryReader
 
 pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
@@ -46,12 +47,20 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
         return decided.json()["item"]["id"]
 
     def propose(
-        domains=("md_finance",), action="create", target_id=None, conflicts=(), hint=None, title=None, extra=None
+        domains=("md_finance",),
+        action="create",
+        target_id=None,
+        conflicts=(),
+        hint=None,
+        title=None,
+        extra=None,
+        created_by=None,
     ):
         return proposals.create(
             action=action,
             subject="definition of bench",
             target_id=target_id,
+            created_by=created_by,
             payload={
                 "title": title or "definition of bench",
                 "statement": "Bench means the is_bench flag.",
@@ -1602,19 +1611,29 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     item_id = api["approve"](("md_finance",))
     retire = api["propose"](action="retire", target_id=item_id)
     conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=(item_id,))
-    recheck = api["propose"](action="update", target_id=item_id, extra={"needs_person": "recheck_failed"})
+    recheck = api["propose"](
+        action="update", target_id=item_id, created_by=RECHECK_ACTOR, extra={"needs_person": "recheck_failed"}
+    )
+    requeued = api["propose"](action="update", target_id=item_id, created_by=RECHECK_ACTOR)
+    revised = api["propose"](
+        action="update", target_id=item_id, created_by=RECHECK_ACTOR, extra={"statement": "Bench is set nightly."}
+    )
     listed = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["open_proposals"]
-    assert {(p["id"], p["role"]) for p in listed} == {
-        (retire["id"], "target"),
-        (conflict["id"], "target"),
-        (recheck["id"], "target"),
+    assert {(p["id"], p["role"], p["closes_on_retire"]) for p in listed} == {
+        (retire["id"], "target", "approve"),
+        (conflict["id"], "target", None),
+        (recheck["id"], "target", "reject"),
+        (requeued["id"], "target", "reject"),
+        (revised["id"], "target", None),
     }
     assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 200
     assert _proposal_row(retire["id"])["status"] == "applied"
     assert _proposal_row(recheck["id"])["status"] == "rejected"
+    assert _proposal_row(requeued["id"])["status"] == "rejected"
+    assert _proposal_row(revised["id"])["status"] == "drafted"
     assert _proposal_row(conflict["id"])["status"] == "drafted"
     left_open = api["propose"](action="retire", target_id=item_id)
-    late_recheck = api["propose"](action="update", target_id=item_id, extra={"needs_person": "recheck_failed"})
+    late_recheck = api["propose"](action="update", target_id=item_id, created_by=RECHECK_ACTOR)
     assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 409
     assert _proposal_row(left_open["id"])["status"] == "applied"
     assert _proposal_row(late_recheck["id"])["status"] == "rejected"

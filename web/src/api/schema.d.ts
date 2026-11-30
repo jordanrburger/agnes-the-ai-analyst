@@ -43122,6 +43122,7 @@ export interface components {
         };
         MemoryItemOpenProposalOut: {
             action: string;
+            closes_on_retire?: ("approve" | "reject") | null;
             id: string;
             role: "target" | "conflict";
             statement: string;
