@@ -203,11 +203,8 @@ Ready, not draft, once the change, its changelog fragment and your lane are
 done and the person you work for wants it shipped (unsure: draft, and ask);
 before it, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement). Then
 arm autofix and `gh pr merge <N> --merge --auto`, run `pr-next-step` after
-every push, never merge `main` into the PR just because `main` moved (the
-queue tests the merged result; on a merge conflict, merge `main` in rather than
-rebasing a pushed branch, except a release-cut PR, which follows
-`docs/RELEASING.md`), and after merge watch `release.yml` until
-`smoke-test` is green; a fired rollback: read its tracking
-issue before any push. Every step and Devin's approval:
+every push, merge `main` in only on a conflict (never a cut PR), and after
+merge watch `release.yml` until `smoke-test` is green; a fired rollback: read
+its tracking issue before any push. Every step and Devin's approval:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
 [`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue).
