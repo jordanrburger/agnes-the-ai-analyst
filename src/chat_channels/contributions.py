@@ -1166,7 +1166,8 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     except Exception as exc:
         logger.warning("contributed tool %s failed", tool.get("tool_id"), exc_info=True)
         raise ContributionError(502, "contribution_tool_failed", tool=tool_name, detail=type(exc).__name__) from exc
-    text, _data = passthrough_text(
+    text, _data = await asyncio.to_thread(
+        passthrough_text,
         result,
         tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )

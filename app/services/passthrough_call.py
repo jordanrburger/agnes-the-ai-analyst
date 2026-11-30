@@ -514,7 +514,7 @@ async def _call_passthrough(
         )
 
     with mcp_call_timings.step("normalize_ms"):
-        if ctx.reader_only:
+        if ctx.reader_only or getattr(result, "resource_text", ""):
             shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
         else:
             shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
