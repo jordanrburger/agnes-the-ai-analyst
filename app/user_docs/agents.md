@@ -663,7 +663,7 @@ or `--each-person <connection>`.
 ## The simple agents list
 
 Where your administrator has switched on the simple agents list, the list on
-[Agents](/agents) starts with Agnes, on her own above the others with a star
+[Agents](/agents) starts with {{ brand }}, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
 shows among **Chats**. Below her are your other agents in one list, ordered by
