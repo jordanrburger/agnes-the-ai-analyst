@@ -12661,6 +12661,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_builder_retired": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_builder_retired", False),
+            "hint": (
+                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
+                "edits name, schedules and data, and Advanced settings replaces the builder. OFF by default. "
+                "Takes effect on the next page load."
+            ),
+        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),
