@@ -215,7 +215,9 @@
   function failure(error, filtered, explained) {
     var code = (error && error.code) || null;
     var reason = "Data unavailable";
-    if (filtered) {
+    if (code === ROW_CAP) {
+      reason = (error && typeof error.message === "string" && error.message) || ROW_CAP_TEXT;
+    } else if (filtered) {
       if (explained) {
         reason = explained;
       } else if (NOT_APPLICABLE[code]) {
@@ -234,8 +236,16 @@
     }
     return {
       ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null,
-      reason: reason, filtered: !!filtered, notApplicable: !!NOT_APPLICABLE[code], echo: null, resultId: null
+      reason: reason, filtered: !!filtered, notApplicable: !!NOT_APPLICABLE[code], echo: null, resultId: null,
+      rowCap: code === ROW_CAP
     };
+  }
+
+  var ROW_CAP = "row_cap_exceeded";
+  var ROW_CAP_TEXT = "This query returns more rows than live data allows, so no numbers are shown.";
+
+  function capped(error) {
+    return !!(error && error.code === ROW_CAP);
   }
 
   function describeSelection(selection, echo) {
@@ -359,7 +369,7 @@
           var request = canon ? window.Agnes.run(name, runOptions(name, selection)) : window.Agnes.data(name);
           request.then(
             function (body) { resolve(normalise(body)); },
-            function (error) { resolve(canon ? failure(error, true) : normalise(null)); }
+            function (error) { resolve(canon || capped(error) ? failure(error, !!canon) : normalise(null)); }
           );
         } catch (err) {
           resolve(canon ? failure(err, true) : normalise(null));
@@ -378,7 +388,6 @@
     if (!result.ok) { return { value: null, reason: result.reason }; }
     var index = column ? result.columns.indexOf(column) : -1;
     if (index < 0) { return { value: null, reason: subject + " column is missing" }; }
-    if (result.truncated) { return { value: null, reason: "Result is truncated" }; }
     if (result.rows.length === 0) { return { value: null, reason: "Query returned no rows" }; }
     if (result.rows.length > 1) { return { value: null, reason: "Query returned more than one row" }; }
     var value = toNumber(result.rows[0][index]);
@@ -756,9 +765,6 @@
     if (result.rows.length > TABLE_ROW_LIMIT) {
       wrap.appendChild(node("div", "agnes-note", "Showing the first " + TABLE_ROW_LIMIT + " of " + result.rows.length + " rows"));
     }
-    if (result.truncated) {
-      wrap.appendChild(node("div", "agnes-note", "Truncated: the query has more rows than were returned"));
-    }
     replace(el, wrap);
   }
 
@@ -817,9 +823,6 @@
     var canvas = node("canvas");
     box.appendChild(canvas);
     wrap.appendChild(box);
-    if (result.truncated) {
-      wrap.appendChild(node("div", "agnes-note", "Truncated: the query has more rows than were returned"));
-    }
     replace(el, wrap);
     el._chart = new window.Chart(canvas, {
       type: type,
@@ -907,7 +910,7 @@
 
   function optionValues(result, column) {
     var index = result.columns.indexOf(column);
-    if (!result.ok || index < 0) { return { values: [], note: "Options unavailable" }; }
+    if (!result.ok || index < 0) { return { values: [], note: result.rowCap ? result.reason : "Options unavailable" }; }
     if (result.truncated || result.rows.length > OPTIONS_LIMIT) { return { values: [], note: "Too many options" }; }
     var values = [];
     result.rows.forEach(function (row) {

@@ -10,7 +10,7 @@ export interface DataQueriesProps {
 }
 
 const rowsText = (query: DataQuery) =>
-  query.row_count == null ? null : `${query.row_count}${query.truncated ? ' (capped)' : ''} rows`
+  query.row_count == null ? null : `${query.row_count} rows`
 
 const pagingText = (item: DataFetch) => {
   const paging = item.paging ?? null
