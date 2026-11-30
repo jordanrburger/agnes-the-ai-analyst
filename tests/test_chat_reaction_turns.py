@@ -106,6 +106,14 @@ def test_a_reaction_in_an_idle_chat_starts_one_silent_turn(tmp_path: Path, untol
                 raise BrokenPipeError
 
         live.handle.__class__ = _Broken
+        stopped = _row("👍", "Shall I email it?")
+        untold.append(stopped)
+        manager.queue_reaction_turn(s.id, _key(stopped))
+        assert manager.drop_reaction_turn(s.id)
+        await asyncio.gather(
+            *[task for task in live.tasks if task.get_name().startswith("reaction-turn:")], return_exceptions=True
+        )
+        untold.remove(stopped)
         failed = _row("🚀", "Shall I share it with Finance?")
         untold.append(failed)
         manager.queue_reaction_turn(s.id, _key(failed))

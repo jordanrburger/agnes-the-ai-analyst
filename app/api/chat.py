@@ -3595,6 +3595,8 @@ def _request_socket_turn_cancel(repo: ChatRepository, chat_id: str, user_email: 
 
 
 async def _cancel_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, user_email: str) -> str:
+    if mgr.drop_reaction_turn(chat_id):
+        return "not_running"
     if durable_turns_enabled():
         decisions = await asyncio.to_thread(_request_socket_turn_cancel, ws.app.state.chat_repo, chat_id, user_email)
         if decisions is not None:

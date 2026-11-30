@@ -1268,6 +1268,7 @@ class LiveSession:
     brain_page_told: bool = False
     reaction_turn_due: float | None = None
     reaction_batch: set[tuple[str, str, str]] = field(default_factory=set)
+    reaction_turn_id: str | None = None
     reaction_turns: dict[str, str] = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
@@ -4780,7 +4781,7 @@ class ChatManager:
             # A reconnect to a live companion re-checks the binding (B6):
             # revoked access, a moved pin or a flipped switch must not be
             # bridged by a socket that simply reattaches.
-            await self._assert_companion_ok(self._repo.get_session(chat_id), stage="attach")
+            await self._assert_companion_ok(await asyncio.to_thread(self._repo.get_session, chat_id), stage="attach")
         if (
             live is not None
             and live.state in (SessionState.ACTIVE, SessionState.PAUSED)
@@ -13675,6 +13676,20 @@ class ChatManager:
         if not any(task.get_name() == name for task in live.tasks):
             live.tasks.append(asyncio.create_task(self._reaction_turn_when_settled(live), name=name))
 
+    def drop_reaction_turn(self, chat_id: str) -> bool:
+        live = self._live.get(chat_id)
+        if live is None:
+            return False
+        name = "reaction-turn:" + chat_id
+        pending = [task for task in live.tasks if task.get_name() == name and not task.done()]
+        if not pending or (live.reaction_turn_id is not None and live.reaction_turn_id in live.turns_undone):
+            return False
+        live.reaction_turn_due = None
+        live.reaction_batch.clear()
+        for task in pending:
+            task.cancel()
+        return True
+
     async def _reaction_turn_when_settled(self, live: LiveSession) -> None:
         while live.reaction_turn_due is not None:
             wait = live.reaction_turn_due - time.monotonic()
@@ -13730,23 +13745,29 @@ class ChatManager:
         reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
         cue = {"type": "activity", "kind": "reaction", "emoji": emoji}
         turn_id = str(uuid4())
+        live.reaction_turn_id = turn_id
+        stall = asyncio.get_running_loop().call_later(
+            _REACTION_TURN_STALL_SEC,
+            functools.partial(
+                logger.warning,
+                "chat %s: reaction turn %s not delivered after %ss",
+                chat_id,
+                turn_id,
+                _REACTION_TURN_STALL_SEC,
+            ),
+        )
         try:
             if _turn_gated(live):
                 await self._companion_gate(chat_id, sender, live, stage="turn")
             await self._broadcast(live, dict(cue), offload_stamp=True)
-            delivery = asyncio.ensure_future(
-                self._deliver_local_user_message(live, "", turn_id=turn_id, sender_email=sender, reaction_keys=batch)
-            )
-            if not (await asyncio.wait({delivery}, timeout=_REACTION_TURN_STALL_SEC))[0]:
-                logger.warning(
-                    "chat %s: reaction turn %s not delivered after %ss", chat_id, turn_id, _REACTION_TURN_STALL_SEC
-                )
-            await delivery
+            await self._deliver_local_user_message(live, "", turn_id=turn_id, sender_email=sender, reaction_keys=batch)
         except BaseException:
             if not (live.turn_in_flight and live.turn_id == turn_id):
-                await self._broadcast(live, {**cue, "emoji": None}, offload_stamp=True)
+                await asyncio.shield(self._broadcast(live, {**cue, "emoji": None}, offload_stamp=True))
             raise
         finally:
+            stall.cancel()
+            live.reaction_turn_id = None
             if reserved:
                 self._release_resume_reservation(chat_id)
         if live.turn_in_flight and live.turn_id == turn_id and live.live_activity is None:
