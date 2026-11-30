@@ -342,6 +342,9 @@ def test_the_claude_account_is_kept_from_the_first_batch_that_names_an_organizat
     assert send("p2", **{"organization.id": "org-ent"})["organization_id"] == "org-ent"
     assert send("p3", **{"organization.id": "org-other"})["organization_id"] == "org-ent"
     assert send("p4")["organization_id"] == "org-ent"
+    batch = claude_prompt_batch("org-2", "hi", attrs={"user.account_uuid": "acct-1", "prompt.id": "p5"})
+    ingest("logs", batch, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "org-2")["organization_id"] is None
     assert account_kind({"organization_id": ""}) == "no_account"
     assert account_kind({"organization_id": None}) is None
 

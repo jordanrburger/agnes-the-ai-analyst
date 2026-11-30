@@ -57,11 +57,14 @@ def _os_type(resource: dict[str, Any]) -> str | None:
 
 
 def _organization_id(client: str, attrs: dict[str, Any]) -> str | None:
+    if client != claude_code.CLIENT:
+        return None
     text = as_id(attrs.get("organization.id"))
     found = (text.strip()[:64] or None) if text else None
-    if found is None and client == claude_code.CLIENT:
-        return NO_ORGANIZATION
-    return found
+    if found is not None:
+        return found
+    signed_in = any(as_id(attrs.get(key)) for key in ("user.account_uuid", "user.account_id"))
+    return None if signed_in else NO_ORGANIZATION
 
 
 def _claim(client: str, sid: str, attrs: dict[str, Any], resource: dict[str, Any]) -> SessionClaims:

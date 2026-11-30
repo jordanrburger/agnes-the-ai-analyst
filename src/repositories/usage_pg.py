@@ -230,7 +230,7 @@ _SUMMARY_UPSERT_SQL = """
       user_id              = EXCLUDED.user_id,
       uploaded_at = COALESCE(usage_session_summary.uploaded_at, EXCLUDED.uploaded_at),
       origin = COALESCE(EXCLUDED.origin, usage_session_summary.origin),
-      claude_account = CASE WHEN EXCLUDED.claude_account = '' THEN NULL
+      claude_account = CASE WHEN :claude_account_known THEN EXCLUDED.claude_account
                             ELSE COALESCE(EXCLUDED.claude_account, usage_session_summary.claude_account) END
 """
 
@@ -264,6 +264,7 @@ def _summary_params(summary: dict, processor_version: int) -> dict:
         "upat": summary.get("uploaded_at"),
         "origin": summary.get("origin"),
         "claude_account": summary.get("claude_account"),
+        "claude_account_known": "claude_account" in summary,
     }
 
 
