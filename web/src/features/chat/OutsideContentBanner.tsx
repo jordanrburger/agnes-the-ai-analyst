@@ -14,6 +14,8 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   cap: 'Earlier read',
 }
 
+const SHOWN_SOURCES = 6
+
 const SourceLine = ({ source }: { source: OutsideSource }) => {
   const kind = KIND_WORDS[source.kind] ?? 'Outside source'
   const label = source.label && source.label !== source.kind ? source.label : null
@@ -50,9 +52,16 @@ export const OutsideContentBanner = ({
         count > 0
           ? {
               summary: `What it read: ${pluralize(count, 'source')}`,
-              body: state.sources.map((source, index) => (
-                <SourceLine key={`${source.kind}:${source.label}:${index}`} source={source} />
-              )),
+              body: (
+                <>
+                  {state.sources.slice(-SHOWN_SOURCES).map((source, index) => (
+                    <SourceLine key={`${source.kind}:${source.label}:${index}`} source={source} />
+                  ))}
+                  {count > SHOWN_SOURCES && (
+                    <div>{`and ${pluralize(count - SHOWN_SOURCES, 'earlier source')}`}</div>
+                  )}
+                </>
+              ),
             }
           : undefined
       }
