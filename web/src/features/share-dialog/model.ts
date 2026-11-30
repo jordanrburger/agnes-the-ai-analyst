@@ -6,7 +6,7 @@ import {
   type SharingLevel,
 } from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
-import { endErrorMessage } from '../artifact-detail/accessEnds'
+import { endErrorMessage, hasEnded } from '../artifact-detail/accessEnds'
 
 const END_ERRORS = [
   'invalid_access_end',
@@ -78,6 +78,8 @@ export interface OpenRequest {
   linkTitle?: string | null
   publicLinks?: boolean
   instanceName?: string | null
+  linkPassword?: boolean
+  linkCollaborators?: LinkCollaborators | null
   editPeople?: boolean
 }
 
@@ -319,21 +321,45 @@ export function isEveryoneId(m: Model, id: string): boolean {
 
 const MAX_NAMED_GROUPS = 3
 
-export function savedAudience(m: Model, instanceName: string): string {
-  const words = (level: SharingLevel) => sharingTooltip(level, { instanceName }).replace(/\.$/, '')
-  if (m.audience === 'public_link') return words('public')
-  const names = [
-    ...m.granted.map((id) => groupName(m, id) ?? 'a group'),
-    ...m.locked.map((g) => g.name),
-  ]
+export interface LinkCollaborators {
+  people: number
+  groups: string[]
+}
+
+export interface LinkReach {
+  instanceName: string
+  publicLinks: boolean
+  password: boolean
+  collaborators?: LinkCollaborators | null
+}
+
+export function savedAudience(m: Model, reach: LinkReach, now = Date.now()): string {
+  const words = (level: SharingLevel) =>
+    sharingTooltip(level, { instanceName: reach.instanceName }).replace(/\.$/, '')
+  if (m.audience === 'public_link' && reach.publicLinks)
+    return reach.password ? 'Anyone with the link and the password' : words('public')
+  const live = (id: string) => !hasEnded(m.groupEndsAtOpen[endKey(m, id)], now)
+  const granted = m.granted.filter(live)
+  const locked = m.locked.filter((g) => live(g.id))
   const everyone =
     m.audience === 'everyone' ||
-    m.granted.some((id) => isEveryoneId(m, id)) ||
-    m.locked.some((g) => isEveryoneId(m, g.id))
+    granted.some((id) => isEveryoneId(m, id)) ||
+    locked.some((g) => isEveryoneId(m, g.id))
   if (everyone) return words('everyone')
+  const names = [
+    ...new Set([
+      ...granted.map((id) => groupName(m, id) ?? 'a group'),
+      ...locked.map((g) => g.name),
+      ...(reach.collaborators?.groups ?? []),
+    ]),
+  ]
+  const people =
+    m.peopleAtOpen.filter((p) => !hasEnded(p.endsAt, now)).length +
+    (reach.collaborators?.people ?? 0)
   const parts = [
     ...(names.length > MAX_NAMED_GROUPS ? [pluralize(names.length, 'group', 'groups')] : names),
-    ...(m.peopleAtOpen.length ? [pluralize(m.peopleAtOpen.length, 'person', 'people')] : []),
+    ...(people ? [pluralize(people, 'person', 'people')] : []),
+    ...(reach.collaborators === null ? ['the people who can edit it'] : []),
   ]
   return parts.length ? joinNames(['You', ...parts]) : words('private')
 }

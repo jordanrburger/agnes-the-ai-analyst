@@ -71,6 +71,8 @@ export function ArtifactPanels({
           title: title || artifact.title || 'Untitled artifact',
           editPeople: true,
           linkUrl: artifact.share_url ?? artifact.url ?? null,
+          linkPassword: Boolean(artifact.has_password),
+          publicLinks: bootstrap.artifacts?.public_links !== false,
           linkTitle: title || artifact.title || 'Untitled artifact',
         }}
         extraDirty={extraDirty}

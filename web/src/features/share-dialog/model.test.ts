@@ -340,20 +340,43 @@ describe('access end dates in the artifact dialog', () => {
 describe('saved audience for Copy link', () => {
   const open = (resourceType: string, state: Parameters<typeof newModel>[2]) =>
     newModel({ resourceType, resourceId: 'r1' }, GROUPS, state)
+  const reach = { instanceName: 'Agnes', publicLinks: true, password: false }
+  const PAST = '2026-01-01T00:00:00Z'
 
-  it('names saved groups and people, never the draft', () => {
+  it('describes the saved audience, never the draft', () => {
     const m = open('artifact', { group_ids: ['g_fin'], users: [{ user_id: 'u1', name: 'Ann' }] })
     const draft = applyAct(addGroup(m, 'g_legal'), 'remove', 'g_fin')
-    expect(savedAudience(draft, 'Agnes')).toBe('You, Finance and 1 person')
+    expect(savedAudience(draft, reach)).toBe(savedAudience(m, reach))
   })
 
-  it.each([
-    ['data_app', {}, 'Only the owner can open it'],
-    ['data_app', { group_ids: ['g_dp', 'g_fin', 'g_legal', 'g_emea'] }, 'You and 4 groups'],
-    ['data_app', { group_ids: ['everyone'] }, 'Everyone signed in to Agnes'],
-    ['artifact', { audience: 'everyone' }, 'Everyone signed in to Agnes'],
-    ['artifact', { audience: 'public_link' }, 'Anyone with the link'],
-  ])('describes a saved %s audience %j', (type, state, words) => {
-    expect(savedAudience(open(type, state), 'Agnes')).toBe(words)
+  it('leaves out grants whose access has ended', () => {
+    const only = open('artifact', { group_ids: ['g_fin'] })
+    const ended = open('artifact', {
+      group_ids: ['g_fin', 'g_legal', 'everyone'],
+      users: [{ user_id: 'u1', name: 'Ann', ends_at: PAST }],
+      group_ends: { g_legal: { ends_at: PAST }, everyone: { ends_at: PAST } },
+    })
+    expect(savedAudience(ended, reach)).toBe(savedAudience(only, reach))
+  })
+
+  it('counts a data app collaborator as someone who can open the link', () => {
+    const app = open('data_app', {})
+    const withEditors = savedAudience(app, {
+      ...reach,
+      collaborators: { people: 0, groups: ['Ops'] },
+    })
+    expect(withEditors).toContain('Ops')
+    expect(savedAudience(app, { ...reach, collaborators: null })).not.toBe(
+      savedAudience(app, { ...reach, collaborators: { people: 0, groups: [] } }),
+    )
+  })
+
+  it('names what a public link really needs on this instance', () => {
+    const link = open('artifact', { audience: 'public_link', group_ids: ['g_fin'] })
+    const grantsOnly = open('artifact', { group_ids: ['g_fin'] })
+    expect(savedAudience(link, { ...reach, password: true })).not.toBe(savedAudience(link, reach))
+    expect(savedAudience(link, { ...reach, publicLinks: false })).toBe(
+      savedAudience(grantsOnly, reach),
+    )
   })
 })

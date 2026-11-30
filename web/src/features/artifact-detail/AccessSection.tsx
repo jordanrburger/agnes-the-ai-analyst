@@ -221,6 +221,8 @@ export function AccessSection({
             title: artifact.title ?? '',
             editPeople: true,
             linkUrl: artifact.share_url ?? artifact.url ?? null,
+            linkPassword: Boolean(artifact.has_password),
+            publicLinks,
             linkTitle: artifact.title || 'Untitled artifact',
           }}
           extraDirty={extraDirty}

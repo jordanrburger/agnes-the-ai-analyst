@@ -321,9 +321,14 @@ export function ShareDialog({
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
-  const instanceName = useMemo(
-    () => request.instanceName || currentInstanceName(),
-    [request.instanceName],
+  const linkReach = useMemo(
+    () => ({
+      instanceName: request.instanceName || currentInstanceName(),
+      publicLinks: request.publicLinks ?? false,
+      password: Boolean(request.linkPassword),
+      collaborators: request.linkCollaborators,
+    }),
+    [request.instanceName, request.publicLinks, request.linkPassword, request.linkCollaborators],
   )
   const hasExtra = Boolean(extra)
   const rows = useMemo(
@@ -1111,7 +1116,7 @@ export function ShareDialog({
                 }
                 onClick={() => {
                   if (!model) return
-                  const copied = copiedLinkMessage(savedAudience(model, instanceName), unsaved)
+                  const copied = copiedLinkMessage(savedAudience(model, linkReach), unsaved)
                   void (request.linkTitle === undefined
                     ? copyText(request.linkUrl ?? '', { copied })
                     : copyTitledLink(request.linkUrl ?? '', request.linkTitle, { copied }))

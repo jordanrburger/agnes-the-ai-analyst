@@ -10,9 +10,8 @@ import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
-import { ShareDialog } from '../share-dialog/ShareDialog'
+import { DataAppShareDialog } from './DataAppShareDialog'
 import { dataAppDetailApi } from './api'
-import { CollaboratorsEditor } from './collaborators'
 import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
 import { canOpenApp, needsStandaloneOpen } from '../artifacts-filters/appRows'
@@ -261,18 +260,13 @@ export function useDataAppHeaderActions(
   const trashFlow = trashEnabled && !app.is_draft
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
   const shareDialog = sharing ? (
-    <ShareDialog
+    <DataAppShareDialog
       api={api}
-      request={{
-        resourceType: 'data_app',
-        resourceId: app.slug,
-        title: app.name,
-        linkUrl:
-          shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null,
-      }}
+      app={app}
+      linkUrl={
+        shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null
+      }
       onClose={() => setSharing(false)}
-      onDeclinesSeen={() => undefined}
-      extra={app.is_draft ? undefined : <CollaboratorsEditor api={api} slug={app.slug} />}
       onSaved={() => {
         setSharing(false)
         void invalidate()

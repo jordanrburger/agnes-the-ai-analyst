@@ -11,6 +11,7 @@ import {
   endText,
   endedText,
   extendsEnd,
+  hasEnded,
   sameEnd,
   type EndChange,
 } from './accessEnds'
@@ -183,24 +184,27 @@ export function audienceEndChanges(
   if (!label || sameEnd(was, ends)) return []
   return [`${label}: ${ends ? endSummary(ends) : 'No end date'}`]
 }
+const inEffect = (draft: SharingDraft, grant: SharingGrant): boolean =>
+  !grant.removed && !hasEnded(grantEnd(draft, grant))
 export function sharingSummary(draft: SharingDraft, brand = 'this instance'): string {
-  const broad = draft.grants.some((g) => !g.removed && g.isEveryone)
-  const audience =
-    draft.audience === 'public'
-      ? sharingTooltip('public', { instanceName: brand }).replace(/\.$/, '')
-      : draft.audience === 'everyone' || broad
-        ? sharingTooltip('everyone', { instanceName: brand }).replace(/\.$/, '')
-        : draft.grants.some((g) => !g.removed)
-          ? 'You and the listed people and groups'
-          : sharingTooltip('private', { instanceName: brand }).replace(/\.$/, '')
-  const ends =
-    draft.audience === 'public'
-      ? endSummary(draft.publicEndsAt)
-      : draft.audience === 'everyone'
-        ? endSummary(draft.everyoneEndsAt)
-        : ''
+  const live = draft.grants.filter((g) => inEffect(draft, g))
+  const broad = live.some((g) => g.isEveryone)
+  const publicLive = draft.audience === 'public' && !hasEnded(draft.publicEndsAt)
+  const everyoneLive = draft.audience === 'everyone' && !hasEnded(draft.everyoneEndsAt)
+  const audience = publicLive
+    ? sharingTooltip('public', { instanceName: brand }).replace(/\.$/, '')
+    : everyoneLive || broad
+      ? sharingTooltip('everyone', { instanceName: brand }).replace(/\.$/, '')
+      : live.length > 0
+        ? 'You and the listed people and groups'
+        : sharingTooltip('private', { instanceName: brand }).replace(/\.$/, '')
+  const ends = publicLive
+    ? endSummary(draft.publicEndsAt)
+    : everyoneLive
+      ? endSummary(draft.everyoneEndsAt)
+      : ''
   const password =
-    draft.audience === 'public' &&
+    publicLive &&
     (draft.passwordMode === 'set' || (draft.passwordMode === 'keep' && draft.hasPassword))
   return `${audience}${ends ? ` · ${ends}` : ''}${password ? ' · password required' : ''}${draft.audience === 'private' && broad ? ' (Everyone group still has access)' : ''}`
 }
