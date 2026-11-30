@@ -13,6 +13,7 @@ const handlers = () => ({
   onRename: vi.fn(),
   onDone: vi.fn(),
   onDelete: vi.fn(),
+  onMain: vi.fn(),
 })
 
 const labels = (items: { label: string }[]) => items.map((item) => item.label)
@@ -30,7 +31,12 @@ describe('topic menu', () => {
   it('offers rename, done and delete in an open topic', () => {
     const h = handlers()
     const input = { topicsOn: true, kind: 'topic' as const, closed: false, ...h }
-    expect(labels(topicMenuHead(input))).toEqual(['New topic', 'Rename topic…', 'Mark done'])
+    expect(labels(topicMenuHead(input))).toEqual([
+      'New topic',
+      'Back to main conversation',
+      'Rename topic…',
+      'Mark done',
+    ])
     const tail = topicMenuTail(input)
     expect(labels(tail)).toEqual(['Delete topic…'])
     expect(tail[0]).toMatchObject({ danger: true, separator: true })
@@ -38,8 +44,17 @@ describe('topic menu', () => {
 
   it('offers only New topic and delete in a done topic', () => {
     const input = { topicsOn: true, kind: 'topic' as const, closed: true, ...handlers() }
-    expect(labels(topicMenuHead(input))).toEqual(['New topic'])
+    expect(labels(topicMenuHead(input))).toEqual(['New topic', 'Back to main conversation'])
     expect(labels(topicMenuTail(input))).toEqual(['Delete topic…'])
+  })
+
+  it('goes back to the main conversation from a topic', () => {
+    const h = handlers()
+    const back = topicMenuHead({ topicsOn: true, kind: 'topic', closed: false, ...h }).find(
+      (item) => item.label === 'Back to main conversation',
+    )
+    back?.onSelect?.()
+    expect(h.onMain).toHaveBeenCalled()
   })
 
   it('offers nothing when topics are off', () => {

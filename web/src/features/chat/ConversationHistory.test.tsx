@@ -94,5 +94,6 @@ describe('ConversationHistory with topics', () => {
     expect(onPickTopic).toHaveBeenCalledWith('t1')
     await userEvent.click(await screen.findByRole('button', { name: 'Conversation history' }))
     expect(await screen.findByRole('menuitem', { name: /Q3 close/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Main conversation' })).toBeInTheDocument()
   })
 })

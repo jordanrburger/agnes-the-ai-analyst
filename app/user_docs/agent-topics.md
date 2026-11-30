@@ -30,7 +30,7 @@ When a matter is resolved, mark its topic done. A done topic leaves your list an
 
 Topics stay out of the way until you start one. On [Agents](/agents), the conversation's **⋯** menu, and the same **⋯** on the agent's row in the list, start with **New topic**. It opens the topic at once: there is no title to type. The topic is called *New topic* until its first answer, then it is named from what you asked, the same way chats are named. **Rename topic…** in the topic's **⋯** changes the name, and a name you give is never replaced. If you are at the limit, you are told to mark one done first.
 
-Your open topics with an agent show indented under it in the Agents list while that agent is open, and in the conversation history menu (the clock button in the conversation's header), with your done topics after them. Selecting a topic opens it next to the agent's panel and marks it read. A topic you have not read is bold with a dot. A topic shows **Back to main conversation** at the top.
+Your open topics with an agent show indented under it in the Agents list while that agent is open, and in the conversation history menu (the clock button in the conversation's header), with your done topics after them. Selecting a topic opens it next to the agent's panel and marks it read. A topic you have not read is bold with a dot. Inside a topic, the conversation's **⋯** menu has **Back to main conversation**, and the conversation history menu lists the main conversation under that name.
 
 In a topic, the **⋯** menu offers **New topic**, **Rename topic…**, **Mark done** and **Delete topic…**; marking done is refused while the agent is still answering, so try again when the answer is done. A done topic shows **This topic is done** with **Reopen**, and you cannot write until you reopen it. If a done topic is the one you wrote in from another tab, the same notice appears.
 
@@ -38,7 +38,7 @@ Where the navigation has an **Agents** section, your topics with each agent also
 
 ## Continuing from an answer
 
-To follow a side question without derailing the conversation, open the **⋯** under a finished answer and choose **Continue from here (new topic)**. A new topic opens with the conversation up to and including that answer, followed by a line **Continued from …** with **View** to go back. The agent knows that context from its first reply. The original conversation does not change. It works from your main conversation and from any topic, also a done one, as long as the answer has finished. A conversation held back as sensitive cannot be continued this way.
+To follow a side question without derailing the conversation, choose **Continue from here (new topic)** under a finished answer (among the answer's buttons, or in its **⋯** menu in the new look). A new topic opens with the conversation up to and including that answer, followed by a line **Continued from …** with **View** to go back. The agent knows that context from its first reply. The original conversation does not change. It works from your main conversation and from any topic, also a done one, as long as the answer has finished. A conversation held back as sensitive cannot be continued this way.
 
 The copied messages cost nothing: they carry no tokens or spend, and they are not read again by the analysis that learns from your corrections.
 

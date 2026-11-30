@@ -104,7 +104,7 @@ export function ConversationHistory({
         {items.map((item) => (
           <DropdownMenu.Item key={item.id} onSelect={() => onPick(item)}>
             <span style={ROW}>
-              {historyLabel(item)}
+              {item.live && hasTopics ? 'Main conversation' : historyLabel(item)}
               {item.id === currentId ? <CheckIcon aria-hidden size={14} /> : null}
             </span>
           </DropdownMenu.Item>

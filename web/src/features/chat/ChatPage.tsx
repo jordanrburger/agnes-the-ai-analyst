@@ -710,12 +710,13 @@ export const ChatPage = ({
   const identityPending = chatId !== null && !row && !railRow && sessions.isPending
   const askedFirst = lastUserText(session.state)
   const askedTitle = handoff ?? (askedFirst.length === 1 ? askedFirst[0] : undefined)
-  const knownTitle =
-    session.state.title ??
-    topic.data?.title ??
-    row?.title ??
-    sessionTitle ??
-    (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined)
+  const knownTitle = isTopic
+    ? (session.state.title ?? topic.data?.title ?? row?.title ?? undefined)
+    : (session.state.title ??
+      topic.data?.title ??
+      row?.title ??
+      sessionTitle ??
+      (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined))
   const untitledTopic = isTopic && !knownTitle && topic.data !== undefined
   const title = untitledTopic ? topicTitle(null) : (knownTitle ?? 'Untitled chat')
   const headerTitle = untitledTopic ? title : (knownTitle ?? (titlePending ? '' : title))
@@ -1759,6 +1760,7 @@ export const ChatPage = ({
         },
       ),
     onDelete: () => setDeletingTopic(true),
+    onMain: openMainConversation,
   }
   const pageMenu = host && pageAgent ? agentPageMenu(pageAgent, host.actions) : []
   const menuItems: OverflowMenuItem[] = chatId
@@ -2107,6 +2109,7 @@ export const ChatPage = ({
                       embeddedAgent,
                       title: headerTitle,
                       agentLabel: agent.label,
+                      topic: isTopic,
                     })
               }
               showChip={
@@ -2573,7 +2576,7 @@ export const ChatPage = ({
           <ConfirmAction
             open
             title="Delete this topic?"
-            body={`${title} and its messages are deleted for good. To keep them, mark the topic done instead.`}
+            body={`“${title}” and its messages are deleted for good. To keep them, mark the topic done instead.`}
             confirmLabel="Delete topic"
             cancelLabel="Cancel"
             tone="danger"

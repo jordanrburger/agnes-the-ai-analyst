@@ -12,6 +12,7 @@ import {
   StatusMark,
 } from '../../patterns'
 import { conversationApi, DONE_TOPICS_KEY } from '../agent-conversation/api'
+import { topicTitle } from '../chat/topicMenu'
 import type { TopicItem } from '../agent-conversation/model'
 import { useLookNext } from '../../patterns/look'
 import { useUrlSearchTerm } from '../../patterns/listState'
@@ -43,7 +44,7 @@ function TopicRow({
   onOpen: (sessionId: string) => void
   actions: TopicActions
 }) {
-  const title = topic.title || 'Untitled topic'
+  const title = topicTitle(topic.title)
   const unread = topic.unread && !done
   return (
     <ListRow
@@ -108,7 +109,7 @@ export function TopicTree({
   const allDone = done.data ?? []
   const [hiddenFor, setHiddenFor] = useState<string | null>(null)
   const needle = term.trim()
-  const hit = (t: TopicItem) => matchesAllTerms(t.title || 'Untitled topic', needle)
+  const hit = (t: TopicItem) => matchesAllTerms(topicTitle(t.title), needle)
   const open = allOpen.filter(hit)
   const doneTopics = allDone.filter(hit)
   const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)

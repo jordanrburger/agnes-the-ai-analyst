@@ -12,11 +12,14 @@ export interface TopicMenuInput {
   onRename: () => void
   onDone: () => void
   onDelete: () => void
+  onMain: () => void
 }
 
 export function topicMenuHead(input: TopicMenuInput): OverflowMenuItem[] {
   if (!input.topicsOn || (input.kind !== 'main' && input.kind !== 'topic')) return []
   const items: OverflowMenuItem[] = [{ label: 'New topic', onSelect: input.onNew }]
+  if (input.kind === 'topic')
+    items.push({ label: 'Back to main conversation', onSelect: input.onMain })
   if (input.kind === 'topic' && !input.closed) {
     items.push(
       { label: 'Rename topic…', onSelect: input.onRename, keepFocus: true },
