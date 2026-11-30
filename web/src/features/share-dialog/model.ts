@@ -349,8 +349,8 @@ export const ownerWord = (owner?: ShareOwner | null): string =>
   owner?.you ? 'You' : owner?.name || 'the owner'
 
 export function savedAudience(m: Model, reach: LinkReach, now = Date.now()): string {
-  const words = (level: SharingLevel) =>
-    sharingTooltip(level, { instanceName: reach.instanceName }).replace(/\.$/, '')
+  const words = (level: SharingLevel, ownerName?: string) =>
+    sharingTooltip(level, { instanceName: reach.instanceName, ownerName }).replace(/\.$/, '')
   if (m.audience === 'public_link' && reach.publicLinks)
     return reach.password ? 'Anyone with the link and the password' : words('public')
   const live = (id: string) => !hasEnded(m.groupEndsAtOpen[endKey(m, id)], now)
@@ -380,7 +380,8 @@ export function savedAudience(m: Model, reach: LinkReach, now = Date.now()): str
     ...(people ? [pluralize(people, 'person', 'people')] : []),
     ...(reach.collaborators === null ? ['the people who can edit it'] : []),
   ]
-  return parts.length ? joinNames([ownerWord(reach.owner), ...parts]) : words('private')
+  if (parts.length) return joinNames([ownerWord(reach.owner), ...parts])
+  return words('private', reach.owner?.you ? undefined : reach.owner?.name)
 }
 
 export type Tone = 'neutral' | 'info' | 'warn' | 'danger'

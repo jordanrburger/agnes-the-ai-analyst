@@ -387,6 +387,13 @@ describe('saved audience for Copy link', () => {
     expect(asOwner).not.toContain('Alice')
     expect(asEditor).toContain('Alice')
     expect(asEditor).not.toContain('You')
+    const solo = open('artifact', {})
+    expect(savedAudience(solo, { ...reach, owner: { name: 'Alice', you: false } })).toContain(
+      'Alice',
+    )
+    expect(savedAudience(solo, { ...reach, owner: { name: 'Alice', you: true } })).not.toContain(
+      'Alice',
+    )
   })
 
   it('names what a public link really needs on this instance', () => {
