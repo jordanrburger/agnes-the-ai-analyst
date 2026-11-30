@@ -11,8 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { ApiClient } from '../../api/client'
-import { readBootstrap } from '../../bootstrap'
-import { ConfirmAction, Note, Segmented, SidePanel, StateView } from '../../patterns'
+import { ConfirmAction, Note, SidePanel, StateView } from '../../patterns'
 import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
@@ -30,7 +29,8 @@ import { RUN_KEY } from './keys'
 import { computePasses, openPass } from './passes'
 import { PassedBetweenSteps } from './PassedBetweenSteps'
 import { stepTitles, summarizeSteps } from './present'
-import { runLanes, useLaneMode, type LaneMode } from './runLanes'
+import { LaneSwitch } from './LaneSwitch'
+import { runLanes, useLaneMode, viewerOf } from './runLanes'
 import { isOpen, sentBackSteps } from './runs'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard } from './StepCard'
@@ -50,14 +50,6 @@ const FlowDiagram = lazy(() =>
 
 const POLL_MS = 4000
 
-function viewerOf(): { name: string | null; email: string | null } | undefined {
-  try {
-    const user = readBootstrap().user
-    return { name: user.name, email: user.email }
-  } catch {
-    return undefined
-  }
-}
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 export const NO_RUN = '__no_run__'
 
@@ -441,40 +433,6 @@ export function RunOverlayDiagram({
           />
         )}
       </SidePanel>
-    </div>
-  )
-}
-
-function LaneSwitch({
-  mode,
-  onPick,
-  unsupported,
-}: {
-  mode: LaneMode
-  onPick: (mode: LaneMode) => void
-  unsupported: boolean
-}) {
-  return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-      <span className="tw:text-xs tw:text-muted-foreground" aria-hidden>
-        Lanes
-      </span>
-      <Segmented
-        type="single"
-        size="small"
-        aria-label="Lanes"
-        value={mode}
-        onValueChange={(next: string) => next && onPick(next as LaneMode)}
-      >
-        <Segmented.Item value="who">By who</Segmented.Item>
-        <Segmented.Item value="kind">By kind</Segmented.Item>
-        <Segmented.Item value="none">No lanes</Segmented.Item>
-      </Segmented>
-      {unsupported && (
-        <span className="tw:text-xs tw:text-muted-foreground">
-          Lanes are not drawn for workflows with loops or branches yet.
-        </span>
-      )}
     </div>
   )
 }

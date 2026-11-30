@@ -154,6 +154,7 @@ const LANE_GAP = 44
 const LANE_TURN = 12
 export const COMPACT_CARD: readonly [number, number] = [128, 42]
 export const COMPACT_DOT = 24
+const COMPACT_GROUP_MIN = 128
 const COMPACT_LANE = { label: 200, pad: 6, gap: 26 } as const
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
@@ -208,7 +209,7 @@ export function nodeSize(
 }
 
 export function isDot(spec: Pick<FlowNodeSpec, 'shape'> & { tone?: FlowTone }): boolean {
-  return spec.shape === 'pill' || spec.shape === 'end' || spec.tone === 'trigger'
+  return spec.shape === 'end' || spec.tone === 'trigger'
 }
 
 export function shortLabel(text: string, narrow: boolean): string {
@@ -279,6 +280,12 @@ export function buildElkGraph(
         layoutOptions: {
           'elk.padding': GROUP_PADDING,
           'elk.direction': vertical ? 'DOWN' : 'RIGHT',
+          ...(compact
+            ? {
+                'elk.nodeSize.constraints': 'MINIMUM_SIZE',
+                'elk.nodeSize.minimum': `(${COMPACT_GROUP_MIN}, 0)`,
+              }
+            : {}),
         },
         children: kids.map(build),
       }
@@ -416,9 +423,7 @@ export async function layoutFlow(
 }
 
 export function supportsLaneRows(nodes: readonly FlowNodeSpec[]): boolean {
-  return nodes.every(
-    (node) => node.shape !== 'group' && node.shape !== 'slot' && node.parent === undefined,
-  )
+  return nodes.every((node) => node.shape !== 'group' && node.parent === undefined)
 }
 
 export function laneRows(

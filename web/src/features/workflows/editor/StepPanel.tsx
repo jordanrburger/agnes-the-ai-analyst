@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { SidePanel, type OverflowMenuItem } from '../../../patterns'
 import type { FormSections } from '../../../patterns/FormPage'
-import { stepKind, str } from '../present'
+import { stepKind, str, type Obj } from '../present'
 import type { ContractView, EditorCatalogue, WorkflowCheck } from '../types'
 import type { BindingTools } from './BindingsSection'
 import { catalogueKind, type AppJobChoices } from './fields'
@@ -21,6 +21,21 @@ import {
 } from './StepFields'
 
 export { targetKey, type PanelTarget, type StepPanelEditor } from './StepFields'
+
+export function stepKindWords(
+  target: PanelTarget,
+  body: Obj,
+  catalogue: EditorCatalogue | undefined,
+  contracts: ReadonlyMap<string, ContractView>,
+): string {
+  if (target.kind !== 'step') return PANEL_WORDS[target.kind].subtitle
+  const kind = catalogueKind(stepKind(body))
+  const contract = contracts.get(str(body.call) || str(body.action))
+  const kindLabel = catalogue?.kinds[kind]?.label ?? 'Step'
+  if (kind === 'call' || stepKind(body) === 'call')
+    return contract?.service ? `${contract.service} action` : 'Action'
+  return /\b(step|action)$/i.test(kindLabel) ? kindLabel : `${kindLabel} step`
+}
 
 export function StepPanel({
   target,
@@ -80,20 +95,10 @@ export function StepPanel({
     () => (stepName === null ? definition : stepsOf(definition).get(stepName)),
     [definition, stepName],
   )
-  const kind = stepName !== null && body ? catalogueKind(stepKind(body)) : null
   if (!body) return null
   const words = part === null ? null : PANEL_WORDS[part]
   const heading = headingOf(target, body)
-  const contract = contracts.get(str(body.call) || str(body.action))
-  const kindLabel = kind !== null ? (catalogue?.kinds[kind]?.label ?? 'Step') : null
-  const kindWords =
-    kind === 'call' || (kind !== null && stepKind(body) === 'call')
-      ? contract?.service
-        ? `${contract.service} action`
-        : 'Action'
-      : kindLabel && /\b(step|action)$/i.test(kindLabel)
-        ? kindLabel
-        : `${kindLabel} step`
+  const kindWords = stepKindWords(target, body, catalogue, contracts)
   const subtitle = stepName === null ? words?.subtitle : <span title={stepName}>{kindWords}</span>
   return (
     <SidePanel

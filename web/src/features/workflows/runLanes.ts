@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { readBootstrap } from '../../bootstrap'
 import { supportsLaneRows, type FlowLane, type FlowNodeSpec } from '../../patterns/flowLayout'
 import { WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { findBody } from './passes'
@@ -20,6 +21,15 @@ function readLaneMode(): LaneMode {
     return parseLaneMode(window.localStorage.getItem(LANE_MODE_KEY))
   } catch {
     return DEFAULT_LANE_MODE
+  }
+}
+
+export function viewerOf(): { name: string | null; email: string | null } | undefined {
+  try {
+    const user = readBootstrap().user
+    return { name: user.name, email: user.email }
+  } catch {
+    return undefined
   }
 }
 
@@ -69,8 +79,9 @@ export function runLanes(input: {
   agentRuns?: Readonly<Record<string, AgentRunRef>>
   starter?: string | null
   viewer?: { name?: string | null; email?: string | null }
+  design?: boolean
 }): RunLanes {
-  const { mode, model, definition, steps = [], agentRuns, starter, viewer } = input
+  const { mode, model, definition, steps = [], agentRuns, starter, viewer, design = false } = input
   const mine = new Set(
     [viewer?.name, viewer?.email]
       .filter((v): v is string => Boolean(v))
@@ -85,7 +96,7 @@ export function runLanes(input: {
   }
   if (mode === 'kind') {
     const nodes = model.nodes.map((node) => ({ ...node, lane: node.lane ?? 'actions' }))
-    return { rows: true, lanes: [...WORKFLOW_LANES], nodes }
+    return { rows: true, lanes: [...WORKFLOW_LANES], nodes: slotsFollow(nodes, model) }
   }
   const lanes = new Map<string, FlowLane>()
   const place = (lane: FlowLane): string => {
@@ -97,8 +108,12 @@ export function runLanes(input: {
   const laneFor = (node: FlowNodeSpec, index: number): string => {
     const meta = model.info.get(node.id)
     if (index === 0 && !meta?.stepKey) {
-      return starter ? place(person(starter, 'Starter')) : place(AGNES)
+      if (starter) return place(person(starter, 'Starter'))
+      if (design && node.lane === 'people' && viewer)
+        return place({ id: 'person:you', label: 'You', color: 'violet', glyph: 'person' })
+      return place(AGNES)
     }
+    if (node.shape === 'slot') return ''
     const key = meta?.stepKey
     const body = key ? findBody(definition, key) : null
     if (!key || !body) return place(AGNES)
@@ -147,5 +162,15 @@ export function runLanes(input: {
     return place(AGNES)
   }
   const nodes = model.nodes.map((node, index) => ({ ...node, lane: laneFor(node, index) }))
-  return { rows: true, lanes: [...lanes.values()], nodes }
+  return { rows: true, lanes: [...lanes.values()], nodes: slotsFollow(nodes, model) }
+}
+
+function slotsFollow(nodes: FlowNodeSpec[], model: DiagramModel): FlowNodeSpec[] {
+  const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
+  return nodes.map((node) => {
+    if (node.shape !== 'slot') return node
+    const from = model.edges.find((edge) => edge.to === node.id)?.from
+    const lane = from ? laneOf.get(from) : undefined
+    return lane ? { ...node, lane } : node
+  })
 }

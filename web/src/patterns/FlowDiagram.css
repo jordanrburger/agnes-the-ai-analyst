@@ -845,3 +845,34 @@ a.flow-diagram__node:focus-visible {
   gap: 10px;
   padding: 0 14px;
 }
+
+.flow-diagram__chip[data-state='plain'][data-lane] {
+  --chip-ink: var(--lane-ink);
+}
+
+:root[data-theme='dark'] .flow-diagram__chip[data-state='plain'][data-lane] {
+  --chip-ink: var(--lane-ink-dark);
+}
+
+.flow-diagram__chip[data-menu] {
+  padding-right: 26px;
+}
+
+.flow-diagram__chip ~ .flow-diagram__menu {
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+}
+
+@media (hover: hover) {
+  .react-flow__node:not(:hover, :focus-within)
+    .flow-diagram__chip:not([data-selected])
+    ~ .flow-diagram__menu {
+    opacity: 0;
+  }
+}
+
+.flow-diagram__chip ~ .flow-diagram__problem {
+  top: -9px;
+  left: 8px;
+}

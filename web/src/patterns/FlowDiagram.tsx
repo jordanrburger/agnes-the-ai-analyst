@@ -346,7 +346,7 @@ function ProblemMark({ problem }: { problem: FlowProblem }) {
   )
 }
 
-export type RunState = 'done' | 'running' | 'failed' | 'needs' | 'stopped' | 'pending'
+export type RunState = 'done' | 'running' | 'failed' | 'needs' | 'stopped' | 'pending' | 'plain'
 
 export function runStateOf(status: FlowStatus | undefined): RunState {
   if (!status || status.skipped) return 'pending'
@@ -460,7 +460,7 @@ function CardNode({ data }: NodeProps<FlowCard>) {
     `flow-diagram__node--${spec.shape}`,
     compact ? (dot ? 'flow-diagram__dot' : 'flow-diagram__chip') : null,
   ].filter(Boolean)
-  const state = compact ? runStateOf(status) : undefined
+  const state = compact ? (unreached || status ? runStateOf(status) : 'plain') : undefined
   const label = describe(spec, status, inLane, problem)
   const common = {
     className: classes.join(' '),
@@ -677,6 +677,7 @@ const STATE_STROKE: Record<RunState, string> = {
   needs: 'var(--ds-accent-warn-ink)',
   stopped: 'var(--ds-text-secondary)',
   pending: 'var(--ds-text-muted)',
+  plain: 'var(--ds-text-muted)',
 }
 
 const DROP_STROKE: Record<Exclude<DropMark, undefined>, CSSProperties> = {
@@ -1563,6 +1564,16 @@ function pinnedViewport(layout: FlowLayout, width: number): { x: number; y: numb
   return { x: (width - layout.width * zoom) / 2, y: PINNED_PAD, zoom }
 }
 
+const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '])
+const INTENT_MS = 800
+
+function editable(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  )
+}
+
 const REVEAL_GAP = 24
 const CARD_OFFSET = 12
 const PINNED_PAD = 20
@@ -1639,6 +1650,43 @@ function SelectedCardView({
   }, [close])
   useEffect(() => {
     ref.current?.focus({ preventScroll: true })
+  }, [nodeId])
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let intent = -Infinity
+    const mark = () => {
+      intent = performance.now()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.key) && !editable(event.target)) mark()
+    }
+    const onScroll = () => {
+      if (performance.now() - intent < INTENT_MS) return
+      const focused = document.activeElement
+      if (!(focused instanceof HTMLElement) || focused === el || !el.contains(focused)) return
+      if (!editable(focused)) return
+      const box = focused.getBoundingClientRect()
+      const area = el.getBoundingClientRect()
+      if (box.top >= area.top && box.bottom <= area.bottom) return
+      const shift = box.top < area.top ? box.top - area.top : box.bottom - area.bottom
+      el.scrollTo({ top: el.scrollTop + shift, behavior: 'instant' })
+    }
+    el.addEventListener('wheel', mark, { passive: true })
+    el.addEventListener('touchmove', mark, { passive: true })
+    const onPress = (event: PointerEvent) => {
+      if (event.target === el) mark()
+    }
+    el.addEventListener('pointerdown', onPress)
+    el.addEventListener('keydown', onKey)
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      el.removeEventListener('wheel', mark)
+      el.removeEventListener('touchmove', mark)
+      el.removeEventListener('pointerdown', onPress)
+      el.removeEventListener('keydown', onKey)
+      el.removeEventListener('scroll', onScroll)
+    }
   }, [nodeId])
   useEffect(() => {
     if (!still) return
