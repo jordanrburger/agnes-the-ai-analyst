@@ -9,6 +9,7 @@ import typer
 
 from cli.auth_errors import classify_401, emit, response_request
 from cli.client import api_delete, api_get, api_post, error_detail, error_detail_object
+from cli.lib.terminal_text import terminal_plain
 from src.plain_text import to_plain_text
 
 token_app = typer.Typer(help="Personal access tokens (long-lived CLI/CI auth)")
@@ -138,6 +139,10 @@ def revoke(
     typer.echo(f"Revoked token {match['id']} ({match['name']})")
 
 
+def _setup_bundle_terminal_line(value: str) -> str:
+    return to_plain_text(terminal_plain(value))
+
+
 @setup_bundle_app.command("list")
 def list_setup_bundles(as_json: bool = typer.Option(False, "--json", help="Print JSON")):
     """List your Cowork setup bundles that can still be exchanged.
@@ -146,7 +151,7 @@ def list_setup_bundles(as_json: bool = typer.Option(False, "--json", help="Print
     """
     resp = api_get("/api/user/setup-tokens")
     if resp.status_code != 200:
-        typer.echo(f"Could not list Cowork setup bundles: {to_plain_text(error_detail(resp))}", err=True)
+        typer.echo(f"Could not list Cowork setup bundles: {_setup_bundle_terminal_line(error_detail(resp))}", err=True)
         raise typer.Exit(1)
     rows = resp.json()
     if as_json:
@@ -155,7 +160,9 @@ def list_setup_bundles(as_json: bool = typer.Option(False, "--json", help="Print
     if rows:
         typer.echo(f"{'ID':36s}  {'CREATED':32s}  EXPIRES")
         for bundle in rows:
-            ident, created, expires = (to_plain_text(bundle[key]) for key in ("id", "created_at", "expires_at"))
+            ident, created, expires = (
+                _setup_bundle_terminal_line(bundle[key]) for key in ("id", "created_at", "expires_at")
+            )
             typer.echo(f"{ident:36s}  {created:32s}  {expires}")
     else:
         typer.echo("No Cowork setup bundles are waiting to be exchanged.")
@@ -178,7 +185,9 @@ def revoke_setup_bundle(bundle_id: UUID = typer.Argument(..., help="Full bundle 
         typer.echo(token_hint, err=True)
         raise typer.Exit(1)
     if resp.status_code != 204:
-        typer.echo(f"Could not revoke the Cowork setup bundle: {to_plain_text(error_detail(resp))}", err=True)
+        typer.echo(
+            f"Could not revoke the Cowork setup bundle: {_setup_bundle_terminal_line(error_detail(resp))}", err=True
+        )
         raise typer.Exit(1)
     typer.echo(f"Revoked Cowork setup bundle {bundle_id}")
     typer.echo(token_hint)
