@@ -603,10 +603,12 @@ def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
     assert "deleting" in _agent(world)["system_prompt"]
 
 
-def test_a_routine_waits_until_the_agents_connections_work(settings_world, monkeypatch):
-    from app.services import per_user_connections
-    from src.repositories import agent_schedules_repo
+def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monkeypatch):
+    from cryptography.fernet import Fernet
 
+    from src.repositories import agent_schedules_repo, per_user_secrets_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     world = settings_world
     _at_level(world, "everything")
     _grant_tools(("list_deals", True))
@@ -615,12 +617,19 @@ def test_a_routine_waits_until_the_agents_connections_work(settings_world, monke
     refused = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
     assert refused.status_code == 409, refused.text
     detail = refused.json()["detail"]
-    assert detail["code"] == "connections_need_sign_in"
+    assert detail["code"] == "connections_not_ready"
     assert detail["connections"] == [{"source_id": "src_deals", "name": "Deals"}]
     assert agent_schedules_repo().list_for_agent(world.agent_id) == []
-    monkeypatch.setattr(per_user_connections, "connection_state_by_source", lambda user: {"src_deals": "connected"})
-    added = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
-    assert added.status_code == 201 and added.json()["status"] == "applied", added.text
+    per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}}).json()
+    assert proposed["status"] == "pending", proposed
+    per_user_secrets_repo().delete("src_deals", "owner1")
+    stale = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "connections_not_ready", stale.text
+    per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
 
 
 def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_new_one(settings_world):
