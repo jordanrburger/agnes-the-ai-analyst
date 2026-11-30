@@ -3,8 +3,10 @@
   sections now say what is saved in them:** who can open the app (Private,
   Groups or Everyone) and whose access it reads data with ("Reads as you",
   "Reads as each person", "Reads as <service account>"). An MCP source's
-  collapsed Advanced settings section shows its transport, endpoint and
-  whether it is enabled.
+  collapsed Advanced settings section shows its transport, endpoint or
+  command, and whether it is enabled. On an artifact, the collapsed Webhooks
+  section counts its webhooks ("0 webhooks" too), and Watch this artifact says
+  "Watching" or "Not watching".
 
 ### Internal
 - A CI guard and edit-time check for the `settings-overview-outcomes` UX

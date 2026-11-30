@@ -101,6 +101,21 @@ describe('settings-overview-outcomes: detector', () => {
     expect(collapsedWithoutSummary(source)).toEqual([])
   })
 
+  it('flags a summary that is empty, or empty in one state, and fixed text nested in JSX', () => {
+    const source = `const s = [
+  { id: 'a', meta: undefined, collapsible: 'closed', body: b },
+  { id: 'b', meta: watching ? 'Watching' : undefined, collapsible: 'closed', body: b },
+  { id: 'c', meta: on && 'On', collapsible: 'closed', body: b },
+  { id: 'd', meta: <span><strong>Fixed</strong> text</span>, collapsible: 'closed', body: b },
+]`
+    expect(collapsedWithoutSummary(source).map((f) => f.what)).toEqual([
+      'section "a" starts collapsed with no meta summary',
+      'section "b" starts collapsed with a meta summary that is empty in one state',
+      'section "c" starts collapsed with a meta summary that is empty in one state',
+      'section "d" starts collapsed with fixed text as its meta summary',
+    ])
+  })
+
   it('counts a section that starts collapsed only in some states', () => {
     const source = `const s = { id: 'a', collapsible: ready ? ('open' as const) : ('closed' as const), body: b }`
     expect(sectionsOf(collapsedWithoutSummary(source))).toEqual(['a'])

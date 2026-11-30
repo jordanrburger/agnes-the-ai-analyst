@@ -13,7 +13,7 @@ export interface Finding {
   line: number
 }
 
-type Summary = 'missing' | 'fixed' | 'value'
+type Summary = 'missing' | 'fixed' | 'blank' | 'value'
 
 const unwrap = (expr: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(expr) ||
@@ -32,12 +32,53 @@ export function mayStartClosed(expr: ts.Expression): boolean {
   return false
 }
 
-export function isFixedText(node: ts.Expression): boolean {
-  const inner = unwrap(node)
-  if (ts.isStringLiteralLike(inner)) return true
-  if (ts.isJsxElement(inner) || ts.isJsxFragment(inner))
-    return inner.children.every((child) => ts.isJsxText(child))
-  return false
+const isEmpty = (inner: ts.Expression): boolean =>
+  inner.kind === ts.SyntaxKind.NullKeyword ||
+  (ts.isIdentifier(inner) && inner.text === 'undefined') ||
+  ts.isVoidExpression(inner) ||
+  (ts.isStringLiteralLike(inner) && inner.text.trim() === '')
+
+const isStaticJsx = (node: ts.JsxChild): boolean =>
+  ts.isJsxText(node) ||
+  (ts.isJsxElement(node) && node.children.every(isStaticJsx)) ||
+  (ts.isJsxFragment(node) && node.children.every(isStaticJsx)) ||
+  ts.isJsxSelfClosingElement(node)
+
+type Kind = 'empty' | 'fixed' | 'value'
+
+const branches = (expr: ts.Expression): ts.Expression[] => {
+  const inner = unwrap(expr)
+  if (ts.isConditionalExpression(inner))
+    return [...branches(inner.whenTrue), ...branches(inner.whenFalse)]
+  if (ts.isBinaryExpression(inner)) {
+    const op = inner.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken)
+      return [...branches(inner.right), ts.factory.createNull()]
+    if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken)
+      return [...branches(inner.left), ...branches(inner.right)]
+  }
+  return [inner]
+}
+
+const kindOf = (inner: ts.Expression): Kind => {
+  if (isEmpty(inner)) return 'empty'
+  if (ts.isStringLiteralLike(inner)) return 'fixed'
+  if ((ts.isJsxElement(inner) || ts.isJsxFragment(inner)) && isStaticJsx(inner)) return 'fixed'
+  return 'value'
+}
+
+const fixedText = (inner: ts.Expression): string =>
+  ts.isStringLiteralLike(inner) ? inner.text : inner.getText()
+
+export function classifySummary(expr: ts.Expression | undefined): Summary {
+  if (!expr) return 'missing'
+  const parts = branches(expr)
+  const kinds = parts.map(kindOf)
+  if (kinds.includes('value')) return 'value'
+  const fixed = new Set(parts.filter((_, i) => kinds[i] === 'fixed').map(fixedText))
+  if (fixed.size === 0) return 'missing'
+  if (fixed.size === 1) return kinds.includes('empty') ? 'blank' : 'fixed'
+  return 'value'
 }
 
 const lineOf = (sf: ts.SourceFile, node: ts.Node) =>
@@ -56,6 +97,8 @@ const verdict = (section: string, summary: Summary): string | null => {
   if (summary === 'missing') return `section "${section}" starts collapsed with no meta summary`
   if (summary === 'fixed')
     return `section "${section}" starts collapsed with fixed text as its meta summary`
+  if (summary === 'blank')
+    return `section "${section}" starts collapsed with a meta summary that is empty in one state`
   return null
 }
 
@@ -75,8 +118,8 @@ function fromObject(sf: ts.SourceFile, node: ts.ObjectLiteralExpression): Findin
   const meta = props.get('meta')
   const summary: Summary = !meta
     ? 'missing'
-    : ts.isPropertyAssignment(meta) && isFixedText(meta.initializer)
-      ? 'fixed'
+    : ts.isPropertyAssignment(meta)
+      ? classifySummary(meta.initializer)
       : 'value'
   const what = verdict(section, summary)
   return what ? { section, what, line: lineOf(sf, collapsible) } : null
@@ -103,11 +146,7 @@ function fromJsx(sf: ts.SourceFile, head: ts.JsxOpeningLikeElement): Finding | n
     'unnamed'
   const meta = attrs.get('meta')
   const metaValue = attributeValue(meta)
-  const summary: Summary = !meta
-    ? 'missing'
-    : !metaValue || isFixedText(metaValue)
-      ? 'fixed'
-      : 'value'
+  const summary: Summary = !meta ? 'missing' : !metaValue ? 'fixed' : classifySummary(metaValue)
   const what = verdict(section, summary)
   return what
     ? { section, what: `<${head.tagName.getText(sf)}> ${what}`, line: lineOf(sf, head) }
