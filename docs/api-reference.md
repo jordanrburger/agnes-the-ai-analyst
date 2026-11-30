@@ -6836,7 +6836,8 @@ report through `GET /api/issues/{issue_id}`, which carries `participants`
 responders and admins only, `participant_history`; comments with
 `author_kind: participant`. `GET /api/issues/shared` lists the reports the
 caller takes part in, as `/api/issues/mine` lists their own (audited
-`issue.shared_read`). `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
+`issue.shared_read`). Shared rows carry `created_by_deleted: true` when the
+reporter account has been removed. `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
 behind the web picker, for who may add people to the report (`403
 cannot_add_participants` otherwise): `q` 2-64 characters (`422 invalid_query`),
 `limit` default and cap 10, 30 people searches a minute per user

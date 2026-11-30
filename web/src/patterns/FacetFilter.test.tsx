@@ -864,13 +864,16 @@ describe('FacetFilter options', () => {
     expect(onChange).toHaveBeenCalledWith({ user: ['u2'] })
   })
 
-  it.each([false, true])('displays duplicate labels with valueInTitle=%s', (valueInTitle) => {
+  it.each([false, true])('displays duplicate labels with valueInTitle=%s', async (valueInTitle) => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
     const byUser: Facet<{ user: string }>[] = [
       {
         key: 'user',
         label: 'User',
         values: (r) => [r.user],
         display: () => 'Alex Smith',
+        single: valueInTitle,
         valueInTitle,
       },
     ]
@@ -881,7 +884,7 @@ describe('FacetFilter options', () => {
           facets={byUser}
           rows={[{ user: 'u1' }, { user: 'u2' }]}
           selection={{}}
-          onChange={() => undefined}
+          onChange={onChange}
         />
         <FacetChips facets={byUser} selection={{ user: ['u1', 'u2'] }} onChange={() => undefined} />
       </>,
@@ -893,17 +896,22 @@ describe('FacetFilter options', () => {
     expect(chip).toBeVisible()
     if (valueInTitle) expect(chip).toHaveAttribute('title', 'User: Alex Smith, Alex Smith (u1, u2)')
     fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    const options = screen.getAllByRole('checkbox')
-    expect(options.map((c) => c.closest('label')?.textContent)).toEqual(labels)
+    const options = screen.getAllByRole(valueInTitle ? 'radio' : 'checkbox')
     if (valueInTitle) {
       expect(screen.getByTitle('u1')).toHaveTextContent('Alex Smith')
       expect(screen.getByTitle('u2')).toHaveTextContent('Alex Smith')
       expect(options[0]).toHaveAttribute('aria-description', 'u1')
       expect(options[1]).toHaveAttribute('aria-description', 'u2')
       const search = screen.getByRole('searchbox', { name: 'Search User options' })
-      fireEvent.change(search, { target: { value: 'u2' } })
-      expect(options[0]?.closest('label')).toHaveClass('fbar-menu__opt--miss')
-      expect(options[1]?.closest('label')).not.toHaveClass('fbar-menu__opt--miss')
+      await user.type(search, 'u2')
+      expect(screen.getByTitle('u1').closest('.fbar-menu__opt')).toHaveClass('fbar-menu__opt--miss')
+      expect(screen.getByTitle('u2').closest('.fbar-menu__opt')).not.toHaveClass(
+        'fbar-menu__opt--miss',
+      )
+      await user.click(screen.getByTitle('u2'))
+      expect(onChange).toHaveBeenCalledWith({ user: ['u2'] })
+    } else {
+      expect(options.map((c) => c.closest('label')?.textContent)).toEqual(labels)
     }
   })
 

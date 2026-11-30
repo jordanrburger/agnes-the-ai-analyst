@@ -463,6 +463,12 @@ class IssueQueueRow(BaseModel):
     comment_count: int
 
 
+class IssueSharedQueueRow(IssueQueueRow):
+    created_by_deleted: bool | None = Field(
+        default=None, description="The report points to a reporter account that no longer exists."
+    )
+
+
 class IssueCommentVia(BaseModel):
     name: str = Field(description="The Issue Connector the comment or report came through.")
 
@@ -476,12 +482,9 @@ class IssueExternalReporter(BaseModel):
     name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
 
 
-class IssueStaffQueueRow(IssueQueueRow):
+class IssueStaffQueueRow(IssueSharedQueueRow):
     created_by_name: str | None = Field(
         default=None, description="The reporter's name on their account, when it has one; `created_by_email` otherwise."
-    )
-    created_by_deleted: bool | None = Field(
-        default=None, description="The report points to a reporter account that no longer exists."
     )
     via: IssueVia | None = Field(
         default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
@@ -702,6 +705,10 @@ class IssueQueueEnvelope(BaseModel):
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
+
+
+class IssueSharedQueueEnvelope(IssueQueueEnvelope):
+    data: list[IssueSharedQueueRow]
 
 
 class IssueStaffQueueEnvelope(IssueQueueEnvelope):
@@ -2169,7 +2176,7 @@ async def list_my_issues(
     }
 
 
-@router.get("/api/issues/shared", response_model=IssueQueueEnvelope)
+@router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
     status: str | None = None,
     limit: int = 50,
@@ -2193,6 +2200,7 @@ def list_shared_issues(
         repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
         lim,
     )
+    _with_reporter_names(envelope["data"], include_name=False)
     return {**envelope, "categorizes": support_tracker_categorizes()}
 
 
