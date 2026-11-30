@@ -33,6 +33,7 @@ from typing import Any, NoReturn
 
 import typer
 
+from cli.lib.terminal_text import terminal_plain
 from cli.v2_client import V2ClientError
 from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL, REAUTH_FIXES_IT_DETAILS
 
@@ -189,5 +190,5 @@ def emit(exc: AuthError, *, as_json: bool) -> NoReturn:
     if as_json:
         typer.echo(_json.dumps({"error": exc.code, "message": exc.message}, indent=2))
     else:
-        typer.echo(exc.message, err=True)
+        typer.echo(terminal_plain(exc.message), err=True)
     raise typer.Exit(1)

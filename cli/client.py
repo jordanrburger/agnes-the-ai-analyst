@@ -764,7 +764,7 @@ _ERROR_DETAIL_TEXT_CAP = 300
 
 
 def error_detail(resp: httpx.Response) -> str:
-    """Human-readable error out of an HTTP error response. Never raises.
+    """Human-readable error out of an HTTP error response.
 
     The app returns FastAPI-style ``{"detail": ...}`` JSON, but the body
     that actually reaches the CLI can be anything — an HTML 403/404 from a
@@ -774,6 +774,10 @@ def error_detail(resp: httpx.Response) -> str:
     """
     if maintenance.is_maintenance_response(resp):
         return maintenance.friendly_message(None, resp)
+    if resp.status_code == 401:
+        from cli.auth_errors import classify_401, response_request
+
+        raise classify_401({"detail": error_detail_object(resp)}, request=response_request(resp))
     try:
         body = resp.json()
     except Exception:

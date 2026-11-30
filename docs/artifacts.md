@@ -2514,6 +2514,14 @@ a tool disabled while the run pages through an input is refused there instead
 of between two pages. Agent principals, view-as and anything other than a
 person's own refresh never reuse these rows.
 
+The same refresh also reuses the connected system's tool list and output
+schemas: a new connection asks for them only when no earlier connection in
+the refresh did for the same source configuration, caller and credential, so
+a schema can be at most that refresh (ten minutes) old. A tool missing from
+the list is never remembered as having no schema, every structured result is
+still checked against its schema, and a pooled connection never keeps a
+schema it did not list itself.
+
 **What Agnes does not promise.**
 
 - Paging is not a consistent snapshot: rows that move between pages while

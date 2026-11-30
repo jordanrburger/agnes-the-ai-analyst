@@ -1,8 +1,11 @@
-import { Badge, Button, ButtonInline, Label, MessageBubble, Textarea } from '@keboola/design'
+import { Badge, Button, ButtonInline, Label, Textarea } from '@keboola/design'
+import { XIcon } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ApiError } from '../../api/errors'
+import { ChatCard, ChatCardActions, ChatCardHead } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { IconButton } from '../../patterns/IconButton'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
@@ -20,6 +23,10 @@ const MAX_NOTE = 500
 
 export const DECISION_OFFER_COPY = {
   label: 'Something Agnes needs settled',
+  answer: 'Answer',
+  hide: 'Hide in this chat',
+  hideBlocked: 'Send or clear your note first.',
+  hideWhileSending: 'Wait until your answer is sent.',
   twoAnswers: 'Two answers',
   notConfirmed: 'Not confirmed yet',
   isRight: (label: string) => `${label} is right`,
@@ -38,6 +45,7 @@ export const DECISION_OFFER_COPY = {
     'You look after this knowledge, so your answer approves or rejects what a colleague taught Agnes.',
   goesToCurators: 'Your answer goes to the people who look after this knowledge.',
   askedBy: (name: string) => `${name} asks you to decide.`,
+  askedByShort: (name: string) => `Asked by ${name}`,
   peopleLoading: 'Finding people who may know…',
   peopleFailed: "Couldn't find people who may know. Pick someone below.",
   nobodyFound: 'Nobody else stands out. Pick someone below.',
@@ -168,11 +176,15 @@ export const DecisionOfferBody = ({
   sentTo = null,
   client,
   onChange,
+  onHoldChange,
+  headless = false,
 }: {
   offer: DecisionOffer
   sentTo?: DecisionSentTo | null
   client: DecisionOfferClient
   onChange?: (next: DecisionOfferEnvelope) => void
+  onHoldChange?: (reason: string | null) => void
+  headless?: boolean
 }) => {
   const [settled, setSettled] = useState<Settled | null>(() => fromOutcome(offer))
   const [sent, setSent] = useState<DecisionSentTo | null>(sentTo)
@@ -181,6 +193,7 @@ export const DecisionOfferBody = ({
   const [note, setNote] = useState('')
   const [other, setOther] = useState<PersonOption | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const dirty = settled === null && asking && note.trim() !== ''
   const pickerId = useId()
   const noteId = useId()
   const fail = (failure: unknown) => {
@@ -247,6 +260,12 @@ export const DecisionOfferBody = ({
   })
   const busy =
     answer.isPending || notSure.isPending || notMe.isPending || stop.isPending || ask.isPending
+  const hold = busy
+    ? DECISION_OFFER_COPY.hideWhileSending
+    : dirty
+      ? DECISION_OFFER_COPY.hideBlocked
+      : null
+  useEffect(() => onHoldChange?.(hold), [hold, onHoldChange])
   const run = (action: () => void) => () => {
     setError(null)
     action()
@@ -267,16 +286,23 @@ export const DecisionOfferBody = ({
     </Button>
   )
   return (
-    <section aria-label={DECISION_OFFER_COPY.label} className="tw:flex tw:flex-col tw:gap-3">
-      <LeaveGuard dirty={settled === null && asking && note.trim() !== ''} />
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <Badge color={twoSided ? 'warning-subtle' : 'gray-inverse'}>{KIND_BADGE[offer.kind]}</Badge>
-      </div>
-      {offer.asked_by && (
+    <section
+      aria-label={headless ? undefined : DECISION_OFFER_COPY.label}
+      className="tw:flex tw:flex-col tw:gap-3"
+    >
+      <LeaveGuard dirty={dirty} />
+      {!headless && (
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          <Badge color={twoSided ? 'warning-subtle' : 'gray-inverse'}>
+            {KIND_BADGE[offer.kind]}
+          </Badge>
+        </div>
+      )}
+      {!headless && offer.asked_by && (
         <p className="tw:m-0 tw:text-sm">{DECISION_OFFER_COPY.askedBy(offer.asked_by)}</p>
       )}
       {offer.note && <p className="tw:m-0 tw:text-sm tw:italic">“{offer.note}”</p>}
-      <p className="tw:m-0 tw:font-semibold">{offer.question}</p>
+      {!headless && <p className="tw:m-0 tw:font-semibold">{offer.question}</p>}
       {twoSided && (
         <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
           {offer.readings.map((reading) => (
@@ -412,9 +438,44 @@ export const DecisionOfferBody = ({
 
 export const DecisionOfferCard = ({
   seed,
+  onHide,
   ...body
-}: Parameters<typeof DecisionOfferBody>[0] & { seed: string }) => (
-  <MessageBubble variant="assistant" avatar={<AgentAvatar seed={seed} size={24} kind="default" />}>
-    <DecisionOfferBody key={body.offer.offer_id} {...body} />
-  </MessageBubble>
-)
+}: Parameters<typeof DecisionOfferBody>[0] & { seed: string; onHide: () => void }) => {
+  const [open, setOpen] = useState(body.offer.outcome !== null)
+  const [hold, setHold] = useState<string | null>(null)
+  const { offer } = body
+  const kind = KIND_BADGE[offer.kind]
+  const sub = offer.asked_by
+    ? `${kind} · ${DECISION_OFFER_COPY.askedByShort(offer.asked_by)}`
+    : kind
+  return (
+    <ChatCard label={DECISION_OFFER_COPY.label}>
+      <ChatCardHead
+        mark={<AgentAvatar seed={seed} size={24} kind="default" />}
+        title={offer.question}
+        sub={sub}
+        status={
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label={DECISION_OFFER_COPY.hide}
+            disabled={hold !== null}
+            disabledReason={hold ?? undefined}
+            onClick={onHide}
+          >
+            <XIcon size={16} aria-hidden />
+          </IconButton>
+        }
+      />
+      {open ? (
+        <DecisionOfferBody key={offer.offer_id} {...body} onHoldChange={setHold} headless />
+      ) : (
+        <ChatCardActions>
+          <Button size="small" variant="secondary" onClick={() => setOpen(true)}>
+            {DECISION_OFFER_COPY.answer}
+          </Button>
+        </ChatCardActions>
+      )}
+    </ChatCard>
+  )
+}

@@ -3347,6 +3347,16 @@ FIELDS: dict[str, _Field] = {
         "per page. On by default where a model credential exists. Turning it off takes effect on the next file.",
         "control": "toggle",
     },
+    "extraction.scan_ocr.daily_spend_cap_usd": {
+        "label": "Scan OCR daily spend cap",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "unit": "USD",
+        "help": "Most scanned-PDF reading may spend in one UTC day; 25 when unset, 0 stops it. At this "
+        "amount scanned documents wait until the next day or until you raise it. Needs the Postgres app-state "
+        "backend: on DuckDB an unset amount leaves scan OCR uncapped and an amount set stops it.",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",
@@ -4469,16 +4479,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.chat_admin_reads": {
-        "label": "Admin reads in an admin's own chat",
-        "area": "chat",
-        "group": "Chat approvals",
-        "tier": "advanced",
-        "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
-        "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
-        "refused from a chat. Needs Admin reads inside chat sandbox on. On by default.",
-        "control": "toggle",
-    },
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
@@ -5525,25 +5525,6 @@ FIELDS: dict[str, _Field] = {
         "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
         "changes the result, offers at most three described options, and keeps plans to five steps with a time "
         "estimate. A saved workspace prompt is unaffected. Off by default.",
-        "control": "toggle",
-    },
-    "features.plain_approval_cards": {
-        "label": "Plain-language approval cards",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
-        "and sandbox command; the raw call stays under Details. Off by default.",
-        "control": "toggle",
-    },
-    "features.settings_card_outcomes": {
-        "label": "Agents know what happened to their settings cards",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "On its next turn an agent is told which settings cards it proposed were applied, declined or "
-        "expired, and it can withdraw a card it proposed by mistake in the same chat instead of asking you to "
-        "decline it. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -6755,6 +6736,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact search",
         "tier": "advanced",
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
+        "control": "toggle",
+    },
+    "features.collections_rerank": {
+        "label": "Re-rank Collections search results",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Collections search re-orders its best passages with the search re-ranker, so their text goes to it. "
+        "Off by default; needs a re-ranker under search.reranker.",
         "control": "toggle",
     },
     "features.search_index_mirror": {
@@ -8225,6 +8215,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
+    "features.agent_flags": {
+        "label": "Let agents flag findings and actions for people",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A running agent can put a finding or an action in the Inbox and under Needs you of its owner, of a person in a group it is shared with, or of such a group, with the document and report it concerns and a link to its run, and close it when the problem is gone. Off by default.",
+    },
     "features.chat_clear_command_enabled": {
         "label": "Let people clear an agent's context with /clear",
         "area": "server",
@@ -8750,18 +8747,6 @@ _CHAT_ADMIN_CATEGORY_LABELS: dict[str, str] = {
     "other_admin": "Other admin changes",
 }
 
-FIELDS["features.chat_admin_writes"] = {
-    "label": "Admin writes in an admin's own chat",
-    "area": "chat",
-    "group": _CHAT_ADMIN_GROUP,
-    "tier": "advanced",
-    "help": "Lets an admin's own web chat make admin changes with a share of that admin's rights. Each change "
-    "falls into a category below, and the category decides whether it runs at once, waits for the person's "
-    "approval or is refused. A fixed core stays closed whatever you choose. Needs Admin reads in an admin's "
-    "own chat and Admin reads inside chat sandbox on, and cannot be turned on while data apps run on the "
-    "main origin. Off by default.",
-    "control": "toggle",
-}
 for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
     FIELDS[f"chat_admin_policy.{_category}"] = {
         "label": _label,
@@ -8828,7 +8813,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
-    (("chat_admin_policy.", "chat_admin_trust."), {"key": "features.chat_admin_writes", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),

@@ -1575,7 +1575,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Tab | Path | Who | What |
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
-| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement first (beside the current item's for an update), evidence, checks and their runs, and for a semantic proposal its edit; Why, Created and who decides sit in Details. A contradiction with an open `memory_conflict` decision request (`conflict_request` on the detail) leads with the decide page's choice of the two versions and settles through `POST /api/decision-requests/{id}/decision`; a settled one says who settled it. Approve asks only for an optional note (Change who it reaches opens the scope and domains); Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
 | Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
@@ -1775,8 +1775,10 @@ written from another person's conversation.
   author is in none, nobody when in several); otherwise a `team` signal reaches
   the members of its author's groups and any other signal everyone. It matches when the
   conversation's Conversation Topic is one of the question's, or the person's
-  message is close to the question's wording (bge-small cosine of at least
-  0.62; lexical overlap of at least 0.3 without embeddings).
+  message is close to the question's wording (cosine of at least 0.70 with
+  bge-small or 0.57 with bge-m3, `SAME_TOPIC_COSINE` in
+  `src/ingest/embeddings.py`; lexical overlap of at least 0.3 without
+  embeddings).
 - **Limits.** One offer per conversation (a unique index on
   `memory_question_asks.chat_id`), three asks per person in seven days counted
   across chat and the inbox, never a question the person asked in the last
@@ -1852,7 +1854,14 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
 - **When and how often.** After a finished turn in the person's own plain web
   conversation (same rules as question offers). The item matches when one of
   its terms appears as a whole word in the person's message, else on wording
-  (bge-small ≥ 0.62, lexical ≥ 0.3). One card per conversation, counting a
+  (the same cosine bar as question offers, lexical ≥ 0.3). Its terms are what
+  the card is about: the definition's names for a rule against a definition,
+  and, for two answers and for a fact nobody confirmed, the glossary or metric
+  names in the card's subject plus the names one of its statements defines
+  ("churn is counted from …"). A name that only appears in a statement, such as
+  "customer" in a warranty rule, does not make every conversation that says it
+  about the card; it still brings the owner of a metric it names into the
+  card. One card per conversation, counting a
   question offer; three a week per person, counting question offers and inbox
   asks; never the same item twice in a week, never again after the person
   answered or chose Not me; off for a person who chose "Don't ask me about
@@ -1860,7 +1869,13 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   keeps an open card visible after later turns and on reload, and never asks
   for one after a failed or stopped turn); when the same item comes up in a
   newer conversation, the open card moves there instead of a new one counting
-  against the week.
+  against the week. In web chat the card is a `ChatCard` that starts closed:
+  the head (question, kind, **×**) and an actions row with **Answer**, which
+  opens the readings and actions. **×** waits while an answer is being sent or
+  an Ask someone note is typed. **×** hides it in that conversation only, remembered in the browser
+  (`agnes.decision-offer.hidden`, keyed by conversation and offer); the offer
+  stays open on the server, so it still counts for the conversation and can
+  move to a newer conversation about the item.
 - **Answering: an answer is binding only with the right to decide.** The
   card says which (`binding`). For an item in several domains that means
   every one of them. Answers to one item are serialised (a Postgres advisory

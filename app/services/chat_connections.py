@@ -145,11 +145,11 @@ def reachable_source_ids(user: dict[str, Any]) -> set[str] | None:
     return reachable
 
 
-def _states(user: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
+def _states(user: dict[str, Any], sources: list[dict[str, Any]], only: str | None = None) -> dict[str, tuple[str, str]]:
     from app.services.per_user_connections import connection_statuses
 
     reachable = reachable_source_ids(user)
-    statuses = {status["id"]: status for status in connection_statuses(user, is_admin=is_admin(user))}
+    statuses = {status["id"]: status for status in connection_statuses(user, is_admin=is_admin(user), only=only)}
     states: dict[str, tuple[str, str]] = {}
     for source in sources:
         if reachable is not None and source["id"] not in reachable:
@@ -162,9 +162,9 @@ def _states(user: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, tu
     return states
 
 
-def connection_offers(context: ChatContext) -> list[dict[str, Any]]:
-    sources = _registered_sources()
-    states = as_the_chat(context.user, lambda: _states(context.user, sources))
+def connection_offers(context: ChatContext, only: str | None = None) -> list[dict[str, Any]]:
+    sources = [source for source in _registered_sources() if only is None or source["id"] == only]
+    states = as_the_chat(context.user, lambda: _states(context.user, sources, only))
     pending = _pending_requests(str(context.user["id"]))
     attached = _attached_ids(context.agent)
     offers: list[dict[str, Any]] = []

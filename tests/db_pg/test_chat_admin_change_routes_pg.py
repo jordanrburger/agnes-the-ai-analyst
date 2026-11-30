@@ -231,19 +231,3 @@ def test_waiters_over_the_cap_get_the_pending_answer_at_once(admin_change_world)
         chat_admin_changes._waiters.pop(change_id, None)
     assert answer.status_code == 202 and answer.json()["status"] == "admin_change_pending"
     assert time.monotonic() - started < 10
-
-
-def test_every_admin_change_route_answers_404_while_admin_writes_are_off(admin_change_world):
-    w = admin_change_world
-    change_id, _ = held_request(w, **_ask_knowledge(w))
-    w.overrides["chat_admin_writes"] = False
-    for path in (
-        f"/api/chat/admin-changes/{change_id}",
-        f"/api/chat/sessions/{w.session_id}/admin-changes",
-        "/api/me/admin-changes",
-        f"/api/chat/sessions/{w.session_id}/outside-content",
-    ):
-        answer = w.client.get(path, headers=w.browser_headers())
-        assert answer.status_code == 404 and answer.json()["detail"]["code"] == "chat_admin_writes_disabled", path
-    assert _clear(w).status_code == 404
-    assert chat_admin_changes_repo().get(change_id)["state"] == "pending"

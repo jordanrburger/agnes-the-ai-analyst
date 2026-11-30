@@ -7117,6 +7117,57 @@
         "title": "AgentAccountability",
         "type": "object"
       },
+      "AgentAdminTools": {
+        "description": "Whether admin tools are on in the calling admin's own conversations with one of their agents.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "available": {
+            "description": "The agent can have admin tools: you own it and it is not narrowed.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Admin tools are on in your conversations with this agent.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the agent cannot have admin tools, when it cannot.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "agent_id",
+          "enabled",
+          "available"
+        ],
+        "title": "AgentAdminTools",
+        "type": "object"
+      },
+      "AgentAdminToolsUpdate": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AgentAdminToolsUpdate",
+        "type": "object"
+      },
       "AgentApprovalLevel": {
         "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows.",
         "properties": {
@@ -53061,6 +53112,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Controls where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },
@@ -53174,8 +53226,15 @@
             "type": "boolean"
           },
           "exposed_name": {
-            "title": "Exposed Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposed Name"
           },
           "input_schema": {
             "anyOf": [
@@ -53270,7 +53329,6 @@
         "required": [
           "source_id",
           "original_name",
-          "exposed_name",
           "mode"
         ],
         "title": "CreateToolRequest",
@@ -69529,6 +69587,83 @@
         "title": "EnterpriseEngagement",
         "type": "object"
       },
+      "EnterpriseLeader": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "claude_code_tokens": {
+            "title": "Claude Code Tokens",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_me": {
+            "title": "Is Me",
+            "type": "boolean"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "team_label": {
+            "title": "Team Label",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "display_name",
+          "team_label",
+          "tokens",
+          "requests",
+          "claude_code_tokens",
+          "active_days",
+          "is_me"
+        ],
+        "title": "EnterpriseLeader",
+        "type": "object"
+      },
+      "EnterpriseLeaderboard": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseLeader"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseTeam"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "top_count": {
+            "title": "Top Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "top_count",
+          "teams"
+        ],
+        "title": "EnterpriseLeaderboard",
+        "type": "object"
+      },
       "EnterpriseProduct": {
         "properties": {
           "counted_by_otel": {
@@ -69577,6 +69712,44 @@
         "title": "EnterpriseProduct",
         "type": "object"
       },
+      "EnterpriseTeam": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "seat_users": {
+            "title": "Seat Users",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "display_name",
+          "initials",
+          "seat_users",
+          "tokens",
+          "requests"
+        ],
+        "title": "EnterpriseTeam",
+        "type": "object"
+      },
       "EnterpriseUsage": {
         "properties": {
           "first_day": {
@@ -69600,6 +69773,16 @@
               }
             ],
             "title": "Last Day"
+          },
+          "leaderboard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseLeaderboard"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "only_you": {
             "title": "Only You",
@@ -76807,6 +76990,573 @@
           "sharing"
         ],
         "title": "FinanceSharingBody",
+        "type": "object"
+      },
+      "FlagAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FlagAgent",
+        "type": "object"
+      },
+      "FlagBody": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "key": {
+            "description": "Your own stable id for what you flag, such as `bank:2026-10:item-4411`. Raising the same key again updates the flag, or reopens it after it was resolved.",
+            "maxLength": 100,
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "default": "finding",
+            "description": "`finding`: something wrong you found. `action`: something a person should do.",
+            "enum": [
+              "finding",
+              "action"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The line of the report.",
+            "title": "Line"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A page in Agnes, as a path or an Agnes URL.",
+            "title": "Link"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report it concerns, such as `balance_sheet`.",
+            "title": "Report"
+          },
+          "title": {
+            "description": "What is wrong or what to do, in one line.",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A person: the agent's owner or someone in a group the agent is shared with.",
+            "title": "To Email"
+          },
+          "to_group": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A group the agent is shared with, by name or id.",
+            "title": "To Group"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "FlagBody",
+        "type": "object"
+      },
+      "FlagChangeOut": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/FlagAgent"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivered_to": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered To"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "outcome": {
+            "enum": [
+              "created",
+              "updated",
+              "reopened",
+              "unchanged",
+              "resolved",
+              "already_resolved"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "run_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Url"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/FlagRecipient"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "kind",
+          "state",
+          "title",
+          "agent",
+          "to",
+          "created_at",
+          "updated_at",
+          "outcome"
+        ],
+        "title": "FlagChangeOut",
+        "type": "object"
+      },
+      "FlagListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/FlagOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FlagListOut",
+        "type": "object"
+      },
+      "FlagOut": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/FlagAgent"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "document_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "run_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Url"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/FlagRecipient"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "kind",
+          "state",
+          "title",
+          "agent",
+          "to",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "FlagOut",
+        "type": "object"
+      },
+      "FlagRecipient": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "FlagRecipient",
+        "type": "object"
+      },
+      "FlagResolveBody": {
+        "properties": {
+          "resolution": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What changed, in one line.",
+            "title": "Resolution"
+          }
+        },
+        "title": "FlagResolveBody",
         "type": "object"
       },
       "FleaEditLintFinding": {
@@ -96184,13 +96934,18 @@
       },
       "MCPToolCreated": {
         "properties": {
+          "exposed_name": {
+            "title": "Exposed Name",
+            "type": "string"
+          },
           "tool_id": {
             "title": "Tool Id",
             "type": "string"
           }
         },
         "required": [
-          "tool_id"
+          "tool_id",
+          "exposed_name"
         ],
         "title": "MCPToolCreated",
         "type": "object"
@@ -102100,6 +102855,17 @@
             "title": "Conflict Items",
             "type": "array"
           },
+          "conflict_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalConflictRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and `memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not see the request."
+          },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
             "items": {
@@ -106851,6 +107617,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Controls where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },
@@ -123885,6 +124652,25 @@
         "title": "PromptPutRequest",
         "type": "object"
       },
+      "ProposalConflictRequestOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "The decision request's status: `open` while the people behind each version can settle it, then `decided`, or `withdrawn` once the proposal was decided in memory review.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ProposalConflictRequestOut",
+        "type": "object"
+      },
       "ProposeScheduleRequest": {
         "properties": {
           "action": {
@@ -139046,7 +139832,7 @@
             "title": "Job Id"
           },
           "source": {
-            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's.",
+            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's; or, as a failure, a job of that kind due for more than an hour that no worker has claimed (no job_id, at = when it became due).",
             "enum": [
               "scheduler",
               "job"
@@ -146085,7 +146871,7 @@
                 "type": "null"
               }
             ],
-            "description": "The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.",
+            "description": "Scope set at issuance. `general` follows the account's access. `bootstrap-analyst` lasts at most one hour. `telemetry` is limited to telemetry ingestion.",
             "title": "Scope"
           },
           "scopes": {
@@ -187657,7 +188443,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -215653,7 +216439,7 @@
     },
     "/api/admin/run-knowledge-packaging": {
       "post": {
-        "description": "Enqueue a ``knowledge-packaging`` worker job (K3, #798).\n\nTCRD-296 synthesis C.15: this used to run the packaging pass INLINE,\nsynchronously, inside the request \u2014 the scheduler's own 600s client\ntimeout was the only bound on it, and a pass slower than that left the\nNEXT scheduler tick free to fire a second, overlapping call. Two\noverlapping in-process runs raced each other hard enough to OOM the\napp (see ``src.knowledge_packaging``'s module docstring for the exact\ncollision). This endpoint is now a thin enqueue: the actual pass runs\nas the ``knowledge-packaging`` worker job kind\n(``app/worker/kinds.py::_run_knowledge_packaging``), which supplies the\nsingle-run guarantee (idempotency-keyed enqueue below, plus a\nbelt-and-braces PG advisory lock inside the handler) and a wall-clock\ntime budget \u2014 a scheduler tick can no longer overlap a still-running\npass. Poll ``GET /api/jobs/{job_id}`` (or ``agnes admin jobs show\n<job_id>``) for the result, or use\n``GET /api/admin/knowledge-packaging/status`` for a summary of the\nlast run.\n\nReturns 202 with ``{\"status\": \"queued\", \"job_id\": ...}`` on a fresh\nenqueue. Returns 409 with the in-flight ``job_id`` when a run is\nalready ``'queued'``/``'running'`` (the scheduler's own cadence can\nlegitimately outpace a slow pass \u2014 this is expected, not an error to\npage on). Returns 501 (typed ``requires_worker_role``) when this\nprocess has no worker role: enqueueing here would leave the job\n``'queued'`` forever with nothing to claim it \u2014 see\n``docs/observability.md`` -> \"Knowledge packaging\" for the operator\nfix (give a process ``AGNES_ROLE`` including ``worker`` \u2014 the default\n``all`` role already does).",
+        "description": "Enqueue a ``knowledge-packaging`` worker job (K3, #798).\n\nTCRD-296 synthesis C.15: this used to run the packaging pass INLINE,\nsynchronously, inside the request \u2014 the scheduler's own 600s client\ntimeout was the only bound on it, and a pass slower than that left the\nNEXT scheduler tick free to fire a second, overlapping call. Two\noverlapping in-process runs raced each other hard enough to OOM the\napp (see ``src.knowledge_packaging``'s module docstring for the exact\ncollision). This endpoint is now a thin enqueue: the actual pass runs\nas the ``knowledge-packaging`` worker job kind\n(``app/worker/kinds.py::_run_knowledge_packaging``), which supplies the\nsingle-run guarantee (idempotency-keyed enqueue below, plus a\nbelt-and-braces PG advisory lock inside the handler) and a wall-clock\ntime budget \u2014 a scheduler tick can no longer overlap a still-running\npass. Poll ``GET /api/jobs/{job_id}`` (or ``agnes admin jobs show\n<job_id>``) for the result, or use\n``GET /api/admin/knowledge-packaging/status`` for a summary of the\nlast run.\n\nReturns 202 with ``{\"status\": \"queued\", \"job_id\": ...}`` on a fresh\nenqueue. Returns 409 with the in-flight ``job_id`` when a run is\nalready ``'queued'``/``'running'`` (the scheduler's own cadence can\nlegitimately outpace a slow pass \u2014 this is expected, not an error to\npage on).",
         "operationId": "run_knowledge_packaging_api_admin_run_knowledge_packaging_post",
         "parameters": [
           {
@@ -286051,6 +286837,144 @@
         ]
       }
     },
+    "/api/me/preferences/admin-tools/agents/{agent_id}": {
+      "get": {
+        "description": "Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance.",
+        "operationId": "get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Admins only: turn admin tools on or off in your own conversations with one of your agents. Nobody else who talks to the agent is affected. Browser session only: a chat, agent or personal token is refused, so an agent can never give itself admin tools. `400 admin_tools_unavailable` for a narrowed agent, `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance. An open conversation gets the change with its next message.",
+        "operationId": "set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAdminToolsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
     "/api/me/preferences/approval-level": {
       "get": {
         "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
@@ -287409,7 +288333,7 @@
     },
     "/api/me/stats/claude-enterprise": {
       "get": {
-        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage`` and ``engagement`` are ``null`` when the caller cannot\nread that table or it has not synced yet. A read that returns either is\naudited as ``usage.claude_enterprise_view``.",
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens\noutside Claude Code, with team totals, when the leaderboard is on and the\nrows are not only the caller's own; it is ``null`` otherwise, when no seat\nhas usage outside Claude Code in the period, or when a row policy masks a\ncolumn the ranking uses. ``usage`` and ``engagement`` are ``null`` when the\ncaller cannot read that table or it has not synced yet. A read that returns\neither is audited as ``usage.claude_enterprise_view``.",
         "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
         "parameters": [
           {
@@ -304417,6 +305341,341 @@
         ]
       }
     },
+    "/api/v1/agent-flags": {
+      "get": {
+        "description": "The Agent flags addressed to you or to a group you are in, those your own runs and conversations raised, and those raised by agents you own: `{data, has_more}`, open ones first, newest first; page with `limit` and `offset`. Filter by `agent`, `report` (such as `balance_sheet`, for a report's detail) and `state`. `run_url` is set only for the person whose run or conversation raised the flag.",
+        "operationId": "list_agent_flags_api_v1_agent_flags_get",
+        "parameters": [
+          {
+            "description": "Only flags this agent raised (its id).",
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only flags this agent raised (its id).",
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "report",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Report"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Flags",
+        "tags": [
+          "agent-flags"
+        ]
+      },
+      "post": {
+        "description": "Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`) but restores a missing Inbox item. A key another person's run raised is refused with `409 flag_key_in_use` unless you own the agent. The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`.",
+        "operationId": "raise_agent_flag_api_v1_agent_flags_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Raise Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
+    "/api/v1/agent-flags/{flag_id}": {
+      "get": {
+        "description": "One Agent flag, for a person it was addressed to (directly or through a group), the person whose run or conversation raised it, or the owner of the agent that raised it; anyone else gets `404 flag_not_found`.",
+        "operationId": "get_agent_flag_api_v1_agent_flags__flag_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flag_id",
+            "required": true,
+            "schema": {
+              "title": "Flag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
+    "/api/v1/agent-flags/{flag_id}/resolve": {
+      "post": {
+        "description": "Resolve an Agent flag the same agent raised, by its id or its `key`, when what it flagged is gone. It leaves Needs you for everyone it reached, and `resolution` says what changed. Only a run or conversation of the agent that raised it can resolve it, and only for the person it was raised for or the agent's owner; anything else gets `404 flag_not_found`. Resolving twice is harmless (`outcome: already_resolved`); raising the same key again reopens it.",
+        "operationId": "resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flag_id",
+            "required": true,
+            "schema": {
+              "title": "Flag Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlagResolveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlagChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Agent Flag",
+        "tags": [
+          "agent-flags"
+        ]
+      }
+    },
     "/api/v1/agent-messages": {
       "post": {
         "description": "Send a message to another agent from the running agent's conversation, asynchronously: the call returns at once and the reply, if any, arrives later as a new message in the calling conversation. `to` is an agent (slug, id or name) the person owns or may use, a colleague's agent, or a colleague by name or email (their own agent answers when their Sharing Rules allow it); when the calling conversation was opened by another agent's message, `to` naming that agent replies into its conversation. The receiving agent sees the message as if its person wrote it, marked as from the sending agent. The sender is the calling session, never the body. Refusals: `422 to_required|message_empty|message_too_long`, `403 requires_agent_session`, `409 agent_not_runnable` (with `candidates`) / `colleague_not_accepting` / `colleague_ambiguous` / `session_private` / `companion_session` / `agent_paused` / `budget_exhausted`, `429 agent_message_limit` / `recipient_busy`.",
@@ -305780,7 +307039,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/withdraw": {
       "post": {
-        "description": "Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`).",
+        "description": "Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired.",
         "operationId": "withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post",
         "parameters": [
           {

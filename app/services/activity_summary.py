@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -85,9 +86,6 @@ _QUERY_EVENTS_SCAN_LIMIT = 500
 _TOOLKIT_TOP_N = 4
 _TOOLS_SCAN_LIMIT = 200
 
-#: Top-N cutoff for the community leaderboard. A tie AT the cutoff keeps
-#: every tied row (competition ranking — see ``_ranked``), so the rendered
-#: list can be slightly longer than this.
 _LEADERBOARD_TOP_N = 10
 
 _TEAM_MIN_MEMBERS = 5
@@ -363,19 +361,19 @@ def _leaderboard_key(row: dict) -> tuple[int, int, int]:
     return (row["tokens"], row["prompts"], row["active_days"])
 
 
-def _ranked(rows: list[dict]) -> list[dict]:
-    ranked = []
+def ranked(rows: list[dict], key: Callable[[dict], tuple] = _leaderboard_key) -> list[dict]:
+    ordered = []
     rank = 0
     prev: Any = object()
-    for position, row in enumerate(sorted(rows, key=_leaderboard_key, reverse=True), start=1):
-        if _leaderboard_key(row) != prev:
+    for position, row in enumerate(sorted(rows, key=key, reverse=True), start=1):
+        if key(row) != prev:
             rank = position
-            prev = _leaderboard_key(row)
-        ranked.append({**row, "rank": rank})
-    return ranked
+            prev = key(row)
+        ordered.append({**row, "rank": rank})
+    return ordered
 
 
-def _team_display(name: str) -> tuple[str, str]:
+def team_display(name: str) -> tuple[str, str]:
     """Display a directory group address without changing its stored identity."""
     name = group_labels.group_label(name)
     local, at, domain = name.partition("@")
@@ -396,7 +394,7 @@ def _team_display(name: str) -> tuple[str, str]:
 
 
 def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, dict]) -> dict:
-    display_name, initials = _team_display(name)
+    display_name, initials = team_display(name)
     member_rows = [activity_by_user.get(uid, {}) for uid in member_ids]
     members = len(member_ids)
     active_members = sum(1 for r in member_rows if r.get("active_days", 0) > 0)
@@ -518,7 +516,7 @@ def _group_teams(
     return teams
 
 
-def _pooled_small_teams(teams: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
+def pooled_small_teams(teams: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
     kept: list[tuple[str, list[str]]] = []
     small: list[str] = []
     for name, member_ids in teams:
@@ -531,6 +529,23 @@ def _pooled_small_teams(teams: list[tuple[str, list[str]]]) -> list[tuple[str, l
     if len(pooled) >= _TEAM_MIN_MEMBERS:
         kept.append((OTHER_TEAM, pooled))
     return kept
+
+
+def leaderboard_teams(all_users: list[dict]) -> tuple[list[tuple[str, list[str]]], str]:
+    unit_by_user = _directory_units(all_users)
+    if unit_by_user is not None:
+        return _directory_teams(all_users, unit_by_user), NOT_IN_DIRECTORY
+    groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
+    members_by_group = {g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups}
+    return _group_teams(groups, members_by_group, all_users), "No team"
+
+
+def team_names_by_user(teams: list[tuple[str, list[str]]]) -> dict[str, list[str]]:
+    names: dict[str, list[str]] = {}
+    for name, member_ids in teams:
+        for uid in member_ids:
+            names.setdefault(uid, []).append(name)
+    return names
 
 
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
@@ -548,12 +563,7 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
     try:
         rows = _leaderboard_rows(period_days, since)
         all_users = users_repo().list_all()
-        unit_by_user = _directory_units(all_users)
-        groups: list[dict] = []
-        members_by_group: dict[str, list[dict]] = {}
-        if unit_by_user is None:
-            groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
-            members_by_group = {g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups}
+        teams, no_team = leaderboard_teams(all_users)
     except Exception:
         logger.warning("could not build the activity leaderboard", exc_info=True)
         return {"state": "unavailable", "rows": [], "teams": []}
@@ -563,19 +573,9 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
 
     info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in all_users}
     activity_by_user = {r["user_id"]: r for r in rows}
+    teams_for_user = team_names_by_user(teams)
 
-    teams = (
-        _directory_teams(all_users, unit_by_user)
-        if unit_by_user is not None
-        else _group_teams(groups, members_by_group, all_users)
-    )
-    no_team = NOT_IN_DIRECTORY if unit_by_user is not None else "No team"
-    teams_for_user: dict[str, list[str]] = {}
-    for name, member_ids in teams:
-        for uid in member_ids:
-            teams_for_user.setdefault(uid, []).append(name)
-
-    ranked_all = _ranked(rows)
+    ranked_all = ranked(rows)
     top = [r for r in ranked_all if r["rank"] <= _LEADERBOARD_TOP_N]
     top_ids = {r["user_id"] for r in top}
 
@@ -585,7 +585,7 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
             "rank": r["rank"],
             "user_id": r["user_id"],
             "display_name": _display_name(info, r["user_id"]),
-            "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], [])) or no_team,
+            "team_label": ", ".join(team_display(name)[0] for name in teams_for_user.get(r["user_id"], [])) or no_team,
             "tokens": r["tokens"],
             "prompts": r["prompts"],
             "active_days": r["active_days"],
@@ -597,7 +597,7 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
         mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
         leaderboard_rows.append(_row_payload(mine))
 
-    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in _pooled_small_teams(teams)]
+    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in pooled_small_teams(teams)]
 
     return {
         "state": "ready",

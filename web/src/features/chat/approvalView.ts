@@ -445,6 +445,16 @@ const DESTRUCTIVE_BUTTONS = {
   tool: { allowLabel: 'Delete', denyLabel: "Don't delete" },
 } as const
 
+const destructiveButtons = (
+  kind: keyof typeof DESTRUCTIVE_BUTTONS,
+  preview: ApprovalPreview | null,
+) => {
+  const verb = kind === 'tool' ? /^[A-Z][a-z]+/.exec(preview?.question ?? '')?.[0] : undefined
+  return verb
+    ? { allowLabel: verb, denyLabel: `Don't ${verb.toLowerCase()}` }
+    : DESTRUCTIVE_BUTTONS[kind]
+}
+
 const NAME_KEYS = ['name', 'title', 'label'] as const
 const TARGET_KEYS = ['channel', 'channel_name', 'channel_id', 'to', 'recipient', 'user'] as const
 const MESSAGE_KEYS = ['text', 'message', 'body', 'content', 'markdown_text'] as const
@@ -564,7 +574,6 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
   const description = typeof args?.description === 'string' ? args.description : ''
   const meaning = bash ? (cut ? cutMeaning(command) : commandMeaning(command, description)) : null
   const bare = card.tool ? bareTool(card.tool) : ''
-  const local = !card.plan && !preview && !bash
   const ownMessage =
     !card.plan && !bash && isMessageTool(bare) ? stringArg(args, MESSAGE_KEYS) : null
   const message = ownMessage?.value ?? preview?.message
@@ -578,7 +587,11 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
   const destructive: keyof typeof DESTRUCTIVE_BUTTONS | null =
     meaning?.danger === true
       ? 'command'
-      : local && !buttons.danger && isDestructiveTool(card.tool)
+      : !card.plan &&
+          !bash &&
+          !buttons.danger &&
+          buttons.allowLabel === 'Allow' &&
+          (preview ? preview.destructive === true : isDestructiveTool(card.tool))
         ? 'tool'
         : null
   const maskedArgs = args ? maskSecrets(args) : undefined
@@ -614,7 +627,7 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     consequence: meaning?.consequence,
     ...buttons,
     ...(verbButtons ? { allowLabel: verbButtons[0], denyLabel: verbButtons[1] } : {}),
-    ...(destructive ? DESTRUCTIVE_BUTTONS[destructive] : {}),
+    ...(destructive ? destructiveButtons(destructive, preview) : {}),
     danger: buttons.danger || destructive !== null,
     warnings: [...(cut ? [cutNotice(bash)] : []), ...(preview?.warnings ?? [])],
     refusal: preview?.refusal,

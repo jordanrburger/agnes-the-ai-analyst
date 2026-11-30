@@ -17663,6 +17663,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/preferences/admin-tools/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get"];
+        put: operations["set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/preferences/approval-level": {
         parameters: {
             query?: never;
@@ -21417,6 +21433,54 @@ export interface paths {
         get: operations["list_agent_conversations_api_v1_agent_conversations_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_agent_flags_api_v1_agent_flags_get"];
+        put?: never;
+        post: operations["raise_agent_flag_api_v1_agent_flags_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-flags/{flag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_agent_flag_api_v1_agent_flags__flag_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-flags/{flag_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29552,6 +29616,15 @@ export interface components {
             unit_path?: string[] | null;
             unit_source?: ("agent" | "parent" | "owner" | "agent_led") | null;
         };
+        AgentAdminTools: {
+            agent_id: string;
+            available: boolean;
+            enabled: boolean;
+            reason?: string | null;
+        };
+        AgentAdminToolsUpdate: {
+            enabled: boolean;
+        };
         AgentApprovalLevel: {
             agent_id: string;
             effective: "ask" | "except_critical" | "everything";
@@ -36103,7 +36176,7 @@ export interface components {
         CreateToolRequest: {
             description?: string | null;
             enabled: boolean;
-            exposed_name: string;
+            exposed_name?: string | null;
             input_schema?: {
                 [key: string]: unknown;
             } | null;
@@ -38401,15 +38474,39 @@ export interface components {
             people: number;
             synced_at?: string | null;
         };
+        EnterpriseLeader: {
+            active_days: number;
+            claude_code_tokens: number;
+            display_name: string;
+            is_me: boolean;
+            rank: number;
+            requests: number;
+            team_label: string;
+            tokens: number;
+        };
+        EnterpriseLeaderboard: {
+            rows: components["schemas"]["EnterpriseLeader"][];
+            teams: components["schemas"]["EnterpriseTeam"][];
+            top_count: number;
+        };
         EnterpriseProduct: {
             counted_by_otel: boolean;
             product?: string | null;
             requests: number | null;
             tokens: number | null;
         };
+        EnterpriseTeam: {
+            display_name: string;
+            initials: string;
+            name: string;
+            requests: number;
+            seat_users: number;
+            tokens: number;
+        };
         EnterpriseUsage: {
             first_day?: string | null;
             last_day?: string | null;
+            leaderboard?: components["schemas"]["EnterpriseLeaderboard"] | null;
             only_you: boolean;
             people: number;
             products: components["schemas"]["EnterpriseProduct"][];
@@ -39433,6 +39530,77 @@ export interface components {
         FinanceSharingBody: {
             reason?: string | null;
             sharing: string[];
+        };
+        FlagAgent: {
+            id: string;
+            name: string;
+        };
+        FlagBody: {
+            body?: string | null;
+            document_number?: string | null;
+            key: string;
+            kind: "finding" | "action";
+            line?: string | null;
+            link?: string | null;
+            report?: string | null;
+            title: string;
+            to_email?: string | null;
+            to_group?: string | null;
+        };
+        FlagChangeOut: {
+            agent: components["schemas"]["FlagAgent"];
+            body?: string | null;
+            created_at: string;
+            delivered_to?: number | null;
+            document_number?: string | null;
+            id: string;
+            key: string;
+            kind: string;
+            line?: string | null;
+            link?: string | null;
+            outcome: "created" | "updated" | "reopened" | "unchanged" | "resolved" | "already_resolved";
+            report?: string | null;
+            resolution?: string | null;
+            resolved_at?: string | null;
+            run_id?: string | null;
+            run_url?: string | null;
+            state: "open" | "resolved";
+            title: string;
+            to: components["schemas"]["FlagRecipient"];
+            updated_at: string;
+        };
+        FlagListOut: {
+            data: components["schemas"]["FlagOut"][];
+            has_more: boolean;
+        };
+        FlagOut: {
+            agent: components["schemas"]["FlagAgent"];
+            body?: string | null;
+            created_at: string;
+            document_number?: string | null;
+            id: string;
+            key: string;
+            kind: string;
+            line?: string | null;
+            link?: string | null;
+            report?: string | null;
+            resolution?: string | null;
+            resolved_at?: string | null;
+            run_id?: string | null;
+            run_url?: string | null;
+            state: "open" | "resolved";
+            title: string;
+            to: components["schemas"]["FlagRecipient"];
+            updated_at: string;
+        };
+        FlagRecipient: {
+            email?: string | null;
+            id?: string | null;
+            name?: string | null;
+            type: "user" | "group";
+        };
+        FlagResolveBody: {
+            resolution?: string | null;
         };
         FleaEditLintFinding: {
             doc_url: string;
@@ -42504,6 +42672,7 @@ export interface components {
             tool_count: number;
         };
         MCPToolCreated: {
+            exposed_name: string;
             tool_id: string;
         };
         MCPToolDetail: {
@@ -43379,6 +43548,7 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            conflict_request?: components["schemas"]["ProposalConflictRequestOut"] | null;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -46566,6 +46736,10 @@ export interface components {
         };
         PromptPutRequest: {
             content: string;
+        };
+        ProposalConflictRequestOut: {
+            id: string;
+            status: string;
         };
         ProposeScheduleRequest: {
             action: "create" | "update" | "pause" | "resume" | "delete";
@@ -115875,6 +116049,96 @@ export interface operations {
             };
         };
     };
+    get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAdminTools"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAdminToolsUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAdminTools"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_approval_level_api_me_preferences_approval_level_get: {
         parameters: {
             query?: never;
@@ -127466,6 +127730,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RailConversationOut"][];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_flags_api_v1_agent_flags_get: {
+        parameters: {
+            query?: {
+                agent?: string | null;
+                report?: string | null;
+                state?: "open" | "resolved" | "all";
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    raise_agent_flag_api_v1_agent_flags_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagChangeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_flag_api_v1_agent_flags__flag_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                flag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                flag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagResolveBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagChangeOut"];
                 };
             };
             401: {

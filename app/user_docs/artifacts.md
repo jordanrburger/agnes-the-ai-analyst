@@ -2407,7 +2407,7 @@ ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
-Where your admin has turned on better search, a search with several words finds
+Where better search is on (your admin can change it), a search with several words finds
 artifacts that contain any of them, not only those with every word, so a
 question in your own words still finds the document; the best match comes
 first. Put words in quotes to search for an exact phrase, and put a minus in
@@ -2763,6 +2763,9 @@ agnes artifact link add <id> <other-id>
 agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
 agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
+
+Use `agnes artifact list --json` to see owner names and other values shortened
+with an ellipsis in the table.
 
 When the artifact's current version is pinned to an older one, publishing a new version
 succeeds but readers keep seeing the pinned one. `agnes artifact update` and

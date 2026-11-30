@@ -47,6 +47,12 @@ import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
+import { scheduleHintOf } from '../../features/agent-conversation/model'
+import {
+  noteHintFor,
+  rememberScheduleHints,
+  scheduleHintFor,
+} from '../../features/agents-list/revealHints'
 import { useAgentPanel, useHistoryStep } from '../../features/agent-conversation/useAgentPanel'
 import { compactPanelApi } from '../../features/agent-panel-compact/api'
 import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAgentPanel'
@@ -286,7 +292,6 @@ function AgentsRoute() {
   const ownerSchedules = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
-    enabled: paintGate,
     refetchInterval: 30_000,
   })
   const templateQuery = useQuery({
@@ -406,6 +411,17 @@ function AgentsRoute() {
     }
     return out
   }, [ownerSchedules.data, isHandled])
+  useEffect(() => {
+    if (!ownerSchedules.data || !index.data) return
+    rememberScheduleHints(
+      Object.fromEntries(
+        index.data.agents.map((agent) => [
+          agent.id,
+          scheduleHintOf(schedulesByAgent.get(agent.id) ?? NO_SCHEDULES),
+        ]),
+      ),
+    )
+  }, [ownerSchedules.data, index.data, schedulesByAgent])
   const pendingAcks = useMemo(
     () => unsettled(acks.pending, index.dataUpdatedAt),
     [acks.pending, index.dataUpdatedAt],
@@ -938,6 +954,10 @@ function AgentsRoute() {
           search.open === a.slug ||
           scheduleAgent === a.id),
     ) ?? null
+  const openScheduleHint =
+    openAgent && ownerSchedules.isPending && noteHintFor(openAgent.id) === false
+      ? scheduleHintFor(openAgent.id)
+      : undefined
   useReadOnOpen(
     simpleList ? openAgent?.id : undefined,
     openAgent ? byAgent.get(openAgent.id) : undefined,
@@ -1570,8 +1590,9 @@ function AgentsRoute() {
         context={{
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? NO_SCHEDULES,
+          scheduleHint: openScheduleHint ?? null,
           topicsVersion,
-          schedulesReady: !ownerSchedules.isPending,
+          schedulesReady: !ownerSchedules.isPending || openScheduleHint !== undefined,
         }}
         coldStart={!historyPainted}
         onHistoryPainted={onHistoryPainted}
@@ -1597,10 +1618,14 @@ function AgentsRoute() {
         onConnectionsChanged={() =>
           void queryClient.invalidateQueries({ queryKey: agentReachKey(openAgent.id) })
         }
-        onSession={(sessionId, pinned) => {
+        onSession={(sessionId, pinned, picked) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
-          if (inUrl !== search.session) void navigate({ search: (s) => ({ ...s, session: inUrl }) })
+          if (inUrl !== search.session)
+            void navigate({
+              search: (s) => ({ ...s, session: inUrl }),
+              replace: !picked && (search.session === undefined || search.session === sessionId),
+            })
         }}
         onSaveTemplate={
           openAgent.mine && openAgent.ownership.kind === 'mine'

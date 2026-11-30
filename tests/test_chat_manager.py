@@ -4382,6 +4382,52 @@ def test_kill_releases_routing_lease(manager: ChatManager):
     asyncio.run(_run())
 
 
+def _ticket_pushes(handle: FakeHandle) -> list[dict]:
+    frames = [json.loads(line) for chunk in handle._stdin_buf for line in chunk.splitlines() if line.strip()]
+    return [frame for frame in frames if frame.get("type") == "ticket_push"]
+
+
+def test_a_session_live_past_the_ticket_lifetime_gets_fresh_tickets(manager: ChatManager, monkeypatch):
+    from app.chat import manager as manager_mod
+    from src.repositories import ticket_repo
+
+    elapsed = 0.0
+    clock = MagicMock(wraps=time)
+    clock.monotonic.side_effect = lambda: time.monotonic() + elapsed
+    monkeypatch.setattr(manager_mod, "time", clock)
+
+    async def _run():
+        nonlocal elapsed
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        attach_task = asyncio.create_task(manager.attach(s.id, FakeWS()))
+        await _wait_until(lambda: len(_ticket_pushes(handle)) == 1)
+        first = _ticket_pushes(handle)[0]
+
+        await manager._renew_routing_leases()
+        assert len(_ticket_pushes(handle)) == 1
+
+        elapsed = 51 * 60
+        await manager._renew_routing_leases()
+        await _wait_until(lambda: len(_ticket_pushes(handle)) == 2)
+        renewed = _ticket_pushes(handle)[1]
+        assert set(renewed) == set(first)
+        for scope in ("main", "mcp"):
+            assert renewed[scope] != first[scope]
+            assert ticket_repo().resolve(renewed[scope])["scope"] == scope
+
+        await manager._renew_routing_leases()
+        await asyncio.sleep(0)
+        assert len(_ticket_pushes(handle)) == 2
+
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
 def test_renew_routing_leases_keeps_ownership(manager: ChatManager):
     """_renew_routing_leases (invoked from _reap_once's ~60s tick) extends
     the lease for every non-DEAD live session without changing ownership."""

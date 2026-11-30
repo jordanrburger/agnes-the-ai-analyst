@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { StatusTone } from '../../patterns/statusWords'
+import type { CardDecision } from './cardDecisions'
 
 export type SettingsChange = components['schemas']['AgentSettingsChangeOut']
 export type SettingRow = components['schemas']['SettingChangeOut']
@@ -107,7 +108,9 @@ const tokenOf = (issued: unknown): string => {
   return typeof token === 'string' ? token : ''
 }
 
-export type SettingsChangesClient = ReturnType<typeof settingsChangesApi>
+export type SettingsChangesClient = ReturnType<typeof settingsChangesApi> & {
+  onDecided?: (decision: CardDecision) => void
+}
 
 export function changeErrorText(error: unknown): string {
   const detail = (error as { detail?: unknown } | null)?.detail

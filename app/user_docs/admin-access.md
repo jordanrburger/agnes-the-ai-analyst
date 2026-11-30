@@ -596,14 +596,20 @@ the chat acted without your admin rights rather than that you are not an
 admin.
 
 Unless your administrator has turned off admin reads in chat, your own web
-chat reads with your admin rights: its tools and the `agnes` command in the
-chat read admin lists and settings the way your own `agnes` login does, and
-`whoami` reports the chat as admin. Changes that need admin rights, such as
-creating a data app when only your admin role allows Build apps, are still
-yours to make in the web app or from your own terminal.
-Conversations you share with other people, agent conversations other than
-your own unrestricted agent, and Slack or Teams conversations keep working
-without admin rights.
+chat with your default agent works with your admin rights: its tools and the
+`agnes` command in the chat read admin lists and settings the way your own
+`agnes` login does, `whoami` reports the chat as admin, and it can make admin
+changes, some of which wait for you to approve them on a card in the chat.
+Its admin tools that only read run without asking you. The two source previews
+and the sensitivity backfill estimate count as changes, so they follow the
+same rules as an admin change.
+Your other agents have no admin tools until you turn on **Admin tools** in the
+agent's panel, which applies to your own conversations with that agent only.
+Only an agent with access to all your data, connections, memory and plugins
+can have them. When you ask an agent without admin tools for something that
+needs admin rights, it tells you where to turn them on.
+Conversations you share with other people, someone else's agents, narrowed
+agents, and Slack or Teams conversations keep working without admin rights.
 
 ## Best practices
 

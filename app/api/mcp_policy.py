@@ -1292,6 +1292,33 @@ def redact_response(
     return json.dumps(redacted), redacted
 
 
+EMBEDDED_FILE_WITHHELD = (
+    "[An embedded file was left out: this tool has masked fields, and fields inside a file cannot be masked.]"
+)
+
+
+_TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def bounded_file_text(embedded: str) -> str:
+    from src.mcp_tooling import passthrough_max_chars
+
+    cap = passthrough_max_chars()
+    if len(embedded) <= cap:
+        return _TERMINAL_CONTROL.sub("", embedded)
+    note = f"\n[The embedded file was shortened from {len(embedded):,} to {cap:,} characters.]"
+    return _TERMINAL_CONTROL.sub("", embedded[: max(0, cap - len(note))]) + note
+
+
+def passthrough_text(result: Any, pii_fields: Optional[List[str]]) -> Tuple[str, Optional[Any]]:
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    embedded = getattr(result, "resource_text", "")
+    if not isinstance(embedded, str) or not embedded:
+        return text, data
+    addition = EMBEDDED_FILE_WITHHELD if pii_fields else bounded_file_text(embedded)
+    return (f"{text}\n{addition}" if text else addition), data
+
+
 def _quoted(value: str) -> str:
     return '"' + value + '"'
 

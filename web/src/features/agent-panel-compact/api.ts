@@ -5,6 +5,7 @@ import type { components } from '../../api/schema'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 
 export type AgentBudget = components['schemas']['MandateView']
+export type AgentAdminTools = components['schemas']['AgentAdminTools']
 
 type ApprovalLevel = components['schemas']['AgentApprovalLevel']['effective']
 
@@ -89,6 +90,15 @@ export function compactPanelApi(api: ApiClient) {
     return { ...value, asksBefore: asksBeforeOf(saved) }
   }
   return {
+    adminTools: (agentId: string): Promise<AgentAdminTools> =>
+      unwrap(api.GET('/api/me/preferences/admin-tools/agents/{agent_id}', agentPath(agentId))),
+    setAdminTools: (agentId: string, enabled: boolean): Promise<AgentAdminTools> =>
+      unwrap(
+        api.PUT('/api/me/preferences/admin-tools/agents/{agent_id}', {
+          ...agentPath(agentId),
+          body: { enabled },
+        }),
+      ),
     budgets: (agentId: string): Promise<AgentBudget[]> =>
       unwrap(
         api.GET('/api/v1/wallet/mandates', {
