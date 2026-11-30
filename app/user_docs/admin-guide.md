@@ -1671,6 +1671,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  In the [REST API](/documentation/api), `GET /api/admin/activity` treats `%`
+  and `_` literally in its `action_prefix` and `resource_prefix` parameters.
   When an event refers to an account that has been removed, its user is
   shown as **Deleted user**.
   With super admin mode on, reading the audit log of everyone needs Audit log
