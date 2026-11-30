@@ -765,7 +765,8 @@ a.chat-agent-chip:focus-visible {
   background: var(--ds-surface);
 }
 
-.chat-data__body {
+.chat-data__body,
+.chat-data__scroller {
   overflow-x: auto;
 }
 

@@ -1253,6 +1253,21 @@ start when it was switched off. Read on every call, so a save in
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
 → *People without a managed machine*.
 
+### Claude Enterprise organization ids: `session_telemetry.enterprise_organization_ids`
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Claude organization ids that count as the company's Claude Enterprise organization | `session_telemetry.enterprise_organization_ids` | absent (no session is labelled `enterprise_org` or `other_account`) | `src.session_telemetry.account.enterprise_organization_ids()` |
+
+A list of organization ids, compared case-insensitively with the
+`organization.id` a Claude Code session's telemetry carries. The label is
+decided when the session is projected, so a save applies without a restart to
+every session projected afterwards; sessions already projected keep theirs until
+the client-session reprojection runs again. The id is the organization's UUID,
+which an owner of the Claude Enterprise organization finds in Claude under
+**Settings › Account › Organization ID** (or **Organization settings ›
+Organization**); Claude Code reports the same UUID as `organization.id`.
+
 ### Telemetry inbox limit: `session_telemetry.inbox_limit_mib`
 
 | Knob | `instance.yaml` path | Default | Resolver |

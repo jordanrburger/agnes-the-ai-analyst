@@ -2297,6 +2297,9 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
 }
 
 .agents-skeleton__head {

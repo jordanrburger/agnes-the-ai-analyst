@@ -1,7 +1,7 @@
 """directory absences view: the people the People page lists, no one else
 
-Revision ID: 0693_absences_view_people
-Revises: 0692_directory_absences_view
+Revision ID: 0694_absences_view_people
+Revises: 0693_directory_absences_view
 Create Date: 2026-11-30
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0693_absences_view_people"
-down_revision: str | Sequence[str] | None = "0692_directory_absences_view"
+revision: str = "0694_absences_view_people"
+down_revision: str | Sequence[str] | None = "0693_directory_absences_view"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

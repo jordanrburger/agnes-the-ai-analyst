@@ -46,6 +46,8 @@ const METRIC_LABELS: Record<string, string> = {
   claude_code_sessions: 'Claude Code sessions (reference)',
   claude_code_commits: 'Claude Code commits (reference)',
   claude_code_pull_requests: 'Claude Code pull requests (reference)',
+  claude_code_lines_added: 'Claude Code lines added (reference)',
+  claude_code_lines_removed: 'Claude Code lines removed (reference)',
 }
 
 function productLabel(product: string | null | undefined): string {
@@ -169,7 +171,7 @@ function engagementSection(engagement: Engagement, days: number): DetailSection 
     footer: (
       <>
         {engagement.counts.some((count) => count.metric.startsWith('claude_code'))
-          ? 'Figures marked (reference) are Claude Code, which session telemetry also counts. '
+          ? 'Figures marked (reference) are Claude Code, kept apart from your other numbers on this page. '
           : null}
         <Freshness scope={engagement} />
       </>

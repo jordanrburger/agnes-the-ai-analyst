@@ -216,69 +216,17 @@
       "kind": "status-board",
       "reason": "A job's run history compares the outcome of every run, so a succeeded run keeps its mark next to the failed ones."
     },
-    "features/admin-extraction/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/admin-news/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/admin-semantic-layer/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/admin-user-detail/sections.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/artifact-detail/VersionsSection.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/improvement/evidence.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/improvement/loop-columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/library/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/library-classic/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/mcp-source-detail/sections.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/mcp-sources/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/semantic-sources/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+    "features/admin-semantic-layer/coverageColumns.tsx": {
+      "kind": "status-board",
+      "reason": "The coverage grid crosses every source with every domain, so each cell keeps its mark to compare OK against Partial and Missing."
     },
     "features/store-submissions/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/sync/columns.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
-    },
-    "features/workflows/ConsentsSection.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+      "kind": "status-board",
+      "reason": "An admin review queue sorted and filtered by status, so every submission shows where it stands in review."
     },
     "features/workflows/ReadinessTab.tsx": {
-      "kind": "debt",
-      "reason": "A StatusMark in a table cell can draw a settled state on every row; decide quiet or status-board per list."
+      "kind": "status-board",
+      "reason": "A readiness checklist where every check's result is read, so a passing check keeps its mark beside the failing ones."
     }
   },
   "loading-and-error-states": {},
