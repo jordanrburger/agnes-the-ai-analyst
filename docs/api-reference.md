@@ -3233,7 +3233,10 @@ stays persisted. Optional `collection_id` (an existing, live collection) or
 `collection: {"name"}` (mint one new) routes every scope THIS call creates
 to ONE shared target instead of minting one per path — mutually exclusive
 (`400 both_collection_id_and_collection`); an unknown `collection_id` is
-`404 collection_not_found`.
+`404 collection_not_found`. A typed collection name is trimmed, and one with
+no visible character is `400 collection_name_empty` — the same on every
+route here that creates a collection by name (`collections/consolidate`,
+`split-plan`, `splits`, `splits/merge`), dry run included.
 
 `GET …/facts-graph-counts` — perf follow-up (2026-09-03): the source card's
 "Facts → graph" pipeline-strip cell, fetched by the card ONCE it has painted
