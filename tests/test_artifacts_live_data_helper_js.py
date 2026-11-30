@@ -638,15 +638,13 @@ def test_parallel_cold_panels_share_one_refresh():
     assert announced["polled"] == {"a": 2, "b": 3}
     assert announced["changed"] == {"a": 3, "b": 4}
 
-
-def test_a_progressive_refresh_delivers_each_entry_when_it_is_committed():
-    result = _run("progressive_refresh_delivers_each_entry")
-    assert result["afterFirst"] == ["a"]
-    assert result["a"] == [["a"]] and result["b"] == [["b"]]
-    assert result["reads"] == {"a": 1, "b": 1}
-    assert result["posts"] == ["progressive=1"] and result["polls"] == ["after=0", "after=1"]
-    assert (result["status"], result["run"], result["leaked"]) == ("done", "r1", [])
-    assert result["progress"] == 2
+    progressive = _run("progressive_refresh_delivers_each_entry")
+    assert progressive["afterFirst"] == ["a"]
+    assert progressive["a"] == [["a"]] and progressive["b"] == [["b"]]
+    assert progressive["reads"] == {"a": 1, "b": 1}
+    assert progressive["posts"] == ["progressive=1"] and progressive["polls"] == ["after=0", "after=1"]
+    assert (progressive["status"], progressive["run"], progressive["leaked"]) == ("done", "r1", [])
+    assert progressive["progress"] == 2
 
 
 def test_the_token_is_renewed_before_it_expires():

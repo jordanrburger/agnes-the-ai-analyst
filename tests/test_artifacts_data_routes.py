@@ -547,12 +547,15 @@ def test_a_refresh_run_stops_and_its_poll_is_refused_once_the_reader_loses_acces
 
 
 def test_a_refresh_run_nobody_follows_schedules_no_more_work(data_client, reader_state, live, runs, monkeypatch):
+    from types import SimpleNamespace
+
     _viewer(reader_state, live)
-    monkeypatch.setattr(runs, "LEASE_S", 0.05)
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
     seen: dict = {}
 
     def outlive_the_lease(watch) -> None:
-        time.sleep(0.2)
+        now[0] += runs.LEASE_S + 1
         seen.update(proceed=watch.proceed(), holds=watch.holds())
 
     live.on_watch = outlive_the_lease
