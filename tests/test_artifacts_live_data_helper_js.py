@@ -653,7 +653,7 @@ def test_parallel_cold_panels_share_one_refresh():
     assert kept["joined"] == kept["total"] == 1 and kept["readFirst"] is True
     assert kept["after"] == "new" and kept["cold"] == "b"
     late = _run("late_read_after_open_refresh")
-    assert late == {"painted": ["new", "old"], "cached": "new", "reads": 1, "refreshes": 1}
+    assert late == {"painted": ["new", "new"], "cached": "new", "reads": 1, "refreshes": 1}
 
     result = _run("parallel_cold_panels")
     assert result["a"] == result["a2"] == [["a"]] and result["b"] == result["b2"] == [["b"]]

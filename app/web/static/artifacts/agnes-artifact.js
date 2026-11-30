@@ -847,10 +847,11 @@
         .then(function (body) {
           var late = refusedSince(epoch);
           if (late) { throw late; }
-          if (generation === cacheGeneration) {
-            cache[name] = body;
-            fetchedAt[name] = at || Date.now();
+          if (generation !== cacheGeneration) {
+            return Object.prototype.hasOwnProperty.call(cache, name) ? copyBody(cache[name]) : Agnes.data(name);
           }
+          cache[name] = body;
+          fetchedAt[name] = at || Date.now();
           return body;
         });
     },
