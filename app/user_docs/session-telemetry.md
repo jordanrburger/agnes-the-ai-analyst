@@ -137,6 +137,27 @@ notice comes from what the last `agnes update` found, so it stops after you run
 `agnes telemetry enable`, and it is not repeated when you resume or compact a
 session.
 
+## Which Claude account a session ran under
+
+Claude Code reports the Claude organization it was signed in to. {{ brand }}
+uses it to label each Claude Code session as run under your company's **Claude
+Enterprise organization**, under **another account** (for example a personal
+subscription), or under **no account** (an API key, Bedrock or Vertex). Your
+[Activity center](/me/activity) shows the split for the period as **Claude
+account**, and the `claude_account` column of the `agnes_sessions` table holds
+`enterprise_org`, `other_account` or `no_account`. The organization id itself is
+not shown to you. Sessions from before the label existed, uploaded sessions,
+sessions from other tools and sessions whose client was signed in but reported
+no organization are not labelled: the column is empty and the Activity center
+counts them as **Not labelled**.
+
+An administrator names the Enterprise organization with
+`session_telemetry.enterprise_organization_ids` in `/admin/server-config`: the
+organization's UUID, shown in Claude under **Settings › Account ›
+Organization ID**.
+Until it is set, sessions that name an organization stay unlabelled, and
+sessions without one are still **No account**.
+
 ## When Claude Code sends nothing
 
 When the helper fails, Claude Code sends no telemetry at all and reports it

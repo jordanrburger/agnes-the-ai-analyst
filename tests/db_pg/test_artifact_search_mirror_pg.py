@@ -13,7 +13,7 @@ from src.repositories.artifact_search_sections_pg import SectionRow, index_stamp
 from tests.db_pg.test_artifact_vectors_transition import _artifacts_env, _fingerprints  # noqa: F401
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 
-pytestmark = pytest.mark.pg_only
+pytestmark = [pytest.mark.pg_only, pytest.mark.usefixtures("search_index_mirror_on")]
 
 
 def _make(seeded_app_both) -> str:

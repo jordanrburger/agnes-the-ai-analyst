@@ -203,7 +203,9 @@ class CorpusChunksPgRepository:
                     {"file_id": file_id},
                 ).scalars()
             )
-            mirror_safely(conn, "the collection chunks", lambda: collection_mirror.delete_chunks(conn, removed))
+            mirror_safely(
+                conn, "the collection chunks", lambda: collection_mirror.delete_chunks(conn, removed), removal=True
+            )
 
     def reassign_file_corpus(
         self, file_id: str, target_corpus_id: str, *, expected_corpus_id: str | None = None
@@ -220,7 +222,10 @@ class CorpusChunksPgRepository:
         with self._engine.begin() as conn:
             moved = list(conn.execute(sa.text(sql + " RETURNING id"), params).scalars())
             mirror_safely(
-                conn, "the collection chunks", lambda: collection_mirror.move_chunks(conn, moved, target_corpus_id)
+                conn,
+                "the collection chunks",
+                lambda: collection_mirror.move_chunks(conn, moved, target_corpus_id),
+                removal=True,
             )
             return len(moved)
 

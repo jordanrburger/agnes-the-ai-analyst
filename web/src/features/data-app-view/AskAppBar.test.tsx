@@ -31,4 +31,23 @@ describe('AskAppBar', () => {
     expect(onSubmit).toHaveBeenCalledWith('Why is revenue down?')
     expect(screen.queryByRole('status')).toBeNull()
   })
+
+  it('names what Agnes reads in the placeholder', () => {
+    render(
+      <AskAppBar
+        {...base}
+        onSubmit={vi.fn()}
+        availability={{ enabled: true }}
+        context={{
+          kind: 'data_app',
+          id: 'cfo/control-room',
+          label: 'Finance Overview — Control Room',
+        }}
+      />,
+    )
+    expect(screen.getByRole('textbox')).toHaveAttribute(
+      'placeholder',
+      'Ask Agnes about Finance Overview — Control Room…',
+    )
+  })
 })

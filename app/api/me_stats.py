@@ -200,12 +200,20 @@ class ActivityPrompts(BaseModel):
     per_session: float | None = None
 
 
+class ActivityClaudeAccounts(BaseModel):
+    enterprise_org: int
+    other_account: int
+    no_account: int
+    unknown: int
+
+
 class ActivityStrip(BaseModel):
     days: int
     range_label: str
     active_days: int
     sessions: int
     pending_sessions: int
+    claude_accounts: ActivityClaudeAccounts | None = None
     daily: list[ActivityDay]
     daily_available: bool
     tools_explored: int

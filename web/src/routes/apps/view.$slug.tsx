@@ -33,8 +33,13 @@ import { useAnswering, useFrameGrace } from '../../features/data-app-view/useAns
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
-import { ShowConversationButton } from '../../features/data-app-view/ShowConversationButton'
-import { AskSheet } from '../../features/data-app-view/AskSheet'
+import { AskPill, AskSheet, ResumeBar } from '../../features/data-app-view/AskSheet'
+import {
+  FloatingAsk,
+  readAskMode,
+  saveAskMode,
+  type AskMode,
+} from '../../features/data-app-view/FloatingAsk'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
 import {
   askChatList,
@@ -43,7 +48,16 @@ import {
 } from '../../features/data-app-view/askHistory'
 import { chatApi } from '../../features/chat/api'
 import { chatsApi } from '../../features/chats/api'
-import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
+import {
+  appAskContext,
+  askAvailability,
+  askedTab,
+  starterQuestions,
+  canTypeAnswer,
+  typedAnswer,
+  waitingOn,
+} from '../../features/data-app-view/askModel'
+import { lastUserText } from '../../features/chat/transcriptReducer'
 import {
   ROOT_TAB,
   FRAME_THEME_TYPE,
@@ -58,10 +72,12 @@ import {
   tabsOf,
 } from '../../features/data-app-view/model'
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
+import { usePageKnown } from '../../features/data-app-view/usePageKnown'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
 import { usePinMenu } from '../../features/nav-pins/usePinMenu'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { brandNames } from '../../brand'
+import { useNarrow, type ComposerHandle } from '../../patterns'
 
 interface ViewSearch {
   tab?: string
@@ -82,6 +98,7 @@ export const Route = createFileRoute('/apps/view/$slug')({
 })
 
 const ASK_PANEL = 'agnes'
+const WAITING_SHARE = 65
 
 const ASK_LEAVE_COPY = {
   title: 'Leave without sending your question?',
@@ -190,33 +207,27 @@ function DataAppViewRoute() {
   })
 
   const activeAskTab = activeTab ?? declared[0] ?? null
+  const page = usePageKnown(`${slug}:${activeTab?.id ?? ''}:${attempt}`, running)
+  const pageTab = askedTab(activeAskTab, page.known)
+  const askContext = appAskContext(slug, app?.name ?? slug, pageTab)
   const ask = useAppAsk({
     api,
     brand,
     viewerEmail: bootstrap.user.email ?? undefined,
     slug,
     appName: app?.name ?? slug,
-    tab: activeAskTab,
+    tab: pageTab,
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
+  const askWaitingOn = waitingOn(Object.values(ask.session.state.decisions))
+  const askTypeable = canTypeAnswer(Object.values(ask.session.state.decisions))
+  const askAgainText = lastUserText(ask.session.state).at(-1)?.trim() || null
   const askWaiting = Object.values(ask.session.state.decisions).some(
     (card) => card.decision === null,
   )
   useEffect(() => {
     if (askWaiting) setPanel(ASK_PANEL)
   }, [askWaiting])
-  const answered = ask.session.state.items.filter(
-    (item) => item.kind === 'message' && item.message.role === 'assistant',
-  ).length
-  const askIdle = ask.started && !ask.session.state.turnInFlight
-  const followUp = useQuery({
-    queryKey: ['ask-follow-up', ask.chatId, answered],
-    queryFn: () => chatApi(api).followUp(ask.chatId ?? ''),
-    enabled: canAsk && askIdle && answered > 0 && Boolean(ask.chatId),
-    staleTime: Infinity,
-    retry: false,
-  })
-  const modelFollowUp = followUp.data ?? null
   const queryClient = useQueryClient()
   const askSessionsKey = ['app-ask-sessions', slug]
   const askSessions = useQuery({
@@ -225,6 +236,35 @@ function DataAppViewRoute() {
     enabled: canAsk,
     retry: false,
   })
+  const [lastQuestion, setLastQuestion] = useState('')
+  const [share, setShare] = useState(readShare)
+  const dockShare = askWaiting ? Math.max(share, WAITING_SHARE) : share
+  const composer = useRef<ComposerHandle | null>(null)
+  const [askMode, setAskMode] = useState<AskMode>(readAskMode)
+  const narrow = useNarrow()
+  const floating = askMode === 'float' && !narrow
+  const switchAskMode = (mode: AskMode) => {
+    saveAskMode(mode)
+    setAskMode(mode)
+    setPanel(ASK_PANEL)
+    focusLater(() => composer.current)
+  }
+  const splitArea = useRef<HTMLDivElement | null>(null)
+  const askChatId = ask.chatId
+  const askTurnRunning = ask.session.state.turnInFlight
+  useEffect(() => {
+    if (askChatId && !askTurnRunning)
+      void queryClient.invalidateQueries({ queryKey: ['app-ask-sessions', slug] })
+  }, [askChatId, askTurnRunning, slug, queryClient])
+  const [seen, setSeen] = useState<AskChat[]>([])
+  useEffect(() => {
+    if (!askChatId) return
+    setSeen((known) =>
+      known.some((chat) => chat.id === askChatId)
+        ? known
+        : [{ id: askChatId, title: lastQuestion, agentId: ask.agentId }, ...known],
+    )
+  }, [askChatId, lastQuestion, ask.agentId])
   const [archived, setArchived] = useState<ReadonlySet<string>>(() => new Set())
   const hide = (id: string, gone: boolean) =>
     setArchived((current) => {
@@ -244,48 +284,41 @@ function DataAppViewRoute() {
     onError: (error: unknown) => toast.error(humanError(error)),
     meta: { success: { inPlace: true } },
   })
-  const forget = useMutation({
-    mutationFn: async (id: string) => {
+  const archive = useMutation({
+    mutationFn: async (chat: AskChat) => {
       try {
-        await chatsApi(api).setArchived(id, true)
+        await chatsApi(api).setArchived(chat.id, true)
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 404)) throw error
       }
     },
-    onMutate: (id) => hide(id, true),
-    onSuccess: (_done, id) => {
-      if (id === ask.chatId) ask.openChat(null)
-      const chat = chats.find((row) => row.id === id) ?? { id, title: 'Question' }
+    onMutate: (chat) => hide(chat.id, true),
+    onSuccess: (_done, chat) => {
+      if (chat.id === ask.chatId) ask.openChat(null)
       toast(`Archived “${chat.title}”`, 'success', {
         timeout: 10000,
         action: { label: 'Undo', onClick: () => restore.mutate(chat) },
       })
       void queryClient.invalidateQueries({ queryKey: askSessionsKey })
     },
-    onError: (error: unknown, id) => {
-      hide(id, false)
+    onError: (error: unknown, chat) => {
+      hide(chat.id, false)
       toast.error(humanError(error))
     },
   })
-  const [lastQuestion, setLastQuestion] = useState('')
-  const [share, setShare] = useState(readShare)
-  const splitArea = useRef<HTMLDivElement | null>(null)
-  const askChatId = ask.chatId
-  const askTurnRunning = ask.session.state.turnInFlight
-  useEffect(() => {
-    if (askChatId && !askTurnRunning)
-      void queryClient.invalidateQueries({ queryKey: ['app-ask-sessions', slug] })
-  }, [askChatId, askTurnRunning, slug, queryClient])
-  const [seen, setSeen] = useState<AskChat[]>([])
-  useEffect(() => {
-    if (!askChatId) return
-    setSeen((known) =>
-      known.some((chat) => chat.id === askChatId)
-        ? known
-        : [{ id: askChatId, title: lastQuestion, agentId: ask.agentId }, ...known],
-    )
-  }, [askChatId, lastQuestion, ask.agentId])
   const chats = askChatList(askSessions.data, seen, archived)
+  const latest = chats[0] ?? null
+  const askTitle =
+    (ask.chatId ? chats.find((chat) => chat.id === ask.chatId)?.title : null) ??
+    (ask.chatId ? 'Question' : 'New conversation')
+  const resumeTitle = ask.chatId ? askTitle : (latest?.title ?? null)
+  const resume = useRef<HTMLButtonElement | null>(null)
+  const focusLater = (target: () => { focus: () => void } | null) =>
+    window.requestAnimationFrame(() => target()?.focus())
+  const openAsk = () => {
+    if (!ask.chatId && latest) ask.openChat(latest.id, latest.agentId ?? null)
+    setPanel(ASK_PANEL)
+  }
   const [openedFromLink, setOpenedFromLink] = useState(false)
   const [linkedChat] = useState(() => search.chat ?? null)
   const linked = useQuery({
@@ -343,9 +376,16 @@ function DataAppViewRoute() {
     })
   }, [askChatId, chatInAddress, linkedChat, openedFromLink, navigate])
   const submit = (text: string) => {
+    const reply = typedAnswer(Object.values(ask.session.state.decisions), text)
+    if (reply) {
+      ask.session.answer(reply.requestId, reply.answers)
+      setPanel(ASK_PANEL)
+      return
+    }
     setLastQuestion(text)
     ask.ask(text)
     setPanel(ASK_PANEL)
+    focusLater(() => composer.current)
   }
   const sendAsk = useRef(submit)
   const askBusy = useRef(false)
@@ -403,6 +443,7 @@ function DataAppViewRoute() {
     frameWindow: () =>
       document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ??
       null,
+    onForwarded: page.lost,
   })
   const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
   const ownsAccess = app?.my_role === 'owner' || app?.my_role === 'admin'
@@ -566,15 +607,13 @@ function DataAppViewRoute() {
             availability={availability}
             value={ask.value}
             onChange={ask.setValue}
-            busy={ask.session.state.turnInFlight}
+            busy={ask.session.state.turnInFlight && !askTypeable}
+            waiting={askWaitingOn}
+            typeable={askTypeable}
             onStop={ask.session.stop}
-            suggestion={
-              panel === ASK_PANEL && askIdle
-                ? (modelFollowUp ?? followUpSuggestion(answered))
-                : null
-            }
             responder={panel === ASK_PANEL && ask.started ? responderName : null}
-            fullChatHref={ask.chatId ? `/chat?session=${encodeURIComponent(ask.chatId)}` : null}
+            context={askContext}
+            composerRef={composer}
             onSubmit={(text) => {
               ask.setValue('')
               submit(text)
@@ -588,46 +627,132 @@ function DataAppViewRoute() {
             onDecline={commands.decline}
           />
         ) : null
+        const sheet = (float: boolean) => (
+          <AskSheet
+            brand={brand}
+            title={askTitle}
+            responder={responderName}
+            viewer={{
+              name: bootstrap.user.name ?? undefined,
+              email: bootstrap.user.email ?? undefined,
+            }}
+            session={ask.session}
+            client={ask.client}
+            chatId={ask.chatId}
+            agentId={ask.agentId}
+            chats={chats}
+            moreInChats={hasOlderAskChats(askSessions.data)}
+            historyFailed={askSessions.isError}
+            onRetryHistory={() => void askSessions.refetch()}
+            onSelect={(id, agent) => {
+              ask.openChat(id, agent)
+              focusLater(() => composer.current)
+            }}
+            onArchive={(chat) => archive.mutate(chat)}
+            onPick={(text) => {
+              ask.setValue(text)
+              composer.current?.focus()
+            }}
+            onSend={submit}
+            onAskAgain={
+              askAgainText
+                ? () => {
+                    ask.session.send(askAgainText)
+                    focusLater(() => composer.current)
+                  }
+                : null
+            }
+            unavailable={availability.enabled ? null : availability.reason}
+            onNew={() => {
+              ask.openChat(null)
+              focusLater(() => composer.current)
+            }}
+            onClose={() => {
+              setPanel(null)
+              focusLater(() => resume.current ?? composer.current)
+            }}
+            floating={float}
+            backTo={narrow ? entity.name : null}
+            onToggleMode={narrow ? null : () => switchAskMode(float ? 'dock' : 'float')}
+            share={float ? undefined : dockShare}
+            empty={{
+              about: askContext.label,
+              starters: starterQuestions(entity.name, declared),
+            }}
+            footer={askBar}
+          />
+        )
         const withAsk = (content: ReactNode) =>
-          canAsk ? (
+          !canAsk ? (
+            <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+              {content}
+              {confirmBar}
+            </div>
+          ) : floating ? (
+            <div
+              ref={splitArea}
+              className="tw:relative tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col"
+            >
+              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
+                {content}
+              </div>
+              {confirmBar}
+              <FloatingAsk
+                area={() => splitArea.current}
+                expanded={panel === ASK_PANEL}
+                pill={
+                  <AskPill
+                    ref={resume}
+                    brand={brand}
+                    title={resumeTitle}
+                    waiting={askWaitingOn}
+                    onOpen={() => {
+                      openAsk()
+                      focusLater(() => composer.current)
+                    }}
+                  />
+                }
+              >
+                {sheet(true)}
+              </FloatingAsk>
+            </div>
+          ) : (
             <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
               <div
                 className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
-                style={{ flex: panel === ASK_PANEL ? `${100 - share} 1 0%` : '1 1 0%' }}
+                inert={narrow && panel === ASK_PANEL}
+                style={{
+                  flex:
+                    panel !== ASK_PANEL ? '1 1 0%' : narrow ? '0 0 0%' : `${100 - dockShare} 1 0%`,
+                }}
               >
                 {content}
-                {panel !== ASK_PANEL && (ask.started || chats.length > 0) && (
-                  <ShowConversationButton onClick={() => setPanel(ASK_PANEL)} />
-                )}
               </div>
               {confirmBar}
               {panel === ASK_PANEL ? (
                 <>
-                  <SplitHandle share={share} onChange={setShare} area={() => splitArea.current} />
-                  <AskSheet
-                    brand={brand}
-                    session={ask.session}
-                    client={ask.client}
-                    chatId={ask.chatId}
-                    chats={chats}
-                    historyFailed={askSessions.isError}
-                    hasOlder={hasOlderAskChats(askSessions.data)}
-                    onRetryHistory={() => void askSessions.refetch()}
-                    onSelect={ask.openChat}
-                    onForget={(id) => forget.mutate(id)}
-                    onClose={() => setPanel(null)}
-                    share={share}
-                    footer={askBar}
-                  />
+                  {!narrow && (
+                    <SplitHandle
+                      share={dockShare}
+                      onChange={setShare}
+                      area={() => splitArea.current}
+                    />
+                  )}
+                  {sheet(false)}
                 </>
               ) : (
-                askBar
+                <>
+                  {resumeTitle !== null && (
+                    <ResumeBar
+                      ref={resume}
+                      title={resumeTitle}
+                      waiting={askWaitingOn}
+                      onOpen={openAsk}
+                    />
+                  )}
+                  {askBar}
+                </>
               )}
-            </div>
-          ) : (
-            <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
-              {content}
-              {confirmBar}
             </div>
           )
         const open = (path: string, title: string) => (
@@ -674,6 +799,7 @@ function DataAppViewRoute() {
         />
       )}
       {headerActions?.dialog}
+      {running && <span hidden data-ask-context={JSON.stringify(askContext)} />}
       {canAsk && <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />}
     </ViewerPage>
   )

@@ -2022,6 +2022,17 @@ FIELDS: dict[str, _Field] = {
         "device management.",
         "control": "checks",
     },
+    "session_telemetry.enterprise_organization_ids": {
+        "label": "Claude Enterprise organization ids",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Claude organization ids that count as this company's Claude Enterprise organization. "
+        "A Claude Code session whose telemetry names one of them is labelled as run under the Enterprise "
+        "organization; one naming another id as another account; one naming none as no account. "
+        "Empty labels no session either way. Sessions already projected keep their label until projected again.",
+        "control": "chips",
+    },
     "session_telemetry.quiet_after_hours": {
         "label": "Quiet telemetry window (hours)",
         "area": "privacy",
@@ -6744,6 +6755,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact search",
         "tier": "advanced",
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
+        "control": "toggle",
+    },
+    "features.search_index_mirror": {
+        "label": "Copy writes into the one search index",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Keeps the one search index up to date with notes, artifact sections and Collection chunks. Turn it on "
+        "before the switches that read the index. Off by default; rows already copied stay when it is turned off.",
         "control": "toggle",
     },
     "features.artifact_search_index": {

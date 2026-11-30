@@ -8,6 +8,7 @@ from typing import Any
 from src.repositories.client_sessions_pg import IdentityHint, Owner
 from src.service_accounts import HUMAN_KIND, is_service_account
 from src.session_telemetry import claude_code, codex, cowork
+from src.session_telemetry.account import NO_ORGANIZATION, merge_organization_id
 from src.session_telemetry.claude_code import is_claude_code
 from src.session_telemetry.codex import is_codex
 from src.session_telemetry.cowork import is_cowork
@@ -29,6 +30,7 @@ class SessionClaims:
     management_email: str | None
     client_email: str | None
     os_type: str | None = None
+    organization_id: str | None = None
 
 
 def _email(value: Any) -> str | None:
@@ -54,6 +56,19 @@ def _os_type(resource: dict[str, Any]) -> str | None:
     return (text.strip().lower()[:32] or None) if text else None
 
 
+def _organization_id(client: str, attrs: dict[str, Any]) -> str | None:
+    if client != claude_code.CLIENT:
+        return None
+    text = as_id(attrs.get("organization.id"))
+    found = (text.strip()[:64] or None) if text else None
+    if found is not None:
+        return found
+    signed_in = _email(attrs.get("user.email")) is not None or any(
+        as_id(attrs.get(key)) for key in ("user.account_uuid", "user.account_id")
+    )
+    return None if signed_in else NO_ORGANIZATION
+
+
 def _claim(client: str, sid: str, attrs: dict[str, Any], resource: dict[str, Any]) -> SessionClaims:
     return SessionClaims(
         client,
@@ -62,6 +77,7 @@ def _claim(client: str, sid: str, attrs: dict[str, Any], resource: dict[str, Any
         _email(resource.get("agnes.user")),
         _email(attrs.get("user.email")),
         _os_type(resource),
+        _organization_id(client, attrs),
     )
 
 
@@ -78,6 +94,7 @@ def _merge(found: dict[tuple[str, str], SessionClaims], claim: SessionClaims) ->
         current.management_email or claim.management_email,
         current.client_email or claim.client_email,
         current.os_type or claim.os_type,
+        merge_organization_id(current.organization_id, claim.organization_id),
     )
 
 
