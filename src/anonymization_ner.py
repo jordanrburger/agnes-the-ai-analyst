@@ -758,10 +758,25 @@ def resolve_llm_provider(*own_setting_path: str) -> tuple[str, str]:
     return "anthropic", "ai.provider"
 
 
+def _declared_ai_provider() -> str:
+    try:
+        from app.instance_config import get_value
+
+        return str(get_value("ai", "provider", default="") or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def llm_credential_present(*own_setting_path: str) -> bool:
-    if resolve_llm_provider(*own_setting_path)[0] == "vertex":
+    provider, source = resolve_llm_provider(*own_setting_path)
+    if provider == "vertex":
         return _vertex_config() is not None
-    return bool(_static_key())
+    declared = _declared_ai_provider()
+    if source == "ai.provider" and declared not in ("", "anthropic"):
+        return False
+    if declared == "anthropic":
+        return bool(_static_key())
+    return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
 
 
 def build_client(

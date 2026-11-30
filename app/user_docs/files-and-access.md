@@ -135,7 +135,7 @@ the AI provider bills every call:
 | Step | Runs | What makes it cost more | Row in **LLM cost** |
 |---|---|---|---|
 | Transcribe images with AI | On by default | One call per image file, roughly a cent each at the default model: uploaded, attached in a chat, inside a ZIP file or from SharePoint. Pictures inside Word or PowerPoint files are not sent | `vision` |
-| Scan OCR | A PDF without a text layer, for uploads and for SharePoint, unless an admin turned it off | One call per page of a scanned PDF, roughly a tenth of a cent per page, up to 50 pages by default, and usually one short check of the first pages that can stop a document not worth reading | `ocr` |
+| Scan OCR | A PDF without a text layer, for uploads and for SharePoint, unless an admin turned it off; also an Office file that had to be converted to PDF and has no readable text | One call per page of a scanned PDF, roughly a tenth of a cent per page, up to 50 pages by default, and usually one short check of the first pages that can stop a document not worth reading | `ocr` |
 | Facts for the knowledge graph | When an admin turns it on | Every document read; a re-read shows its estimated cost first, see [what limits it](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it) | `extraction` |
 | Name detection by an AI model | When the server operator switches Anonymize to it | Every document in an anonymized folder, about $5 per 1,000 documents at the default model | `anonymization` |
 

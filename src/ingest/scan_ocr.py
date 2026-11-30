@@ -419,13 +419,25 @@ def _non_negative_float(value: Any) -> float:
     return parsed if parsed > 0 else 0.0
 
 
-def scan_ocr_enabled() -> bool:
-    configured = _config_value("extraction", "scan_ocr", "enabled", default=None)
-    if configured is not None:
-        return configured is True
+def scan_ocr_default() -> bool:
     from src.anonymization_ner import llm_credential_present
 
     return llm_credential_present("extraction", "scan_ocr", "provider")
+
+
+def scan_ocr_set_on() -> bool:
+    from app.instance_config import coerce_flag_value
+
+    return coerce_flag_value(_config_value("extraction", "scan_ocr", "enabled", default=None))
+
+
+def scan_ocr_enabled() -> bool:
+    configured = _config_value("extraction", "scan_ocr", "enabled", default=None)
+    if configured is None:
+        return scan_ocr_default()
+    from app.instance_config import coerce_flag_value
+
+    return coerce_flag_value(configured)
 
 
 # --------------------------------------------------------------------------
