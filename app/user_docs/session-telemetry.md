@@ -151,7 +151,9 @@ sessions from other tools are not labelled: the column is empty and the
 Activity center counts them as **Not labelled**.
 
 An administrator names the Enterprise organization with
-`session_telemetry.enterprise_organization_ids` in `/admin/server-config`.
+`session_telemetry.enterprise_organization_ids` in `/admin/server-config`: the
+organization's UUID, shown in Claude under **Settings › Account ›
+Organization ID**.
 Until it is set, sessions that name an organization stay unlabelled, and
 sessions without one are still **No account**.
 

@@ -1263,9 +1263,10 @@ A list of organization ids, compared case-insensitively with the
 `organization.id` a Claude Code session's telemetry carries. The label is
 decided when the session is projected, so a save applies without a restart to
 every session projected afterwards; sessions already projected keep theirs until
-the client-session reprojection runs again. The Claude Enterprise analytics API
-reports no organization id, so an admin reads one off a person's sessions
-(`client_sessions.organization_id`) and lists it here.
+the client-session reprojection runs again. The id is the organization's UUID,
+which an owner of the Claude Enterprise organization finds in Claude under
+**Settings › Account › Organization ID** (or **Organization settings ›
+Organization**); Claude Code reports the same UUID as `organization.id`.
 
 ### Telemetry inbox limit: `session_telemetry.inbox_limit_mib`
 
