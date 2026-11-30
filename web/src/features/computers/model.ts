@@ -47,6 +47,8 @@ export function capacityLine(capacity: ComputerCapacity): string {
   return capacity.running >= capacity.max ? `${used} · new starts wait for an idle one` : used
 }
 
+export const OWNER_DISPLAY = ':99'
+
 export function screenSrc(row: Pick<Computer, 'id' | 'view_path'>, interactive: boolean): string {
   const url = new URL(row.view_path, 'http://placeholder.invalid')
   url.searchParams.set('embedded', '1')

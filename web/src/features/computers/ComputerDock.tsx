@@ -10,6 +10,7 @@ import {
   BROWSER_UNKNOWN_NOTE,
   NO_BROWSER_HEADING,
   NO_BROWSER_NOTE,
+  OWNER_DISPLAY,
   computerOrigin,
   computerStatus,
   handControl,
@@ -67,7 +68,12 @@ function DockBody({
                 size="small"
                 disabled={hand.take.isPending}
                 disabledReason={control.disabledReason}
-                onClick={() => hand.take.mutate({ id: computer.id, display: pick.shown?.display })}
+                onClick={() =>
+                  hand.take.mutate({
+                    id: computer.id,
+                    display: pick.shown?.display ?? OWNER_DISPLAY,
+                  })
+                }
               >
                 {hand.take.isPending ? 'Taking control…' : 'Take control'}
               </Button>

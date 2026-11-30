@@ -48,6 +48,7 @@ import {
   LEAD_OTHER,
   NO_BROWSER_HEADING,
   NO_BROWSER_NOTE,
+  OWNER_DISPLAY,
   computerStatus,
   handControl,
   hasNoBrowser,
@@ -231,7 +232,10 @@ export function ComputerDetail({
                         disabled={hand.take.isPending}
                         disabledReason={control.disabledReason}
                         onClick={() =>
-                          hand.take.mutate({ id: computer.id, display: pick.shown?.display })
+                          hand.take.mutate({
+                            id: computer.id,
+                            display: pick.shown?.display ?? OWNER_DISPLAY,
+                          })
                         }
                       >
                         {hand.take.isPending ? 'Taking control…' : 'Take control'}

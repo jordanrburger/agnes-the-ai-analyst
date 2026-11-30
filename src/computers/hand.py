@@ -32,15 +32,13 @@ def state(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def hold(row: dict[str, Any], user: dict[str, Any], display: str | None = None) -> dict[str, Any]:
-    chosen = _screen_on(row, display) if display else None
     if row.get("held_by_user_id"):
-        if chosen is None or _profile_of(chosen) == row.get("held_profile"):
-            return row
-        updated = computers_repo().update(row["id"], held_profile=_profile_of(chosen))
-        _audit_hold(row, user, chosen)
-        return updated
-    profile = _asking_profile(row)
-    target = chosen or (_screen_of(row, profile) if profile else None)
+        return row
+    if display:
+        target = _screen_on(row, display)
+    else:
+        profile = _asking_profile(row)
+        target = _screen_of(row, profile) if profile else None
     updated = computers_repo().update(
         row["id"],
         held_by_user_id=str(user["id"]),
@@ -119,12 +117,19 @@ def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
-    session_id = row.get("hand_request_session_id")
-    on_agent_screen = held_profile(row) is not None
-    cleared = {"held_by_user_id": None, "held_at": None, "held_profile": None, **dict.fromkeys(_REQUEST_FIELDS)}
+    profile = held_profile(row)
+    screen = _screen_of(row, profile) if profile else None
+    asking = _asking_profile(row) if row.get("hand_requested_at") else None
+    answers_request = profile is None or asking is None or asking == profile
+    session_id = row.get("hand_request_session_id") if answers_request else None
+    if session_id is None and screen is not None:
+        session_id = screen.get("session_id")
+    cleared: dict[str, Any] = {"held_by_user_id": None, "held_at": None, "held_profile": None}
+    if answers_request:
+        cleared.update(dict.fromkeys(_REQUEST_FIELDS))
     updated = computers_repo().update(row["id"], **cleared)
     recording_id = _stop_recording(row["id"])
-    if not on_agent_screen:
+    if profile is None:
         _request_capture(row["id"])
     write_audit(
         user_email=user["email"],
@@ -132,7 +137,8 @@ def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any]
         details={"computer_id": row["id"], "resumes": bool(session_id), "recording_id": recording_id},
         user_id=user["id"],
     )
-    _resolve(row, "Handed back")
+    if answers_request:
+        _resolve(row, "Handed back")
     return updated, session_id
 
 

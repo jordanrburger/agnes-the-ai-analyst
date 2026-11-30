@@ -88,9 +88,9 @@ class TakeControlBody(BaseModel):
     display: str | None = Field(
         default=None,
         max_length=32,
-        description="The agent's screen to take, by its `display` from `screens`; it wins over a pending hand "
-        "request and moves a hold already on another screen. Without it, or when no live screen has it, the hold "
-        "goes to the screen of the agent that asked for a hand, else to the owner's own screen.",
+        description="The screen to take, by its `display`: an agent's screen from `screens`, or any other value "
+        "(the owner's own screen is `:99`) for the owner's own screen. It wins over a pending hand request. Without "
+        "it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen.",
     )
 
 
@@ -530,7 +530,7 @@ def set_computer_agents(
 def take_control(
     computer_id: str, request: Request, body: TakeControlBody | None = None, user: dict = Depends(_caller)
 ) -> ComputerOut:
-    """Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. `display` names the agent's screen to take (the one the owner is looking at); without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen. Taking control twice is the same as once, except that a `display` of another live screen moves the hold there. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`."""
+    """Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. `display` names the screen to take (the one the owner is looking at): an agent's screen, or the owner's own for any display no live agent screen has; without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`."""
     deny_non_human(user, request, what="Taking control of a computer")
     row = owned_computer(computer_id, user)
     if row["status"] != "running" and not row.get("held_by_user_id"):
@@ -547,7 +547,7 @@ def take_control(
 async def hand_back(
     computer_id: str, request: Request, body: HandBackBody | None = None, user: dict = Depends(_caller)
 ) -> ComputerOut:
-    """Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
+    """Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`."""
     deny_non_human(user, request, what="Handing a computer back")
     row = owned_computer(computer_id, user)
     updated, session_id = hand.hand_back(row, user)
