@@ -749,7 +749,14 @@
     return refusal ? { refusal: refusal, at: seeded.at } : null;
   }
 
-  function seedRead(seed) {
+  function seedLapsed(seed) {
+    if (Date.now() - seed.at >= VERIFICATION_TTL_MS) { return true; }
+    var expiresAt = seed.body && seed.body.verification && seed.body.verification.expires_at;
+    return Boolean(expiresAt) && !(Date.parse(expiresAt) > Date.now());
+  }
+
+  function seedRead(seed, name) {
+    if (disconnected || seedLapsed(seed)) { return { promise: readRows(name), at: 0 }; }
     if (seed.body) { return { promise: Promise.resolve(copyBody(seed.body)), at: seed.at }; }
     var error = new Error(seed.refusal.body.error);
     error.status = seed.refusal.status;
@@ -760,10 +767,10 @@
   }
 
   function readOnce(name) {
-    if (delivering && delivering[name]) { return seedRead(delivering[name]); }
+    if (delivering && delivering[name]) { return seedRead(delivering[name], name); }
     var seed = takeSeed(name);
     if (seed && delivering) { delivering[name] = seed; }
-    return seed ? seedRead(seed) : { promise: readRows(name), at: 0 };
+    return seed ? seedRead(seed, name) : { promise: readRows(name), at: 0 };
   }
 
   function deliverToWaiters() {
@@ -817,7 +824,7 @@
             var waiter = { name: name, seed: null };
             seedWaiters.push(waiter);
             return Agnes.refresh().then(function () {
-              var again = waiter.seed ? seedRead(waiter.seed) : readOnce(name);
+              var again = waiter.seed ? seedRead(waiter.seed, name) : readOnce(name);
               at = again.at;
               return again.promise;
             });

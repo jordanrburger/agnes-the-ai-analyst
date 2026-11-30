@@ -7868,8 +7868,9 @@ host, all of them for **signed-in readers only**:
   serve that reader at that moment (code-review hold and person session
   re-checked after the run). `refused` maps a name to the `{status, body}`
   that route would answer instead, and such a name is left out of `results`
-  too; `omitted` lists the snapshots left out so the answer stays within
-  `artifacts.limits.max_result_bytes` — read those per name.
+  too; `omitted` lists the snapshots left out because adding them would take the
+  answer past `artifacts.limits.max_result_bytes` — read those per name.
+  `results` itself is not bounded by that limit.
 - `POST /p/{share_id}/data/auto-refresh` — `shared`: `202 {enqueued, job_id,
   generation, max_wait_s}` after queueing a refresh of only the verified-metric
   entries whose metric allows refresh on open and whose snapshot is due, or
