@@ -132,8 +132,8 @@ def _scope(
     selects = (
         'min("date")',
         'max("date")',
-        'count(DISTINCT coalesce(lower(email), user_id)) FILTER (WHERE "date" >= $since)',
-        'count(DISTINCT coalesce(lower(email), user_id)) FILTER (WHERE "date" >= $since AND lower(email) IS DISTINCT FROM $me)',
+        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since)',
+        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND lower(email) IS DISTINCT FROM $me)',
         *(f'sum({quote_ident(column)}) FILTER (WHERE "date" >= $since)' for column in sums),
     )
     first_day, last_day, people, others, *totals = analytics.execute(
@@ -198,7 +198,9 @@ def _leaderboard(
         return None
     window = {**bound, "since": params["since"]}
     seat = (
-        "lower(email)" if _seat_ids_unreliable(analytics, source, window, masked) else "coalesce(user_id, lower(email))"
+        "lower(email)"
+        if _seat_ids_unreliable(analytics, source, window, masked)
+        else "coalesce(CAST(user_id AS VARCHAR), lower(email))"
     )
     measured = analytics.execute(
         f'SELECT {seat}, arg_max(lower(email), "date"), bool_or(lower(email) = $me), '

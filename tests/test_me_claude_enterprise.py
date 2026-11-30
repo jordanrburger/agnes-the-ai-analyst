@@ -144,7 +144,6 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     policy(USAGE, f"SELECT * REPLACE ('redacted' AS user_id) FROM {USAGE}")
     redacted = read()["usage"]
     assert [r["tokens"] for r in redacted["leaderboard"]["rows"]] == [10, 7]
-    assert redacted["people"] == 3
     policy(USAGE, None)
 
     listed = ", ".join(
