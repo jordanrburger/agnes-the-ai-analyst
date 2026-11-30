@@ -676,27 +676,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="settings_card_outcomes",
-        purpose="rollout",
-        issue=8056,
-        introduced="2026-11-23",
-        config_keys=("features", "settings_card_outcomes"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent learns what happened to the settings cards it proposed in a chat: at the start of the next "
-            "turn there it is told which were applied, declined, undone, failed or expired, wherever they were "
-            "decided, so it stops calling an applied change pending. In the owner's live turn it can withdraw a "
-            "card it proposed by mistake in the same chat (agent_settings_withdraw, which never applies "
-            "anything); the card then shows Withdrawn. It says a pending change waits for the person's OK on "
-            "the card and never that it is saved or set up. Off: no outcome note, no withdraw, wording as before."
-        ),
-    ),
-    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,

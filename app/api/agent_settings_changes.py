@@ -161,7 +161,6 @@ MESSAGES = {
     "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
     "change_applied_use_undo": "This change was already applied. The person takes it back with Undo on its card.",
     "change_from_another_chat": "Only a change proposed in this chat can be withdrawn here.",
-    "settings_card_outcomes_disabled": "Withdrawing a proposed change is not turned on on this instance.",
     "connections_not_ready": (
         "The schedule was not added: the agent cannot use these connections until you sign in to them or get access."
     ),
@@ -1743,11 +1742,7 @@ def withdraw_settings_change(
     change_id: str,
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict:
-    """Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`)."""
-    from app.api.agent_settings_outcomes import enabled as outcomes_enabled
-
-    if not outcomes_enabled():
-        raise _err(404, "settings_card_outcomes_disabled")
+    """Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired."""
     session_id, owner_id, _email = principal
     owner = _owner(owner_id)
     if not _human_turn(session_id, owner):

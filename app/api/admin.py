@@ -12761,14 +12761,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
             ),
         },
-        "settings_card_outcomes": {
-            "kind": "bool",
-            "default": _flag_default("features", "settings_card_outcomes", False),
-            "hint": (
-                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
-                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
-            ),
-        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -15757,6 +15749,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "settings_card_outcomes"): (
+        "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
+        "a card proposed by mistake. Send null to remove a leftover value."
+    ),
     ("features", "plain_approval_cards"): (
         "it is ignored; every approval card says in one plain sentence what the agent wants to do. "
         "Send null to remove a leftover value."

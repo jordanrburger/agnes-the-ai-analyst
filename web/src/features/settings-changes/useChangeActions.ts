@@ -7,6 +7,7 @@ import { reloadRail } from '../chat/railBridge'
 import { APPROVAL_LEVEL_QUERY_KEY } from '../me-profile/approvalLevelOptions'
 import { toast } from '../../patterns/toast'
 import { changeErrorText, type SettingsChange, type SettingsChangesClient } from './api'
+import { changeSummary } from './cardDecisions'
 
 type Action = 'undo' | 'confirm' | 'decline'
 
@@ -68,6 +69,15 @@ export function useSettingsChange(client: SettingsChangesClient, id: string) {
     mutationFn: (action: Action) => client[action](id),
     onSuccess: (row: SettingsChange, action) => {
       if (deletesAgent(row)) host.current?.onAgentDeleted(row.agent_id)
+      if (action !== 'undo' && row.status !== 'pending')
+        client.onDecided?.({
+          id: row.id,
+          action,
+          agentId: row.agent_id,
+          agentName: row.agent_name ?? 'the agent',
+          summary: changeSummary(row.changes),
+          deletesAgent: deletesAgent(row),
+        })
       queryClient.setQueryData(['settings-changes', id], row)
       toast.success(DONE[action])
     },

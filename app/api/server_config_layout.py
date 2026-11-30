@@ -5517,16 +5517,6 @@ FIELDS: dict[str, _Field] = {
         "estimate. A saved workspace prompt is unaffected. Off by default.",
         "control": "toggle",
     },
-    "features.settings_card_outcomes": {
-        "label": "Agents know what happened to their settings cards",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "On its next turn an agent is told which settings cards it proposed were applied, declined or "
-        "expired, and it can withdraw a card it proposed by mistake in the same chat instead of asking you to "
-        "decline it. Off by default.",
-        "control": "toggle",
-    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
