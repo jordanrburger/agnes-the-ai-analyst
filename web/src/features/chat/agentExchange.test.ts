@@ -34,11 +34,23 @@ describe('agentMessageBody', () => {
       ),
     ).toBe('Hi\n\nthere')
     expect(agentMessageBody('A plain message')).toBe('A plain message')
+    const legacy =
+      "\n\nThe person you work for wrote these Sharing Rules about what may be shared with other people's agents. Follow them in your answer:\nNo salaries.\n\nNo names.\n\nHi"
+    expect(agentMessageBody(`${FRAME}${legacy}`)).toBe(legacy.trimStart())
   })
 })
 
+const shape = (step: ReturnType<typeof exchangePlan>[number] | undefined) =>
+  step?.pieces?.map((piece) =>
+    piece.kind === 'row'
+      ? `row:${piece.row.entries.map((entry) => entry.kind).join(',')}`
+      : `answer${piece.last ? '(last)' : ''}:${piece.message.parts
+          .map((part) => (part.type === 'text' ? part.text : part.type))
+          .join('|')}`,
+  )
+
 describe('exchangePlan', () => {
-  it('folds the messages between two agents and their narration into one line', () => {
+  it('keeps what the agent tells its person and folds only the exchange, in order', () => {
     const items = [
       user('u1', 'zeptej se ho jak se má?'),
       assistant('m1', [
@@ -54,10 +66,11 @@ describe('exchangePlan', () => {
       ]),
     ]
     const plan = exchangePlan(items)
-    expect(plan[1]?.rows.map((row) => row.entries.map((entry) => entry.kind))).toEqual([
-      ['note', 'out'],
+    expect(shape(plan[1])).toEqual([
+      'answer:Pošlu agentovi zprávu.',
+      'row:out',
+      'answer(last):Zeptal jsem se ho.',
     ])
-    expect(plan[1]?.message?.parts).toEqual([{ type: 'text', text: 'Zeptal jsem se ho.' }])
     expect(plan[2]?.hidden).toBe(true)
     const reply = plan[2]?.rows[0]
     expect(reply && exchangeMessages(reply)).toBe(2)
@@ -66,10 +79,22 @@ describe('exchangePlan', () => {
       'Agent odpověděl, poděkuju mu.',
       'Díky!',
     ])
-    expect(plan[3]?.rows).toEqual([])
-    expect(plan[3]?.message?.parts).toEqual([
-      { type: 'text', text: 'Probe odpověděl: mám se dobře.' },
+    expect(shape(plan[3])).toEqual(['answer(last):Probe odpověděl: mám se dobře.'])
+  })
+
+  it('does not merge two sends to one agent across a result shown between them', () => {
+    const query: MessagePart = {
+      type: 'tool',
+      tool: 'query',
+      tool_use_id: 'q',
+      state: 'output-available',
+      args: {},
+    }
+    const plan = exchangePlan([
+      user('u1', 'ask Probe, then send it the total'),
+      assistant('m1', [sent('t1', 'Context?'), query, sent('t2', 'Total is 3')]),
     ])
+    expect(shape(plan[1])).toEqual(['row:out', 'answer(last):tool', 'row:out'])
   })
 
   it('leaves a refused message as an ordinary step', () => {
@@ -78,7 +103,6 @@ describe('exchangePlan', () => {
       result: { status: 'denied', reason: 'agent_not_runnable' },
     }
     const plan = exchangePlan([assistant('m1', [{ type: 'text', text: 'Sending.' }, refused])])
-    expect(plan[0]?.rows).toEqual([])
-    expect(plan[0]?.message).toBeUndefined()
+    expect(plan[0]?.pieces).toBeUndefined()
   })
 })

@@ -19,7 +19,7 @@ import { ContextClearedDivider } from './ContextClearedDivider'
 import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
-import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
+import type { ChatMessage, ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
 import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
@@ -344,7 +344,7 @@ export const Transcript = ({
     const exchangeRows = (step?.rows ?? []).map((exchange) => (
       <AgentExchangeLine key={exchange.key} exchange={exchange} identity={identity} />
     ))
-    const message = step?.message ?? item.message
+    const { message } = item
     if (message.role === 'user')
       return (
         <Fragment key={message.id}>
@@ -362,72 +362,79 @@ export const Transcript = ({
           ))}
         </Fragment>
       )
-    const answer = (
-      <div key={message.id} data-answer className="tw:empty:hidden">
-        <AssistantMessage
-          key={message.id}
-          message={message}
-          onRunDetails={
-            message.producerRunId && onRunDetails
-              ? () => onRunDetails(message.producerRunId!)
-              : undefined
-          }
-          identity={identity}
-          onFeedback={onFeedback}
-          onAskAgain={
-            !message.producerRunId && index === lastAnswer && onAskAgain ? onAskAgain : undefined
-          }
-          latest={index === lastAnswer}
-          failed={
-            message.status === 'failed' ||
-            (() => {
-              const next = state.items[index + 1]
-              return next?.kind === 'notice' && next.notice.retry === true
-            })()
-          }
-          question={message.producerRunId ? '' : questionBefore(state.items, index)}
-          asked={message.producerRunId ? '' : askedBefore(state.items, index)}
-          replyAfter={replyAfter(state.items, index)}
-          decisions={state.decisions}
-          decisionHandlers={decisionHandlers}
-          suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
-          setupSuggest={index === setupAt && suggest ? suggest : undefined}
-          viewAsk={viewAsk}
-          artifactCards={artifactCards ?? undefined}
-          scheduleProposals={scheduleProposals}
-          settingsChanges={settingsChanges}
-          conversationalAgents={conversationalAgents}
-          chatConnections={chatConnections}
-          workflowRunCards={workflowRunCards}
-          packageAccess={packageAccess}
-          chatId={notes.chatId ?? undefined}
-          fileChips={fileChips ?? undefined}
-          citations={citations ?? undefined}
-          documentPreview={documentPreview}
-          paneErrored={paneErrored}
-          onOpenApp={onOpenApp}
-          pinToHome={pinToHome}
-          onBadAnswer={onBadAnswer}
-          canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
-          resultOnly={resultOnly}
-        />
-      </div>
-    )
-    const runId = postedRunId(message)
-    const placed = runId ? (
-      <div key={message.id} data-run-ids={runId}>
-        {answer}
-      </div>
-    ) : (
-      answer
-    )
-    return exchangeRows.length > 0 ? (
+    const renderAnswer = (shown: ChatMessage, final: boolean) => {
+      const latest = final && index === lastAnswer
+      const answer = (
+        <div key={shown.id} data-answer className="tw:empty:hidden">
+          <AssistantMessage
+            key={shown.id}
+            message={shown}
+            onRunDetails={
+              shown.producerRunId && onRunDetails
+                ? () => onRunDetails(shown.producerRunId!)
+                : undefined
+            }
+            identity={identity}
+            onFeedback={onFeedback}
+            onAskAgain={!shown.producerRunId && latest && onAskAgain ? onAskAgain : undefined}
+            latest={latest}
+            failed={
+              final &&
+              (shown.status === 'failed' ||
+                (() => {
+                  const next = state.items[index + 1]
+                  return next?.kind === 'notice' && next.notice.retry === true
+                })())
+            }
+            question={shown.producerRunId ? '' : questionBefore(state.items, index)}
+            asked={shown.producerRunId ? '' : askedBefore(state.items, index)}
+            replyAfter={replyAfter(state.items, index)}
+            decisions={state.decisions}
+            decisionHandlers={decisionHandlers}
+            suggest={latest && index > lastUser && suggest ? suggest : undefined}
+            setupSuggest={final && index === setupAt && suggest ? suggest : undefined}
+            viewAsk={viewAsk}
+            artifactCards={artifactCards ?? undefined}
+            scheduleProposals={scheduleProposals}
+            settingsChanges={settingsChanges}
+            conversationalAgents={conversationalAgents}
+            chatConnections={chatConnections}
+            workflowRunCards={workflowRunCards}
+            packageAccess={packageAccess}
+            chatId={notes.chatId ?? undefined}
+            fileChips={fileChips ?? undefined}
+            citations={citations ?? undefined}
+            documentPreview={documentPreview}
+            paneErrored={paneErrored}
+            onOpenApp={onOpenApp}
+            pinToHome={pinToHome}
+            onBadAnswer={onBadAnswer}
+            canFix={canFixAnswer && latest && !shown.producerRunId}
+            resultOnly={resultOnly}
+            footless={!final}
+          />
+        </div>
+      )
+      const runId = postedRunId(shown)
+      return runId ? (
+        <div key={shown.id} data-run-ids={runId}>
+          {answer}
+        </div>
+      ) : (
+        answer
+      )
+    }
+    if (!step?.pieces) return renderAnswer(message, true)
+    return (
       <Fragment key={message.id}>
-        {exchangeRows}
-        {placed}
+        {step.pieces.map((piece) =>
+          piece.kind === 'row' ? (
+            <AgentExchangeLine key={piece.row.key} exchange={piece.row} identity={identity} />
+          ) : (
+            renderAnswer(piece.message, piece.last)
+          ),
+        )}
       </Fragment>
-    ) : (
-      placed
     )
   }
 

@@ -19,10 +19,14 @@ export interface Exchange {
   entries: ExchangeEntry[]
 }
 
+export type ExchangePiece =
+  | { kind: 'answer'; message: ChatMessage; last: boolean }
+  | { kind: 'row'; row: Exchange }
+
 export interface ExchangeStep {
   rows: Exchange[]
   hidden: boolean
-  message?: ChatMessage
+  pieces?: ExchangePiece[]
 }
 
 const MESSAGE_TOOL = 'message_agent'
@@ -32,7 +36,6 @@ const FRAME = new RegExp(
 )
 const RULES_LEAD = '\n\nThe person you work for wrote these Sharing Rules'
 const TAGGED_RULES = /^[^\n]*\n<sharing_rules>\n[\s\S]*?\n<\/sharing_rules>/
-const UNTAGGED_RULES = /^[^\n]*(?:\n[^\n]+)*/
 
 export const agentMessageBody = (text: string): string => {
   const head = FRAME.exec(text)
@@ -40,8 +43,8 @@ export const agentMessageBody = (text: string): string => {
   let rest = text.slice(head[0].length)
   if (rest.startsWith(RULES_LEAD)) {
     const after = rest.slice(RULES_LEAD.length)
-    const rules = TAGGED_RULES.exec(after) ?? UNTAGGED_RULES.exec(after)
-    rest = after.slice(rules?.[0].length ?? 0)
+    const rules = TAGGED_RULES.exec(after)
+    if (rules) rest = after.slice(rules[0].length)
   }
   return rest.replace(/^\n+/, '')
 }
@@ -79,46 +82,57 @@ const fold = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').tri
 const sameAgent = (a: ExchangeAgent, b: ExchangeAgent) =>
   a.id && b.id ? a.id === b.id : fold(a.name) === fold(b.name)
 
-interface Moved {
-  agent: ExchangeAgent
-  entries: ExchangeEntry[]
-}
+type Chunk =
+  | { kind: 'parts'; parts: MessagePart[] }
+  | { kind: 'moved'; agent: ExchangeAgent; entries: ExchangeEntry[] }
 
-const splitAssistant = (message: ChatMessage): { kept: MessagePart[]; moved: Moved[] } => {
-  const kept: MessagePart[] = []
-  const moved: Moved[] = []
+const splitAssistant = (message: ChatMessage, foldNarration: boolean): Chunk[] => {
+  const chunks: Chunk[] = []
   let said: { part: MessagePart; at: number }[] = []
+  const keep = (...parts: MessagePart[]) => {
+    const last = chunks.at(-1)
+    if (last?.kind === 'parts') last.parts.push(...parts)
+    else chunks.push({ kind: 'parts', parts })
+  }
+  const flush = () => {
+    if (said.length > 0) keep(...said.map((item) => item.part))
+    said = []
+  }
   message.parts.forEach((part, at) => {
     if (part.type === 'text') {
       said.push({ part, at })
       return
     }
-    if (isMessageCall(part)) {
-      const notes = said.flatMap(({ part: line, at: index }): ExchangeEntry[] =>
-        line.type === 'text' && line.text.trim()
-          ? [{ kind: 'note', key: `${message.id}:${index}`, text: line.text.trim() }]
-          : [],
-      )
-      said = []
-      moved.push({
-        agent: recipient(part),
-        entries: [
-          ...notes,
-          {
-            kind: 'out',
-            key: `${message.id}:${part.tool_use_id}`,
-            text: stringArg(part, 'message'),
-            sending: part.state === 'input-available',
-          },
-        ],
-      })
+    if (!isMessageCall(part)) {
+      flush()
+      keep(part)
       return
     }
-    kept.push(...said.map((item) => item.part), part)
-    said = []
+    const notes = foldNarration
+      ? said.flatMap(({ part: line, at: index }): ExchangeEntry[] =>
+          line.type === 'text' && line.text.trim()
+            ? [{ kind: 'note', key: `${message.id}:${index}`, text: line.text.trim() }]
+            : [],
+        )
+      : []
+    if (foldNarration) said = []
+    else flush()
+    chunks.push({
+      kind: 'moved',
+      agent: recipient(part),
+      entries: [
+        ...notes,
+        {
+          kind: 'out',
+          key: `${message.id}:${part.tool_use_id}`,
+          text: stringArg(part, 'message'),
+          sending: part.state === 'input-available',
+        },
+      ],
+    })
   })
-  kept.push(...said.map((item) => item.part))
-  return { kept, moved }
+  flush()
+  return chunks
 }
 
 const visible = (parts: readonly MessagePart[]) =>
@@ -130,14 +144,15 @@ export const exchangeMessages = (exchange: Exchange) =>
 export const exchangePlan = (items: readonly TranscriptItem[]): ExchangeStep[] => {
   const plan: ExchangeStep[] = items.map(() => ({ rows: [], hidden: false }))
   let open: Exchange | null = null
-  const add = (step: ExchangeStep, agent: ExchangeAgent, entries: ExchangeEntry[], key: string) => {
+  let answeringAgent = false
+  const add = (agent: ExchangeAgent, entries: ExchangeEntry[], key: string): Exchange | null => {
     if (open && sameAgent(open.agent, agent)) {
       if (!open.agent.id && agent.id) open.agent = { ...open.agent, id: agent.id }
       open.entries.push(...entries)
-      return
+      return null
     }
     open = { key, agent: { ...agent }, entries: [...entries] }
-    step.rows.push(open)
+    return open
   }
   items.forEach((item, index) => {
     const step = plan[index]
@@ -148,29 +163,49 @@ export const exchangePlan = (items: readonly TranscriptItem[]): ExchangeStep[] =
     }
     const { message } = item
     if (message.role === 'user') {
+      answeringAgent = message.senderAgent !== undefined
       if (!message.senderAgent) {
         open = null
         return
       }
       step.hidden = true
-      add(
-        step,
+      const row = add(
         { id: message.senderAgent.id, name: message.senderAgent.name },
         [{ kind: 'in', key: message.id, text: agentMessageBody(messageText(message.parts)) }],
         `exchange-${message.id}`,
       )
+      if (row) step.rows.push(row)
       return
     }
-    const { kept, moved } = splitAssistant(message)
-    if (moved.length === 0) {
+    const chunks = splitAssistant(message, answeringAgent)
+    if (!chunks.some((chunk) => chunk.kind === 'moved')) {
       if (visible(message.parts)) open = null
       return
     }
-    step.message = { ...message, parts: kept }
-    moved.forEach((group, at) =>
-      add(step, group.agent, group.entries, `exchange-${message.id}-${at}`),
-    )
-    if (visible(kept)) open = null
+    const pieces: ExchangePiece[] = []
+    chunks.forEach((chunk, at) => {
+      if (chunk.kind === 'moved') {
+        const row = add(chunk.agent, chunk.entries, `exchange-${message.id}-${at}`)
+        if (row) pieces.push({ kind: 'row', row })
+        return
+      }
+      if (!visible(chunk.parts)) return
+      open = null
+      pieces.push({
+        kind: 'answer',
+        message: { ...message, id: `${message.id}~${at}`, parts: chunk.parts, streaming: false },
+        last: false,
+      })
+    })
+    const lastAnswer = pieces.reduce((last, piece, at) => (piece.kind === 'answer' ? at : last), -1)
+    const final = pieces[lastAnswer]
+    if (final?.kind === 'answer')
+      pieces[lastAnswer] = {
+        kind: 'answer',
+        message: { ...final.message, id: message.id, streaming: message.streaming },
+        last: true,
+      }
+    step.pieces = pieces
   })
   return plan
 }

@@ -146,6 +146,7 @@ export const AssistantMessage = ({
   onBadAnswer,
   canFix = false,
   resultOnly = false,
+  footless = false,
   viewAsk,
 }: {
   message: ChatMessage
@@ -179,6 +180,7 @@ export const AssistantMessage = ({
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
   resultOnly?: boolean
+  footless?: boolean
   viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
@@ -536,8 +538,9 @@ export const AssistantMessage = ({
                 ? undefined
                 : COLLAPSE_AFTER_PX
           }
-          footer={provenance && next ? provenance : undefined}
+          footer={provenance && next && !footless ? provenance : undefined}
           actions={
+            footless ||
             live ||
             failed ||
             (!copyText &&
