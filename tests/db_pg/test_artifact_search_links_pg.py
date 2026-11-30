@@ -1110,15 +1110,17 @@ def test_a_sweep_with_nothing_to_index_runs_template_detection_and_survives_its_
 
     calls: list[object] = []
     monkeypatch.setattr(links, "_templates_seen", {})
-    monkeypatch.setattr(templates, "detect", lambda config: calls.append(config) or {"status": "busy"})
+    monkeypatch.setattr(templates, "detect", lambda config: calls.append(config) or {"status": "skipped"})
     assert links.run_index_job({})["status"] == "swept"
     assert len(calls) == 1
 
     def fail(config):
+        calls.append(config)
         raise RuntimeError("detection failed")
 
     monkeypatch.setattr(templates, "detect", fail)
     assert links.run_index_job({})["status"] == "swept"
+    assert len(calls) == 2
 
 
 def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(
