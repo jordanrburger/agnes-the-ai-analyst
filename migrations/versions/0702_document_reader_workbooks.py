@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0701_document_reader_workbooks"
-down_revision = "0700_document_reader_access"
+revision = "0702_document_reader_workbooks"
+down_revision = "0701_document_reader_access"
 branch_labels = None
 depends_on = None
 

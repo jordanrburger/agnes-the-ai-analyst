@@ -42,7 +42,8 @@
     "0696_user_agent_admin_tools",
     "0697_passthrough_tool_names",
     "0698_agent_flags",
-    "0699_upload_collection_labels"
+    "0699_upload_collection_labels",
+    "0700_clear_false_outside_marks"
   ],
-  "stamp": "0702_sharepoint_reader_binding"
+  "stamp": "0703_sharepoint_reader_binding"
 }
