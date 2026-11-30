@@ -176,6 +176,44 @@ Three surfaces, all against `http://127.0.0.1:9100`:
 Grants and seed data are per feature: each feature file lists its
 preconditions and how to create them through the product's own API.
 
+## Measure page quality
+
+For a change to a page, the shell or the bundle, run the page-quality probe
+against the instance you launched. It opens ten key pages (Home, Chat, Chats,
+Library, Library `?scope=available`, Agents, Artifacts, Inbox, Admin People,
+Settings) at 1440, 768 and 375 px, three loads per cell, in headless system
+Chrome through Playwright (`--browser-channel chromium` for the bundled one):
+
+```bash
+.venv/bin/python scripts/dev/ui_probe.py --base-url http://127.0.0.1:9100 \
+  --out-dir "$TMPDIR/agnes-verify-9100/evidence/ui-probe"
+```
+
+Use the port of your run (`9900` under `AGNES_VERIFY_PORT=auto`). It takes
+about 2.5 minutes for the 30 cells; `--pages home,library --widths 768
+--runs 1` is the quick check for one fix. It is report only: the exit code is
+0 whenever it ran, and 2 only when the instance or the browser is unavailable.
+
+It writes `ui-probe-<commit>.json` and `.md` into `--out-dir`, both stamped
+with the commit of the checkout that ran it and the instance's `/api/version`.
+Per cell, the medians of: CLS (largest 1 s session window, with the elements
+that shifted), horizontal overflow, extra skeletons (loading placeholders
+that replace one another, `[data-skeleton]` and `[data-page-skeleton]`), JS
+bytes on a cold first visit (transferred and decoded), TTFB, LCP, settle (the
+last request or DOM change, once 500 ms stay quiet), time spent waiting on
+`/api/` calls, React commits, and TBT from one extra load at 4x CPU slowdown.
+A cell is within budget when its median CLS is at most 0.1 and its overflow
+at most 2 px; the report opens with the share of cells within budget.
+
+Compare a change by running the probe on the base commit and on yours with
+the same flags and reading the two Markdown tables side by side; one load of
+one page is noise, the median of three is the unit. `--storage-state` takes a
+Playwright session file for an instance without `LOCAL_DEV_MODE`.
+
+Without Homebrew, `launch.sh` needs `initdb` and `node` on `PATH`: the
+`pixeltable_pgserver/pginstall/bin` directory and `playwright/driver/node`
+inside the shared `.venv` provide both.
+
 ## Evidence
 
 Put every proof under `<run dir>/evidence/<feature-id>/`; cleanup never
