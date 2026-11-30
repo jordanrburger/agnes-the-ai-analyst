@@ -14,6 +14,7 @@ import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
 import { copyText, copyTitledLink } from '../../patterns/useCopy'
+import { copiedLinkMessage, currentInstanceName } from './copiedLink'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -21,6 +22,7 @@ import {
   addPerson,
   applyAct,
   audienceCount,
+  savedAudience,
   availableGroups,
   sharedGroupNames,
   buildRows,
@@ -319,6 +321,10 @@ export function ShareDialog({
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
 
+  const instanceName = useMemo(
+    () => request.instanceName || currentInstanceName(),
+    [request.instanceName],
+  )
   const hasExtra = Boolean(extra)
   const rows = useMemo(
     () =>
@@ -1095,13 +1101,21 @@ export function ShareDialog({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() =>
-                  void (request.linkTitle === undefined
-                    ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
-                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
-                        copied: 'Link copied',
-                      }))
+                disabled={!model}
+                disabledReason={
+                  model
+                    ? undefined
+                    : loadFailed
+                      ? 'Sharing could not be loaded.'
+                      : 'Sharing is still loading.'
                 }
+                onClick={() => {
+                  if (!model) return
+                  const copied = copiedLinkMessage(savedAudience(model, instanceName), unsaved)
+                  void (request.linkTitle === undefined
+                    ? copyText(request.linkUrl ?? '', { copied })
+                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, { copied }))
+                }}
               >
                 <LinkIcon aria-hidden size={16} />
                 Copy link

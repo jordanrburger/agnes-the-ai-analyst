@@ -1,5 +1,10 @@
 import { audienceExceededMessage, statusMessage } from '../../api/errorMessages'
-import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
+import {
+  SHARING_PENDING,
+  SHARING_PENDING_HELP,
+  sharingTooltip,
+  type SharingLevel,
+} from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { endErrorMessage } from '../artifact-detail/accessEnds'
 
@@ -310,6 +315,27 @@ export function groupName(m: Model, id: string): string | null {
 
 export function isEveryoneId(m: Model, id: string): boolean {
   return id === EVERYONE || !!m.groups.find((g) => g.id === id)?.is_everyone
+}
+
+const MAX_NAMED_GROUPS = 3
+
+export function savedAudience(m: Model, instanceName: string): string {
+  const words = (level: SharingLevel) => sharingTooltip(level, { instanceName }).replace(/\.$/, '')
+  if (m.audience === 'public_link') return words('public')
+  const names = [
+    ...m.granted.map((id) => groupName(m, id) ?? 'a group'),
+    ...m.locked.map((g) => g.name),
+  ]
+  const everyone =
+    m.audience === 'everyone' ||
+    m.granted.some((id) => isEveryoneId(m, id)) ||
+    m.locked.some((g) => isEveryoneId(m, g.id))
+  if (everyone) return words('everyone')
+  const parts = [
+    ...(names.length > MAX_NAMED_GROUPS ? [pluralize(names.length, 'group', 'groups')] : names),
+    ...(m.peopleAtOpen.length ? [pluralize(m.peopleAtOpen.length, 'person', 'people')] : []),
+  ]
+  return parts.length ? joinNames(['You', ...parts]) : words('private')
 }
 
 export type Tone = 'neutral' | 'info' | 'warn' | 'danger'

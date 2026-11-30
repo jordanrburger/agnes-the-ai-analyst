@@ -12,11 +12,10 @@
 
 **Enforcement:**
 
-- spa: review only. The artifact sharing editor (`features/artifact-detail/SharingEditor.tsx`, `useArtifactSharing.ts`) labels saved access, previews access after saving while dirty, names the saved audience in Copy link feedback, and after a failed save re-reads and describes the actual state.
+- spa: review only. The artifact sharing editor (`features/artifact-detail/SharingEditor.tsx`, `useArtifactSharing.ts`) labels saved access, previews access after saving while dirty, names the saved audience in Copy link feedback (as do `features/share-dialog/ShareDialog.tsx` and `features/artifact-detail/ArtifactShareDialog.tsx`, through `features/share-dialog/copiedLink.ts`), and after a failed save re-reads and describes the actual state.
 - jinja: review only. Touched draft-based editors label proposed values and do not present them as committed state.
 
 **Known gaps:**
 
-- Copy link in `features/share-dialog/ShareDialog.tsx` and `features/artifact-detail/ArtifactShareDialog.tsx` says only "Link copied" while sharing edits are pending; it does not name the saved audience.
 - `ShareDialog.tsx` reports a failed save for non-artifact resources without re-reading state. When a draft agent gets a new grant it is two writes: the agent is marked ready before its grants are saved (removing grants alone is one write and leaves it a draft), and if the grant write fails the undo of that status change is not checked, so the agent can stay ready while the dialog says sharing failed.
 - No guard: a shared copy-with-saved-access part would make one possible.

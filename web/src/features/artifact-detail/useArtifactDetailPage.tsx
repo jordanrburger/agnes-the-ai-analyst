@@ -22,6 +22,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
+import { copiedLinkMessage } from '../share-dialog/copiedLink'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
@@ -438,7 +439,7 @@ export function useArtifactDetailPage(
   const copyArtifactLink = async (url: string) => {
     if (!inlineSharing) return copy(url)
     await copyText(url, {
-      copied: `Link copied. Current access: ${sharing.savedSummary}.${sharing.dirty ? ' Your sharing changes are not saved.' : ''}`,
+      copied: copiedLinkMessage(sharing.savedSummary, sharing.dirty),
       failed: 'Could not copy — select and copy manually',
     })
   }

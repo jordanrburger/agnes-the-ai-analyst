@@ -738,7 +738,9 @@ same dialog:
 - **General access** decides who can open the link: **Private** (only the
   people and groups listed), **Everyone** signed in to {{ brand }}, or a
   **Public link** that opens without signing in.
-- **Copy link** copies the saved link. **Save** keeps your changes; **Done**
+- **Copy link** copies the saved link and says who it opens for now, from the
+  saved sharing; while you have unsaved changes it adds that they are not saved
+  yet. **Save** keeps your changes; **Done**
   closes the dialog when nothing changed. **More options** opens the full
   sharing section for passwords and access end dates.
 

@@ -15,6 +15,7 @@ import {
   newModel,
   peopleBody,
   removePerson,
+  savedAudience,
   savedToast,
   setGroupEnds,
   setPersonEnds,
@@ -333,5 +334,26 @@ describe('access end dates in the artifact dialog', () => {
     expect(sharingSaveError(403, { error: 'group_not_shareable' }, false)).toContain(
       'groups you are in',
     )
+  })
+})
+
+describe('saved audience for Copy link', () => {
+  const open = (resourceType: string, state: Parameters<typeof newModel>[2]) =>
+    newModel({ resourceType, resourceId: 'r1' }, GROUPS, state)
+
+  it('names saved groups and people, never the draft', () => {
+    const m = open('artifact', { group_ids: ['g_fin'], users: [{ user_id: 'u1', name: 'Ann' }] })
+    const draft = applyAct(addGroup(m, 'g_legal'), 'remove', 'g_fin')
+    expect(savedAudience(draft, 'Agnes')).toBe('You, Finance and 1 person')
+  })
+
+  it.each([
+    ['data_app', {}, 'Only the owner can open it'],
+    ['data_app', { group_ids: ['g_dp', 'g_fin', 'g_legal', 'g_emea'] }, 'You and 4 groups'],
+    ['data_app', { group_ids: ['everyone'] }, 'Everyone signed in to Agnes'],
+    ['artifact', { audience: 'everyone' }, 'Everyone signed in to Agnes'],
+    ['artifact', { audience: 'public_link' }, 'Anyone with the link'],
+  ])('describes a saved %s audience %j', (type, state, words) => {
+    expect(savedAudience(open(type, state), 'Agnes')).toBe(words)
   })
 })
