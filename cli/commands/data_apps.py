@@ -4244,11 +4244,10 @@ def notifications_close(
     Server-only: there is no --scope. Text output ends with `source: server`.
     """
     resp = api_delete(f"/api/data-apps/{slug}/notifications/{key}")
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _notifications_fail(resp, slug)
-    out = resp.json()
     if json:
-        typer.echo(json_lib.dumps(out, indent=2, default=str))
+        typer.echo(json_lib.dumps({"app": slug, "key": key, "closed": True}, indent=2))
         return
     typer.echo("Closed.")
     typer.echo("source: server")

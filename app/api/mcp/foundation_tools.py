@@ -15939,7 +15939,7 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            return {"app": slug, "key": key, "closed": True}
 
     @tool(read_only=False, idempotent=True)
     async def data_app_agent_access_set(

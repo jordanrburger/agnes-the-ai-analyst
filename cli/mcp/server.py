@@ -1851,9 +1851,10 @@ def data_app_notification_close(slug: str, key: str) -> dict:
     ``DELETE /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications close``.
     """
     try:
-        return api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}")
+        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_notification_close({slug}, {key})", exc)) from exc
+    return {"app": slug, "key": key, "closed": True}
 
 
 @tool(read_only=False, idempotent=True)

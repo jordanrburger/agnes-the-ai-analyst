@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -36,12 +36,6 @@ class NotificationSent(BaseModel):
     key: str
     to: str
     recipients: int
-
-
-class NotificationClosed(BaseModel):
-    app: str
-    key: str
-    closed: bool = True
 
 
 def _gate() -> None:
@@ -105,7 +99,7 @@ async def send_data_app_notification(
 
 @router.delete(
     "/{slug}/notifications/{key}",
-    response_model=NotificationClosed,
+    status_code=204,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
 @_rate_limiter.limit("120/minute")
@@ -126,4 +120,4 @@ async def close_data_app_notification(request: Request, slug: str, key: str, use
         result="success",
         client_kind=client_kind_from_user(user),
     )
-    return NotificationClosed(app=slug, key=key)
+    return Response(status_code=204)

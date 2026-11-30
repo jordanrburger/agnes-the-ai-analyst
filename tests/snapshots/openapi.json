@@ -110416,29 +110416,6 @@
         "title": "NoticeSettingsBody",
         "type": "object"
       },
-      "NotificationClosed": {
-        "properties": {
-          "app": {
-            "title": "App",
-            "type": "string"
-          },
-          "closed": {
-            "default": true,
-            "title": "Closed",
-            "type": "boolean"
-          },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app",
-          "key"
-        ],
-        "title": "NotificationClosed",
-        "type": "object"
-      },
       "NotificationIn": {
         "properties": {
           "body": {
@@ -264853,14 +264830,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotificationClosed"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

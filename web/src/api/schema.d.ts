@@ -44524,11 +44524,6 @@ export interface components {
             email_mode?: unknown;
             muted_kinds?: unknown;
         };
-        NotificationClosed: {
-            app: string;
-            closed: boolean;
-            key: string;
-        };
         NotificationIn: {
             body?: string | null;
             needs_you: boolean;
@@ -103062,13 +103057,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["NotificationClosed"];
-                };
+                content?: never;
             };
             401: {
                 headers: {

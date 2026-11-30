@@ -80,7 +80,7 @@ def href(slug: str, tab: str | None) -> str:
 
 
 def recipients(row: Mapping[str, Any], to: str) -> list[str]:
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from app.notifications import admin_recipients
     from src.repositories import users_repo
     from src.service_accounts import is_person
@@ -89,7 +89,7 @@ def recipients(row: Mapping[str, Any], to: str) -> list[str]:
     owner = users_repo().get_by_id(owner_id)
     if to == "owner":
         return [owner_id] if owner and is_person(owner) and owner.get("active", True) is not False else []
-    if not is_user_admin(owner_id):
+    if not admin_reach(owner_id):
         raise NotificationError(
             "notification_admins_not_allowed",
             status=403,
