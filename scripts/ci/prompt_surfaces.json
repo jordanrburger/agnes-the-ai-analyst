@@ -752,8 +752,7 @@
         "compose_voice_instruction",
         "opening_turn",
         "warning_turn",
-        "goodbye_turn",
-        "apology_text"
+        "goodbye_turn"
       ]
     },
     {
