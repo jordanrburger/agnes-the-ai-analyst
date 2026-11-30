@@ -925,6 +925,17 @@ class ArtifactDataStatus(_Out):
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
     missing_columns: list[ArtifactDataMissingColumn] = []
+    oldest_as_of: str | None = Field(
+        default=None, description="When the oldest numbers shown were fetched (their as_of, else their refresh)."
+    )
+    as_of_due: bool = Field(
+        default=False, description="The oldest numbers shown are older than one cadence or from an earlier UTC day."
+    )
+    failed_updates: list[str] = Field(
+        default_factory=list, description="Queries that still show numbers although their last update failed."
+    )
+    withheld: list[str] = Field(default_factory=list, description="Queries whose numbers are not shown.")
+    not_computed: list[str] = Field(default_factory=list, description="Queries with no numbers yet.")
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
 

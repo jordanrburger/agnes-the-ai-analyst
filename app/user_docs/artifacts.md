@@ -1782,9 +1782,11 @@ the certified reference answer.
 
 When you open such a report again, it shows your own last numbers at once and
 fetches newer ones behind them; the numbers update when the newer ones arrive.
-The status bar says **Numbers as of** *time*, the time the oldest number on the
-page was fetched, and lists the numbers that are not computed yet or not shown
-apart from it. Numbers from an earlier day keep the period they were computed
+When those numbers are older than one refresh period, are from an earlier day,
+or the last update failed, the status bar and the artifact viewer's data menu
+say **Numbers as of** *time* (the time the oldest number on the page was
+fetched), add **The last update failed.** when it did, and name the numbers
+that are not shown or not computed yet. Numbers from an earlier day keep the period they were computed
 for: a report set to *today* shows yesterday's figures for yesterday until the
 new ones arrive, and their verification says the dates moved. If fetching
 newer numbers fails for a passing reason (the tool timed out, was busy or
