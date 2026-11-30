@@ -18,11 +18,13 @@ import { useSettingsChange } from './useChangeActions'
 export function SettingsChangeCard({
   client,
   changeId,
+  live = false,
 }: {
   client: SettingsChangesClient
   changeId: string
+  live?: boolean
 }) {
-  const { query, act, stale } = useSettingsChange(client, changeId)
+  const { query, act, stale } = useSettingsChange(client, changeId, live)
   const row = query.data
   if (!row) {
     return (
