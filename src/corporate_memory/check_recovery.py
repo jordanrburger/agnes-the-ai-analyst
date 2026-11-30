@@ -101,9 +101,10 @@ def unrevised_recheck(proposal: Mapping) -> bool:
     target_id = proposal.get("target_id")
     if proposal.get("created_by") != RECHECK_ACTOR or proposal.get("action") != "update" or not target_id:
         return False
-    statement = (proposal.get("payload") or {}).get("statement")
+    filed_at = proposal.get("created_at")
     revisions = memory_items_repo().list_revisions(str(target_id), reader=MemoryReader.organisation())
-    return any(revision.get("statement") == statement for revision in revisions)
+    checked = [r for r in revisions if filed_at is None or r["created_at"] <= filed_at]
+    return bool(checked) and checked[-1]["statement"] == (proposal.get("payload") or {}).get("statement")
 
 
 def flag_for_person(proposal_id: str, reason: str) -> bool:

@@ -1609,6 +1609,12 @@ def test_an_approval_from_a_stale_dialog_does_not_overwrite_a_saved_edit(api, re
 def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     c = api["client"]
     item_id = api["approve"](("md_finance",))
+    older = api["propose"](action="update", target_id=item_id, extra={"statement": "Bench is the old flag."})
+    revert = c.patch(f"/api/memory/proposals/{older['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert revert.status_code == 200, revert.text
+    current = api["propose"](action="update", target_id=item_id)
+    revert = c.patch(f"/api/memory/proposals/{current['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert revert.status_code == 200, revert.text
     retire = api["propose"](action="retire", target_id=item_id)
     conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=(item_id,))
     recheck = api["propose"](
@@ -1625,6 +1631,9 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
         extra={"statement": "Bench means the IS_BENCH flag."},
     )
     wider = api["propose"](("md_finance", "md_data"), action="update", target_id=item_id, created_by=RECHECK_ACTOR)
+    restored = api["propose"](
+        action="update", target_id=item_id, created_by=RECHECK_ACTOR, extra={"statement": "Bench is the old flag."}
+    )
     listed = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["open_proposals"]
     assert {(p["id"], p["role"], p["closes_on_retire"]) for p in listed} == {
         (retire["id"], "target", "approve"),
@@ -1634,6 +1643,7 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
         (revised["id"], "target", None),
         (recased["id"], "target", None),
         (wider["id"], "target", None),
+        (restored["id"], "target", None),
     }
     assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 200
     assert _proposal_row(retire["id"])["status"] == "applied"
@@ -1642,6 +1652,7 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     assert _proposal_row(revised["id"])["status"] == "drafted"
     assert _proposal_row(recased["id"])["status"] == "drafted"
     assert _proposal_row(wider["id"])["status"] == "drafted"
+    assert _proposal_row(restored["id"])["status"] == "drafted"
     assert _proposal_row(conflict["id"])["status"] == "drafted"
     left_open = api["propose"](action="retire", target_id=item_id)
     late_recheck = api["propose"](action="update", target_id=item_id, created_by=RECHECK_ACTOR)
