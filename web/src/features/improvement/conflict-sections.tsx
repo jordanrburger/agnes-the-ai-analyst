@@ -131,14 +131,16 @@ export function SettledConflictNote({ proposal }: { proposal: Proposal }) {
   )
 }
 
+function liveItem(proposal: Proposal, current: Item | null): Item | null {
+  if (!current || current.status !== 'active') return null
+  const resultId = proposal.effects?.result?.item_id
+  return proposal.status === 'applied' && resultId && resultId !== current.id ? null : current
+}
+
 export function settledConflictSection(proposal: Proposal, current: Item | null): DetailSection {
   const applied = proposal.status === 'applied'
-  const kept = applied
-    ? proposal.statement
-    : current?.status === 'active'
-      ? current.statement
-      : null
-  const itemId = applied ? (proposal.effects?.result?.item_id ?? current?.id) : current?.id
+  const live = liveItem(proposal, current)
+  const picked = applied && live?.statement !== proposal.statement
   return {
     id: 'statement',
     title: 'Statement',
@@ -146,8 +148,11 @@ export function settledConflictSection(proposal: Proposal, current: Item | null)
       <FactList
         layout="columns"
         facts={[
-          ...(kept !== null
-            ? [{ label: 'In the Brain now', value: <StatementBody statement={kept} /> }]
+          ...(picked
+            ? [{ label: 'Picked', value: <StatementBody statement={proposal.statement} /> }]
+            : []),
+          ...(live
+            ? [{ label: 'In the Brain now', value: <StatementBody statement={live.statement} /> }]
             : []),
           ...(applied
             ? []
@@ -155,7 +160,7 @@ export function settledConflictSection(proposal: Proposal, current: Item | null)
         ]}
       />
     ),
-    footer: itemId ? <AppLink href={itemPath(itemId)}>Open the item</AppLink> : undefined,
+    footer: live ? <AppLink href={itemPath(live.id)}>Open the item</AppLink> : undefined,
   }
 }
 
