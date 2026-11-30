@@ -68,6 +68,13 @@ export function useSettingsChange(client: SettingsChangesClient, id: string) {
     mutationFn: (action: Action) => client[action](id),
     onSuccess: (row: SettingsChange, action) => {
       if (deletesAgent(row)) host.current?.onAgentDeleted(row.agent_id)
+      if (action !== 'undo' && row.status !== 'pending')
+        client.onDecided?.({
+          id: row.id,
+          action,
+          agentId: row.agent_id,
+          deletesAgent: deletesAgent(row),
+        })
       queryClient.setQueryData(['settings-changes', id], row)
       toast.success(DONE[action])
     },

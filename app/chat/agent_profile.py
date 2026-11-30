@@ -214,13 +214,12 @@ def _fill_slots(text: str, slots: dict[str, str]) -> str:
 
 
 def _agent_creation_rails() -> str:
-    from app.api.agent_settings_outcomes import enabled as card_outcomes_enabled
     from src.agent_chat_setup.switch import available, opens_ready
 
     if not available():
         return ""
     rails = _fill_slots(_AGENT_CREATION_RAILS, OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS)
-    return rails + SETTINGS_CARD_RAILS if card_outcomes_enabled() else rails
+    return rails + SETTINGS_CARD_RAILS
 
 
 def _views_rails() -> str:

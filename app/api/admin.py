@@ -12796,14 +12796,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "for every tool. OFF by default. Takes effect on the next approval card."
             ),
         },
-        "settings_card_outcomes": {
-            "kind": "bool",
-            "default": _flag_default("features", "settings_card_outcomes", False),
-            "hint": (
-                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
-                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
-            ),
-        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
