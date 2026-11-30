@@ -220,8 +220,9 @@ const scenarios = {
   },
 
   async refresh_on_open() {
-    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 60, queries: [
-      {name: 'a', own_sign_in: true, refreshed_at: '2026-11-24T08:00:00+00:00', as_of: '2026-11-24T07:59:00+00:00'},
+    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
+      {name: 'a', own_sign_in: true, refreshed_at: '1969-12-31T23:59:00+00:00', as_of: '1969-12-31T23:58:00+00:00',
+        run_date: '1969-12-31'},
       {name: 'b', own_sign_in: true, refreshed_at: null}]};
     routes = {
       'GET /': [[200, kept], [200, {...kept, can_refresh: false}]],
@@ -253,7 +254,7 @@ const scenarios = {
     await settle();
     await settle();
     const firstRead = calls.findIndex(c => c.key === 'GET /a');
-    return {during, oldest: fresh.oldest_as_of, notComputed: fresh.not_computed, joined, total: asked,
+    return {during, oldest: fresh.oldest_as_of, due: fresh.as_of_due, notComputed: fresh.not_computed, joined, total: asked,
       after: shown.a, cold, readFirst: firstRead >= 0 && firstRead < calls.findIndex(c => c.key === 'POST /refresh')};
   },
 
@@ -624,7 +625,7 @@ def _run(scenario: str) -> dict:
 def test_parallel_cold_panels_share_one_refresh():
     kept = _run("refresh_on_open")
     assert kept["during"] == {"a": "old", "refreshing": True, "asked": 1}
-    assert kept["oldest"] == "2026-11-24T07:59:00+00:00" and kept["notComputed"] == ["b"]
+    assert kept["oldest"] == "1969-12-31T23:58:00+00:00" and kept["due"] is True and kept["notComputed"] == ["b"]
     assert kept["joined"] == kept["total"] == 1 and kept["readFirst"] is True
     assert kept["after"] == "new" and kept["cold"] == "b"
 

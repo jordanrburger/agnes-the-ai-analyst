@@ -958,12 +958,15 @@
       var notComputed = [];
       var withheld = [];
       var failedUpdates = [];
+      var earlierDay = false;
+      var today = Math.floor(Date.now() / 86400000);
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
         if (perReader && q.refreshed_at && q.last_error && !q.refusal) { failedUpdates.push(q.name); }
+        if (perReader && q.refreshed_at && q.run_date && Math.floor(Date.parse(q.run_date) / 86400000) < today) { earlierDay = true; }
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
         Object.keys(q.missing_columns || {}).forEach(function (input) {
@@ -996,7 +999,7 @@
            so the two must not be shown side by side as one reading. */
         oldest_refreshed_at: stalest,
         oldest_as_of: oldestAsOf,
-        as_of_due: oldestAsOf !== null && Date.now() - Date.parse(oldestAsOf) > minInterval() * 1000,
+        as_of_due: oldestAsOf !== null && (earlierDay || Date.now() - Date.parse(oldestAsOf) > minInterval() * 1000),
         failed_updates: failedUpdates,
         not_computed: notComputed,
         withheld: withheld,
