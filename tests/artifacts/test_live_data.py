@@ -2397,6 +2397,55 @@ def test_an_artifact_without_bigquery_is_not_session_checked(svc, repos, bq_pass
     assert out["rows"] == [[1]]
 
 
+def _viewer_run_on(cache, key: str, day: str) -> None:
+    payload = json.loads(cache.values[key])
+    for entry in payload["results"].values():
+        entry["run_date"] = day
+    cache.values[key] = json.dumps(payload)
+
+
+def test_an_agent_read_of_a_due_kept_result_refreshes_once_and_returns_fresh_rows(
+    svc, repos, live, runner, cache, monkeypatch
+):
+    from src.artifacts.agent_access import read_query
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age_viewer_cache(cache, seconds=3 * 3600)
+    runs_before = len(runner.calls)
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[5]])
+
+    out = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
+    assert out["rows"] == [[5]] and not out["error"]
+    assert len(runner.calls) == runs_before + 2
+    again = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
+    assert again["rows"] == [[5]] and len(runner.calls) == runs_before + 2
+
+    _age_viewer_cache(cache, seconds=3 * 3600)
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    kept = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
+    assert kept["rows"] == [[5]] and kept["error"]
+    assert datetime.fromisoformat(kept["refreshed_at"]) < datetime.now(UTC) - timedelta(hours=2)
+
+
+def test_with_retention_off_a_failed_refresh_over_an_earlier_day_reports_its_error(
+    svc, repos, live, runner, cache, monkeypatch
+):
+    from src.artifacts.agent_access import read_query
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+    live.limits = {**live.limits, "viewer_result_retention_s": 0}
+    pub = _artifact(svc, repos, mode="viewer")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    _viewer_run_on(cache, live._viewer_cache_key(pub, VIEWER), yesterday)
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+
+    out = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live)
+    assert out["rows"] == [] and "warehouse is down" in out["error"]
+
+
 def _bq_shared_artifact(svc, repos, live, table="web_sessions"):
     pub = _artifact(svc, repos, mode="shared", remote_allowed=True)
     live.store.objects[repos["pub"].get_version(pub["id"], 1)["queries_key"]] = json.dumps(

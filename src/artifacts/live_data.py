@@ -726,6 +726,10 @@ class LiveDataService:
             groups["inputs"] = inputs
         return groups
 
+    def viewer_catalog_due(self, artifact: dict, viewer: dict) -> bool:
+        due = self._viewer_group_due(artifact, viewer).get("catalog")
+        return due is not None and due <= datetime.now(UTC)
+
     def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
         if (artifact.get("data_mode") or "none") == "none":
             return False
@@ -2814,6 +2818,8 @@ class LiveDataService:
                 checked[name] = result_records.public_entry(result)
                 continue
             if _earlier_day(result) and not self.keeps_last_good():
+                if result.get("error") and _attempted_today(result):
+                    checked[name] = _viewer_carry_forward(None, None, result["error"], result.get("last_attempt_at"))
                 continue
             try:
                 held = self._certified_hold(artifact, query, result, "viewer")
@@ -3478,6 +3484,11 @@ def _earlier_day(entry: Any) -> bool:
         return False
     day = entry.get("run_date")
     return isinstance(day, str) and day < reader_params.today().isoformat()
+
+
+def _attempted_today(entry: dict) -> bool:
+    attempted = _aware_iso(entry.get("last_attempt_at"))
+    return attempted is not None and attempted.date() >= reader_params.today()
 
 
 def _life_s(entry: dict, fallback: int) -> int:
