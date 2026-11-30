@@ -669,8 +669,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "people the People page shows; people hidden from People, departed or listed only by an identity "
             "provider are left out. People joins one person's overlapping or adjacent absences into one stretch; "
             "this table keeps them apart. Filter on dates to read every absence in a range in one query. "
-            "Chat, Slack channel and agent sessions and hosted apps that query as their viewer cannot read it; "
-            "they find who is away with the directory search. "
+            "Chat, Slack channel and agent sessions cannot read it; they find who is away with the directory "
+            "search. A hosted app that queries as its viewer cannot read it either. "
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         column_descriptions={
