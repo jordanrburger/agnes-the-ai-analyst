@@ -193,7 +193,14 @@ export const exchangePlan = (items: readonly TranscriptItem[]): ExchangeStep[] =
       open = null
       pieces.push({
         kind: 'answer',
-        message: { ...message, id: `${message.id}~${at}`, parts: chunk.parts, streaming: false },
+        message: {
+          ...message,
+          id: `${message.id}~${at}`,
+          parts: chunk.parts,
+          streaming: false,
+          files: undefined,
+          agentQuestion: undefined,
+        },
         last: false,
       })
     })
@@ -202,7 +209,10 @@ export const exchangePlan = (items: readonly TranscriptItem[]): ExchangeStep[] =
     if (final?.kind === 'answer')
       pieces[lastAnswer] = {
         kind: 'answer',
-        message: { ...final.message, id: message.id, streaming: message.streaming },
+        message: {
+          ...message,
+          parts: final.message.parts,
+        },
         last: true,
       }
     step.pieces = pieces

@@ -5,6 +5,8 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
 import { AgentExchangeLine } from './AgentExchangeLine'
 import { exchangePlan } from './agentExchange'
+import { messageText } from './segments'
+import { stripTrailerFences } from './trailerFences'
 import type { SendFeedback } from './AnswerFooter'
 import type { SendBadAnswer } from './badAnswer'
 import {
@@ -362,6 +364,14 @@ export const Transcript = ({
           ))}
         </Fragment>
       )
+    const copyBefore = (step?.pieces ?? [])
+      .flatMap((piece) =>
+        piece.kind === 'answer' && !piece.last
+          ? [stripTrailerFences(messageText(piece.message.parts)).trim()]
+          : [],
+      )
+      .filter(Boolean)
+      .join('\n\n')
     const renderAnswer = (shown: ChatMessage, final: boolean) => {
       const latest = final && index === lastAnswer
       const answer = (
@@ -412,6 +422,7 @@ export const Transcript = ({
             canFix={canFixAnswer && latest && !shown.producerRunId}
             resultOnly={resultOnly}
             footless={!final}
+            copyBefore={final ? copyBefore : ''}
           />
         </div>
       )

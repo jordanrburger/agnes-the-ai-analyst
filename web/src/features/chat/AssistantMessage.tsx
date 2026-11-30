@@ -147,6 +147,7 @@ export const AssistantMessage = ({
   canFix = false,
   resultOnly = false,
   footless = false,
+  copyBefore = '',
   viewAsk,
 }: {
   message: ChatMessage
@@ -181,6 +182,7 @@ export const AssistantMessage = ({
   canFix?: boolean
   resultOnly?: boolean
   footless?: boolean
+  copyBefore?: string
   viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
@@ -276,8 +278,9 @@ export const AssistantMessage = ({
     )
   const copyText = live
     ? ''
-    : segments
-        .flatMap((segment) => {
+    : [
+        copyBefore,
+        ...segments.flatMap((segment) => {
           if (segment.kind === 'text')
             return updates.has(segment.key) ? [] : [stripTrailerFences(segment.text).trim()]
           if (segment.kind !== 'steps') return []
@@ -288,7 +291,8 @@ export const AssistantMessage = ({
                 ? tableMarkdown(extra.table.columns, extra.table.rows)
                 : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()}${extra.labels.length > 0 ? `, ${extra.labels.join(', ')}` : ''} (${extra.source.toLowerCase()})`,
           )
-        })
+        }),
+      ]
         .filter(Boolean)
         .join('\n\n')
   const setupHandler = setupSuggest
