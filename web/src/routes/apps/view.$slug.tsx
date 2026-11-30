@@ -939,22 +939,23 @@ function DataAppViewRoute() {
             onLoadStart={setFrameLoadStart}
           />
         )
-        const skipToAsk = canAsk && availability.enabled ? (
-          <AppLink
-            href="#ask-agnes"
-            className="skip-link skip-link--ask"
-            onClick={(event) => {
-              event.preventDefault()
-              if (composer.current) composer.current.focus()
-              else {
-                setPanel(ASK_PANEL)
-                focusLater(() => composer.current)
-              }
-            }}
-          >
-            {`Skip to Ask ${brand}`}
-          </AppLink>
-        ) : null
+        const skipToAsk =
+          canAsk && availability.enabled ? (
+            <AppLink
+              href="#ask-agnes"
+              className="skip-link skip-link--ask"
+              onClick={(event) => {
+                event.preventDefault()
+                if (composer.current) composer.current.focus()
+                else {
+                  setPanel(ASK_PANEL)
+                  focusLater(() => composer.current)
+                }
+              }}
+            >
+              {`Skip to Ask ${brand}`}
+            </AppLink>
+          ) : null
         const canvas = frameTab
           ? open(frameTab.path, `${entity.name} — ${frameTab.label}`)
           : open('', entity.name)
