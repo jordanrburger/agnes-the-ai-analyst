@@ -47,4 +47,3 @@ export function coverageColumns(
 export function coverageSearchText(row: CoverageSource): string[] {
   return [row.name, row.source_id, row.source_type]
 }
-

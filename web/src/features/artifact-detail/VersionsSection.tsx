@@ -1,12 +1,6 @@
 import { Badge, Button } from '@keboola/design'
 import { useState } from 'react'
-import {
-  IndexBody,
-  LoadFailed,
-  Timestamp,
-  type Column,
-  type FailedQuery,
-} from '../../patterns'
+import { IndexBody, LoadFailed, Timestamp, type Column, type FailedQuery } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { ArtifactVersion } from './api'
 import { firstVersions, sortedVersions } from './model'

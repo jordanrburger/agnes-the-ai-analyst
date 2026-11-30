@@ -1,11 +1,6 @@
 import { StatusMark, Timestamp, type Column } from '../../patterns'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
-import type {
-  FeedbackItem,
-  Finding,
-  Mute,
-  UnreadableTable,
-} from './types'
+import type { FeedbackItem, Finding, Mute, UnreadableTable } from './types'
 
 export const FINDING_COLUMNS: Column<Finding>[] = [
   {

@@ -34,7 +34,6 @@ export function sourceStatusMark(source: MCPSource): { tone: StatusTone; label: 
 }
 
 function lastCheckTone(source: MCPSource, view: LastCheckView): StatusTone {
-  if (view.dot === 'success') return 'ready'
   if (view.dot === 'destructive') return 'failed'
   return source.last_check?.available ? 'draft' : 'unavailable'
 }
@@ -124,7 +123,11 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
       const view = lastCheckView(s)
       return (
         <span title={view.title}>
-          <StatusMark tone={lastCheckTone(s, view)} label={view.text} quiet />
+          {view.dot === 'success' ? (
+            <span style={MUTED}>{view.text}</span>
+          ) : (
+            <StatusMark tone={lastCheckTone(s, view)} label={view.text} quiet />
+          )}
         </span>
       )
     },
