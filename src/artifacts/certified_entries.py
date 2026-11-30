@@ -469,6 +469,18 @@ def dates_moved(evidence: Any, state: Current) -> bool:
     return echo(evidence.get("params_echo")) != echo(state.values)
 
 
+def only_dates_moved(evidence: Any, state: Current) -> bool:
+    if not _is_certified(evidence) or evidence.get("lapsed") or evidence.get("failed") or state.lapse is not None:
+        return False
+    if echo(evidence.get("params_stored")) != echo(state.stored):
+        return False
+    moving = {name for name, value in (state.stored or {}).items() if reader_params.is_relative(value)}
+    recorded, now = echo(evidence.get("params_echo")) or {}, echo(state.values) or {}
+    if not isinstance(recorded, dict) or set(recorded) != set(now):
+        return False
+    return all(recorded[name] == now[name] for name in now if name not in moving)
+
+
 def servable(evidence: Any, state: Current, conn: Any = None) -> bool:
     if not state.frozen:
         return matches(evidence, state)
@@ -525,11 +537,15 @@ def moved(query: Query, certification: dict[str, Any] | None) -> Hold | None:
     return None
 
 
-def hold(query: Query, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
-    return hold_of(current(query), evidence, mode=mode, stored=stored)
+def hold(
+    query: Query, evidence: Any, *, mode: str | None, stored: bool = False, as_recorded: bool = False
+) -> Hold | None:
+    return hold_of(current(query), evidence, mode=mode, stored=stored, as_recorded=as_recorded)
 
 
-def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
+def hold_of(
+    state: Current, evidence: Any, *, mode: str | None, stored: bool = False, as_recorded: bool = False
+) -> Hold | None:
     if state.lapse is not None and not (state.frozen and servable(evidence, state)):
         return Hold(state.lapse, str(state.message))
     if state.has_inputs and mode == "shared":
@@ -538,7 +554,7 @@ def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = F
         return Hold(FEATURE_DISABLED, INPUTS_OFF_TEXT)
     if (stored or _is_certified(evidence)) and not servable(evidence, state):
         return Hold(CERTIFICATION_SUPERSEDED, LAPSE_TEXT[CERTIFICATION_SUPERSEDED])
-    if dates_moved(evidence, state):
+    if dates_moved(evidence, state) and not (as_recorded and only_dates_moved(evidence, state)):
         return Hold(DATES_MOVED, DATES_MOVED_TEXT)
     return None
 

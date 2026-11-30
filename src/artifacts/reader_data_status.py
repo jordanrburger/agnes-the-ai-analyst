@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from src.artifacts.data_reads import read_once_per_request
@@ -44,6 +45,51 @@ def _source_id(value: Any) -> str | None:
 
 def _text(value: Any, limit: int = 200) -> str | None:
     return value[:limit] if isinstance(value, str) and value else None
+
+
+def _moment(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value) if isinstance(value, str) and value else None
+    except ValueError:
+        return None
+    if parsed is None:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _numbers(manifest: dict) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    oldest: datetime | None = None
+    oldest_text: str | None = None
+    earlier_day = False
+    failed: list[str] = []
+    withheld: list[str] = []
+    not_computed: list[str] = []
+    for query in manifest.get("queries") or []:
+        name = _text(query.get("name")) or ""
+        refreshed = query.get("refreshed_at")
+        refused = isinstance(query.get("refusal"), dict)
+        if not refreshed:
+            (withheld if query.get("last_error") or refused else not_computed).append(name)
+            continue
+        if query.get("last_error"):
+            failed.append(name)
+        run_date = query.get("run_date")
+        if isinstance(run_date, str) and run_date < now.date().isoformat():
+            earlier_day = True
+        shown = query.get("as_of") or refreshed
+        moment = _moment(shown)
+        if moment is not None and (oldest is None or moment < oldest):
+            oldest, oldest_text = moment, str(shown)
+    interval = manifest.get("refresh_min_interval_s")
+    aged = oldest is not None and isinstance(interval, int) and (now - oldest).total_seconds() > interval
+    return {
+        "oldest_as_of": oldest_text,
+        "as_of_due": oldest is not None and (earlier_day or aged),
+        "failed_updates": failed,
+        "withheld": withheld,
+        "not_computed": not_computed,
+    }
 
 
 def summarise(manifest: dict) -> dict[str, Any]:
@@ -102,6 +148,7 @@ def summarise(manifest: dict) -> dict[str, Any]:
         "last_error": last_error,
         "refusals": refusals,
         "missing_columns": missing,
+        **_numbers(manifest),
     }
 
 

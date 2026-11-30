@@ -17121,6 +17121,31 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
+          },
           "behind": {
             "anyOf": [
               {
@@ -17715,6 +17740,12 @@
       "ArtifactDataStatus": {
         "description": "Live-data state of one version for the caller, as the reader host would answer that caller's frame.",
         "properties": {
+          "as_of_due": {
+            "default": false,
+            "description": "The oldest numbers shown are older than one cadence or from an earlier UTC day.",
+            "title": "As Of Due",
+            "type": "boolean"
+          },
           "can_refresh": {
             "default": false,
             "title": "Can Refresh",
@@ -17729,6 +17760,14 @@
                 "type": "null"
               }
             ]
+          },
+          "failed_updates": {
+            "description": "Queries that still show numbers although their last update failed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Updates",
+            "type": "array"
           },
           "frame": {
             "$ref": "#/components/schemas/ArtifactFrameState"
@@ -17811,6 +17850,26 @@
               }
             ],
             "title": "Next Allowed At"
+          },
+          "not_computed": {
+            "description": "Queries with no numbers yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Computed",
+            "type": "array"
+          },
+          "oldest_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest numbers shown were fetched (their as_of, else their refresh).",
+            "title": "Oldest As Of"
           },
           "oldest_refreshed_at": {
             "anyOf": [
@@ -17909,6 +17968,14 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "withheld": {
+            "description": "Queries whose numbers are not shown.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Withheld",
+            "type": "array"
           }
         },
         "required": [
@@ -24581,6 +24648,31 @@
               }
             ],
             "title": "Artifact Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
           },
           "columns": {
             "items": {},
