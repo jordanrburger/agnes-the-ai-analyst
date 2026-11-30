@@ -230,3 +230,17 @@ def test_a_gzip_encoded_error_body_is_not_decoded_twice():
             v2.api_get_stream("/x", io.BytesIO())
     assert exc.value.status_code == 404
     assert "file_not_found" in str(exc.value.body)
+
+
+@pytest.mark.parametrize("overwrite", [True, False])
+def test_a_download_lands_where_os_has_no_fchmod(tmp_path, monkeypatch, overwrite):
+    dest = tmp_path / "report.csv"
+    if overwrite:
+        dest.write_bytes(b"old")
+    monkeypatch.delattr("os.fchmod")
+    resp = _response(200, chunks=[b"new ", b"content"], content_type="text/csv")
+    with _stream(resp):
+        written = v2.api_get_stream("/api/x", str(dest), overwrite=overwrite)
+    assert written == 11
+    assert dest.read_bytes() == b"new content"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["report.csv"]
