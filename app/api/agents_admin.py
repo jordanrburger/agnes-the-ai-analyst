@@ -2931,11 +2931,10 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     refuse_undeletable(row)
     computer = await run_in_threadpool(_own_computer, row, user)
-    from app.chat.manager import get_current_chat_manager
+    from app.chat.manager import end_agent_runners, get_current_chat_manager
+    from app.chat.persistence import ChatRepository
 
-    manager = get_current_chat_manager()
-    if manager is not None:
-        await manager.end_agent_runners(str(row["id"]))
+    await end_agent_runners(str(row["id"]), repo=ChatRepository(conn), manager=get_current_chat_manager())
     await run_in_threadpool(delete_agent_profile, row, user)
     from src.computers import service as computers_service
 

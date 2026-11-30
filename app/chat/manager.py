@@ -890,6 +890,39 @@ def _requires_verified_retirement(session: Any) -> bool:
     )
 
 
+AGENT_DELETED_KILL_REASON = "agent_deleted"
+
+
+async def end_agent_runners(agent_id: str, *, repo: Any, manager: ChatManager | None = None) -> None:
+    from app.chat.computer_provider import ComputerSandboxProvider
+
+    if manager is not None:
+        for chat_id in [chat_id for chat_id, live in list(manager._live.items()) if live.agent_id == agent_id]:
+            try:
+                await manager.kill(chat_id, reason=AGENT_DELETED_KILL_REASON)
+            except Exception:
+                logger.warning("agent %s: conversation %s could not be ended", agent_id, chat_id, exc_info=True)
+    provider = getattr(manager, "_computer_provider", None) or ComputerSandboxProvider()
+    here = routing.this_gateway_id() if manager is not None else None
+    for session in await asyncio.to_thread(repo.list_agent_computer_sessions, agent_id):
+        lock = manager._get_session_lock(session.id) if manager is not None else contextlib.nullcontext()
+        async with lock:
+            if manager is not None and session.id in manager._live:
+                continue
+            owner = await asyncio.to_thread(routing.owner_of, session.id)
+            if owner is not None and owner != here:
+                try:
+                    await inbound.publish_control(session.id, "kill", reason=AGENT_DELETED_KILL_REASON)
+                except inbound.InboundPublishFailed:
+                    logger.warning("agent %s: the kill of %s could not reach gateway %s", agent_id, session.id, owner)
+                continue
+            try:
+                await provider.destroy(sandbox_id=session.sandbox_id)
+                await asyncio.to_thread(repo.clear_sandbox_ref, session.id)
+            except Exception:
+                logger.warning("agent %s: runner %s could not be ended", agent_id, session.sandbox_id, exc_info=True)
+
+
 def agnes_server_url(provider: str = "") -> str:
     """Server URL the chat sandbox and the seeded workspace use to reach Agnes.
 
@@ -4144,32 +4177,6 @@ class ChatManager:
         except Exception:
             logger.warning("computer %s: runners no gateway holds could not be ended", computer_id, exc_info=True)
 
-    async def end_agent_runners(self, agent_id: str) -> list[str]:
-        sessions = await asyncio.to_thread(self._repo.list_agent_computer_sessions, agent_id)
-        live_ids = [chat_id for chat_id, live in self._live.items() if live.agent_id == agent_id]
-        ended: list[str] = []
-        for chat_id in dict.fromkeys([*live_ids, *(session.id for session in sessions)]):
-            try:
-                await self.kill(chat_id, reason="agent_deleted")
-            except Exception:
-                logger.warning("agent %s: conversation %s could not be ended", agent_id, chat_id, exc_info=True)
-            ended.append(chat_id)
-        provider = getattr(self, "_computer_provider", None)
-        if provider is None:
-            return ended
-        for session in await asyncio.to_thread(self._repo.list_agent_computer_sessions, agent_id):
-            async with self._get_session_lock(session.id):
-                if session.id in self._live:
-                    continue
-                try:
-                    await provider.destroy(sandbox_id=session.sandbox_id)
-                    await asyncio.to_thread(self._repo.clear_sandbox_ref, session.id)
-                except Exception:
-                    logger.warning(
-                        "agent %s: runner %s could not be ended", agent_id, session.sandbox_id, exc_info=True
-                    )
-        return ended
-
     async def end_unowned_on_computer(self, computer: dict, *, sightings: int = 1) -> list[str]:
         from app.chat import routing
 
@@ -4178,7 +4185,7 @@ class ChatManager:
             return []
         name = str(computer["incus_name"])
         seen: dict[tuple[str, str], int] = self.__dict__.setdefault("_unowned_computer_sessions", {})
-        running = await provider.running_session_ids(name)
+        running = await provider.held_session_ids(name)
         for key in [key for key in seen if key[0] == computer["id"] and key[1] not in running]:
             del seen[key]
         ended: list[str] = []

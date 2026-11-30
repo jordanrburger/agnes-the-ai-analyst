@@ -471,7 +471,7 @@ def test_a_runner_no_gateway_holds_is_ended_so_the_computer_is_not_busy(wired):
 
     async def go():
         s, task = await _start(mgr)
-        mgr._computer_provider.running_session_ids = AsyncMock(return_value=[s.id, "chat_left_behind"])
+        mgr._computer_provider.held_session_ids = AsyncMock(return_value=[s.id, "chat_left_behind"])
         mgr._computer_provider.end_session = AsyncMock()
         first = await mgr.end_unowned_on_computer(COMPUTER, sightings=2)
         second = await mgr.end_unowned_on_computer(COMPUTER, sightings=2)
@@ -487,25 +487,38 @@ def test_a_runner_no_gateway_holds_is_ended_so_the_computer_is_not_busy(wired):
     assert lease.resolved and lease.owner is None
 
 
-def test_deleting_an_agent_ends_its_runners_live_and_left_behind(wired):
+def test_deleting_an_agent_ends_its_runners_live_left_behind_and_on_another_gateway(wired, monkeypatch):
+    from app.chat import inbound
+    from app.chat.manager import end_agent_runners
+
     mgr, _docker, computer, _ = wired
+    published = []
+
+    async def publish(chat_id, command, **kw):
+        published.append((chat_id, command))
+        return 1
+
+    monkeypatch.setattr(inbound, "publish_control", publish)
 
     async def go():
         live = await mgr.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag1")
         task = asyncio.create_task(mgr.attach(live.id, FakeWS()))
         await _wait_until(lambda: live.id in mgr._live and mgr._live[live.id].handle is not None)
-        left = await mgr.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag1")
+        left = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag1")
         mgr._repo.set_sandbox_ref(left.id, sandbox_id="computer:c1:left", runner_pid=7)
-        other = await mgr.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag2")
+        remote = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag1")
+        mgr._repo.set_sandbox_ref(remote.id, sandbox_id="computer:c1:remote", runner_pid=9)
+        routing.claim_session(remote.id, "other-gateway", ttl_s=60)
+        other = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag2")
         mgr._repo.set_sandbox_ref(other.id, sandbox_id="computer:c1:other", runner_pid=8)
-        await mgr.end_agent_runners("ag1")
+        await end_agent_runners("ag1", repo=mgr._repo, manager=mgr)
         computer.emit_eof()
         await task
-        return live, left, other
+        return live, left, remote, other
 
-    live, left, other = asyncio.run(go())
+    live, left, remote, other = asyncio.run(go())
     destroyed = [call.kwargs["sandbox_id"] for call in mgr._computer_provider.destroy.await_args_list]
     assert live.id not in mgr._live
-    assert "computer:c1:left" in destroyed and "computer:c1:other" not in destroyed
-    assert mgr._repo.get_session(left.id).sandbox_id is None
-    assert mgr._repo.get_session(other.id).sandbox_id == "computer:c1:other"
+    assert "computer:c1:left" in destroyed and mgr._repo.get_session(left.id).sandbox_id is None
+    assert (remote.id, "kill") in published and "computer:c1:remote" not in destroyed
+    assert "computer:c1:other" not in destroyed

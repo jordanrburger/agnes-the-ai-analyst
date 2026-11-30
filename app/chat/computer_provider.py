@@ -604,9 +604,9 @@ class ComputerSandboxProvider:
         handle._start_pump()
         return handle
 
-    async def running_session_ids(self, name: str) -> list[str]:
+    async def held_session_ids(self, name: str) -> list[str]:
         try:
-            return list(await asyncio.to_thread(self._client.list_sessions, name))
+            return list(await asyncio.to_thread(self._client.list_sessions, name, include_stopped=True))
         except ComputersRunnerError as exc:
             raise _runner_error(exc) from exc
 
