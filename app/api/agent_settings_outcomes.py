@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-SWITCH = "settings_card_outcomes"
 WINDOW = timedelta(hours=48)
 MAX_TOLD = 5
 DECIDED = {
@@ -18,12 +17,6 @@ HEAD = (
     "never call these changes pending and never ask the person to decline them. These are decisions, not the "
     "current setup: read it with agent_settings_get before saying what is in effect now.]"
 )
-
-
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def _labels(row: dict[str, Any]) -> str:
@@ -72,8 +65,6 @@ def outcomes_note(rows: list[dict[str, Any]]) -> str:
 def outcomes_turn(session_id: str, told: dict[str, str]) -> tuple[dict[str, str], str]:
     from src.repositories import RequiresPostgresBackend
 
-    if not enabled():
-        return {}, ""
     try:
         rows = unsaid(session_id, told)
     except RequiresPostgresBackend:

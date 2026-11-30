@@ -4471,16 +4471,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.chat_admin_reads": {
-        "label": "Admin reads in an admin's own chat",
-        "area": "chat",
-        "group": "Chat approvals",
-        "tier": "advanced",
-        "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
-        "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
-        "refused from a chat. Needs Admin reads inside chat sandbox on. On by default.",
-        "control": "toggle",
-    },
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
@@ -5551,25 +5541,6 @@ FIELDS: dict[str, _Field] = {
         "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
         "changes the result, offers at most three described options, and keeps plans to five steps with a time "
         "estimate. A saved workspace prompt is unaffected. Off by default.",
-        "control": "toggle",
-    },
-    "features.plain_approval_cards": {
-        "label": "Plain-language approval cards",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
-        "and sandbox command; the raw call stays under Details. Off by default.",
-        "control": "toggle",
-    },
-    "features.settings_card_outcomes": {
-        "label": "Agents know what happened to their settings cards",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "On its next turn an agent is told which settings cards it proposed were applied, declined or "
-        "expired, and it can withdraw a card it proposed by mistake in the same chat instead of asking you to "
-        "decline it. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -8808,18 +8779,6 @@ _CHAT_ADMIN_CATEGORY_LABELS: dict[str, str] = {
     "other_admin": "Other admin changes",
 }
 
-FIELDS["features.chat_admin_writes"] = {
-    "label": "Admin writes in an admin's own chat",
-    "area": "chat",
-    "group": _CHAT_ADMIN_GROUP,
-    "tier": "advanced",
-    "help": "Lets an admin's own web chat make admin changes with a share of that admin's rights. Each change "
-    "falls into a category below, and the category decides whether it runs at once, waits for the person's "
-    "approval or is refused. A fixed core stays closed whatever you choose. Needs Admin reads in an admin's "
-    "own chat and Admin reads inside chat sandbox on, and cannot be turned on while data apps run on the "
-    "main origin. Off by default.",
-    "control": "toggle",
-}
 for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
     FIELDS[f"chat_admin_policy.{_category}"] = {
         "label": _label,
@@ -8886,7 +8845,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
-    (("chat_admin_policy.", "chat_admin_trust."), {"key": "features.chat_admin_writes", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),

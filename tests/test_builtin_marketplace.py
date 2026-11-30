@@ -459,16 +459,14 @@ def test_artifact_publisher_is_not_resolved_for_an_agent_scope_while_artifacts_a
 
 def test_my_stack_lists_no_artifact_publisher_while_artifacts_are_off(tmp_path, monkeypatch):
     conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
-    import asyncio
-
     from app.api.my_stack import get_my_stack
 
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
-    off = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    off = get_my_stack(user={"id": "u-plain"}, conn=conn)
     assert "artifact-publisher" not in {p.plugin_name for p in off.curated}
 
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
-    on = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    on = get_my_stack(user={"id": "u-plain"}, conn=conn)
     publisher = next(p for p in on.curated if p.plugin_name == "artifact-publisher")
     assert publisher.is_required is True
     conn.close()

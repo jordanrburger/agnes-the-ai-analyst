@@ -153,3 +153,23 @@ def test_a_table_in_an_unsubscribed_everyone_package_is_hinted_on_both_backends(
         "table_id": "hinted_tbl",
         "available_in": [{"id": pkg_id, "name": "Hinted"}],
     }
+
+
+def test_a_required_everyone_plugin_is_required_of_a_person_and_not_of_a_service_account(seeded_app_both, instance):
+    if seeded_app_both["backend"] != "pg":
+        pytest.skip("the frozen DuckDB ladder has no scope column, so an everyone-grant reaches only carrier members")
+    from src.marketplace_filter import required_plugin_keys
+    from src.repositories import resource_grants_repo, users_repo
+
+    resource_grants_repo().create(
+        group_id=instance["carrier_id"],
+        resource_type="marketplace_plugin",
+        resource_id="acme/required-for-everyone",
+        assigned_by="admin@test.com",
+        requirement="required",
+        scope="everyone",
+    )
+    users_repo().create_service_account(id="svc-loner", email="svc-loner@test.com", name="Svc Loner")
+
+    assert ("acme", "required-for-everyone") in required_plugin_keys(None, "loner")
+    assert ("acme", "required-for-everyone") not in required_plugin_keys(None, "svc-loner")

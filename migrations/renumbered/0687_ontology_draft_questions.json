@@ -12,7 +12,8 @@
     "0692_session_claude_account",
     "0693_directory_absences_view",
     "0694_absences_view_people",
-    "0695_absences_view_one_account"
+    "0695_absences_view_one_account",
+    "0696_user_agent_admin_tools"
   ],
-  "stamp": "0700_ontology_draft_questions"
+  "stamp": "0701_ontology_draft_questions"
 }

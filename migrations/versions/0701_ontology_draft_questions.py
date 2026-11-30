@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0700_ontology_draft_questions"
-down_revision = "0699_search_fp_no_endpoint"
+revision = "0701_ontology_draft_questions"
+down_revision = "0700_search_fp_no_endpoint"
 branch_labels = None
 depends_on = None
 

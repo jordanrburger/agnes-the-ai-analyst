@@ -117,6 +117,32 @@ def test_a_call_returns_the_sdk_result_contract(seeded_app):
     assert [block.text for block in result.content] == ["hello"]
 
 
+def test_an_embedded_file_reaches_the_caller_unless_the_tool_masks_fields(seeded_app):
+    from app.api.mcp_policy import EMBEDDED_FILE_WITHHELD
+
+    source_id = _source()
+    group_id = _group_for_analyst()
+    _tool(source_id, "plain_file", group_id=group_id)
+    masked_id = _tool(source_id, "masked_file", group_id=group_id)
+    row = tool_registry_repo().get(masked_id)
+    tool_registry_repo().upsert(**{**_upsert_fields(row), "pii_fields": ["secret"]})
+    mcp = _server()
+    upstream = ToolCallResult(text="downloaded", data=None, is_error=False, resource_text='{"secret": "s3"}')
+
+    with patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(return_value=upstream)):
+        plain = _call(mcp, "plain_file", {"q": "x"})
+        masked = _call(mcp, "masked_file", {"q": "x"})
+
+    assert plain.content[0].text == 'downloaded\n{"secret": "s3"}'
+    assert masked.content[0].text == f"downloaded\n{EMBEDDED_FILE_WITHHELD}"
+    assert "s3" not in masked.content[0].text
+
+
+def _upsert_fields(row: dict) -> dict:
+    keys = ("tool_id", "source_id", "original_name", "exposed_name", "mode", "input_schema", "description", "enabled")
+    return {key: row[key] for key in keys}
+
+
 def test_a_tool_registered_after_the_server_was_built_is_listed_and_callable(seeded_app):
     mcp = _server()
     assert "late_tool" not in _listed(mcp)

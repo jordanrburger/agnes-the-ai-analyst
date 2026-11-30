@@ -126,8 +126,8 @@ def _chat_admin_policy_switches() -> tuple[Switch, ...]:
             description=(
                 f"What an admin's own web chat may do for {CATEGORY_DESCRIPTIONS[category]}: allow runs the "
                 "change at once and shows it, ask holds it for the person to decide on a card in their browser, "
-                "deny refuses it. A tainted conversation or an outside value turns allow into ask. Needs "
-                "chat_admin_writes on. Read on every request."
+                "deny refuses it. A tainted conversation or an outside value turns allow into ask. "
+                "Read on every request."
             ),
         )
         for category, default in CHAT_ADMIN_CATEGORIES.items()
@@ -673,47 +673,6 @@ SWITCHES: tuple[Switch, ...] = (
             "time estimate. When the agent can't help it says why as `cant_help:` in its sources block, and the web "
             "chat shows a Can't help card with its two next steps on keys 1 and 2. Off: the cards and the prompt "
             "behave as before."
-        ),
-    ),
-    Switch(
-        name="plain_approval_cards",
-        purpose="rollout",
-        issue=6777,
-        introduced="2026-11-06",
-        config_keys=("features", "plain_approval_cards"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'Every chat approval card says in one plain sentence what the agent wants to do ("Send a Slack '
-            'message to #sales: …", "Run a command in your workspace: …"), for Agnes tools, connected MCP tools '
-            "and sandbox commands alike. A tool without its own wording gets a sentence built from its name and "
-            "up to three main arguments, each cut to 120 characters; secret-looking arguments are never quoted. "
-            "The raw call stays under Details. Off: only artifact tools get a plain sentence."
-        ),
-    ),
-    Switch(
-        name="settings_card_outcomes",
-        purpose="rollout",
-        issue=8056,
-        introduced="2026-11-23",
-        config_keys=("features", "settings_card_outcomes"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent learns what happened to the settings cards it proposed in a chat: at the start of the next "
-            "turn there it is told which were applied, declined, undone, failed or expired, wherever they were "
-            "decided, so it stops calling an applied change pending. In the owner's live turn it can withdraw a "
-            "card it proposed by mistake in the same chat (agent_settings_withdraw, which never applies "
-            "anything); the card then shows Withdrawn. It says a pending change waits for the person's OK on "
-            "the card and never that it is saved or set up. Off: no outcome note, no withdraw, wording as before."
         ),
     ),
     Switch(
@@ -1625,55 +1584,6 @@ SWITCHES: tuple[Switch, ...] = (
             "MUTATIONS are always refused from sandboxes, independent of this switch. Read "
             "live per request by `app/api/broker.py` (no restart needed), unlike the other "
             "chat.* switches that resolve through `load_chat_config` at boot."
-        ),
-    ),
-    Switch(
-        name="chat_admin_reads",
-        purpose="rollout",
-        issue=7803,
-        introduced="2026-11-19",
-        default_on_since="2026-11-26",
-        config_keys=("features", "chat_admin_reads"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Admin reads in an admin's own web chat: a GET or HEAD request the chat makes with its own "
-            "credential (the agnes CLI in the sandbox and the agent-foundation tools alike) runs with the "
-            "admin rights of the one person behind the conversation, as their own agnes login would, so "
-            "whoami and server_info report the chat as admin and the admin read tools are listed. Changes "
-            "that need admin rights are still refused from a chat, because the approval card is not "
-            "enforced on the server. Co-sessions, channel threads, agent conversations other than the "
-            "person's own unrestricted agent, delegated and workflow conversations, and Slack or Teams "
-            "conversations keep acting without admin rights. Needs chat_broker_admin_reads on. Off: as "
-            "before, the chat reads and writes without admin rights except the read-only admin routes "
-            "chat_broker_admin_reads replays. Read on every request."
-        ),
-    ),
-    Switch(
-        name="chat_admin_writes",
-        purpose="rollout",
-        issue=7818,
-        introduced="2026-11-19",
-        config_keys=("features", "chat_admin_writes"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Admin writes in an admin's own web chat: a write the chat makes with its own credential falls "
-            "into a category whose policy (chat_admin_policy_*) is allow, ask or deny. Allow runs it at once "
-            "and shows it, ask holds it for a card the person decides in their browser, deny refuses it. A "
-            "fixed core stays closed whatever the policy: break-glass and transcript access, durable "
-            "credentials, person-only actions and the settings of this feature. A conversation that read "
-            "untrusted content turns allow into ask. Needs chat_admin_reads and chat_broker_admin_reads on, "
-            "and cannot be turned on while data_apps.allow_same_origin is on. Off: a chat's admin writes are "
-            "refused as before. Read on every request."
         ),
     ),
     Switch(

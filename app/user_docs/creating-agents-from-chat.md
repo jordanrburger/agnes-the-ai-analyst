@@ -81,10 +81,12 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
-Where your admin turned it on, the agent also learns what happened to the cards
-it proposed in a chat: on your next message there it knows which you applied,
-declined or let expire, wherever you decided them, so it no longer calls an
-applied change waiting. While a card waits it says only that it waits for your
+The agent also learns what happened to the cards it proposed in a chat: on your
+next message there it knows which you applied, declined or let expire, wherever
+you decided them, so it no longer calls an applied change waiting. When you
+press **Apply change** or **Decline** on a card in the chat, the chat tells the
+agent right away (once it has finished answering), so it carries on without
+you writing again. While a card waits it says only that it waits for your
 OK, never that the change is saved. When it proposed a card by mistake, it
 withdraws the card itself instead of asking you to decline it: the card turns
 grey and says **Withdrawn**, and nothing changes. It can withdraw only a card it

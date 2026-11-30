@@ -45,6 +45,7 @@ export const isEmptyTaken = (taken: TakenAttachments) =>
 
 const DATA_EXTENSIONS = ['csv', 'parquet', 'xlsx', 'xls']
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']
+const THUMBNAIL_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp']
 
 const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
   'image/png': 'png',
@@ -87,6 +88,8 @@ export const kindFor = (name: string, mime: string): UploadKind => {
   if (mime.toLowerCase().startsWith('image/') || IMAGE_EXTENSIONS.includes(ext)) return 'image'
   return 'document'
 }
+
+export const thumbnailable = (name: string) => THUMBNAIL_EXTENSIONS.includes(extensionOf(name))
 
 export const mediaKindFor = (name: string, mime: string): UploadKind =>
   kindFor(name, mime) === 'image' ? 'image' : 'document'
@@ -160,7 +163,7 @@ export const toStash = (items: readonly Attachment[]): StashedUpload[] =>
 export const readyAttachment = (
   id: string,
   fields: Pick<ReadyAttachment, 'uploadName' | 'path' | 'kind'> &
-    Partial<Pick<Attachment, 'uploadId' | 'uploadChatId' | 'deliveryWarning'>>,
+    Partial<Pick<Attachment, 'uploadId' | 'uploadChatId' | 'deliveryWarning' | 'previewUrl'>>,
 ): ReadyAttachment => ({
   id,
   status: 'ready',

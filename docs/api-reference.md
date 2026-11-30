@@ -830,9 +830,10 @@ Platform-wide settings live here, including the data source connection configura
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
 rejected with 400.
-A section that belongs to a locked switch (`data_apps`, `agent_profiles`, `kai`,
-`agents.inbound_triggers`, `access`) is refused with 422 `switch_locked`, naming the field
-and the switch's `lock_reason`. A key retired from the product (today
+A section that belongs to a locked switch (`agent_profiles`, `access`), and
+the key of a locked switch in any other section (`data_apps.enabled`,
+`data_apps.allow_same_origin`, `artifacts.enabled`, `agents.inbound_triggers.enabled`),
+is refused with 422 `switch_locked`, naming the field and the switch's `lock_reason`. A key retired from the product (today
 `data_source.keboola.skip_unchanged` and `data_source.bigquery.enforcement_mode`)
 is refused with 422 `retired_key`, and `GET` leaves a leftover value out of the
 sections; sending `null` for it removes the value. A `null` leaf in a patch is "unset": the
@@ -3247,7 +3248,10 @@ stays persisted. Optional `collection_id` (an existing, live collection) or
 `collection: {"name"}` (mint one new) routes every scope THIS call creates
 to ONE shared target instead of minting one per path — mutually exclusive
 (`400 both_collection_id_and_collection`); an unknown `collection_id` is
-`404 collection_not_found`.
+`404 collection_not_found`. A typed collection name is trimmed, and one with
+no visible character is `400 collection_name_empty` — the same on every
+route here that creates a collection by name (`collections/consolidate`,
+`split-plan`, `splits`, `splits/merge`), dry run included.
 
 `GET …/facts-graph-counts` — perf follow-up (2026-09-03): the source card's
 "Facts → graph" pipeline-strip cell, fetched by the card ONCE it has painted
@@ -9176,7 +9180,7 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/outside-content — `GET` `{tainted, sources: [{kind, label, first_seen_at}]}` for the conversation's person and that conversation's own chat credential (`404` for anyone else).
 - /api/chat/sessions/{chat_id}/outside-content/clear — `POST {}` "I have checked the content": the conversation's person, from an interactive browser session with the app's `Origin`, clears the outside-content mark; the recorded outside values stay. Answers `{cleared, tainted}`. Audited `chat.outside_content.clear`.
 - /api/me/admin-changes — `GET ?before=&limit=` the caller's own admin changes across conversations, newest first, `limit` 1 to 100 (default 50): `{changes: [...]}`.
-- Every route above answers `404 chat_admin_writes_disabled` while admin changes from a chat are off or cannot run (`chat_admin_writes`).
+- Every route above answers `404 chat_admin_writes_disabled` while admin changes from a chat are unavailable.
 - /api/chat/citation
 - /api/chat/landing — `GET`. The chat empty state for the caller, the same data the Jinja `/chat` renders: `admin_notice`, `admin_setup` and `connect_options` (an admin on an instance with no company tables), `home_returning`, `home_offer_tools`, `home_no_reach`, `chat_capabilities` (`tables_total`, `null` when unreadable, and `is_admin`), and `chat_agent_reach` keyed by agent slug (`__default__` is the plain chat): what each agent reaches, its skills, its starter questions (`{{blank}}` marks a word the reader fills in), its `state` and connection issues. `?preview=` is the local-dev render preview and is ignored elsewhere.
 - /api/chat/overview — `GET`. The `/chats` page payload: the caller's own
@@ -12449,6 +12453,28 @@ section.
 
 - /api/me/preferences/approval-level/agents/{agent_id}
 
+### `/api/me/preferences/admin-tools/agents/{agent_id}` — Admin tools in your conversations with an agent
+
+Admins only (`require_admin`). Whether admin tools are on in the caller's own
+web conversations with one of their agents. `GET` → `200 {"agent_id",
+"enabled", "available", "reason"}`: `available` is `false`, with `reason`, for a
+narrowed agent (selected data, connections, memory or plugins), which never
+gets admin tools; a person's default agent starts with them on, every other
+agent off. `PUT` with `{"enabled": bool}` turns them on or off and answers the
+same shape; browser session only, so a chat, agent or personal token gets
+`403` and an agent can never give itself admin tools. `404
+admin_tools_not_your_agent` for an agent the caller does not own (or cannot
+see), `400 admin_tools_unavailable` for a narrowed agent; both methods answer
+the typed `501` of a Postgres-only feature on a DuckDB-backed instance, where
+the card is not shown and a person's default agent keeps admin tools. It applies to the caller
+only: other people who talk to the agent keep their own choice. An open
+conversation gets the change with its next message: the tool list is refreshed
+and the agent is told. Stored per person and agent in `user_agent_admin_tools`
+(Postgres-only). Audit action `agent.admin_tools.update`. The control is the
+Admin tools card in the agent panel on Agents. No CLI or MCP surface.
+
+- /api/me/preferences/admin-tools/agents/{agent_id}
+
 ### `/api/me/preferences/artifact-comment-emails` — Artifact comment emails
 
 Which artifact comments email the caller: `all` (mentions, and replies in
@@ -15297,7 +15323,7 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 
 `GET /api/v1/agent-settings-changes?agent_id=&status=&limit=` lists the caller's own changes, newest first (`{data: [change], has_more, next_cursor}`; `status` takes `pending|applied|declined|undone|expired|failed|withdrawn`, page with `cursor`); it exists only while `agent_surface_parity` is on (`404 agent_surface_parity_disabled` otherwise). With `agent_surface_parity` on: the list, `GET /{change_id}` and `/decline` accept the person's own credential of any surface (CLI login token, personal token, Claude connector), and `/confirm` and `/undo` also accept their own full-surface personal token for a change that is not critical (an undo is critical when going back would widen what the agent may do); a critical one with that token is `403 interactive_session_required` and is decided in the web UI. Agent runs never. CLI `agnes agent settings-change list|show|confirm|decline|undo`. No MCP tool confirms a proposal.
 
-`POST /api/v1/agent-settings-changes/{change_id}/withdraw` — behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled` while off): the agent takes back a change it proposed by mistake that still waits for the owner; the change becomes `withdrawn` and nothing is applied. Only with the chat session's credential in the owner's live human turn with an agent they own (`403 human_turn_required`), and only for a change proposed in that same chat (`403 change_from_another_chat`); `409 change_applied_use_undo` once applied (the person takes it back with Undo on its card), `409 change_not_pending` once declined, undone, withdrawn or expired. MCP `agent_settings_withdraw`, CLI `agnes agent settings-change withdraw <id>` (inside that chat's turn only). Audited as `agent.settings_change.withdraw`. With the same switch, each turn of a chat starts with a note naming the cards proposed there that were decided since the agent was last told, and how.
+`POST /api/v1/agent-settings-changes/{change_id}/withdraw` — the agent takes back a change it proposed by mistake that still waits for the owner; the change becomes `withdrawn` and nothing is applied. Only with the chat session's credential in the owner's live human turn with an agent they own (`403 human_turn_required`), and only for a change proposed in that same chat (`403 change_from_another_chat`); `409 change_applied_use_undo` once applied (the person takes it back with Undo on its card), `409 change_not_pending` once declined, undone, withdrawn or expired. MCP `agent_settings_withdraw`, CLI `agnes agent settings-change withdraw <id>` (inside that chat's turn only). Audited as `agent.settings_change.withdraw`. Each turn of a chat starts with a note naming the cards proposed there that were decided since the agent was last told, and how; after the person applies or declines a card in the web chat, the chat sends the agent one message saying so, once it is not answering, so it carries on without waiting for the person to write.
 
 - /api/v1/agent-settings-changes
 - /api/v1/agent-settings-changes/current

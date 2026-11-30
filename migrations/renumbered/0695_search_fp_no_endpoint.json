@@ -3,7 +3,8 @@
     "0692_session_claude_account",
     "0693_directory_absences_view",
     "0694_absences_view_people",
-    "0695_absences_view_one_account"
+    "0695_absences_view_one_account",
+    "0696_user_agent_admin_tools"
   ],
-  "stamp": "0699_search_fp_no_endpoint"
+  "stamp": "0700_search_fp_no_endpoint"
 }

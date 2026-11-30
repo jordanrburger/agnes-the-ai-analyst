@@ -23,16 +23,6 @@ def _header(scope, name: bytes) -> str:
     return ""
 
 
-def _switch_on() -> bool:
-    from app.auth.admin_gate import CHAT_ADMIN_WRITES_SWITCH
-    from app.switches import switch_value
-
-    try:
-        return bool(switch_value(CHAT_ADMIN_WRITES_SWITCH))
-    except KeyError:
-        return False
-
-
 def _payload(scope) -> Optional[dict]:
     from app.auth.dependencies import bearer_token
     from app.auth.jwt import verify_token
@@ -96,7 +86,7 @@ class ChatAdminChangeMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or (scope.get("method") or "").upper() in _SAFE_METHODS or not _switch_on():
+        if scope["type"] != "http" or (scope.get("method") or "").upper() in _SAFE_METHODS:
             await self.app(scope, receive, send)
             return
         payload = _payload(scope)

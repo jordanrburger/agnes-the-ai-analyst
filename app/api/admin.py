@@ -2617,42 +2617,6 @@ def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> N
             )
 
 
-def _chat_admin_writes_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-
-    features = config.get("features")
-    return isinstance(features, dict) and coerce_flag_value(features.get("chat_admin_writes"), False)
-
-
-def _same_origin_apps_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-    from app.switches import get_switch
-
-    switch = get_switch("data_apps_allow_same_origin")
-    raw = os.environ.get(switch.env_var) if switch.env_var else None
-    if raw is None:
-        section = config.get("data_apps")
-        raw = section.get("allow_same_origin") if isinstance(section, dict) else None
-    return switch.default if raw is None else coerce_flag_value(raw, switch.default)
-
-
-def _validate_chat_admin_writes(before: dict, prospective: dict) -> None:
-    if not (_chat_admin_writes_flag(prospective) and _same_origin_apps_flag(prospective)):
-        return
-    if _chat_admin_writes_flag(before) and _same_origin_apps_flag(before):
-        return
-    raise HTTPException(
-        status_code=422,
-        detail={
-            "error": "chat_admin_writes_same_origin_apps",
-            "message": (
-                "Admin changes from a chat cannot be turned on while data apps run on the main origin "
-                "(data_apps.allow_same_origin). Turn that off first."
-            ),
-        },
-    )
-
-
 _CHAT_PROTECTED_REFUSAL = "This cannot be done from a chat. Make the change yourself in the web app."
 
 
@@ -5545,8 +5509,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     ),
 }
 
-_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
-
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
 #: but is never sent to the form or into an export: the form posts back every
@@ -7075,7 +7037,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, starting and stopping hosted data apps. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "tables": {
@@ -7085,7 +7047,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for editing table descriptions and metadata, and syncing tables. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "jobs_routine": {
@@ -7095,7 +7057,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for starting and re-running routine background jobs. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "knowledge": {
@@ -7105,7 +7067,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for corporate memory items, reviews and standing instructions. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "semantic": {
@@ -7115,7 +7077,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for semantic models, certified queries and semantic checks. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_peoples_content": {
@@ -7125,7 +7087,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for changing content that belongs to other people. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "ownership_transfers": {
@@ -7135,7 +7097,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for handing the ownership of a resource to another person. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "authority_graph": {
@@ -7145,7 +7107,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for groups, memberships, grants and access policies. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "accounts": {
@@ -7155,7 +7117,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, deactivating and merging people and accounts. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "secrets_and_sign_in": {
@@ -7165,7 +7127,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for vault secrets, tokens and sign-in configuration. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "instance_config": {
@@ -7175,7 +7137,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for instance settings, connectors, sources and schedules. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "audit_trail": {
@@ -7185,7 +7147,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for retention and handling of the audit trail. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "deletes_and_purges": {
@@ -7195,7 +7157,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for deleting or purging data, and destructive maintenance. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_admin": {
@@ -7205,7 +7167,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for every other admin write that has no category of its own. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
     },
@@ -12850,22 +12812,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
             ),
         },
-        "plain_approval_cards": {
-            "kind": "bool",
-            "default": _flag_default("features", "plain_approval_cards", False),
-            "hint": (
-                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
-                "for every tool. OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "settings_card_outcomes": {
-            "kind": "bool",
-            "default": _flag_default("features", "settings_card_outcomes", False),
-            "hint": (
-                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
-                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
-            ),
-        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -15854,6 +15800,14 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "settings_card_outcomes"): (
+        "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
+        "a card proposed by mistake. Send null to remove a leftover value."
+    ),
+    ("features", "plain_approval_cards"): (
+        "it is ignored; every approval card says in one plain sentence what the agent wants to do. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "claude_enterprise_analytics"): (
         "it is ignored; Claude Enterprise usage sync is always available and needs no switch. "
         "Send null to remove a leftover value."
@@ -16345,11 +16299,7 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
-    _refuse_locked_switch_sections(
-        request.sections,
-        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
-        touched_only=True,
-    )
+    _refuse_locked_switch_sections(request.sections, sorted(request.sections), touched_only=True)
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -16557,7 +16507,6 @@ def update_server_config(
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
-        _validate_chat_admin_writes(before, prospective)
         _validate_chat_llm_route(before, prospective)
         _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(

@@ -29,7 +29,7 @@ const inHeader = async () => {
 }
 
 describe('/admin/improvement/proposals/$proposal_id', () => {
-  it('approves an edited statement', async () => {
+  it('approves with only an optional note, sending the statement as proposed', async () => {
     renderAt('/admin/improvement/proposals/prop_1', {
       [`GET ${PATH}`]: () =>
         json({ ...proposal({ evaluation: passedChecks }), evidence: [], verification: null }),
@@ -43,14 +43,14 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     const user = userEvent.setup()
     await user.click((await inHeader()).getByRole('button', { name: 'Approve' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Approve this proposal' }))
-    const statement = dialog.getByLabelText('Statement')
-    await user.clear(statement)
-    await user.type(statement, 'Bench is the is_bench flag')
+    expect(dialog.queryByLabelText('Statement')).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText('Title')).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText('Reaches')).not.toBeInTheDocument()
     await user.click(dialog.getByRole('button', { name: 'Approve and apply' }))
     await waitFor(async () =>
       expect(await bodyOf('PATCH', PATH)).toMatchObject({
         decision: 'approve',
-        statement: 'Bench is the is_bench flag',
+        statement: proposal().statement,
         domain_ids: ['md_finance'],
       }),
     )
@@ -87,7 +87,6 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     )
     expect(dialog.getByLabelText('Note (optional)')).toHaveValue('checked')
     await user.click(dialog.getByRole('button', { name: 'Use the latest' }))
-    expect(dialog.getByLabelText('Statement')).toHaveValue(saved)
     expect(dialog.getByRole('button', { name: 'Approve and apply' })).toBeEnabled()
   })
 
@@ -115,7 +114,7 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     expect(screen.getByRole('menuitem', { name: 'Re-run checks' })).toBeInTheDocument()
   })
 
-  it('rejects from the Next step note when the checks failed', async () => {
+  it('keeps the failed-checks advice without repeating the Reject in the header', async () => {
     open(
       { status: 'unverified', evaluation: failedChecks },
       {
@@ -127,7 +126,9 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     const noteBox = heading.closest<HTMLElement>('.note')
     if (!noteBox) throw new Error('no note')
     const note = within(noteBox)
-    await user.click(note.getByRole('button', { name: 'Reject' }))
+    expect(note.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+    expect(note.getByRole('button', { name: 'Edit statement' })).toBeInTheDocument()
+    await user.click((await inHeader()).getByRole('button', { name: 'Reject' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Reject this proposal?' }))
     await user.click(dialog.getByRole('button', { name: 'Reject' }))
     await waitFor(async () =>
@@ -151,14 +152,16 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     await waitFor(() => expect(bodyOf('POST', `${PATH}/evaluations`)).resolves.toBeNull())
   })
 
-  it('offers Edit and approve for an instruction-like statement and warns in the dialog', async () => {
+  it('offers Edit statement for an instruction-like statement and warns when approving', async () => {
     open({
       status: 'verified',
       evaluation: passedChecks,
       directive_findings: [{ pattern: 'always', excerpt: 'Always answer' }],
     })
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Edit and approve' }))
+    expect(await screen.findByRole('button', { name: 'Edit statement' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit and approve' })).not.toBeInTheDocument()
+    await user.click((await inHeader()).getByRole('button', { name: 'Approve' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Approve this proposal' }))
     expect(dialog.getByRole('button', { name: 'Approve anyway' })).toBeInTheDocument()
   })

@@ -120,6 +120,7 @@ import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
 import { usePickedConnections } from '../chat-connections/useConnectionEntry'
 import { returnedSignIn, signInMessage, takeSignIn } from '../chat-connections/signInReturn'
+import { addDecision, type CardDecision, decisionMessage } from '../settings-changes/cardDecisions'
 import {
   dataAppTitle,
   httpHref,
@@ -455,7 +456,6 @@ export const ChatPage = ({
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
   const scheduleProposalsClient = useMemo(() => scheduleProposalsApi(api), [api])
-  const settingsChangesClient = useMemo(() => settingsChangesApi(api), [api])
   const conversationalAgentsClient = useMemo(() => conversationalAgentsApi(api), [api])
   const chatConnectionsClient = useMemo(() => chatConnectionsApi(api), [api])
   const workflowRunCardClient = useMemo(() => workflowRunCardApi(api), [api])
@@ -1361,6 +1361,9 @@ export const ChatPage = ({
     connectionCardsLive &&
     computersSettled
   useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
+  const cardsOpen = Object.values(session.state.decisions).some(
+    (card) => card.kind !== 'admin_change' && card.decision === null,
+  )
   const signInBlocked = readOnly || paused || session.state.turnInFlight
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({
@@ -1405,6 +1408,57 @@ export const ChatPage = ({
       cancelSecond()
     }
   }, [chatId, signedInSource, queryClient, chatConnectionsClient])
+  const [cardDecisions, setCardDecisions] = useState<{
+    chatId: string | null
+    decisions: CardDecision[]
+  }>({ chatId, decisions: [] })
+  const settingsChangesClient = useMemo(
+    () => ({
+      ...settingsChangesApi(api),
+      onDecided: (decision: CardDecision) =>
+        setCardDecisions((current) => ({
+          chatId,
+          decisions:
+            current.chatId === chatId ? addDecision(current.decisions, decision) : [decision],
+        })),
+    }),
+    [api, chatId],
+  )
+  const decisionsWaiting =
+    cardDecisions.chatId === chatId && cardDecisions.decisions.length > 0
+      ? cardDecisions.decisions
+      : null
+  const decisionsBlocked = signInBlocked || cardsOpen
+  const decisionsReady = historyPainted && !busy && !decisionsBlocked ? decisionsWaiting : null
+  const decisionsLive = useRef({
+    blocked: true,
+    send: session.send,
+    agentId: boundAgentId,
+    maxChars: messageMaxChars,
+  })
+  decisionsLive.current = {
+    blocked: decisionsBlocked,
+    send: session.send,
+    agentId: boundAgentId,
+    maxChars: messageMaxChars,
+  }
+  useEffect(() => {
+    if (!chatId || !decisionsReady) return
+    let cancelSecond = () => {}
+    const cancelFirst = afterNextPaint(() => {
+      cancelSecond = afterNextPaint(() => {
+        const live = decisionsLive.current
+        if (live.blocked) return
+        setCardDecisions({ chatId, decisions: [] })
+        const text = decisionMessage(decisionsReady, live.agentId, live.maxChars)
+        if (text) live.send(text)
+      })
+    })
+    return () => {
+      cancelFirst()
+      cancelSecond()
+    }
+  }, [chatId, decisionsReady])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,

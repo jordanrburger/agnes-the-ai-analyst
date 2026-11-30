@@ -399,7 +399,7 @@ from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
 from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
-from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.user_preferences import UserAgentAdminTools, UserAgentApprovalLevel, UserPreference
 from src.models.daily_budget_topups import DailyBudgetTopup
 from src.models.voice import (
     AgentInstructionArtifact,
@@ -901,6 +901,7 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserAgentAdminTools",
     "UserAgentApprovalLevel",
     "UserAgentListing",
     "UserPreference",
