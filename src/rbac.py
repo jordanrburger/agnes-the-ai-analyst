@@ -652,6 +652,8 @@ def get_accessible_ids(
 def get_accessible_tables(
     user,  # dict | Principal
     conn: Optional[duckdb.DuckDBPyConnection] = None,
+    *,
+    reuse_in_refresh: bool = False,
 ) -> Optional[list[str]]:
     """List of table IDs the user can read. ``None`` means "all" (admin).
 
@@ -719,40 +721,39 @@ def get_accessible_tables(
         if admin_reach(user, conn):
             return _admin_table_ids(user_id)
 
-        from app.services.stack_resolver import StackResolver
-        from app.resource_types import ResourceType
+        if reuse_in_refresh:
+            from src.refresh_auth_cache import reader_stack_tables
 
-        resolver = StackResolver(conn)
-        pkg_entries = resolver.stack(user_id, ResourceType.DATA_PACKAGE)
-        result: list[str] = []
-        if pkg_entries:
-            pkg_ids_set = {e.id for e in pkg_entries}
-            from src.repositories import data_packages_repo as _dp_repo
-
-            result = _dp_repo().list_member_table_ids(pkg_ids_set)
-        # Collection-derived tables (#4): uploaded files that became
-        # SQL-queryable tables are visible to the owner + anyone the owning
-        # collection is shared with — not via the data-package stack. Access
-        # tracks accessible_collection_ids (owner ∪ group grants).
-        from app.auth.access import accessible_collection_ids as _acc_cols
-        from app.auth.access import owned_data_app_ids as _owned_apps
-
-        allowed_corpora = _acc_cols(user, conn, admin_sees_all=False)
-        # A full-surface admin returned `None` above, so an admin who gets
-        # here holds a stack-scoped PAT: ownership must still count for them
-        # (`admin_sees_all=False`), or the sentinel would collapse to "no
-        # owned apps" and hide their own apps' tables.
-        owned_apps = _owned_apps(user, conn, admin_sees_all=False)
-        derived = tables_derived_from(
-            frozenset(allowed_corpora or ()),
-            frozenset(owned_apps or ()),
-        )
-        result.extend(rid for rid in sorted(derived) if rid not in result)
-        # NO internal-table append here on purpose: since the seeded
-        # `agnes-usage` package they are ordinary package members, so
-        # `list_member_table_ids` above already returns them to a caller who
-        # holds the grant — and must NOT return them to one who does not.
+            result = reader_stack_tables(user, conn, lambda: _stack_table_ids(user, conn))
+        else:
+            result = _stack_table_ids(user, conn)
         return [rid for rid in result if not switched_off_table(rid) and rid not in retired]
     finally:
         if should_close:
             conn.close()
+
+
+def _stack_table_ids(user, conn) -> list[str]:
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+
+    user_id = user["id"]
+    resolver = StackResolver(conn)
+    pkg_entries = resolver.stack(user_id, ResourceType.DATA_PACKAGE)
+    result: list[str] = []
+    if pkg_entries:
+        pkg_ids_set = {e.id for e in pkg_entries}
+        from src.repositories import data_packages_repo as _dp_repo
+
+        result = _dp_repo().list_member_table_ids(pkg_ids_set)
+    from app.auth.access import accessible_collection_ids as _acc_cols
+    from app.auth.access import owned_data_app_ids as _owned_apps
+
+    allowed_corpora = _acc_cols(user, conn, admin_sees_all=False)
+    owned_apps = _owned_apps(user, conn, admin_sees_all=False)
+    derived = tables_derived_from(
+        frozenset(allowed_corpora or ()),
+        frozenset(owned_apps or ()),
+    )
+    result.extend(rid for rid in sorted(derived) if rid not in result)
+    return result

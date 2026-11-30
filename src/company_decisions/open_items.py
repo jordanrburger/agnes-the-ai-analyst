@@ -308,8 +308,8 @@ def _conflicts(
             continue
         newer = _full(payload.get("statement") or proposal.get("statement"))
         subject = _short(payload.get("title") or current[0].get("title") or newer)
-        readings = [Reading("A", _full(current[0].get("statement")), "What company memory says now")]
-        readings.append(Reading("B", newer, "A newer statement"))
+        readings = [Reading("A", _full(current[0].get("statement")), "In the Brain now")]
+        readings.append(Reading("B", newer, "New statement"))
         current_people = frozenset().union(*(teachers.get(str(i["id"]), frozenset()) for i in current))
         out.append(
             OpenItem(
