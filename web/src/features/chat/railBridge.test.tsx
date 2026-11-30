@@ -75,4 +75,25 @@ describe('reloadRail', () => {
     )
     expect(history.reload).toHaveBeenCalledTimes(n)
   })
+
+  it('refreshes the rail once for a live created agent, also when its card mounts again', () => {
+    const { history } = framedIn(window.location.origin)
+    const card = () => (
+      <QueryClientProvider client={new QueryClient()}>
+        <CreatedAgentLink
+          live
+          agent={{
+            agentId: 'remounted-agent',
+            name: 'Remounted reviewer',
+            conversationId: 'remounted-conversation',
+            href: '/chat?session=remounted-conversation',
+            undoAvailable: false,
+          }}
+        />
+      </QueryClientProvider>
+    )
+    render(card()).unmount()
+    render(card())
+    expect(history.reload).toHaveBeenCalledTimes(1)
+  })
 })

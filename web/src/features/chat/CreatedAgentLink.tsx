@@ -14,6 +14,8 @@ type Failure = 'in-use' | 'expired' | 'failed' | null
 
 const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000
 
+const announced = new Set<string>()
+
 const IN_USE = 'The agent has been used since, so Undo left it alone. Delete it from its page.'
 const EXPIRED = 'Undo is no longer available for this agent. Delete it from its page.'
 const FAILED = 'Could not undo creating the agent. Try again, or delete it from its page.'
@@ -82,8 +84,10 @@ export const CreatedAgentLink = ({
   }, [queryClient])
 
   useEffect(() => {
-    if (bornLive.current) refresh()
-  }, [refresh])
+    if (!bornLive.current || announced.has(agent.agentId)) return
+    announced.add(agent.agentId)
+    refresh()
+  }, [refresh, agent.agentId])
 
   useEffect(() => {
     if (!settled.current) return
