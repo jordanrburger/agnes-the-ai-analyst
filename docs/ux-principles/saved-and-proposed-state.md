@@ -4,7 +4,7 @@
 
 **Rule:** An editor that changes who can open or use something, or that offers an action on the saved result (copy link, open, run) while edits are pending, labels which values are saved, shows what saving will change, commits the whole change with one Save, and after a failed or partial save re-reads and says what is now in effect.
 
-**Applies to:** sharing editors and dialogs, access policies, and grants edited as a draft, together with any action they offer on the saved result while edits are pending.
+**Applies to:** sharing editors and dialogs, access policies, and grants edited as a draft; and any editor that offers an action on its saved result (copy link, open, run) while edits are pending.
 
 **Not for:** a control that saves immediately (D50, D69), a toggle whose label states its own effect, a versioned draft (artifact editor, data app code, workflow diagram), and request or approval flows.
 
@@ -18,5 +18,5 @@
 **Known gaps:**
 
 - Copy link in `features/share-dialog/ShareDialog.tsx` and `features/artifact-detail/ArtifactShareDialog.tsx` says only "Link copied" while sharing edits are pending; it does not name the saved audience.
-- `ShareDialog.tsx` reports a failed save for non-artifact resources without re-reading state; a single request, so it matters only on a timeout.
+- `ShareDialog.tsx` reports a failed save for non-artifact resources without re-reading state. For a draft agent it is two writes: the agent is marked ready before its grants are saved, and if the grant write fails the undo of that status change is not checked, so the agent can stay ready while the dialog says sharing failed.
 - No guard: a shared copy-with-saved-access part would make one possible.

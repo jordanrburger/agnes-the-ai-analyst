@@ -4,7 +4,7 @@
 
 **Rule:** A settings section that starts collapsed says in its summary what is saved in it, the value or state, never what the section is for; a problem a person can fix is visible without opening any section.
 
-**Applies to:** management and settings pages whose sections start collapsed and carry a summary, and the settings front page.
+**Applies to:** every settings section that starts collapsed on a management or settings page, whether or not it has a summary yet, and the settings front page.
 
 **Not for:** activity, history and usage sections, personal preferences, related-record lists, and a pending form value that has not been saved.
 
