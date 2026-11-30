@@ -1239,8 +1239,12 @@ export const ChatPage = ({
       () => undefined,
     )
   }, [lifecycle, queryClient, topicView, active])
+  const mainReadOnOpen = useRef<string | null>(null)
   useEffect(() => {
+    if (!active) mainReadOnOpen.current = null
     if (!active || !railRow || document.visibilityState !== 'visible') return
+    if (mainReadOnOpen.current === railRow.session_id) return
+    mainReadOnOpen.current = railRow.session_id
     if (railRow.agent_post_seq <= railRow.read_seq) return
     lifecycle.markMainRead(railRow.agent_id, railRow.agent_post_seq).then(
       () => {
