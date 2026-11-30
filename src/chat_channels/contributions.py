@@ -262,13 +262,16 @@ def _entity_visible(entity: dict, user: dict) -> bool:
     if entity.get("visibility_status") == "approved":
         return True
     from app.api.store import granted_entity_readable
-    from app.auth.access import _user_group_ids
+    from app.auth.access import _reaches_everyone_scope, _user_group_ids
     from src.repositories import resource_grants_repo
 
     entity_id = str(entity.get("id") or "")
+    user_id = str(user.get("id") or "")
     try:
         grants = resource_grants_repo().list_for_groups(
-            sorted(_user_group_ids(str(user.get("id") or ""))), resource_type=ResourceType.STORE_ENTITY.value
+            sorted(_user_group_ids(user_id)),
+            resource_type=ResourceType.STORE_ENTITY.value,
+            include_everyone=_reaches_everyone_scope(user_id),
         )
     except Exception:
         logger.warning("contributed skill %s: visibility unreadable", entity_id, exc_info=True)

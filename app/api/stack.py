@@ -138,7 +138,7 @@ def _emit_event(
 
 
 @router.get("", response_model=StackItemsResponse)
-async def list_stack(
+def list_stack(
     type: str,
     user: dict = Depends(get_current_user),
 ):
@@ -172,7 +172,7 @@ async def list_stack(
 
 
 @router.get("/browse", response_model=StackItemsResponse)
-async def browse_stack(
+def browse_stack(
     type: str,
     user: dict = Depends(get_current_user),
 ):

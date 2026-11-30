@@ -33,7 +33,7 @@ from cli.lib.terminal_text import terminal_row
 from cli.lib.user_input import decode_user_text
 from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
-from src.mcp_tool_shape import input_schema_problem
+from src.mcp_tool_shape import input_schema_problem, passthrough_name
 
 _SECTION_SOURCES = "Sources"
 _SECTION_ACCESS = "Access"
@@ -1022,7 +1022,9 @@ def source_register_suggested(
         ``--include-mutating``, which registers them as ``passthrough``
       - ``materialize`` → exposed_name = lowercase ``original_name``,
         schedule = ``every 6h`` (unless the proposal already carries one)
-      - ``passthrough`` → exposed_name = ``{source_name}.{original_name}``
+      - ``passthrough`` → the server names the tool: ``original_name``, or
+        ``{source_name}_{original_name}`` when that is taken, with characters
+        other than letters, digits, ``_`` and ``-`` as ``_``
 
     ``mutating`` follows the upstream's ``readOnlyHint`` exactly as the web
     builder does: only a tool the server declares read-only is registered
@@ -1040,15 +1042,10 @@ def source_register_suggested(
     doesn't silently swallow follow-on errors.
     """
     src_id = _resolve_source_id(name_or_id)
-
-    # We need source.name for the passthrough default exposed_name. Even
-    # when the caller passed an id, fetching the source row is cheap and
-    # gives us the canonical name.
     src_resp = api_get(f"/api/admin/mcp-sources/{src_id}")
     if src_resp.status_code != 200:
         _fail(src_resp)
-    src_body = src_resp.json() or {}
-    source_name = src_body.get("name") or name_or_id
+    source_name = (src_resp.json() or {}).get("name") or name_or_id
 
     cls_resp = api_post(f"/api/admin/mcp-sources/{src_id}/classify")
     if cls_resp.status_code != 200:
@@ -1084,9 +1081,7 @@ def source_register_suggested(
             exposed_name = prop.get("suggested_exposed_name") or prop.get("exposed_name") or original_name.lower()
             schedule = prop.get("schedule") or "every 6h"
         elif mode == "passthrough":
-            exposed_name = (
-                prop.get("suggested_exposed_name") or prop.get("exposed_name") or f"{source_name}.{original_name}"
-            )
+            exposed_name = prop.get("suggested_exposed_name") or prop.get("exposed_name")
             schedule = prop.get("schedule")  # passthrough has no schedule
         else:
             typer.echo(
@@ -1100,7 +1095,8 @@ def source_register_suggested(
                 "original_name": original_name,
                 "exposed_name": exposed_name,
                 "mode": mode,
-                "tool_id": prop.get("tool_id") or f"{src_id}.{exposed_name}",
+                "tool_id": prop.get("tool_id")
+                or (f"{src_id}.{exposed_name}" if mode == "materialize" else f"{src_id}__{original_name}"),
                 "input_schema": prop.get("input_schema"),
                 "description": prop.get("description"),
                 "schedule": schedule,
@@ -1153,7 +1149,9 @@ def source_register_suggested(
         for c in candidates:
             sched = f" schedule={c['schedule']}" if c.get("schedule") else ""
             flag = " mutating" if c["mutating"] else ""
-            typer.echo(f"  {c['mode']:11s} {c['original_name']:30s} → {c['exposed_name']}{sched}{flag}")
+            typer.echo(
+                f"  {c['mode']:11s} {c['original_name']:30s} → {c['exposed_name'] or 'named on registration'}{sched}{flag}"
+            )
         return
 
     registered = 0
@@ -1162,10 +1160,12 @@ def source_register_suggested(
         # explicit nulls where it expects omission.
         body = {k: v for k, v in c.items() if v is not None}
         resp = api_post("/api/admin/mcp-tools", json=body)
+        if resp.status_code == 422 and "exposed_name" not in body and c["mode"] == "passthrough":
+            body["exposed_name"] = passthrough_name(source_name, c["original_name"])
+            resp = api_post("/api/admin/mcp-tools", json=body)
         if resp.status_code not in (200, 201):
             typer.echo(
-                f"  ! failed to register {c['original_name']} → "
-                f"{c['exposed_name']}: HTTP {resp.status_code} {resp.text}",
+                f"  ! failed to register {c['original_name']}: HTTP {resp.status_code} {resp.text}",
                 err=True,
             )
             typer.echo(
@@ -1175,7 +1175,8 @@ def source_register_suggested(
             raise typer.Exit(1)
         registered += 1
         flag = " (mutating)" if c["mutating"] else ""
-        typer.echo(f"  + registered {c['mode']:11s} {c['original_name']} → {c['exposed_name']}{flag}")
+        exposed = (resp.json() or {}).get("exposed_name") or body.get("exposed_name")
+        typer.echo(f"  + registered {c['mode']:11s} {c['original_name']} → {exposed}{flag}")
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 

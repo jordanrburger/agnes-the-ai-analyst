@@ -96,6 +96,29 @@ def test_a_reaction_in_an_idle_chat_starts_one_silent_turn(tmp_path: Path, untol
         manager.queue_reaction_turn(s.id, _key(later))
         await _settled(live)
         pump.cancel()
+        live.turn_in_flight = False
+        live.turns_undone.clear()
+        working = type(live.handle)
+
+        class _Broken(working):
+            @property
+            def stdin(self):
+                raise BrokenPipeError
+
+        live.handle.__class__ = _Broken
+        stopped = _row("👍", "Shall I email it?")
+        untold.append(stopped)
+        manager.queue_reaction_turn(s.id, _key(stopped))
+        assert manager.drop_reaction_turn(s.id)
+        await asyncio.gather(
+            *[task for task in live.tasks if task.get_name().startswith("reaction-turn:")], return_exceptions=True
+        )
+        untold.remove(stopped)
+        failed = _row("🚀", "Shall I share it with Finance?")
+        untold.append(failed)
+        manager.queue_reaction_turn(s.id, _key(failed))
+        await _settled(live)
+        live.handle.__class__ = working
         return s.id, _stdin_user_texts(live.handle)
 
     chat_id, texts = asyncio.run(_run())
@@ -105,9 +128,9 @@ def test_a_reaction_in_an_idle_chat_starts_one_silent_turn(tmp_path: Path, untol
     assert "🎉" in fresh and "❤️" not in fresh
     assert "❤️" in earlier and "do not act on them" in texts[1]
     cues = [f["emoji"] for f in ws.sent if f.get("type") == "activity" and f.get("kind") == "reaction"]
-    assert cues == ["👍", "🎉"]
+    assert cues == ["👍", "🎉", "🚀", None]
     assert [f for f in ws.sent if f.get("type") == "token"] == []
     assert [f["content"] for f in ws.sent if f.get("type") == "assistant_message"] == [""]
     messages = repo.list_messages(chat_id)
     assert [m.role for m in messages] == ["assistant"] and messages[0].content == ""
-    assert untold == []
+    assert [row["emoji"] for row in untold] == ["🚀"]
