@@ -172,6 +172,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "processor_version": "Version of the usage processor that produced this row (bumps trigger reprocessing).",
             "extracted_at": "When the usage processor last (re)computed this row.",
             "uploaded_at": "When the session file arrived on the server (upload or collector).",
+            "claude_account": "Claude account a Claude Code session ran under: enterprise_org (the company's Claude Enterprise organization), other_account (another Claude organization, such as a personal subscription) or no_account (an API key, Bedrock or Vertex). NULL when the session is not labelled: it arrived before the label existed, came as an upload, or ran in another tool.",
         },
     ),
     InternalTable(
