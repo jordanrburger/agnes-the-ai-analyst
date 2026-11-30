@@ -754,8 +754,10 @@ def test_a_move_a_delete_and_a_clear_leave_no_copy_while_the_mirror_is_off(vault
     index.move_file("analyst1", standup, daily, vault.head)
     assert standup not in mirrored() and daily not in mirrored()
 
-    index.delete_files("analyst1", [daily])
-    assert standup not in mirrored() and daily not in mirrored()
+    vet = "knowledge-base/personal/vet.md"
+    assert vet in mirrored()
+    index.delete_files("analyst1", [vet])
+    assert vet not in mirrored()
 
     index.clear("analyst1")
     assert _mirrored_paths() == {}
