@@ -788,8 +788,16 @@ when all hold: the method is GET or HEAD; the token is a plain identity token
 (`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
 that session is the person's own single-person web chat (surface `web`, not a
 co-session, no channel thread, not delegated, not an action-mode or workflow
-step, its user is the token's subject, and no agent or the person's own
-unrestricted agent). `AdminGateClosedMiddleware` and the token resolver ask
+step, its user is the token's subject) and its agent has admin tools on for
+that person (`src/agent_admin_tools.py`): an agent the person owns that is not
+narrowed (every mode `all`), with **Admin tools** turned on in its agent panel
+(`PUT /api/v1/agents/{agent_id}/admin-tools`, stored per person and agent in
+`user_agent_admin_tools`). A person's default agent starts with them on, every
+other agent with them off; a narrowed agent or someone else's agent never has
+them. The same predicate decides admin writes, so the switch takes effect on the
+next request, and the conversation's tool list and prompt follow on the next
+message (the Copilot session's context fingerprint carries the state, and a
+turn note tells the agent). `AdminGateClosedMiddleware` and the token resolver ask
 this one function, so the CLI's replays and the tools' calls agree, and the
 `agnes-foundation` listing shows the admin tools marked read-only. The data
 surface stays `stack`. Each tool call writes `mcp.tool_call` with

@@ -7117,35 +7117,55 @@
         "title": "AgentAccountability",
         "type": "object"
       },
-      "AgentAdminToolsRequest": {
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "AgentAdminToolsRequest",
-        "type": "object"
-      },
-      "AgentAdminToolsResponse": {
+      "AgentAdminTools": {
+        "description": "Whether admin tools are on in the calling admin's own conversations with one of their agents.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
           },
+          "available": {
+            "description": "The agent can have admin tools: you own it and it is not narrowed.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Admin tools are on in your conversations with this agent.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the agent cannot have admin tools, when it cannot.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "agent_id",
+          "enabled",
+          "available"
+        ],
+        "title": "AgentAdminTools",
+        "type": "object"
+      },
+      "AgentAdminToolsUpdate": {
+        "properties": {
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
           }
         },
         "required": [
-          "agent_id",
           "enabled"
         ],
-        "title": "AgentAdminToolsResponse",
+        "title": "AgentAdminToolsUpdate",
         "type": "object"
       },
       "AgentApprovalLevel": {
@@ -8038,17 +8058,6 @@
       },
       "AgentPanelOut": {
         "properties": {
-          "admin_tools": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PanelAdminTools"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Only for an admin looking at their own agent: whether admin tools are on in their conversations with it, and why the agent cannot have them when it is narrowed."
-          },
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
@@ -117662,38 +117671,6 @@
           "data"
         ],
         "title": "PageVersions",
-        "type": "object"
-      },
-      "PanelAdminTools": {
-        "properties": {
-          "available": {
-            "description": "The agent can have admin tools: the caller owns it and it is not narrowed.",
-            "title": "Available",
-            "type": "boolean"
-          },
-          "enabled": {
-            "description": "Admin tools are on in the caller's conversations with this agent.",
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Why the agent cannot have admin tools, when it cannot.",
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "enabled",
-          "available"
-        ],
-        "title": "PanelAdminTools",
         "type": "object"
       },
       "PanelChannel": {
@@ -285837,6 +285814,144 @@
         ]
       }
     },
+    "/api/me/preferences/admin-tools/agents/{agent_id}": {
+      "get": {
+        "description": "Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own.",
+        "operationId": "get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Admins only: turn admin tools on or off in your own conversations with one of your agents. Nobody else who talks to the agent is affected. Browser session only: a chat, agent or personal token is refused, so an agent can never give itself admin tools. `400 admin_tools_unavailable` for a narrowed agent, `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance. An open conversation gets the change with its next message.",
+        "operationId": "set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAdminToolsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
     "/api/me/preferences/approval-level": {
       "get": {
         "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
@@ -307145,81 +307260,6 @@
           }
         },
         "summary": "List Agent Action Tools",
-        "tags": [
-          "agents"
-        ]
-      }
-    },
-    "/api/v1/agents/{agent_id}/admin-tools": {
-      "put": {
-        "description": "Turn admin tools on or off in the calling admin's own conversations with one of their agents.\n\nChanges only the caller's conversations with this agent; other admins who talk to it keep their own choice. Only an\nagent the caller owns that is not narrowed can have admin tools (400 `admin_tools_unavailable`). Browser session\nonly: a chat, agent or personal token is refused, so an agent cannot give itself admin tools. Needs a\nPostgres-backed instance (501 otherwise). A conversation that is open gets the change with the next message.",
-        "operationId": "set_agent_admin_tools_api_v1_agents__agent_id__admin_tools_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_id",
-            "required": true,
-            "schema": {
-              "title": "Agent Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentAdminToolsRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentAdminToolsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Agent Admin Tools",
         "tags": [
           "agents"
         ]

@@ -7414,15 +7414,12 @@ class TestAgentListingSmoke:
 
 
 class TestAgentAdminToolsSmoke:
-    def test_admin_turns_admin_tools_on_for_an_own_unrestricted_agent_only(self, seeded_app_both, monkeypatch):
+    def test_admin_turns_admin_tools_on_for_an_own_unrestricted_agent_only(self, seeded_app_both):
         import uuid as _uuid
 
-        from app import switches
         from src import agent_admin_tools
         from src.repositories import agents_repo
 
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_panel" else real(name))
         env = seeded_app_both
         admin = _admin_headers(env)
         own_id = str(_uuid.uuid4())
@@ -7431,25 +7428,23 @@ class TestAgentAdminToolsSmoke:
         agents_repo().create(
             id=narrowed_id, owner_user_id="admin1", name="Admin Narrowed", slug="admin-narrowed", tables_mode="selected"
         )
+        path = "/api/me/preferences/admin-tools/agents/{}"
 
-        panel = env["client"].get(f"/api/v1/agents/{own_id}/panel", headers=admin)
-        assert panel.status_code == 200, panel.text
-        assert panel.json()["admin_tools"] == {"enabled": False, "available": True, "reason": None}
-        narrowed = env["client"].get(f"/api/v1/agents/{narrowed_id}/panel", headers=admin).json()["admin_tools"]
+        got = env["client"].get(path.format(own_id), headers=admin)
+        assert got.status_code == 200, got.text
+        assert got.json() == {"agent_id": own_id, "enabled": False, "available": True, "reason": None}
+        narrowed = env["client"].get(path.format(narrowed_id), headers=admin).json()
         assert narrowed["available"] is False and narrowed["reason"]
+        assert env["client"].get(path.format(own_id), headers=_analyst_headers(env)).status_code == 403
 
-        on = env["client"].put(f"/api/v1/agents/{own_id}/admin-tools", json={"enabled": True}, headers=admin)
+        on = env["client"].put(path.format(own_id), json={"enabled": True}, headers=admin)
         if env["backend"] == "duckdb":
             assert on.status_code == 501, on.text
             return
-        assert on.status_code == 200 and on.json() == {"agent_id": own_id, "enabled": True}
+        assert on.status_code == 200 and on.json()["enabled"] is True
         assert agent_admin_tools.enabled_for("admin1", agents_repo().get_by_id(own_id)) is True
-        refused = env["client"].put(f"/api/v1/agents/{narrowed_id}/admin-tools", json={"enabled": True}, headers=admin)
-        assert refused.status_code == 400 and refused.json()["detail"]["code"] == "admin_tools_unavailable"
-        analyst = env["client"].put(
-            f"/api/v1/agents/{own_id}/admin-tools", json={"enabled": True}, headers=_analyst_headers(env)
-        )
-        assert analyst.status_code == 403, analyst.text
+        refused = env["client"].put(path.format(narrowed_id), json={"enabled": True}, headers=admin)
+        assert refused.status_code == 400 and refused.json()["detail"]["error"] == "admin_tools_unavailable"
 
 
 class TestAgentInstructionRevisionsSmoke:

@@ -5470,7 +5470,7 @@ _EXEMPT: dict[str, str] = {
         "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
         "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
     ),
-    "/api/v1/agents/{agent_id}/admin-tools": (
+    "/api/me/preferences/admin-tools/agents/{agent_id}": (
         "an admin's own switch for admin tools in their web conversations with an agent; it refuses every chat, "
         "agent and personal token so an agent can never give itself admin tools, hence no CLI/MCP surface"
     ),

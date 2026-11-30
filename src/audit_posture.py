@@ -715,7 +715,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
     "PUT /api/v1/agents/{agent_id}/avatar": "agent.avatar.set",
     "PUT /api/v1/agents/{agent_id}/listing": "agent.listing.update",
-    "PUT /api/v1/agents/{agent_id}/admin-tools": "agent.admin_tools.update",
+    "PUT /api/me/preferences/admin-tools/agents/{agent_id}": "agent.admin_tools.update",
     "DELETE /api/v1/agents/{agent_id}/avatar": "agent.avatar.reset",
     "PUT /api/me/home/layout": "home.layout.save",
     "DELETE /api/me/home/layout": "home.layout.reset",
@@ -2067,6 +2067,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/decision-offers": "decision.open_items_read",
     "GET /api/me/preferences/approval-level": "exempt:self",
     "GET /api/me/preferences/approval-level/agents/{agent_id}": "exempt:self",
+    "GET /api/me/preferences/admin-tools/agents/{agent_id}": "exempt:self",
     "GET /api/me/memory/notes": "agent.memory.list",
     "GET /api/me/conversations/search": "chat.past_conversations.search",
     # -- app.api.admin_source_connections --

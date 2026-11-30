@@ -729,6 +729,15 @@ small cards. A card shows only once it has something in it:
 - **Place** and **Responsibilities**: where [People](/people) is on, who the
   agent answers to, its backup and what it answers for. The agent's owner
   changes them here.
+- **Admin tools**: for an admin, on their own agent. Turn it on and the agent
+  can read and change what needs admin rights, with your admin rights, in your
+  own conversations with it; some changes ask you on a card first. Nobody else
+  who talks to the agent gets them. Your default agent starts with admin tools
+  on, every other agent with them off. Only an agent with access to all your
+  data, connections, memory and plugins can have them; on a narrowed agent the
+  card says so. The change reaches an open conversation with your next
+  message, and an agent without admin tools tells you where to turn them on
+  when you ask it for an admin task.
 
 A run that is still going has **Stop** in its details, for the agent's owner
 when the instance allows stopping runs; it asks first and the run ends at its

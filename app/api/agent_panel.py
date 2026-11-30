@@ -4,18 +4,16 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.agents_model import is_admin_manageable_system_agent, may_manage_agent
 from app.api.agents_admin import AgentReachResponse, _load_agent
 from app.api.agents_builder_shared import _granted_agent_ids
-from app.auth.access import require_admin, require_agent_profiles_enabled, unrestricted_admin_reaches
-from app.auth.admin_gate import person_is_admin
-from app.auth.dependencies import _get_db, get_current_user, require_person_credential, require_session_token
+from app.auth.access import require_agent_profiles_enabled, unrestricted_admin_reaches
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.elevation import admin_reach
 from app.auth.super_admin import admin_reaches_item
 from app.services.agent_recipient_reach import build_recipient_reach
-from src import agent_admin_tools
 from src.personal_agent.provisioning import is_personal_agent
 from src.rbac import _credential_surface
 from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
@@ -46,21 +44,6 @@ class PanelChannel(BaseModel):
     name: str
 
 
-class PanelAdminTools(BaseModel):
-    enabled: bool = Field(description="Admin tools are on in the caller's conversations with this agent.")
-    available: bool = Field(description="The agent can have admin tools: the caller owns it and it is not narrowed.")
-    reason: str | None = Field(default=None, description="Why the agent cannot have admin tools, when it cannot.")
-
-
-class AgentAdminToolsRequest(BaseModel):
-    enabled: bool
-
-
-class AgentAdminToolsResponse(BaseModel):
-    agent_id: str
-    enabled: bool
-
-
 class AgentPanelOut(BaseModel):
     agent_id: str
     slug: str
@@ -77,24 +60,6 @@ class AgentPanelOut(BaseModel):
     channels: list[PanelChannel]
     other_channel_count: int
     tabs: list[PanelTab]
-    admin_tools: PanelAdminTools | None = Field(
-        default=None,
-        description=(
-            "Only for an admin looking at their own agent: whether admin tools are on in their conversations with it, "
-            "and why the agent cannot have them when it is narrowed."
-        ),
-    )
-
-
-def _admin_tools(agent: dict[str, Any], user_id: str) -> PanelAdminTools | None:
-    availability = agent_admin_tools.availability(agent, user_id)
-    if availability == "not_owner" or not person_is_admin(user_id):
-        return None
-    if availability != "available":
-        return PanelAdminTools(
-            enabled=False, available=False, reason=agent_admin_tools.UNAVAILABLE_REASON[availability]
-        )
-    return PanelAdminTools(enabled=agent_admin_tools.chosen(user_id, agent), available=True)
 
 
 def _kind(agent: dict[str, Any]) -> Literal["default", "personal", "built", "system"]:
@@ -179,41 +144,4 @@ def get_agent_panel(
         "channels": channels,
         "other_channel_count": other,
         "tabs": panel_tabs(relation, kind),
-        "admin_tools": _admin_tools(agent, uid),
     }
-
-
-@router.put(
-    "/{agent_id}/admin-tools",
-    response_model=AgentAdminToolsResponse,
-    dependencies=[Depends(require_session_token)],
-)
-def set_agent_admin_tools(
-    agent_id: str,
-    payload: AgentAdminToolsRequest,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-) -> AgentAdminToolsResponse:
-    """Turn admin tools on or off in the calling admin's own conversations with one of their agents.
-
-    Changes only the caller's conversations with this agent; other admins who talk to it keep their own choice. Only an
-    agent the caller owns that is not narrowed can have admin tools (400 `admin_tools_unavailable`). Browser session
-    only: a chat, agent or personal token is refused, so an agent cannot give itself admin tools. Needs a
-    Postgres-backed instance (501 otherwise). A conversation that is open gets the change with the next message.
-    """
-    if not use_pg():
-        raise HTTPException(
-            status_code=501,
-            detail={"code": "admin_tools_unavailable", "message": "Admin tools for agents need a Postgres-backed instance"},
-        )
-    agent = _load_agent(agent_id, user, conn, require_owner=False)
-    availability = agent_admin_tools.availability(agent, user["id"])
-    if availability != "available":
-        raise HTTPException(
-            status_code=400,
-            detail={"code": "admin_tools_unavailable", "message": agent_admin_tools.UNAVAILABLE_REASON[availability]},
-        )
-    from src.repositories import user_preferences_repo
-
-    enabled = user_preferences_repo().set_agent_admin_tools(user["id"], agent["id"], payload.enabled)
-    return AgentAdminToolsResponse(agent_id=agent["id"], enabled=enabled)

@@ -26,13 +26,6 @@ export function agentPanelApi(api: ApiClient) {
       unwrap(api.POST('/api/v1/agents/{slug}/computer/start', { params: { path: { slug } } })),
     hibernateComputer: (slug: string): Promise<AgentComputer> =>
       unwrap(api.POST('/api/v1/agents/{slug}/computer/hibernate', { params: { path: { slug } } })),
-    setAdminTools: (agentId: string, enabled: boolean) =>
-      unwrap(
-        api.PUT('/api/v1/agents/{agent_id}/admin-tools', {
-          params: { path: { agent_id: agentId } },
-          body: { enabled },
-        }),
-      ),
     assignComputer: (agentId: string, computer: string) =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {
