@@ -25,6 +25,19 @@ describe('replyIdFromUrl', () => {
   })
 })
 
+describe('panelFor app notices', () => {
+  it('opens a notice from an app by the app in its url', () => {
+    expect(
+      panelFor({
+        kind: 'app_notice_needs_you',
+        url: '/apps/view/cfo-daily-os?tab=signals',
+        target_id: 'app_87988231e7fe:COMP-001',
+      }),
+    ).toEqual({ name: 'app_notice', slug: 'cfo-daily-os' })
+    expect(panelFor({ kind: 'app_notice', url: '/inbox', target_id: 'app_1:x' })).toBeNull()
+  })
+})
+
 describe('panelFor kinds', () => {
   it('gives an ownership offer its panel by transfer id, with or without a url', () => {
     expect(

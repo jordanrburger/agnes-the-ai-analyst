@@ -74,6 +74,16 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     ),
     "agent_info": ("GET /api/data-apps/{slug}/agent-access", "app agent-info", "data_app_agent_info"),
     "agent_access_set": ("PUT /api/data-apps/{slug}/agent-access", "app agent-access", "data_app_agent_access_set"),
+    "notify": (
+        "PUT /api/data-apps/{slug}/notifications/{key}",
+        "app notifications send",
+        "data_app_notify",
+    ),
+    "notification_close": (
+        "DELETE /api/data-apps/{slug}/notifications/{key}",
+        "app notifications close",
+        "data_app_notification_close",
+    ),
     "agent_access_sync": (
         "POST /api/data-apps/{slug}/agent-access/sync",
         "app agent-access",
@@ -220,6 +230,14 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "ui_command_result": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "agent_info": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
     "agent_access_set": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
+    "notify": (
+        "",
+        "exempt: an app sends its own notifications with its token or a job; there is nothing to do on its page",
+    ),
+    "notification_close": (
+        "",
+        "exempt: an app closes its own notifications with its token or a job; there is nothing to do on its page",
+    ),
     "agent_access_sync": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
     "query_cost": ("", "exempt: query cost is shown in the Query cost section of the React app page"),
     "set_usage_tracking": ("", "exempt: the Usage tracking switch lives in the React app page settings"),

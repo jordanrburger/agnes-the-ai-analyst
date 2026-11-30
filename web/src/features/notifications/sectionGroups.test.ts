@@ -23,7 +23,7 @@ describe('admin Inbox sections', () => {
     const rows = [
       row('problem', 'service_problem', { upkeep: true }),
       row('access', 'artifact_access_request'),
-      row('signal', 'data_app_signal'),
+      row('signal', 'app_notice_needs_you'),
     ]
     const groups = groupRows(rows, defaultInboxDisplay('needs_you'), () => false, new Date(), {
       sections: true,

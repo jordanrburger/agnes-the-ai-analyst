@@ -317,6 +317,8 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_agent_access_set",
+        "data_app_notify",
+        "data_app_notification_close",
         "data_app_agent_access_sync",
         "data_app_set_description",
         "data_app_share_get",

@@ -135,6 +135,8 @@ _REASONS: dict[str, str] = {
     "monitoring_finding": "You pinned or follow this number",
     "chat_approval": "Your conversation is waiting for your approval",
     "chat_question": "Your conversation is waiting for your answer",
+    "app_notice": "An app you own or administer sent this",
+    "app_notice_needs_you": "An app you own or administer needs you",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -181,6 +183,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "monitoring_finding",
         "chat_approval",
         "chat_question",
+        "app_notice_needs_you",
     }
 )
 UPKEEP_KINDS: frozenset[str] = frozenset(

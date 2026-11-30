@@ -3989,6 +3989,19 @@ CATALOG: dict[str, AuditEvent] = {
         "agent id when an agent asked, the person it acted for and the surface, never the parameter values or "
         "what the app answered. A refused command carries the refusal code.",
     ),
+    "data_app.notification_sent": AuditEvent(
+        "data_app.notification_sent",
+        "mutation",
+        "A hosted data app, or its owner, sent a notification to the Inbox of its owner or of the admins. Params carry "
+        "the credential it came through, who it went to, the severity, whether it counts under Needs you and how many "
+        "people received it, never its text.",
+    ),
+    "data_app.notification_closed": AuditEvent(
+        "data_app.notification_closed",
+        "mutation",
+        "A hosted data app, or its owner, closed a notification it had sent, so it left Needs you. Params carry the "
+        "credential it came through.",
+    ),
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",
         "mutation",

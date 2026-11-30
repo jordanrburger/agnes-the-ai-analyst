@@ -442,6 +442,15 @@ person to click anything for it.
   reads as its owner shows its usage under the owner. It names the people behind
   the queries, so tell users it is recorded.
 
+## 15. Notifications: tell the owner or the admins
+
+When the app watches something (a check, an approval queue, a KPI with a target) or does
+work that finishes later, make it tell people: the app sends a notification to the Inbox of
+its owner (or the admins) with its own token, from its code or from a scheduled job so it
+works while the app sleeps. Decide with the person who gets it and whether it needs them
+(Needs you) or is only information (Updates), and read `references/notifications.md` before
+writing any of it.
+
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
@@ -458,5 +467,8 @@ person to click anything for it.
 - `references/agent-reads.md` — letting agents read the app's own data live, without a copy in the catalog.
 - `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
   container gets, and how its runs are recorded.
+- `references/notifications.md` — sending a notification from the app to the Inbox of its
+  owner or the admins: the call, who gets it, Needs you or Updates, closing it, and
+  sending from a scheduled job.
 - `references/agent-views.md` — the `agnes-config/views.json` template and rules
   (views, metrics, charts, tabs, actions, UI targets).

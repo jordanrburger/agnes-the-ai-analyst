@@ -1696,6 +1696,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     # "Add artifacts to My Stack" — triple-surface with
     # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
@@ -2053,6 +2055,8 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     "data_app_create_draft",
     "data_app_delete_draft",
@@ -2955,6 +2959,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_ui_step",
             "data_app_agent_info",
             "data_app_agent_access_set",
+            "data_app_notify",
+            "data_app_notification_close",
             "data_app_agent_access_sync",
         }
     try:
@@ -5946,7 +5952,10 @@ def register_foundation_tools(
                 if detail.get(key):
                     denied[key] = detail[key]
             return denied
-        return {"status": "denied", "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}"}
+        return {
+            "status": "denied",
+            "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}",
+        }
 
     @tool(read_only=False, idempotent=True)
     async def task_continue(subject_id: str, label: str = "") -> dict:
@@ -15860,6 +15869,72 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/agent-access",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notify(
+        slug: str,
+        key: str,
+        title: str,
+        body: str | None = None,
+        severity: str = "info",
+        to: str = "owner",
+        tab: str | None = None,
+        needs_you: bool = False,
+    ) -> dict:
+        """Send a notification from a hosted data app to the Inbox of its owner or of the admins.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. It becomes an Inbox
+        item that opens the app. The same ``key`` updates the same item and reopens it if it
+        was closed, so use a key that names the thing (``invoice-4411``), never a time.
+
+        Args:
+            slug: The app's slug (a deployed hosted app).
+            key: The app's own stable id for this notification (letters, digits, ``._:-``).
+            title: What happened, in one line (up to 200 characters).
+            body: The detail (up to 500 characters).
+            severity: ``info`` (default), ``warning`` or ``critical``.
+            to: ``owner`` (default) or ``admins``; admins only for an app an admin owns.
+            tab: A tab of the app to open from the Inbox.
+            needs_you: True when a person has to act: it counts under Needs you on Home;
+                false lands under Updates.
+
+        Returns ``{app, key, to, recipients}``. Mirrors
+        ``PUT /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications send``.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+                json={"title": title, "body": body, "severity": severity, "to": to, "tab": tab, "needs_you": needs_you},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notification_close(slug: str, key: str) -> dict:
+        """Close a notification a hosted data app sent, so it leaves Needs you.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. Closing a key that
+        was never sent, or is already closed, is not an error.
+
+        Args:
+            slug: The app's slug.
+            key: The key it was sent with.
+
+        Returns ``{app, key, closed}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications close``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
                 headers=headers_fn(),
                 timeout=30,
             )

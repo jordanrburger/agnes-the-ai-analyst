@@ -4168,3 +4168,87 @@ def code_update(
     if body.get("reload") == "restart":
         typer.echo("The draft is restarting.")
     typer.echo("source: server")
+
+
+notifications_app = typer.Typer(help="Send notifications from an app to the Inbox of its owner or the admins.")
+data_apps_app.add_typer(notifications_app, name="notifications", rich_help_panel=_SECTION_RUN)
+
+
+def _notifications_fail(resp, slug: str) -> None:
+    raw = _raw_detail(resp)
+    if resp.status_code == 404 and raw == "agent_data_app_access_disabled":
+        typer.echo(
+            "Agent access to data apps is off on this instance. An admin turns it on in Server settings "
+            "(Agent access to data apps).",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if resp.status_code == 404 and raw == "data_app_not_found":
+        _not_found(slug)
+    if isinstance(raw, dict) and raw.get("error"):
+        message = raw.get("message") or raw["error"]
+        typer.echo(f"Failed: {message}", err=True)
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+@notifications_app.command("send")
+def notifications_send(
+    slug: str = typer.Argument(..., help="App slug"),
+    key: str = typer.Argument(..., help="The app's stable id for this notification, such as invoice-4411"),
+    title: str = typer.Option(..., "--title", help="What happened, in one line"),
+    body: str = typer.Option("", "--body", help="The detail"),
+    severity: str = typer.Option("info", "--severity", help="info, warning or critical"),
+    to: str = typer.Option("owner", "--to", help="owner, or admins for an app an admin owns"),
+    tab: str = typer.Option("", "--tab", help="A tab of the app to open from the Inbox"),
+    needs_you: bool = typer.Option(False, "--needs-you", help="Count it under Needs you on Home"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Send one notification from an app to its owner's or the admins' Inbox.
+
+    For the app's owner, an admin or the app's own token. The same key updates the same Inbox item and
+    reopens it when it was closed. Without --needs-you it lands under Updates.
+
+    Server-only: there is no --scope. Text output ends with `source: server`.
+    """
+    payload = {
+        "title": title,
+        "body": body or None,
+        "severity": severity,
+        "to": to,
+        "tab": tab or None,
+        "needs_you": needs_you,
+    }
+    resp = api_put(f"/api/data-apps/{slug}/notifications/{key}", json=payload)
+    if resp.status_code != 200:
+        _notifications_fail(resp, slug)
+    out = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(out, indent=2, default=str))
+        return
+    typer.echo(f"Sent to {out['recipients']} {'person' if out['recipients'] == 1 else 'people'} ({out['to']}).")
+    typer.echo("source: server")
+
+
+@notifications_app.command("close")
+def notifications_close(
+    slug: str = typer.Argument(..., help="App slug"),
+    key: str = typer.Argument(..., help="The key the notification was sent with"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Close a notification an app sent, so it leaves Needs you.
+
+    For the app's owner, an admin or the app's own token. Closing a key that was never sent, or is
+    already closed, is not an error.
+
+    Server-only: there is no --scope. Text output ends with `source: server`.
+    """
+    resp = api_delete(f"/api/data-apps/{slug}/notifications/{key}")
+    if resp.status_code != 200:
+        _notifications_fail(resp, slug)
+    out = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(out, indent=2, default=str))
+        return
+    typer.echo("Closed.")
+    typer.echo("source: server")

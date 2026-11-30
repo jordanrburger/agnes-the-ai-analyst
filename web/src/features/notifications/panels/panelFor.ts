@@ -21,6 +21,7 @@ export type PanelSpec =
   | { name: 'correction_confirm'; correctionId: string }
   | { name: 'question_ask'; askId: string }
   | { name: 'owner_digest' }
+  | { name: 'app_notice'; slug: string }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
   Partial<Pick<NotificationItem, 'target_type' | 'body'>>
@@ -33,6 +34,8 @@ export const QUESTION_ASK_TARGET = 'memory_question_ask'
 export function requestsHref(requestId: string): string {
   return `/admin/agents/requests#request-${encodeURIComponent(requestId)}`
 }
+
+const APP_VIEW_PATH = /^\/apps\/view\/([^/?#]+)/
 
 const THREAD_HASH = /^#rv-thread-([A-Za-z0-9_-]+)$/
 const REPLY_HASH = /^#rv-reply-([A-Za-z0-9_-]+)$/
@@ -104,6 +107,10 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   }
   if (item.kind === 'artifact_share') {
     return { name: 'share', artifactId, openUrl: item.url ?? null }
+  }
+  if (item.kind === 'app_notice' || item.kind === 'app_notice_needs_you') {
+    const slug = APP_VIEW_PATH.exec(item.url ?? '')?.[1]
+    return slug ? { name: 'app_notice', slug: decodeURIComponent(slug) } : null
   }
   return null
 }

@@ -1795,6 +1795,68 @@ def data_app_agent_info(slug: str) -> dict:
 
 
 @tool(read_only=False, idempotent=True)
+def data_app_notify(
+    slug: str,
+    key: str,
+    title: str,
+    body: str | None = None,
+    severity: str = "info",
+    to: str = "owner",
+    tab: str | None = None,
+    needs_you: bool = False,
+) -> dict:
+    """Send a notification from a hosted data app to the Inbox of its owner or of the admins.
+
+    Available only after an admin turns on "Agent access to data apps" in Server
+    settings; for the app's owner, an admin or the app's own token. It becomes an Inbox
+    item that opens the app. The same ``key`` updates the same item and reopens it if it
+    was closed, so use a key that names the thing (``invoice-4411``), never a time.
+
+    Args:
+        slug: The app's slug (a deployed hosted app).
+        key: The app's own stable id for this notification (letters, digits, ``._:-``).
+        title: What happened, in one line (up to 200 characters).
+        body: The detail (up to 500 characters).
+        severity: ``info`` (default), ``warning`` or ``critical``.
+        to: ``owner`` (default) or ``admins``; admins only for an app an admin owns.
+        tab: A tab of the app to open from the Inbox.
+        needs_you: True when a person has to act: it counts under Needs you on Home;
+            false lands under Updates.
+
+    Returns ``{app, key, to, recipients}``. Mirrors
+    ``PUT /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications send``.
+    """
+    try:
+        return api_put_json(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+            {"title": title, "body": body, "severity": severity, "to": to, "tab": tab, "needs_you": needs_you},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_notify({slug}, {key})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_notification_close(slug: str, key: str) -> dict:
+    """Close a notification a hosted data app sent, so it leaves Needs you.
+
+    Available only after an admin turns on "Agent access to data apps" in Server
+    settings; for the app's owner, an admin or the app's own token. Closing a key that
+    was never sent, or is already closed, is not an error.
+
+    Args:
+        slug: The app's slug.
+        key: The key it was sent with.
+
+    Returns ``{app, key, closed}``. Mirrors
+    ``DELETE /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications close``.
+    """
+    try:
+        return api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_notification_close({slug}, {key})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
 def data_app_agent_access_set(
     slug: str, enabled: bool | None = None, allowed_agents: list[str] | None = None, all_agents: bool = False
 ) -> dict:

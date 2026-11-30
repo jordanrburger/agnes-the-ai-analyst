@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
 import { AgentSharedPanel } from './AgentSharedPanel'
+import { AppNoticePanel } from './AppNoticePanel'
 import { CapabilityEvidencePanel } from './CapabilityEvidencePanel'
 import { CapabilityProposalPanel } from './CapabilityProposalPanel'
 import { CorrectionConfirmPanel } from './CorrectionConfirmPanel'
@@ -91,6 +92,19 @@ export function KindPanel({
   }
   if (panel.name === 'question_ask') {
     return <QuestionAskPanel key={item.id} api={api} item={item} askId={panel.askId} now={now} />
+  }
+  if (panel.name === 'app_notice') {
+    return (
+      <AppNoticePanel
+        key={item.id}
+        api={api}
+        item={item}
+        slug={panel.slug}
+        now={now}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
   }
   if (panel.name === 'owner_digest') {
     return (
