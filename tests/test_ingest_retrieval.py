@@ -957,28 +957,43 @@ def rerank_endpoint(monkeypatch):
         ("reranker", "timeout_ms"): 5_000,
         ("deadline_ms",): 10_000,
     }
+    served["settings"] = settings
+    served["port"] = server.server_port
     monkeypatch.setattr(search_models, "_value", lambda *k: settings.get(k))
     monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
     monkeypatch.setattr(search_models, "_api_key", lambda: None)
     yield served
     server.shutdown()
+    server.server_close()
 
 
-@pytest.mark.parametrize("mode", ["ok", "error"])
-def test_search_reranks_the_candidates_and_survives_a_failing_reranker(e2e_env, rerank_endpoint, mode):
+def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fails(e2e_env, rerank_endpoint):
     from src.ingest.retrieval import search
 
-    rerank_endpoint.update(mode=mode, favour="second")
     cid = _seed(
-        f"rerank-{mode}",
+        "rerank",
         [
-            {"ordinal": 0, "text": "invoice payment terms first clause", "embedding": None},
-            {"ordinal": 1, "text": "invoice payment terms second clause", "embedding": None},
+            {"ordinal": 0, "text": "invoice payment terms and invoice payment terms again"},
+            {"ordinal": 1, "text": "invoice payment terms"},
+            {"ordinal": 2, "text": "invoice payment"},
+            {"ordinal": 3, "text": "invoice zzmarker weather sports travel garden kitchen music holiday"},
         ],
     )
-    hits = search(collection_scope([cid]), "invoice payment terms", k=2)
-    assert len(rerank_endpoint["requests"]) == 1
-    assert sorted(h["ordinal"] for h in hits) == [0, 1]
-    assert [h["score"] for h in hits] == sorted((h["score"] for h in hits), reverse=True)
-    if mode == "ok":
-        assert hits[0]["ordinal"] == 1
+    scope = collection_scope([cid])
+    query = "invoice payment terms"
+    rerank_endpoint["settings"][("reranker", "url")] = ""
+    plain = search(scope, query, k=2)
+    assert len(plain) == 2
+    assert 3 not in [h["ordinal"] for h in plain]
+    assert rerank_endpoint["requests"] == []
+
+    rerank_endpoint["settings"][("reranker", "url")] = f"http://127.0.0.1:{rerank_endpoint['port']}/v1/rerank"
+    rerank_endpoint.update(mode="error", favour="zzmarker")
+    failed = search(scope, query, k=2)
+    assert [h["chunk_id"] for h in failed] == [h["chunk_id"] for h in plain]
+
+    rerank_endpoint.update(mode="ok")
+    hits = search(scope, query, k=2)
+    assert len(hits) == 2
+    assert hits[0]["ordinal"] == 3
+    assert [h["score"] for h in hits] == [h["score"] for h in plain]
