@@ -168,7 +168,10 @@ class SharePointCollectionConsolidationPgRepository:
                 or 0
             )
             mirror_safely(
-                conn, "the collection chunks", lambda: collection_mirror.move_corpora(conn, source_ids, target_id)
+                conn,
+                "the collection chunks",
+                lambda: collection_mirror.move_corpora(conn, source_ids, target_id),
+                removal=True,
             )
             sources_moved = (
                 conn.execute(
