@@ -310,7 +310,7 @@ def test_plugin_revoke_refuses_cached_runner_before_persist(manager, marketplace
                 state.agents.soft_delete("scoped-agent")
             with pytest.raises(RuntimeError) as caught:
                 await manager.send_user_message(session.id, "/allowed:revoked")
-            expected = "session_plugins_unverifiable" if revoke == "deleted_agent" else "session_plugins_changed"
+            expected = "agent_deleted" if revoke == "deleted_agent" else "session_plugins_changed"
             assert caught.value.code == expected
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
             assert len(manager._repo.list_messages(session.id)) == count

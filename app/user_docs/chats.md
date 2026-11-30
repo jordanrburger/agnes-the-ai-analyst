@@ -422,7 +422,7 @@ computer's files. If that cleanup cannot be confirmed, your message is not
 answered and the chat says so; send it again in a minute.
 
 Sometimes {{ brand }} can't check which plugins a conversation may use, for
-example because its agent was deleted. The conversation then pauses and says
+example because the account it runs as was deactivated. The conversation then pauses and says
 why, who can fix it (usually an admin), and offers two choices:
 
 - **Continue without plugins** starts the conversation again with no plugins.
@@ -434,6 +434,9 @@ When the agent's owner's account is deactivated, the agent itself is paused,
 so the conversation offers only **Retry**: an admin can reactivate the owner's
 account or move the agent to a new owner, and then you try again. Continuing
 without plugins would not help, because a paused agent answers no messages.
+
+When the conversation's agent was deleted, the conversation says so and stays
+readable; start a new conversation to keep working.
 
 Outside the web chat the refusal is `session_plugins_unverifiable`. From the
 command line, `agnes chat sessions continue-without-plugins <conversation>`

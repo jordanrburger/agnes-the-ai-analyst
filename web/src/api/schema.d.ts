@@ -50429,7 +50429,7 @@ export interface components {
         SessionRuntimeUnavailableDetail: {
             actions?: string[] | null;
             cause?: string | null;
-            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_plugins_unverifiable" | "session_awaiting_import";
+            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_plugins_unverifiable" | "session_awaiting_import" | "agent_deleted";
             fixed_by?: string | null;
             message: string;
         };

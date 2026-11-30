@@ -963,12 +963,6 @@ _PLUGIN_CHECK_CAUSES: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
         f"An admin can reactivate the account. {_CONTINUE_OR_RETRY_COPY}",
         _CONTINUE_OR_RETRY,
     ),
-    "agent_unavailable": (
-        "This conversation's plugins can't be checked because its agent no longer exists.",
-        "admin",
-        f"An admin can tell you what replaced the agent. {_CONTINUE_OR_RETRY_COPY}",
-        _CONTINUE_OR_RETRY,
-    ),
     "agent_owner_unavailable": (
         "This conversation's agent is paused because its owner's account is deactivated.",
         "admin",
@@ -1001,6 +995,18 @@ class SessionPluginsUnverifiable(SessionPluginsChanged):
             "fixed_by": self.fixed_by,
             "actions": list(self.actions),
         }
+
+
+class SessionAgentDeleted(SessionPluginsChanged):
+    code = "agent_deleted"
+
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        SessionRuntimeUnavailable.__init__(
+            self,
+            "This conversation's agent was deleted. Its history and saved files remain readable; "
+            "start a new conversation to keep working.",
+        )
 
 
 def session_refusal_detail(exc: SessionRuntimeUnavailable) -> dict[str, Any]:
@@ -6446,6 +6452,9 @@ class ChatManager:
         self, session: Any, exc: Exception, live: LiveSession | None = None
     ) -> SessionPluginsChanged:
         cause = getattr(exc, "cause", "check_failed")
+        if cause == "agent_unavailable":
+            logger.warning("session plugins: agent of %s was deleted; refusing", session.id)
+            return SessionAgentDeleted(session.id)
         if self._is_computer_session(live, session):
             logger.warning(
                 "session plugins: %s has no identity (%s) and keeps its plugins across a respawn; refusing",

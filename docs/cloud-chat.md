@@ -1867,8 +1867,11 @@ all deliberate:
   sandbox under the new account.
 - When the marketplace identity cannot be resolved (the session's account or
   the agent's owner deactivated or gone, the agent deleted, or the check itself
-  failing), the check raises `MarketplaceIdentityUnavailable` with that cause
-  and the manager refuses with `session_plugins_unverifiable`, a recoverable
+  failing), the check raises `MarketplaceIdentityUnavailable` with that cause.
+  A deleted agent (`agent_unavailable`) is refused with `agent_deleted`
+  (`SessionAgentDeleted`), which the web shows read-only, since no choice can
+  make that conversation answer again. For every other cause the manager
+  refuses with `session_plugins_unverifiable`, a recoverable
   refusal carrying `cause`, `fixed_by` and `actions` on the WebSocket error
   frame and the 409 bodies. `actions` comes from the cause
   (`_PLUGIN_CHECK_CAUSES`): `continue_without_plugins` and `retry`, except
