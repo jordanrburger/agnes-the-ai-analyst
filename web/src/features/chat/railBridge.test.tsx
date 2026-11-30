@@ -53,4 +53,26 @@ describe('reloadRail', () => {
     fireEvent.click(screen.getByRole('link', { name: /Invoice reviewer/ }))
     expect(parent.location.assign).toHaveBeenCalledWith('/chat?session=new-conversation')
   })
+
+  it.each([
+    [false, 0],
+    [true, 1],
+  ])('refreshes the rail for a created agent only when it arrived live (%s)', (live, n) => {
+    const { history } = framedIn(window.location.origin)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CreatedAgentLink
+          live={live}
+          agent={{
+            agentId: 'new-agent',
+            name: 'Invoice reviewer',
+            conversationId: 'new-conversation',
+            href: '/chat?session=new-conversation',
+            undoAvailable: false,
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    expect(history.reload).toHaveBeenCalledTimes(n)
+  })
 })

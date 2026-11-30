@@ -51,11 +51,13 @@ export const CreatedAgentLink = ({
   client,
   madeAt,
   onTry,
+  live = false,
 }: {
   agent: CreatedAgentResult
   client?: ConversationalAgentsClient
   madeAt?: string
   onTry?: (text: string) => void
+  live?: boolean
 }) => {
   const queryClient = useQueryClient()
   const parent = sameOriginParent()
@@ -64,6 +66,7 @@ export const CreatedAgentLink = ({
   host.current = currentHost
   const section = useRef<HTMLElement>(null)
   const settled = useRef(false)
+  const bornLive = useRef(live)
   const [phase, setPhase] = useState<Phase>('live')
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<Failure>(null)
@@ -79,7 +82,7 @@ export const CreatedAgentLink = ({
   }, [queryClient])
 
   useEffect(() => {
-    refresh()
+    if (bornLive.current) refresh()
   }, [refresh])
 
   useEffect(() => {

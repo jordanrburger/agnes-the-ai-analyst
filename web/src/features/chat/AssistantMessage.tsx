@@ -649,6 +649,7 @@ export const AssistantMessage = ({
                       agent={agent}
                       client={conversationalAgents}
                       madeAt={message.createdAt}
+                      live={live}
                     />,
                   ]
                 : []
