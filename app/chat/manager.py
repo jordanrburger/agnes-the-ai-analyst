@@ -362,7 +362,8 @@ _ROUTING_LEASE_TTL_SEC = 180
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
-_REACTION_TURN_SETTLE_SEC = 2.0
+_REACTION_TURN_SETTLE_SEC = 0.5
+_REACTION_TURN_STALL_SEC = 60.0
 _CRASH_LOG_KINDS = frozenset(
     {
         "runner_exception",
@@ -10466,10 +10467,6 @@ class ChatManager:
         # call here is what tells a rail row anywhere that this conversation
         # started working, no matter which surface sent the message.
         self._publish_status(live)
-        if reaction_keys is not None and live.turn_in_flight and live.turn_id == new_turn_id:
-            cue = {"type": "activity", "kind": "reaction", "emoji": chat_reactions.last_emoji(reactions_fresh)}
-            await self._broadcast(live, cue, offload_stamp=True)
-            live.live_activity = cue
         # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
         # path that delivers one funnels through here with the row already
         # persisted — send_user_message and produce_inbound_user_message both
@@ -13718,24 +13715,42 @@ class ChatManager:
             or getattr(live, "channel_seat", False)
         ):
             return
-        if chat_reactions.last_emoji(await asyncio.to_thread(chat_reactions.untold, chat_id, batch)) is None:
+        fresh = await asyncio.to_thread(chat_reactions.untold, chat_id, batch)
+        emoji = chat_reactions.last_emoji(fresh)
+        if emoji is None:
             return
         sender = live.user_email
         await self._refuse_if_job_session_busy(chat_id, None)
         await self._refuse_revoked_main_conversation(chat_id)
-        await self._refuse_if_computers_off(chat_id, live)
+        async with asyncio.timeout(_ROUTING_READY_TIMEOUT_SEC), self._get_session_lock(chat_id):
+            if await self._ensure_live_locked(chat_id) is not live:
+                return
         await self._durable.verify_dispatchable(live)
         await enforce_sender_limits(self._repo, self._config, sender, chat_id)
         reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
+        cue = {"type": "activity", "kind": "reaction", "emoji": emoji}
+        turn_id = str(uuid4())
         try:
             if _turn_gated(live):
                 await self._companion_gate(chat_id, sender, live, stage="turn")
-            await self._deliver_local_user_message(
-                live, "", turn_id=str(uuid4()), sender_email=sender, reaction_keys=batch
+            await self._broadcast(live, dict(cue), offload_stamp=True)
+            delivery = asyncio.ensure_future(
+                self._deliver_local_user_message(live, "", turn_id=turn_id, sender_email=sender, reaction_keys=batch)
             )
+            if not (await asyncio.wait({delivery}, timeout=_REACTION_TURN_STALL_SEC))[0]:
+                logger.warning(
+                    "chat %s: reaction turn %s not delivered after %ss", chat_id, turn_id, _REACTION_TURN_STALL_SEC
+                )
+            await delivery
+        except BaseException:
+            if not (live.turn_in_flight and live.turn_id == turn_id):
+                await self._broadcast(live, {**cue, "emoji": None}, offload_stamp=True)
+            raise
         finally:
             if reserved:
                 self._release_resume_reservation(chat_id)
+        if live.turn_in_flight and live.turn_id == turn_id and live.live_activity is None:
+            live.live_activity = cue
 
     async def _background_deadline(self, binding: dict) -> None:
         from app.chat.agent_run_cancel import request_cancel
