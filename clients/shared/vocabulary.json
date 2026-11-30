@@ -4482,6 +4482,11 @@
       "vars": [],
       "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
     },
+    "comments.from_version": {
+      "text": "From version {version}",
+      "vars": ["version"],
+      "rationale": "A passage comment drafted before a newer version opened is posted to the version the passage was selected in; the line under the quoted passage says which."
+    },
     "comments.show_in_text": {
       "text": "Show in text",
       "vars": [],

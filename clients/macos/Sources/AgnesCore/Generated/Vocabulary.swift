@@ -953,6 +953,9 @@ public enum Vocabulary {
   public static let commentsSelectedPassage = "Comment on the selected passage"
   public static let commentsPassagePlaceholder = "Comment on this passage…"
   public static let commentsWholeDocumentInstead = "Comment on the whole document instead"
+  public static func commentsFromVersion(version: CustomStringConvertible) -> String {
+    "From version \(version)"
+  }
   public static let commentsShowInText = "Show in text"
   public static let commentsNotInText = "This passage is not in the text on screen."
   public static let commentsSeveralInText = "This passage appears more than once in the text on screen, so it is not marked there."
@@ -1510,6 +1513,7 @@ public enum Vocabulary {
     VocabularyException(key: "comments.selected_passage", text: "Comment on the selected passage", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.passage_placeholder", text: "Comment on this passage…", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.whole_document_instead", text: "Comment on the whole document instead", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.from_version", text: "From version {version}", rationale: "A passage comment drafted before a newer version opened is posted to the version the passage was selected in; the line under the quoted passage says which."),
     VocabularyException(key: "comments.show_in_text", text: "Show in text", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.not_in_text", text: "This passage is not in the text on screen.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.several_in_text", text: "This passage appears more than once in the text on screen, so it is not marked there.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),

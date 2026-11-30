@@ -248,6 +248,11 @@ struct ReaderCommentsInspector: View {
           .textSelection(.enabled)
       }
       .fixedSize(horizontal: false, vertical: true)
+      if let version = passage.target.version, version != comments.target?.version {
+        Text(Vocabulary.commentsFromVersion(version: version))
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+      }
       Button(Vocabulary.commentsWholeDocumentInstead) { comments.dropPassage() }
         .buttonStyle(.link)
         .font(AgnesTheme.metaFont)
