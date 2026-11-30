@@ -32,7 +32,6 @@ PERSONAL = "personal"
 MATCH_TOPIC = "topic"
 MATCH_EMBEDDING = "embedding"
 MATCH_LEXICAL = "lexical"
-SAME_TOPIC_EMBEDDING = 0.62
 SAME_TOPIC_LEXICAL = 0.3
 CANDIDATE_LIMIT = 200
 ANSWER_MAX = 2000
@@ -216,7 +215,9 @@ def match(
         if query and subjects is not None:
             scored = [(_dot(query[0], vector), question) for vector, question in zip(subjects, candidates, strict=True)]
             best = max(scored, key=lambda pair: pair[0])
-            return (best[1], MATCH_EMBEDDING) if best[0] >= SAME_TOPIC_EMBEDDING else None
+            from src.ingest.embeddings import builtin_same_topic_cosine
+
+            return (best[1], MATCH_EMBEDDING) if best[0] >= builtin_same_topic_cosine() else None
     lexical = max(((lexical_score(text, q.subject), q) for q in candidates), key=lambda pair: pair[0])
     return (lexical[1], MATCH_LEXICAL) if lexical[0] >= SAME_TOPIC_LEXICAL else None
 
