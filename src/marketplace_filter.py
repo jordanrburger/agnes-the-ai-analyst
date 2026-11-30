@@ -224,7 +224,9 @@ def required_store_entity_keys(conn: duckdb.DuckDBPyConnection | None, user_id: 
     # (0098) reaches an account regardless of membership, so a caller in no
     # group still has a Required set to compute.
     group_ids = _user_group_ids(user_id, conn) if user_id else set()
-    rows = resource_grants_repo().list_for_groups(list(group_ids), "store_entity")
+    rows = resource_grants_repo().list_for_groups(
+        list(group_ids), "store_entity", include_everyone=_reaches_everyone(conn, user_id)
+    )
     return {
         r["resource_id"] for r in rows if (r.get("requirement") or "available") == "required" and r.get("resource_id")
     }
@@ -244,8 +246,16 @@ def granted_store_entity_keys(conn: duckdb.DuckDBPyConnection | None, user_id: s
     """
     # No early return on an empty group set — see the sibling above.
     group_ids = _user_group_ids(user_id, conn) if user_id else set()
-    rows = resource_grants_repo().list_for_groups(list(group_ids), "store_entity")
+    rows = resource_grants_repo().list_for_groups(
+        list(group_ids), "store_entity", include_everyone=_reaches_everyone(conn, user_id)
+    )
     return {r["resource_id"] for r in rows if r.get("resource_id")}
+
+
+def _reaches_everyone(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> bool:
+    from app.auth.access import _reaches_everyone_scope
+
+    return not user_id or _reaches_everyone_scope(user_id, conn)
 
 
 def everyone_required_plugin_keys() -> set[tuple[str, str]]:
@@ -313,22 +323,16 @@ def required_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | 
     raw SQL on ``conn``) for the same PG-backend reason documented in
     ``resolve_allowed_plugins``.
     """
-    # One read, not two. "Automatic for everyone" used to live in a flag on
-    # the plugin row and had to be unioned in here before the group lookup;
-    # it is now a required grant carrying ``scope='everyone'``, which
-    # ``list_for_groups`` returns for any caller — including one who belongs
-    # to no group, which is why there is no early return on an empty group
-    # set any more.
-    from app.auth.access import _reaches_everyone_scope
     from app.switches import switch_value
     from src.grant_scopes import carrier_group_id, reaches_everyone
 
     keys: set[tuple[str, str]] = set()
 
     group_ids = _user_group_ids(user_id, conn) if user_id else set()
-    rows = resource_grants_repo().list_for_groups(list(group_ids), "marketplace_plugin")
+    reach = _reaches_everyone(conn, user_id)
+    rows = resource_grants_repo().list_for_groups(list(group_ids), "marketplace_plugin", include_everyone=reach)
     carrier = carrier_group_id()
-    any_tier = switch_value("everyone_plugins_automatic") and bool(user_id) and _reaches_everyone_scope(user_id, conn)
+    any_tier = switch_value("everyone_plugins_automatic") and bool(user_id) and reach
     for r in rows:
         if (r.get("requirement") or "available") != "required" and not (any_tier and reaches_everyone(r, carrier)):
             continue
@@ -426,7 +430,17 @@ def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
 
 def _granted_rows(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> List[dict]:
     group_ids = _user_group_ids(user_id, conn) if user_id else set()
-    return marketplace_plugins_repo().list_granted_for_groups(group_ids)
+    reach = _reaches_everyone(conn, user_id)
+    if not reach and not group_ids:
+        return []
+    rows = marketplace_plugins_repo().list_granted_for_groups(group_ids)
+    if reach:
+        return rows
+    held = {
+        r["resource_id"]
+        for r in resource_grants_repo().list_for_groups(list(group_ids), "marketplace_plugin", include_everyone=False)
+    }
+    return [r for r in rows if f"{r['marketplace_id']}/{r['name']}" in held]
 
 
 def _served_granted(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> Iterator[tuple[dict, dict, Path]]:
