@@ -19,6 +19,7 @@ import {
   FileText,
   History,
   KeyRound,
+  PanelLeft,
   Settings,
   Share2,
   ShieldCheck,
@@ -28,6 +29,7 @@ import {
   Users,
 } from '@keboola/design/icons'
 import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
+import { AppMenuSettings } from '../app-menu/AppMenuSettings'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -1543,6 +1545,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       meta: summary?.agents ?? 'Which agents can read this app',
       collapsible: 'closed',
       body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
+    })
+  }
+  if (app.kind === 'hosted' && ctx.agentAccess && ctx.isAdmin && !app.is_draft) {
+    sections.push({
+      id: 'app-menu',
+      icon: <PanelLeft aria-hidden size={16} />,
+      title: 'Left menu',
+      meta: 'Show this app’s pages as a section of everyone’s left menu',
+      collapsible: 'closed',
+      body: <AppMenuSettings api={ctx.api} slug={app.slug} appName={app.name} form={ctx.form} />,
     })
   }
   if (visible.signals) {

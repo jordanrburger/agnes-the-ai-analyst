@@ -1345,9 +1345,19 @@ function SectionForm({
                         submit={() => form.handleSubmit()}
                       />
                     ) : (
-                      <form.Subscribe selector={(state) => state.isSubmitting}>
-                        {(submitting) => (
-                          <Button type="submit" form={formId} disabled={submitting}>
+                      <form.Subscribe
+                        selector={(state) => ({
+                          pristine: state.isDefaultValue,
+                          submitting: state.isSubmitting,
+                        })}
+                      >
+                        {({ pristine, submitting }) => (
+                          <Button
+                            type="submit"
+                            form={formId}
+                            variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                            disabled={(greyUntilDirty && pristine) || submitting}
+                          >
                             {section.submitLabel ?? 'Save'}
                           </Button>
                         )}

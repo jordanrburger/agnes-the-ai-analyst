@@ -10,6 +10,9 @@ import {
 import type { Nav } from '../bootstrap'
 import { useRailBell } from '../features/notifications/railBadge'
 import { useNavPins } from '../features/nav-pins/useNavPins'
+import { useAppMenu } from '../features/app-menu/useAppMenu'
+import { appViewPath, pinsBesideSections } from '../features/app-menu/model'
+import { pinIsActive } from '../features/nav-pins/model'
 import { QuickSearch } from '../features/quick-search/QuickSearch'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
@@ -19,6 +22,8 @@ import { RailHistory } from './history/RailHistory'
 import { attention, useStatusVersion } from './history/sessionStatus'
 import { RailAccount } from './RailAccount'
 import { RailPinned } from './RailPinned'
+import { RailShortcuts } from './RailShortcuts'
+import { RailAppMenu } from './RailAppMenu'
 import { RailFootCards, useRailCards, usePopover } from './RailCards'
 import {
   activeRows,
@@ -145,6 +150,17 @@ export function AppRail({ nav }: { nav: Nav }) {
     select: (context) => context.bootstrap?.switches?.agent_data_app_access === true,
   })
   const navPins = useNavPins(navPinsOn)
+  const appMenu = useAppMenu(navPinsOn)
+  const inShortcut =
+    navPinsOn &&
+    ((appMenu.data?.sections ?? []).some((section) => pathname === appViewPath(section.app_slug)) ||
+      (navPins.data?.pins ?? []).some((pin) => pinIsActive(pin, pathname, searchStr)))
+  const shortcutSections = appMenu.data?.sections ?? []
+  const shortcutPins = pinsBesideSections(navPins.data?.pins ?? [], shortcutSections)
+  if (inShortcut) {
+    on.delete('apps')
+    on.delete('artifacts')
+  }
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
   const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true
@@ -273,8 +289,17 @@ export function AppRail({ nav }: { nav: Nav }) {
       if (navRef.current?.contains(target) || target?.closest('dialog')) return
       setNavOpen(false)
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (document.querySelector('dialog[open]')) return
+      setNavOpen(false)
+    }
     document.addEventListener('click', onClick)
-    return () => document.removeEventListener('click', onClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', onClick)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [navOpen])
 
   useEffect(() => {
@@ -782,12 +807,15 @@ export function AppRail({ nav }: { nav: Nav }) {
                 </>
               ) : null}
             </div>
-            {navPinsOn && !adminMode ? (
-              <RailPinned
-                pins={navPins.data?.pins ?? []}
-                pathname={pathname}
-                searchStr={searchStr}
-              />
+            {navPinsOn && !adminMode && (shortcutSections.length > 0 || shortcutPins.length > 0) ? (
+              <RailShortcuts>
+                <RailAppMenu
+                  sections={shortcutSections}
+                  pathname={pathname}
+                  searchStr={searchStr}
+                />
+                <RailPinned pins={shortcutPins} pathname={pathname} searchStr={searchStr} />
+              </RailShortcuts>
             ) : null}
             {history ? (
               <RailHistory
