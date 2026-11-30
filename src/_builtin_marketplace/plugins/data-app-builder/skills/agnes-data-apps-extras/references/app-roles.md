@@ -37,17 +37,18 @@ that time plus a short group cache.
    The job's container receives those secrets like the app's own, so Agnes
    passes them on but never uses them for the sync. An app table is
    append-only, so a role that disappears upstream is not deleted: write each
-   sync as a full snapshot with a `synced_at` column and read the latest
-   snapshot (`QUALIFY` as in `references/app-tables.md`), or keep the roles in
-   the app's own database where rows can be removed.
+   sync as a full snapshot that shares one `synced_at` value, with a single
+   marker row (role empty) when the sync found no roles, and read only the
+   newest snapshot with `WHERE synced_at = (SELECT max(synced_at) FROM ...)`.
+   Do not use the per-key `QUALIFY` of `references/app-tables.md` here: it
+   would keep keys that the newest sync no longer lists. Or keep the roles in
+   the app's own database, where rows can be removed.
 5. Give the owner a screen to review who has which role, and treat a person
    with no role as read-only or as having no access, never as an admin.
 6. Use `groups` only when the rule really is "members of this Agnes group", for
    example to let an Agnes group see the whole app. Match on the exact group
-   name. The scaffold's `getViewer` does not expose `groups_truncated`, so a
-   missing group may only be omitted by the cap of 200: add the field to the
-   `Viewer` type in `server/agnesViewer.ts` and treat a truncated list as
-   "unknown" rather than "not a member".
+   name. When `viewer.groupsTruncated` is true the list was cut at 200, so
+   treat a missing group as "unknown" rather than "not a member".
 
 ## What to tell the person
 
