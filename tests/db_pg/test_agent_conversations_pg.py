@@ -1650,6 +1650,37 @@ def test_delete_topic(world, topics_on, killed):
     assert left == 0
 
 
+def _audit_params(action, resource):
+    import json
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action=action, resource=resource, limit=10)
+    assert len(rows) == 1, rows
+    params = rows[0]["params"]
+    return json.loads(params) if isinstance(params, str) else params
+
+
+def test_continue_audit_names_source_topic_and_count(world, topics_on):
+    main = _main_with_two_turns(world)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 201, r.text
+    topic_id = r.json()["session_id"]
+    params = _audit_params("agent.topic.continue", f"session:{topic_id}")
+    assert params["source_session_id"] == main.id
+    assert params["topic_id"] == topic_id
+    assert params["copied"] == 2
+
+
+def test_delete_audit_carries_the_purge_report(world, topics_on, killed):
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="Q3")
+    assert _delete(world, topic.id).status_code == 204
+    params = _audit_params("agent.topic.delete", f"session:{topic.id}")
+    assert params["failed"] == []
+
+
 def test_delete_main_conversation_refused(world, topics_on):
     from src.repositories import agent_conversation_repo
 

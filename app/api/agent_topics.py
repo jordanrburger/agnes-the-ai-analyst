@@ -26,6 +26,7 @@ from app.chat.agent_conversations import (
 from app.chat.agent_posting import PostTarget, post_to_agent_thread
 from app.chat.types import ChatSession
 from app.cursor import check_limit, decode_key_cursor, encode_key_cursor, raise_invalid_cursor
+from src.audit_helpers import log_safe
 from src.plain_text import is_plain_text
 from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo, chat_turns_repo
 from src.repositories.agent_conversations_pg import TopicHasTask, TopicLimitReached, TopicNotFound, TurnRunning
@@ -371,6 +372,17 @@ def continue_agent_thread(
         )
     except Exception:
         logger.warning("continue topic %s: rescoping uploads from %s failed", topic.id, thread.id, exc_info=True)
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.topic.continue",
+        resource=f"session:{topic.id}",
+        params={
+            "source_session_id": thread.id,
+            "topic_id": topic.id,
+            "through_turn_id": body.through_turn_id,
+            "copied": copied,
+        },
+    )
     return {**thread_view(topic), "agent_slug": agent["slug"], "copied": copied}
 
 
@@ -382,7 +394,7 @@ async def delete_agent_thread(
     """Delete a topic and its messages for good: `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (mark it done instead)."""
     from app.api.chat import _kill_quietly, _teardown_failed, fence_runs_before_teardown, turn_status
     from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
-    from src.session_purge import purge_chat_sessions
+    from src.session_purge import PurgeReport, purge_chat_sessions
 
     user, thread, _agent = resolved
     if thread.agent_thread != TOPIC_THREAD:
@@ -402,10 +414,20 @@ async def delete_agent_thread(
         raise HTTPException(status_code=409, detail={"code": "topic_has_task"}) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail={"code": "thread_not_found"})
+    report = PurgeReport()
     try:
-        await asyncio.to_thread(purge_chat_sessions, [thread.id], user["id"])
+        report = await asyncio.to_thread(purge_chat_sessions, [thread.id], user["id"])
     except Exception:
         logger.exception("delete topic: purging what was derived from %s failed", thread.id)
+        report.failed.append("session_purge")
+    await asyncio.to_thread(
+        log_safe,
+        user_id=user.get("id"),
+        action="agent.topic.delete",
+        resource=f"session:{thread.id}",
+        params=report.as_params(),
+        result="error" if report.failed else "success",
+    )
     return Response(status_code=204)
 
 
