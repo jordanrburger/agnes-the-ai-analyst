@@ -359,6 +359,7 @@ _ARTIFACT_STATE_RECHECK_S = 0.25
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
+_TICKET_RENEWAL_SECONDS = 50 * 60
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
@@ -1401,6 +1402,7 @@ class LiveSession:
     #: a repository read. None for an unprofiled session.
     profile: str | None = None
     runner_generation: int = 0
+    tickets_pushed_at: float | None = None
     confirmed_runtime: tuple[SandboxHandle, int, int | None, int, str | None] | None = None
     runner_protocol_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     copilot_preparation_allowed: bool = False
@@ -1882,6 +1884,7 @@ class ChatManager:
         #: see :class:`ChatShuttingDown`. Never cleared: a manager whose
         #: drain has run is finished, and the process is on its way down.
         self._shutting_down = False
+        self._ticket_renewal_slots = asyncio.Semaphore(4)
         self._durable = DurableTurns(self)
         # Per-user message-rate window (chat-msgs:...) and daily token spend
         # (chat-tokens:...) now live in the coordination backend (see
@@ -8036,6 +8039,7 @@ class ChatManager:
             raise SessionRuntimeUnavailable("The runner changed before it received its tickets")
         handle.stdin.write((json.dumps(frame) + "\n").encode())
         await handle.stdin.drain()
+        live.tickets_pushed_at = time.monotonic()
         self._known_protocol_sessions.add(live.chat_id)
 
     @staticmethod
@@ -8057,6 +8061,46 @@ class ChatManager:
         scopes = self._native_ticket_scopes(live)
         repo = ticket_repo()
         return {"type": "ticket_push", **{key: repo.mint(live.chat_id, scope) for key, scope in scopes.items()}}
+
+    def _ticket_renewal_due(self, live: LiveSession) -> bool:
+        return (
+            self._live.get(live.chat_id) is live
+            and not self._shutting_down
+            and live.state in (SessionState.ACTIVE, SessionState.IDLE)
+            and live.handle is not None
+            and not live.fenced
+            and not live.quiescing
+            and live.tickets_pushed_at is not None
+            and time.monotonic() - live.tickets_pushed_at >= _TICKET_RENEWAL_SECONDS
+        )
+
+    def _schedule_ticket_renewal(self, live: LiveSession) -> None:
+        name = "ticket-renewal"
+        if not self._ticket_renewal_due(live) or any(
+            task.get_name() == name and not task.done() for task in live.tasks
+        ):
+            return
+        generation = live.runner_generation
+
+        async def renew() -> None:
+            async with self._ticket_renewal_slots:
+                if live.runner_generation != generation or not self._ticket_renewal_due(live):
+                    return
+                try:
+                    async with asyncio.timeout(_STDIN_DELIVERY_TIMEOUT_S):
+                        await self._push_ticket_frame(live)
+                except Exception:
+                    logger.warning(
+                        "session %s: ticket renewal failed; the next reaper tick retries", live.chat_id, exc_info=True
+                    )
+
+        def forget(task: asyncio.Task) -> None:
+            if task in live.tasks:
+                live.tasks.remove(task)
+
+        task = asyncio.create_task(renew(), name=name)
+        live.tasks.append(task)
+        task.add_done_callback(forget)
 
     async def _push_respawned_runner_tickets(self, live: LiveSession) -> bool:
         try:
@@ -14531,6 +14575,7 @@ class ChatManager:
             await self._durable.renew(chat_id, live)
             renewed = await asyncio.to_thread(routing.renew_session, chat_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC)
             if renewed:
+                self._schedule_ticket_renewal(live)
                 continue
             # Critical-3 fix: `renew_session` returning False is ambiguous by
             # design (see app.chat.routing's module docstring) — it collapses
@@ -14562,6 +14607,7 @@ class ChatManager:
                     chat_id,
                     owner,
                 )
+                self._schedule_ticket_renewal(live)
                 continue
             # wave-2F task 5: a lost renew PLUS a positively-different
             # concrete owner means another gateway's _takeover_foreign_session
