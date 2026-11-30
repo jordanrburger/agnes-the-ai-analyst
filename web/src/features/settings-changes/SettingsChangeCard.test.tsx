@@ -50,22 +50,27 @@ describe('SettingsChangeCard', () => {
   it.each([
     [false, 0],
     [true, 1],
-  ])('refreshes the agent for an applied change only when it arrived live (%s)', async (live, n) => {
-    const client = {
-      detail: vi.fn().mockResolvedValue({ ...pending, status: 'applied' }),
-    } as unknown as SettingsChangesClient
-    const queryClient = new QueryClient()
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
-    render(
-      <QueryClientProvider client={queryClient}>
-        <SettingsChangeCard client={client} changeId="c1" live={live} />
-      </QueryClientProvider>,
-    )
-    await waitFor(() => expect(queryClient.getQueryData(['settings-changes', 'c1'])).toBeDefined())
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    const refreshes = invalidate.mock.calls.filter(
-      ([filters]) => JSON.stringify(filters?.queryKey) === '["agents-index"]',
-    )
-    expect(refreshes).toHaveLength(n)
-  })
+  ])(
+    'refreshes the agent for an applied change only when it arrived live (%s)',
+    async (live, n) => {
+      const client = {
+        detail: vi.fn().mockResolvedValue({ ...pending, status: 'applied' }),
+      } as unknown as SettingsChangesClient
+      const queryClient = new QueryClient()
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+      render(
+        <QueryClientProvider client={queryClient}>
+          <SettingsChangeCard client={client} changeId="c1" live={live} />
+        </QueryClientProvider>,
+      )
+      await waitFor(() =>
+        expect(queryClient.getQueryData(['settings-changes', 'c1'])).toBeDefined(),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const refreshes = invalidate.mock.calls.filter(
+        ([filters]) => JSON.stringify(filters?.queryKey) === '["agents-index"]',
+      )
+      expect(refreshes).toHaveLength(n)
+    },
+  )
 })
