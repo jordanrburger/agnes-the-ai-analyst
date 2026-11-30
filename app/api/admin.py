@@ -7644,7 +7644,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "background_cpu_percent_max": {
                     "kind": "int",
-                    "default": 50,
+                    "default": 25,
                     "hint": (
                         "Ceiling, 1 to 100, for the share of a CPU that each background embedding job may use while the "
                         "app container is idle; two jobs can run at once. After each run the share rises by 25 points from the floor above while no "
