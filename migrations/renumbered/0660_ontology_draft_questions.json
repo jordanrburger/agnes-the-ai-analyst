@@ -34,16 +34,19 @@
     "0688_schedule_proposal_undo",
     "0689_workflow_human_task_parts",
     "0690_extraction_run_days",
-    "0697_document_reader_access",
-    "0698_document_reader_workbooks",
-    "0699_sharepoint_reader_binding",
-    "0700_search_fp_no_endpoint",
+    "0700_document_reader_access",
+    "0701_document_reader_workbooks",
+    "0702_sharepoint_reader_binding",
+    "0703_search_fp_no_endpoint",
     "0691_source_modified_by",
     "0692_session_claude_account",
     "0693_directory_absences_view",
     "0694_absences_view_people",
     "0695_absences_view_one_account",
-    "0696_user_agent_admin_tools"
+    "0696_user_agent_admin_tools",
+    "0697_passthrough_tool_names",
+    "0698_agent_flags",
+    "0699_upload_collection_labels"
   ],
-  "stamp": "0701_ontology_draft_questions"
+  "stamp": "0704_ontology_draft_questions"
 }

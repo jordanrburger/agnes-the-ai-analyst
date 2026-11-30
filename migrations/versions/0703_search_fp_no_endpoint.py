@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0700_search_fp_no_endpoint"
-down_revision = "0699_sharepoint_reader_binding"
+revision = "0703_search_fp_no_endpoint"
+down_revision = "0702_sharepoint_reader_binding"
 branch_labels = None
 depends_on = None
 

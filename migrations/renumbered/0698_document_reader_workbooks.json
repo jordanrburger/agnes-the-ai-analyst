@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0697_passthrough_tool_names",
+    "0698_agent_flags",
+    "0699_upload_collection_labels"
+  ],
+  "stamp": "0701_document_reader_workbooks"
+}

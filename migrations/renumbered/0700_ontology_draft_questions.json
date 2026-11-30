@@ -1,6 +1,9 @@
 {
   "apply": [
-    "0696_user_agent_admin_tools"
+    "0696_user_agent_admin_tools",
+    "0697_passthrough_tool_names",
+    "0698_agent_flags",
+    "0699_upload_collection_labels"
   ],
-  "stamp": "0701_ontology_draft_questions"
+  "stamp": "0704_ontology_draft_questions"
 }
