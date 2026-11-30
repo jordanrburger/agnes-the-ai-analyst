@@ -111,7 +111,7 @@ import { artifactsApi } from './artifactsApi'
 import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
-import { chatConnectionsApi } from '../chat-connections/api'
+import { chatConnectionsApi, connectionCardKey, type ConnectionCard } from '../chat-connections/api'
 import { useConnectionCardsLive } from '../chat-connections/ConnectionOfferCard'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import { packageAccessApi } from '../package-access/api'
@@ -1340,6 +1340,7 @@ export const ChatPage = ({
       lookingForMain,
       threadKnown,
       isTopic,
+      ownThread: conversationAgent !== null,
       conversationSettled: conversation.settled,
       readOnly: conversation.readOnly,
       liveSessionId: conversation.liveSessionId,
@@ -1355,8 +1356,14 @@ export const ChatPage = ({
   useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
   const signInBlocked = readOnly || paused || session.state.turnInFlight
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
-  const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
+  const signInLive = useRef({
+    chatId,
+    items: session.state.items,
+    blocked: true,
+    send: session.send,
+  })
   signInLive.current = {
+    chatId,
     items: session.state.items,
     blocked: signInBlocked,
     send: session.send,
@@ -1366,17 +1373,31 @@ export const ChatPage = ({
     let cancelSecond = () => {}
     const cancelFirst = afterNextPaint(() => {
       cancelSecond = afterNextPaint(() => {
-        const live = signInLive.current
-        if (live.blocked || !takeSignIn(chatId, signedInSource)) return
-        const text = signInMessage(live.items, chatId, signedInSource)
-        if (text) live.send(text)
+        if (signInLive.current.blocked) return
+        void queryClient
+          .fetchQuery({
+            queryKey: connectionCardKey(chatId, signedInSource),
+            queryFn: () => chatConnectionsClient.card({ sourceId: signedInSource }, chatId),
+            staleTime: 30_000,
+          })
+          .then(
+            (card: ConnectionCard) => card.name,
+            () => null,
+          )
+          .then((name) => {
+            const live = signInLive.current
+            if (live.chatId !== chatId || live.blocked || !takeSignIn(chatId, signedInSource))
+              return
+            const text = signInMessage(live.items, chatId, signedInSource, name)
+            if (text) live.send(text)
+          })
       })
     })
     return () => {
       cancelFirst()
       cancelSecond()
     }
-  }, [chatId, signedInSource])
+  }, [chatId, signedInSource, queryClient, chatConnectionsClient])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,
