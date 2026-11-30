@@ -157,6 +157,10 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
 
+from cli.commands.agent_flag import flag_app  # noqa: E402
+
+agent_app.add_typer(flag_app, name="flag", rich_help_panel=_SECTION_RUNS)
+
 from cli.commands.agent_sharing_rules import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)

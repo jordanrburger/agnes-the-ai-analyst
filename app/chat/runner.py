@@ -317,6 +317,7 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
+        "flags_list",
         "connection_offer",
         "package_access_offer",
         "connections_list",
@@ -1079,6 +1080,8 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "flag_raise",
+        "flag_resolve",
         "task_wait",
         "my_schedules_list",
         "my_schedule_set",
