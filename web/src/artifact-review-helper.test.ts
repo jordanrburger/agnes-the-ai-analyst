@@ -559,6 +559,16 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent).join('')).toBe('People, Agents, Checks')
   })
 
+  it('keeps the whole translation highlighted when the quote is only part of a word there', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<p><span lang="cs">Vybráno 10 ze 100.</span><span lang="en">Of 100, ten selected.</span></p>',
+      [{ tid: 't1', exact: '10' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Of 100, ten selected.')
+  })
+
   it('pairs each sentence with its own translation when a block holds several', () => {
     showOnly('cs')
     loadWithAnchors(

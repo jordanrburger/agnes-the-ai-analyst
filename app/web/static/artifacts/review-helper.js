@@ -615,12 +615,22 @@
     return true;
   }
 
+  function wordChar(ch) {
+    return !!ch && /[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/.test(ch);
+  }
+
   function sameQuoteIn(text, quote) {
     var needle = quote.replace(/^\s+|\s+$/g, "");
     if (!needle) { return null; }
-    var at = text.indexOf(needle);
-    if (at >= 0) { return { start: at, end: at + needle.length }; }
-    return locateLoose(text, needle);
+    var found = null;
+    for (var at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+      var end = at + needle.length;
+      if (wordChar(needle.charAt(0)) && wordChar(text.charAt(at - 1))) { continue; }
+      if (wordChar(needle.charAt(needle.length - 1)) && wordChar(text.charAt(end))) { continue; }
+      if (found) { return null; }
+      found = { start: at, end: end };
+    }
+    return found;
   }
 
   function translations() {
