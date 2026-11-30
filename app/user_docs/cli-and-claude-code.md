@@ -114,6 +114,11 @@ when a name matches more than one token the command revokes nothing and lists
 them with their ids: run it again with the id of the one to revoke. If every
 token it matches is already revoked, it says so and exits with an error.
 
+`agnes auth token setup-bundle list` shows your Cowork setup bundles that can
+still be exchanged. Run `agnes auth token setup-bundle revoke <id>` with the
+full ID from the list to block future exchanges and revoke the access token
+included in that bundle. See [Keeping your access safe](/documentation/connect-your-tools#keeping-your-access-safe).
+
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
 every question. When a sign-in is needed, the browser flow still opens and waits

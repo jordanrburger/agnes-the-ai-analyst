@@ -3,6 +3,7 @@
 import json as _json
 import re
 from datetime import UTC, datetime
+from uuid import UUID
 
 import typer
 
@@ -10,6 +11,8 @@ from cli.auth_errors import classify_401, emit, response_request
 from cli.client import api_delete, api_get, api_post, error_detail, error_detail_object
 
 token_app = typer.Typer(help="Personal access tokens (long-lived CLI/CI auth)")
+setup_bundle_app = typer.Typer(help="Manage your Cowork setup bundles.")
+token_app.add_typer(setup_bundle_app, name="setup-bundle")
 
 
 def _parse_ttl(ttl: str | None) -> int:
@@ -132,3 +135,42 @@ def revoke(
         typer.echo(f"Failed: {del_resp.text}", err=True)
         raise typer.Exit(1)
     typer.echo(f"Revoked token {match['id']} ({match['name']})")
+
+
+@setup_bundle_app.command("list")
+def list_setup_bundles(as_json: bool = typer.Option(False, "--json", help="Print JSON")):
+    """List your Cowork setup bundles that can still be exchanged.
+
+    This reads only from the server, which tracks whether a bundle can still be exchanged.
+    """
+    resp = api_get("/api/user/setup-tokens")
+    if resp.status_code != 200:
+        typer.echo(f"Could not list Cowork setup bundles: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    rows = resp.json()
+    if as_json:
+        typer.echo(_json.dumps({"data": rows, "origin": "server"}, indent=2))
+        return
+    if rows:
+        typer.echo(f"{'ID':36s}  {'CREATED':26s}  EXPIRES")
+        for bundle in rows:
+            typer.echo(f"{bundle['id']:36s}  {bundle['created_at']:26s}  {bundle['expires_at']}")
+    else:
+        typer.echo("No Cowork setup bundles are waiting to be exchanged.")
+    typer.echo("source: server")
+
+
+@setup_bundle_app.command("revoke")
+def revoke_setup_bundle(bundle_id: UUID = typer.Argument(..., help="Full bundle ID from setup-bundle list")):
+    """Revoke a Cowork setup bundle before it is exchanged.
+
+    This also revokes the access token included in the bundle.
+    """
+    resp = api_delete(f"/api/user/setup-tokens/{bundle_id}")
+    if resp.status_code == 404:
+        typer.echo("Bundle not found. Run `agnes auth token setup-bundle list` to see active bundles.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 204:
+        typer.echo(f"Could not revoke the Cowork setup bundle: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Revoked Cowork setup bundle {bundle_id}")
