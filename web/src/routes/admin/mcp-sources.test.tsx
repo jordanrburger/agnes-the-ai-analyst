@@ -114,13 +114,13 @@ describe('MCPSourcesPage', () => {
     expect(screen.getByText('my-mcp-server --flag')).toBeInTheDocument()
     expect(screen.getByText('https://mcp.example.com')).toBeInTheDocument()
     expect(screen.getByText('3')).toHaveClass('tool-count')
-    expect(within(rowOf('Local tools')).getByText('Ready')).toBeInTheDocument()
+    expect(within(rowOf('Local tools')).queryByText('Ready')).toBeNull()
     expect(within(rowOf('Remote API')).getByText('Disabled')).toBeInTheDocument()
     expect(screen.getByText('vault')).toHaveClass('secret-pill')
   })
 
   it.each([
-    ['an enabled source with tools', {}, 'Ready'],
+    ['an enabled source with tools', {}, null],
     [
       'an enabled source with no tools and no auth',
       { tool_count: 0, enabled_tool_count: 0 },
@@ -144,7 +144,7 @@ describe('MCPSourcesPage', () => {
     [
       'a bearer source whose token comes from the environment',
       { auth_method: 'bearer', has_vault_secret: false, has_credential: true },
-      'Ready',
+      null,
     ],
     [
       'an OAuth source nobody has connected',
@@ -160,7 +160,9 @@ describe('MCPSourcesPage', () => {
   ])('derives the status label for %s', async (_name, patch, label) => {
     mount({ 'GET /api/admin/mcp-sources': () => json([{ ...STDIO_SOURCE, ...patch }]) })
     await screen.findByText('Local tools')
-    expect(within(rowOf('Local tools')).getByText(label)).toBeInTheDocument()
+    const row = rowOf('Local tools')
+    if (label === null) expect(within(row).queryByText('Ready')).toBeNull()
+    else expect(within(row).getByText(label)).toBeInTheDocument()
   })
 
   it('renders the last check and creator columns', async () => {
