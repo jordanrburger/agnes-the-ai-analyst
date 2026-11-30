@@ -588,6 +588,7 @@ def build_conversation_record(
                 "by_other_person": _by_other_person(m.get("sender_email"), owner_email),
                 "by_agent": bool(m.get("sender_agent_id")),
                 "author_user_id": _author_user_id(m.get("sender_email"), owner_email, author_id_of),
+                "copied_from_message_id": m.get("copied_from_message_id"),
             }
         )
         if raw_parts:
@@ -760,6 +761,7 @@ def iter_conversations(
     agent_id: str | None = None,
     limit: int = 200,
     cursor: str | None = None,
+    typed_only: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None, list[tuple[datetime, str]]]:
     """One page of conversation-corpus records, newest-cursor-forward.
 
@@ -806,7 +808,9 @@ def iter_conversations(
     keys = [(row["last_message_at"], row["id"]) for row in rows]
 
     session_ids = [r["id"] for r in rows]
-    messages_by_session = _typed_only(repo_bundle.messages.list_for_sessions(session_ids))
+    messages_by_session = repo_bundle.messages.list_for_sessions(session_ids)
+    if typed_only:
+        messages_by_session = _typed_only(messages_by_session)
     totals_by_session = repo_bundle.calls.totals_for_sessions(session_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(session_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(session_ids)
@@ -855,6 +859,8 @@ def _typed_only(messages_by_session: dict[str, list[Any]]) -> dict[str, list[Any
 def records_for_session_ids(
     repo_bundle: ConversationExportRepoBundle,
     session_ids: Sequence[str],
+    *,
+    typed_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Records for an explicit list of session ids, built through the exact
     same bulk reads + :func:`build_conversation_record` call as
@@ -894,7 +900,9 @@ def records_for_session_ids(
     if not resolved_ids:
         return []
 
-    messages_by_session = _typed_only(repo_bundle.messages.list_for_sessions(resolved_ids))
+    messages_by_session = repo_bundle.messages.list_for_sessions(resolved_ids)
+    if typed_only:
+        messages_by_session = _typed_only(messages_by_session)
     totals_by_session = repo_bundle.calls.totals_for_sessions(resolved_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(resolved_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(resolved_ids)

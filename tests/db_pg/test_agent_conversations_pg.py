@@ -1461,7 +1461,7 @@ def test_first_user_message_skips_copies(world):
     assert chat_message_repo().get_first_user_message(topic.id) == "typed question"
 
 
-def test_corpus_export_skips_copied_messages(world):
+def test_corpus_export_keeps_copies_and_analysis_reads_only_typed(world):
     from datetime import UTC, datetime, timedelta
 
     from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
@@ -1485,8 +1485,11 @@ def test_corpus_export_skips_copied_messages(world):
         users=_Empty(),
         content_mode="full",
     )
-    records = records_for_session_ids(bundle, [topic.id])
-    assert [m["content"] for m in records[0]["messages_json"]] == ["typed question"]
+    exported = records_for_session_ids(bundle, [topic.id])[0]["messages_json"]
+    assert [m["content"] for m in exported] == ["copied question", "typed question"]
+    assert [m["copied_from_message_id"] for m in exported] == ["msg_source", None]
+    analysed = records_for_session_ids(bundle, [topic.id], typed_only=True)
+    assert [m["content"] for m in analysed[0]["messages_json"]] == ["typed question"]
 
 
 _TURN_SEQ = itertools.count(1)
