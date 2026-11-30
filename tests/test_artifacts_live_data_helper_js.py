@@ -223,7 +223,7 @@ const scenarios = {
     routes = {
       'GET /': [MANIFEST],
       'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: ['b'],
-        results: {a: {columns: ['v'], rows: [['a']]}, bad: {rows: 'x'}},
+        snapshots: {a: {columns: ['v'], rows: [['a']]}, bad: {rows: 'x'}},
         refused: {c: {status: 409, body: {error: 'refresh_required'}}}}]],
       'GET /a': [[200, {columns: ['v'], rows: [['old']]}]],
       'GET /b': [[200, {columns: ['v'], rows: [['b']]}]],
@@ -238,7 +238,7 @@ const scenarios = {
     let c = null;
     try { await Agnes.data('c'); } catch (e) { c = e.code; }
     routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [],
-      results: {a: {columns: ['v'], rows: [['a']], verification: {status: 'verified'}}}, refused: {}}]];
+      snapshots: {a: {columns: ['v'], rows: [['a']], verification: {status: 'verified'}}}, refused: {}}]];
     routes['GET /a'] = [[409, {error: 'code_review_flagged'}]];
     await Agnes.refresh();
     clock += 120000;
@@ -246,14 +246,25 @@ const scenarios = {
     try { await Agnes.data('a'); late = 'served'; } catch (e) { late = e.code; }
     const expiresAt = new Date(clock + 5000).toISOString();
     routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
-      results: {b: {columns: ['v'], rows: [['b']], verification: {status: 'verified', expires_at: expiresAt}}}}]];
+      snapshots: {b: {columns: ['v'], rows: [['b']], verification: {status: 'verified', expires_at: expiresAt}}}}]];
     routes['GET /b'] = [[409, {error: 'code_review_flagged'}]];
     await Agnes.refresh();
     clock += 10000;
     let lapsed = null;
     try { await Agnes.data('b'); lapsed = 'served'; } catch (e) { lapsed = e.code; }
-    return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, lapsed, refreshes: count('POST /refresh'),
-      reads: firstReads, laterReads: count('GET /a'), lapsedReads: count('GET /b')};
+    const refreshes = count('POST /refresh');
+    routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+      snapshots: {d: {columns: ['v'], rows: [['d']]}}}]];
+    routes['GET /d'] = [[409, {error: 'refresh_required'}], [200, {columns: ['v'], rows: [['old']]}]];
+    let panel = null;
+    let watching = false;
+    Agnes.onData(() => { if (watching) { Agnes.data('d').then(r => { panel = r.rows; }); } });
+    watching = true;
+    const cold = await Agnes.data('d');
+    await settle();
+    return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, lapsed, refreshes,
+      reads: firstReads, laterReads: count('GET /a'), lapsedReads: count('GET /b'),
+      cold: cold.rows, panel, coldReads: count('GET /d')};
   },
 
   async announce_refetches_only_changed_data() {
@@ -585,6 +596,7 @@ def test_parallel_cold_panels_share_one_refresh():
     assert seeded["reads"] == {"a": 0, "b": 1, "bad": 1, "c": 0}
     assert seeded["a2"] == [["old"]] and seeded["late"] == "code_review_flagged" and seeded["laterReads"] == 2
     assert seeded["lapsed"] == "code_review_flagged" and seeded["lapsedReads"] == 2
+    assert seeded["cold"] == seeded["panel"] == [["d"]] and seeded["coldReads"] == 1
 
     announced = _run("announce_refetches_only_changed_data")
     assert announced["initial"] == {"a": 1, "b": 1}

@@ -60,7 +60,11 @@
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
   var rowReads = Object.create(null);
-  var seeded = { cache: null, at: 0, bodies: Object.create(null), refusals: Object.create(null) };
+  var cacheGeneration = 0;
+  var seeded = emptySeed();
+  var seedTimer = null;
+  var seedWaiters = [];
+  var delivering = null;
   var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
@@ -158,7 +162,7 @@
   function dropRowsIfRefused(error) {
     if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
     disclosureEpoch += 1;
-    cache = {};
+    resetCache();
     fetchedAt = {};
   }
 
@@ -454,7 +458,7 @@
         /* The foreground wait already answered "pending"; the run has ended
            (new snapshot, or a failure recorded as last_error), so tell the
            page. */
-        cache = {};
+        resetCache();
         loadManifest().then(announce, function () { /* the last state stays on screen */ });
       }
       function next() {
@@ -563,7 +567,7 @@
       if (!body || !body.enqueued || !body.job_id) { return; }
       return waitForJob(body.job_id, body.max_wait_s).then(function (job) {
         if (job && job.status === "pending") { return; }
-        cache = {};
+        resetCache();
         return loadManifest().then(announce);
       });
     }).catch(function () {});
@@ -589,7 +593,7 @@
       holdPolling = false;
       if (holdKey() !== before) {
         holdExhausted = false;
-        cache = {};
+        resetCache();
         announce();
       }
     }
@@ -683,14 +687,30 @@
     return typeof structuredClone === "function" ? structuredClone(body) : JSON.parse(JSON.stringify(body));
   }
 
+  function emptySeed() {
+    return { generation: -1, at: 0, bodies: Object.create(null), refusals: Object.create(null) };
+  }
+
+  function releaseSeeds() {
+    seeded = emptySeed();
+    if (seedTimer) { window.clearTimeout(seedTimer); seedTimer = null; }
+  }
+
+  function resetCache() {
+    cache = {};
+    cacheGeneration += 1;
+    releaseSeeds();
+  }
+
   function seedFromRefresh(body) {
-    if (!body || body.job_id || !body.results || typeof body.results !== "object" || !Array.isArray(body.omitted)) { return; }
+    releaseSeeds();
+    if (!body || body.job_id || !body.snapshots || typeof body.snapshots !== "object" || !Array.isArray(body.omitted)) { return; }
     var bodies = Object.create(null);
     var refusals = Object.create(null);
     var name;
-    for (name in body.results) {
-      if (!Object.prototype.hasOwnProperty.call(body.results, name)) { continue; }
-      var entry = body.results[name];
+    for (name in body.snapshots) {
+      if (!Object.prototype.hasOwnProperty.call(body.snapshots, name)) { continue; }
+      var entry = body.snapshots[name];
       if (entry && typeof entry === "object" && Array.isArray(entry.rows) && Array.isArray(entry.columns)) {
         bodies[name] = entry;
       }
@@ -703,7 +723,8 @@
         refusals[name] = refusal;
       }
     }
-    seeded = { cache: cache, at: Date.now(), bodies: bodies, refusals: refusals };
+    seeded = { generation: cacheGeneration, at: Date.now(), bodies: bodies, refusals: refusals };
+    seedTimer = window.setTimeout(releaseSeeds, VERIFICATION_TTL_MS);
   }
 
   function forgetSeed(name) {
@@ -715,23 +736,49 @@
     var body = seeded.bodies[name];
     var refusal = seeded.refusals[name];
     forgetSeed(name);
-    if (disconnected || seeded.cache !== cache || Date.now() - seeded.at >= VERIFICATION_TTL_MS) { return null; }
+    if (disconnected || seeded.generation !== cacheGeneration) { return null; }
+    if (Date.now() - seeded.at >= VERIFICATION_TTL_MS) {
+      releaseSeeds();
+      return null;
+    }
     if (body) {
       var expiresAt = body.verification && body.verification.expires_at;
       if (expiresAt && !(Date.parse(expiresAt) > Date.now())) { return null; }
-      return { promise: Promise.resolve(copyBody(body)), at: seeded.at };
+      return { body: body, at: seeded.at };
     }
-    if (!refusal) { return null; }
-    var error = new Error(refusal.body.error);
-    error.status = refusal.status;
-    error.code = refusal.body.error;
-    error.detail = copyBody(refusal.body);
+    return refusal ? { refusal: refusal, at: seeded.at } : null;
+  }
+
+  function seedRead(seed) {
+    if (seed.body) { return { promise: Promise.resolve(copyBody(seed.body)), at: seed.at }; }
+    var error = new Error(seed.refusal.body.error);
+    error.status = seed.refusal.status;
+    error.code = seed.refusal.body.error;
+    error.detail = copyBody(seed.refusal.body);
     dropRowsIfRefused(error);
-    return { promise: Promise.reject(error), at: seeded.at };
+    return { promise: Promise.reject(error), at: seed.at };
   }
 
   function readOnce(name) {
-    return takeSeed(name) || { promise: readRows(name), at: 0 };
+    if (delivering && delivering[name]) { return seedRead(delivering[name]); }
+    var seed = takeSeed(name);
+    if (seed && delivering) { delivering[name] = seed; }
+    return seed ? seedRead(seed) : { promise: readRows(name), at: 0 };
+  }
+
+  function deliverToWaiters() {
+    var delivered = Object.create(null);
+    var waiters = seedWaiters;
+    seedWaiters = [];
+    for (var i = 0; i < waiters.length; i++) {
+      var name = waiters[i].name;
+      if (!delivered[name]) {
+        var seed = takeSeed(name);
+        if (seed) { delivered[name] = seed; }
+      }
+      waiters[i].seed = delivered[name] || null;
+    }
+    return delivered;
   }
 
   function readRows(name) {
@@ -767,8 +814,10 @@
       return read.promise
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
+            var waiter = { name: name, seed: null };
+            seedWaiters.push(waiter);
             return Agnes.refresh().then(function () {
-              var again = readOnce(name);
+              var again = waiter.seed ? seedRead(waiter.seed) : readOnce(name);
               at = again.at;
               return again.promise;
             });
@@ -853,16 +902,19 @@
             summary.status = body && body.refreshed === false ? "not_refreshed" : "done";
             summary.error = null;
           }
-          cache = {};
+          resetCache();
           seedFromRefresh(body);
+          var delivered = deliverToWaiters();
           return loadManifest().then(function () {
-            announce();
+            delivering = delivered;
+            try { announce(); } finally { delivering = null; }
             return summary;
           });
         });
       });
       var settle = function () {
         refreshing = null;
+        seedWaiters = [];
         refreshState();
       };
       refreshing.then(settle, settle);
@@ -961,7 +1013,7 @@
       timer = window.setInterval(function () {
         if (document.hidden) { return; }   /* a background tab costs nothing */
         loadManifest().then(function () {
-          cache = {};
+          resetCache();
           announce();
         }, function () { /* a transient failure keeps the last state on screen */ });
       }, Math.min(pollSeconds, 86400) * 1000);
@@ -1044,7 +1096,7 @@
   window.Agnes = window.Agnes || Agnes;
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden) { cache = {}; fetchedAt = {}; }
+      if (!document.hidden) { resetCache(); fetchedAt = {}; }
     });
   }
   if (window.Agnes !== Agnes) {
@@ -1493,7 +1545,7 @@
     if (typeof document.addEventListener === "function") {
       document.addEventListener("agnes:data-sync", function () {
         if (disconnected || syncing) { return; }
-        cache = {};
+        resetCache();
         syncing = loadManifest().then(function () { announce("sync"); }, function () { return null; });
         syncing.then(function () { syncing = null; });
       });
@@ -1505,7 +1557,7 @@
       if (disconnected) { return; }
       if (document.hidden) { screenSoon(); return; }
       loadManifest().then(function () {
-        cache = {};
+        resetCache();
         announce();
         autoRefresh();
         screenSoon();

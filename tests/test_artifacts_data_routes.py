@@ -346,20 +346,26 @@ def test_a_viewer_refresh_never_returns_rows_the_snapshot_route_would_refuse(
     response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["results"] == {} and "[[7]]" not in response.text
+    assert body["results"] == {} and body["snapshots"] == {} and "[[7]]" not in response.text
     snap = data_client.get(f"/p/{SHARE}/data/revenue", headers=_auth(token))
     assert body["refused"]["revenue"] == {"status": snap.status_code, "body": snap.json()}
     assert response.headers["cache-control"] == "private, no-store"
 
 
-def test_a_viewer_refresh_omits_the_largest_results_past_the_size_bound(data_client, reader_state, live):
+def test_a_viewer_refresh_keeps_the_whole_answer_within_the_size_bound(data_client, reader_state, live):
     _viewer(reader_state, live)
     small = {**live.snapshots["revenue"], "rows": [[1]]}
-    live.snapshots = {"revenue": small, "big": {**small, "rows": [["x" * 400]]}, "tiny": small}
-    live.limits = {"max_result_bytes": len(json.dumps(small)) * 3 + 50}
+    medium = {**small, "rows": [[n, "ž"] for n in range(50)], "row_count": 50}
+    big = {**small, "rows": [["é" * 50]] * 200, "row_count": 200}
+    live.snapshots = {"revenue": small, "tiny": small, "medium": medium, "big": big}
+    cap = len(json.dumps(small, separators=(",", ":"))) * 3 + 2000
+    live.limits = {"max_result_bytes": cap}
     token = _token(reader_state["artifact"])
-    body = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token)).json()
-    assert sorted(body["results"]) == ["revenue", "tiny"] and body["omitted"] == ["big"]
+    response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    body = response.json()
+    assert len(response.content) <= cap
+    assert sorted(body["snapshots"]) == ["medium", "revenue", "tiny"] and body["omitted"] == ["big"]
+    assert body["snapshots"]["medium"] == medium and body["snapshots"]["revenue"]["rows"] == [[7]]
     assert body["results"]["revenue"]["rows"] == [[7]]
 
 

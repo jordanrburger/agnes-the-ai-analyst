@@ -6139,39 +6139,96 @@ def _refusal(error: ArtifactError) -> dict:
     return {"status": error.status, "body": error.as_dict()}
 
 
-def _within_bound(results: dict[str, dict], cap: int) -> tuple[dict[str, dict], list[str]]:
-    sizes = {name: len(json.dumps(entry, allow_nan=False)) for name, entry in results.items()}
-    total = sum(sizes.values())
-    omitted: list[str] = []
-    for name in sorted(sizes, key=lambda n: (-sizes[n], n)):
-        if total <= cap:
-            break
-        total -= sizes[name]
-        omitted.append(name)
-    return {name: entry for name, entry in results.items() if name not in omitted}, sorted(omitted)
+_ENCODE_CHUNK_BYTES = 262144
+_ENCODE_CHUNK_ROWS = 4096
+
+
+def _compact(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+def _encoded_entry(entry: Any, budget: int | None) -> list[bytes] | None:
+    rows = entry.get("rows") if isinstance(entry, dict) else None
+    if not isinstance(rows, list):
+        piece = _compact(entry)
+        return [piece] if budget is None or len(piece) <= budget else None
+    head = _compact({key: value for key, value in entry.items() if key != "rows"})
+    pieces = [head[:-1] + (b',"rows":[' if len(head) > 2 else b'"rows":[')]
+    size = len(pieces[0]) + 2
+    start, step = 0, 1
+    while start < len(rows):
+        chunk = _compact(rows[start : start + step])[1:-1]
+        size += len(chunk) + (1 if start else 0)
+        if budget is not None and size > budget:
+            return None
+        pieces.append(b"," + chunk if start else chunk)
+        start += step
+        step = max(1, min(_ENCODE_CHUNK_ROWS, step * _ENCODE_CHUNK_BYTES // max(len(chunk), 1)))
+    pieces.append(b"]}")
+    return pieces
+
+
+def _encoded_object(members: list[tuple[str, list[bytes]]]) -> list[bytes]:
+    pieces = [b"{"]
+    for index, (key, value) in enumerate(members):
+        pieces.append((b"," if index else b"") + _compact(key) + b":")
+        pieces.extend(value)
+    pieces.append(b"}")
+    return pieces
+
+
+def _wire_size(pieces: list[bytes]) -> int:
+    return sum(len(piece) for piece in pieces)
 
 
 @read_once_per_request
-def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer: dict) -> dict:
-    body = {key: value for key, value in answer.items() if key != "results"}
+def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer: dict) -> bytes:
+    raw = answer.get("results") or {}
+    meta = [(key, [_compact(value)]) for key, value in answer.items() if key != "results"]
     hold = _viewer_hold(ctx)
     if hold:
         from src.artifacts.code_review import hold_error
 
-        held = _refusal(hold_error(hold))
-        return {**body, "results": {}, "refused": dict.fromkeys(answer.get("results") or {}, held), "omitted": []}
+        refused = dict.fromkeys(raw, _refusal(hold_error(hold)))
+        empty = [*meta, ("results", [b"{}"]), ("snapshots", [b"{}"])]
+        return b"".join(_encoded_object([*empty, ("refused", [_compact(refused)]), ("omitted", [b"[]"])]))
     if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
         live.require_person_session(ctx.artifact, ctx.user, request)
-    results: dict[str, dict] = {}
-    refused: dict[str, dict] = {}
+    served: dict[str, dict] = {}
+    refused = {}
     for name, snapshot in live.viewer_snapshots(ctx.artifact, viewer=ctx.user).items():
-        served = _served_snapshot(ctx, name, snapshot)
-        if served is None:
+        entry = _served_snapshot(ctx, name, snapshot)
+        if entry is None:
             refused[name] = _refusal(_no_snapshot(ctx))
         else:
-            results[name] = served
-    results, omitted = _within_bound(results, int(live.limits.get("max_result_bytes") or 0))
-    return {**body, "results": results, "refused": refused, "omitted": omitted}
+            served[name] = entry
+    results = _encoded_object(
+        [(name, _encoded_entry(entry, None) or []) for name, entry in raw.items() if name not in refused]
+    )
+    head = [*meta, ("results", results)]
+    tail = [("refused", [_compact(refused)])]
+    reserved = _encoded_object([*head, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
+    room = int(live.limits.get("max_result_bytes") or 0) - _wire_size(reserved)
+    snapshots: list[bytes] = []
+    omitted: list[str] = []
+    for name in sorted(served, key=lambda n: (served[n].get("row_count") or 0, n)):
+        key = (b"," if snapshots else b"") + _compact(name) + b":"
+        pieces = _encoded_entry(served[name], room - len(key)) if room > len(key) else None
+        if pieces is None:
+            omitted.append(name)
+            continue
+        room -= len(key) + _wire_size(pieces)
+        snapshots += [key, *pieces]
+    omitted.sort()
+    members = [*head, ("snapshots", [b"{", *snapshots, b"}"]), *tail, ("omitted", [_compact(omitted)])]
+    return b"".join(_encoded_object(members))
+
+
+def _data_body(content: bytes) -> Response:
+    response = Response(content, media_type="application/json")
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
 
 
 @router.post("/p/{share_id}/data/refresh", dependencies=[Depends(_require_host_scope)])
@@ -6203,7 +6260,7 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
         if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
         answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
-        return _data_json(_viewer_refresh_answer(request, ctx, live, answer))
+        return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
 
     from src.artifacts.data_approvals import open_manifest
