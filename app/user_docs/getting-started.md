@@ -100,8 +100,8 @@ its address.
 
 | Place | What it is for |
 |---|---|
-| [New chat](/chat) | Start a conversation with {{ brand }}. |
-| [Home](/home) | Your start page: ask a question, pick up recent work and see what needs you today. |
+| [Home](/dashboard) | Ask a question, pick up recent work and see what needs you today. Available when your instance has Home turned on. |
+| [New chat](/chat) | Start a conversation with {{ brand }}. When Home is on, choose **Ask or search** to start a new chat from the navigation. |
 | [Inbox](/inbox) | Everything waiting for you: requests for your approval, finished agent runs and other notifications. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
 | [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
