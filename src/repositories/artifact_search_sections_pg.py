@@ -164,14 +164,15 @@ class ArtifactSearchSectionsPgRepository:
 
     def template_signature(self, fingerprint: str) -> tuple[int, int]:
         with self._engine.connect() as conn:
-            count, newest = conn.execute(
+            count, keys = conn.execute(
                 sa.text(
-                    "SELECT count(*), COALESCE(max(generation), 0) FROM artifact_search_sections "
-                    "WHERE model_fingerprint = :fp AND embedding IS NOT NULL"
+                    "SELECT count(*), COALESCE(sum(hashtextextended("
+                    "artifact_id || '|' || page_id || '|' || ordinal || '|' || generation, 0)::numeric), 0) "
+                    "FROM artifact_search_sections WHERE model_fingerprint = :fp AND embedding IS NOT NULL"
                 ),
                 {"fp": fingerprint},
             ).one()
-        return int(count), int(newest)
+        return int(count), int(keys)
 
     @contextmanager
     def template_lock(self) -> Iterator[bool]:

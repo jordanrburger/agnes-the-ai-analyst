@@ -1471,16 +1471,24 @@ def test_template_detection_runs_again_only_after_the_sections_changed(
         with artifacts_repo().engine.connect() as conn:
             return conn.execute(sa.text("SELECT count(*) FROM artifact_search_sections WHERE template")).scalar_one()
 
-    links._detect_templates(_config())
+    def sweep() -> None:
+        for _ in range(5):
+            result = run_index_job({})
+            assert result["status"] == "swept" and not result["errors"]
+            if not result.get("continued"):
+                return
+        raise AssertionError("the sweep never finished")
+
+    sweep()
     assert flagged() == 8
     with artifacts_repo().engine.begin() as conn:
         conn.execute(sa.text("UPDATE artifact_search_sections SET template = false"))
 
-    links._detect_templates(_config())
+    sweep()
     assert flagged() == 0
 
     _indexed(_create(c, me, "Component E", f"Done|omega{FILLER}", f"Other|plain{FILLER}"))
-    links._detect_templates(_config())
+    sweep()
     assert flagged() == 10
 
     edited = c.post(
@@ -1490,14 +1498,23 @@ def test_template_detection_runs_again_only_after_the_sections_changed(
     )
     assert edited.status_code == 201, edited.text
     _indexed(copies[0])
-    links._detect_templates(_config())
+    sweep()
     assert flagged() == 9
 
     assert c.delete(f"/api/artifacts/{copies[1]}", headers=me).status_code == 204
     run_index_job({"artifact_id": copies[1]})
-    links._detect_templates(_config())
+    sweep()
+    assert flagged() == 4
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_sections SET template = false"))
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET generation = generation - 1 WHERE artifact_id = :i"),
+            {"i": copies[2]},
+        )
+    sweep()
     assert flagged() == 4
 
     monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 4)
-    links._detect_templates(_config())
+    sweep()
     assert flagged() == 0
