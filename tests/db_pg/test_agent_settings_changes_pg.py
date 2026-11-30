@@ -606,7 +606,7 @@ def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
 def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monkeypatch):
     from cryptography.fernet import Fernet
 
-    from src.repositories import agent_schedules_repo, per_user_secrets_repo
+    from src.repositories import agent_schedules_repo, mcp_sources_repo, per_user_secrets_repo
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     world = settings_world
@@ -628,6 +628,19 @@ def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monk
     stale = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
     assert stale.status_code == 409 and stale.json()["detail"]["code"] == "connections_not_ready", stale.text
     per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
+    mcp_sources_repo().upsert(
+        id="src_deals",
+        name="Deals",
+        transport="http",
+        url="https://deals.example.com/mcp",
+        scope="per_user",
+        enabled=False,
+    )
+    disabled = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert disabled.status_code == 409 and "Deals" in disabled.json()["detail"]["message"], disabled.text
+    mcp_sources_repo().upsert(
+        id="src_deals", name="Deals", transport="http", url="https://deals.example.com/mcp", scope="per_user"
+    )
     confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
     assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
 

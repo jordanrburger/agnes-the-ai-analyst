@@ -1266,7 +1266,13 @@ def _refuse_schedule_before_connections_work(
         logger.warning("settings change: connection readiness unreadable for %s", agent.get("id"), exc_info=True)
         return
     if waiting:
-        raise _err(409, "connections_not_ready", connections=waiting)
+        names = ", ".join(item["name"] for item in waiting)
+        raise _err(
+            409,
+            "connections_not_ready",
+            connections=waiting,
+            message=f"The schedule was not added: the agent cannot use {names} until you sign in or get access.",
+        )
 
 
 def _connections_not_working(agent: dict[str, Any], owner: dict[str, Any], source_ids: list[str]) -> list[dict]:
@@ -1278,7 +1284,12 @@ def _connections_not_working(agent: dict[str, Any], owner: dict[str, Any], sourc
     waiting = []
     for source_id in source_ids:
         source = mcp_sources_repo().get(str(source_id))
-        if source is None or (source.get("scope") or "shared").lower() != "per_user":
+        if source is None:
+            continue
+        if source.get("enabled") is False:
+            waiting.append({"source_id": str(source_id), "name": str(source.get("name") or source_id)})
+            continue
+        if (source.get("scope") or "shared").lower() != "per_user":
             continue
         if reachable is None:
             reachable = {str(t["source_id"]) for t in _visible_passthrough_tools(owner)}
