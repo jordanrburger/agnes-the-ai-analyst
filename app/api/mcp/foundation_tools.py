@@ -81,7 +81,6 @@ def _self_call_tls() -> ssl.SSLContext:
 
 current_tool_name: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_tool_name", default=None)
 
-ADMIN_CHANGE_WAIT_TOTAL_S = 240.0
 ADMIN_CHANGE_POLL_S = 25
 ADMIN_CHANGE_POLL_TIMEOUT_S = 35.0
 ADMIN_CHANGE_HEADER = "X-Agnes-Admin-Change"
@@ -90,7 +89,6 @@ _ADMIN_CHANGE_REFUSAL_STATES = {
     "admin_change_expired": "expired",
     "admin_change_failed": "failed",
 }
-_clock = time.monotonic
 
 
 def _is_held_body(response: httpx.Response) -> bool:
@@ -103,25 +101,27 @@ def _is_held_body(response: httpx.Response) -> bool:
     return isinstance(body, dict) and body.get("status") == "admin_change_pending"
 
 
-def _still_pending_response(request: httpx.Request, change_id: str) -> httpx.Response:
+def _waiting_on_card_response(request: httpx.Request, change_id: str) -> httpx.Response:
     from app.chat.admin_changes import HEADER
 
     message = (
-        "Still waiting for the person's decision on the card in the chat; the change has not run. "
-        f"Call admin_change_wait with request id {change_id}."
+        "This admin change waits for the person on a card in this conversation and has not run. "
+        "Do not send it again or look for another way to make it. "
+        f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
+        f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
+        "first, a later message tells you what happened."
     )
     return httpx.Response(
         409,
-        json={"detail": {"code": "admin_change_still_pending", "message": message, "request_id": change_id}},
+        json={"detail": {"code": "admin_change_waiting_on_card", "message": message, "request_id": change_id}},
         headers={HEADER: change_id},
         request=request,
     )
 
 
-class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
-    def __init__(self, inner: httpx.AsyncBaseTransport, *, total_s: float = ADMIN_CHANGE_WAIT_TOTAL_S) -> None:
+class _AdminChangeHeldTransport(httpx.AsyncBaseTransport):
+    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
         self._inner = inner
-        self._total_s = total_s
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         from app.chat.admin_changes import HEADER
@@ -134,23 +134,7 @@ class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
         if not _is_held_body(response):
             return response
         await response.aclose()
-        auth = request.headers.get("Authorization")
-        poll_headers = {"Authorization": auth} if auth else {}
-        poll_url = request.url.copy_with(
-            path=f"/api/chat/admin-changes/{quote(change_id, safe='')}",
-            query=f"wait={ADMIN_CHANGE_POLL_S}".encode(),
-        )
-        timeout = {k: ADMIN_CHANGE_POLL_TIMEOUT_S for k in ("connect", "read", "write", "pool")}
-        deadline = _clock() + self._total_s
-        while True:
-            poll = httpx.Request("GET", poll_url, headers=poll_headers, extensions={"timeout": timeout})
-            last = await self._inner.handle_async_request(poll)
-            await last.aread()
-            if not _is_held_body(last):
-                return last
-            await last.aclose()
-            if _clock() >= deadline:
-                return _still_pending_response(request, change_id)
+        return _waiting_on_card_response(request, change_id)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -182,11 +166,11 @@ def _self_call_client() -> httpx.AsyncClient:
     )
     base = getattr(client, "_transport", None)
     if isinstance(base, httpx.AsyncBaseTransport):
-        client._transport = _AdminChangeWaitTransport(base)
+        client._transport = _AdminChangeHeldTransport(base)
     mounts = getattr(client, "_mounts", None)
     if isinstance(mounts, dict):
         client._mounts = {
-            pattern: _AdminChangeWaitTransport(transport) if transport is not None else None
+            pattern: _AdminChangeHeldTransport(transport) if transport is not None else None
             for pattern, transport in mounts.items()
         }
     return client
@@ -2857,7 +2841,6 @@ _RUNS_EXIST_CACHE: dict[str, float] = {}
 
 
 def _workflow_runs_exist() -> bool:
-    import time
 
     cached = _RUNS_EXIST_CACHE.get("until", 0.0)
     if time.monotonic() < cached:
@@ -5965,7 +5948,10 @@ def register_foundation_tools(
                 if detail.get(key):
                     denied[key] = detail[key]
             return denied
-        return {"status": "denied", "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}"}
+        return {
+            "status": "denied",
+            "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}",
+        }
 
     @tool(read_only=False, idempotent=True)
     async def task_continue(subject_id: str, label: str = "") -> dict:

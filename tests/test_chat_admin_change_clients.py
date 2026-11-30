@@ -8,7 +8,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from app.api.mcp.foundation_tools import _AdminChangeWaitTransport
+from app.api.mcp.foundation_tools import _AdminChangeHeldTransport
 from app.chat.admin_changes import HEADER
 from cli import admin_change_wait
 from cli.client import AgnesTransportError, api_post
@@ -33,19 +33,19 @@ def _fast_clock():
     return lambda: float(next(ticks))
 
 
-def test_the_cli_waits_and_returns_the_real_response(monkeypatch):
-    replies = iter([_json(202, HELD), _json(201, {"id": "d1"})])
-    _route_cli_to(monkeypatch, lambda request: next(replies))
-    assert api_post("/api/admin/memory-domains", json={}).status_code == 201
+def test_the_cli_returns_a_held_change_at_once_and_says_how_to_wait(monkeypatch):
+    calls: list[str] = []
 
+    def handler(request):
+        calls.append(request.method)
+        return _json(202, HELD)
 
-def test_the_cli_refuses_to_report_a_still_pending_change_as_done(monkeypatch):
-    _route_cli_to(monkeypatch, lambda request: _json(202, HELD))
-    monkeypatch.setattr(admin_change_wait, "_clock", _fast_clock())
+    _route_cli_to(monkeypatch, handler)
     with pytest.raises(AgnesTransportError) as raised:
         api_post("/api/admin/memory-domains", json={})
     assert "agnes chat admin-change wait r1" in raised.value.user_message
     assert raised.value.exit_code == 2
+    assert calls == ["POST"]
 
 
 def test_the_wait_command_prints_the_origin_when_it_times_out(monkeypatch):
@@ -75,36 +75,18 @@ async def _post(transport) -> httpx.Response:
         )
 
 
-def _held_then(final_status: int, pending_polls: int = 1):
-    polls = {"n": 0}
+def test_the_tool_transport_answers_a_held_change_at_once_and_never_as_a_success():
+    calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            return _json(202, HELD, {HEADER: "r1"})
-        assert request.headers["Authorization"] == "Bearer t"
-        polls["n"] += 1
-        if polls["n"] <= pending_polls:
-            return _json(202, HELD, {HEADER: "r1"})
-        return _json(final_status, {"id": "d1"}, {HEADER: "r1"})
+        calls.append(request.method)
+        return _json(202, HELD, {HEADER: "r1"})
 
-    return handler
-
-
-def test_the_tool_transport_waits_for_the_outcome():
-    transport = _AdminChangeWaitTransport(httpx.MockTransport(_held_then(201)))
-    response = asyncio.run(_post(transport))
-    assert response.status_code == 201
-    assert json.loads(response.content) == {"id": "d1"}
-
-
-def test_the_tool_transport_never_returns_a_success_when_time_runs_out(monkeypatch):
-    ticks = itertools.count(0, 100)
-    monkeypatch.setattr("app.api.mcp.foundation_tools._clock", lambda: float(next(ticks)))
-    transport = _AdminChangeWaitTransport(httpx.MockTransport(_held_then(201, pending_polls=99)))
-    response = asyncio.run(_post(transport))
+    response = asyncio.run(_post(_AdminChangeHeldTransport(httpx.MockTransport(handler))))
+    assert calls == ["POST"]
     assert response.status_code == 409
     detail = json.loads(response.content)["detail"]
-    assert detail["code"] == "admin_change_still_pending" and "admin_change_wait" in detail["message"]
+    assert detail["code"] == "admin_change_waiting_on_card" and "admin_change_wait" in detail["message"]
     assert "r1" in detail["message"]
 
 
@@ -148,4 +130,48 @@ def test_the_self_call_client_waits_through_an_environment_proxy(monkeypatch):
     client = foundation_tools._self_call_client()
     transports = [client._transport, *(t for t in client._mounts.values() if t is not None)]
     assert len(transports) > 1
-    assert all(isinstance(t, foundation_tools._AdminChangeWaitTransport) for t in transports)
+    assert all(isinstance(t, foundation_tools._AdminChangeHeldTransport) for t in transports)
+
+
+def test_the_next_message_says_what_happened_to_cards_the_agent_waited_on(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat import admin_change_outcomes
+
+    now = datetime.now(UTC)
+
+    def row(change_id: str, state: str, policy: str = "ask", **extra) -> dict:
+        return {
+            "id": change_id,
+            "state": state,
+            "policy": policy,
+            "method": "POST",
+            "route_template": "/api/jobs",
+            "preview": {"summary": f"Run job {change_id}"},
+            "created_at": now - timedelta(minutes=10),
+            "decided_at": now - timedelta(minutes=5),
+            "finished_at": now - timedelta(minutes=5),
+            "expires_at": now + timedelta(minutes=5),
+            "result_status": 202 if state == "executed" else None,
+            **extra,
+        }
+
+    rows = [
+        row("ran", "executed"),
+        row("no", "declined"),
+        row("waiting", "pending"),
+        row("allowed", "executed", policy="allow"),
+        row("old", "declined", finished_at=now - timedelta(days=3), decided_at=now - timedelta(days=3)),
+    ]
+
+    class Repo:
+        def list_for_session(self, session_id, user_id):
+            assert (session_id, user_id) == ("s1", "u1")
+            return rows
+
+    monkeypatch.setattr("src.repositories.chat_admin_changes_repo", lambda: Repo())
+    told, note = admin_change_outcomes.outcomes_turn("s1", "u1", {})
+    assert told == {"ran": "executed", "no": "declined"}
+    assert "Run job ran" in note and "server answered 202" in note and "Run job no" in note
+    assert "waiting" not in told and "allowed" not in note and "old" not in told
+    assert admin_change_outcomes.outcomes_turn("s1", "u1", told) == ({}, "")
