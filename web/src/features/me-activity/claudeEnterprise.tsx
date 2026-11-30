@@ -46,6 +46,8 @@ const METRIC_LABELS: Record<string, string> = {
   claude_code_sessions: 'Claude Code sessions (reference)',
   claude_code_commits: 'Claude Code commits (reference)',
   claude_code_pull_requests: 'Claude Code pull requests (reference)',
+  claude_code_lines_added: 'Claude Code lines added (reference)',
+  claude_code_lines_removed: 'Claude Code lines removed (reference)',
 }
 
 function productLabel(product: string | null | undefined): string {

@@ -94,7 +94,8 @@ the period picked there:
   `claude_enterprise_usage_daily`. Only usage attributed to a person counts;
   service account usage and unattributed usage are left out.
 - **Claude Enterprise (seat) activity**: message, session, commit and pull
-  request counts, from `claude_enterprise_engagement_daily`.
+  request counts and Claude Code lines of code added and removed, from
+  `claude_enterprise_engagement_daily`.
 
 The sections show the rows the table grant and the row rule allow, added up
 without names. With the row rule from the setup above a person sees their own

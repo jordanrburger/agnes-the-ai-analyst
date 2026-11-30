@@ -33,6 +33,8 @@ ENGAGEMENT_METRICS = (
     "claude_code_sessions",
     "claude_code_commits",
     "claude_code_pull_requests",
+    "claude_code_lines_added",
+    "claude_code_lines_removed",
 )
 SCOPE_COLUMNS = ("date", "user_id", "email")
 USAGE_COLUMNS = (*SCOPE_COLUMNS, "actor_type", "product", "total_tokens", "requests")

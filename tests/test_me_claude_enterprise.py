@@ -39,8 +39,15 @@ class FakeAnalytics:
         if day != datetime.now(UTC).date() - timedelta(days=2):
             return []
         return [
-            {"user": {"id": uid, "email_address": email}, "chat_metrics": {"message_count": messages}}
-            for uid, email, messages in (("u1", "analyst@test.com", 3), ("u2", "other@test.com", 40))
+            {
+                "user": {"id": uid, "email_address": email},
+                "chat_metrics": {"message_count": messages},
+                "claude_code_metrics": {"core_metrics": {"lines_of_code": {"added_count": added}}},
+            }
+            for uid, email, messages, added in (
+                ("u1", "analyst@test.com", 3, 120),
+                ("u2", "other@test.com", 40, 0),
+            )
         ]
 
 
@@ -109,7 +116,11 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
 
     grant_table_via_package(conn, ENGAGEMENT, "analyst1", group_name="engagement-readers")
     engagement = read()["engagement"]
-    assert (engagement["people"], engagement["counts"]) == (1, [{"metric": "chat_messages", "value": 3}])
+    assert engagement["people"] == 1
+    assert [(c["metric"], c["value"]) for c in engagement["counts"]] == [
+        ("chat_messages", 3),
+        ("claude_code_lines_added", 120),
+    ]
 
     policy(USAGE, None)
     policy(ENGAGEMENT, f"SELECT * EXCLUDE (email) FROM {ENGAGEMENT}")
@@ -124,7 +135,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     )
     policy(ENGAGEMENT, f'SELECT "date", user_id, email, {listed} FROM {ENGAGEMENT}')
     partly = {count["metric"]: count["value"] for count in read()["engagement"]["counts"]}
-    assert partly == {"chat_messages": 43, "cowork_sessions": None}
+    assert partly == {"chat_messages": 43, "cowork_sessions": None, "claude_code_lines_added": 120}
 
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS BIGINT) AS total_tokens) FROM {USAGE}")
     masks = ", ".join(f"CAST(NULL AS BIGINT) AS {metric}" for metric in ENGAGEMENT_METRICS)
