@@ -15,6 +15,8 @@ TEXT_SUFFIXES = (".md", ".txt", ".tmpl")
 CHECK_FILES = (
     REGISTRY,
     "scripts/ci/prompt_checks.py",
+    "src/prompt_render.py",
+    "app/api/claude_md.py",
     "tests/test_instruction_surface_parity.py",
     ".github/workflows/prompt-checks.yml",
 )
@@ -31,6 +33,13 @@ EXTRA_VARIANTS = (
     },
     {"collections": {"entries": [], "total": 0}},
     {"metrics": {"count": 0, "categories": []}},
+    {"metrics": {"count": 1, "categories": []}},
+    {
+        "collections": {
+            "entries": [{"id": "c", "slug": "c", "name": "C", "description": "d", "source": None, "files": 1}],
+            "total": 5,
+        }
+    },
     {"server": {"url": "https://example.com", "hostname": "example.com", "public_url": ""}},
     {"instance": {"name": "Example", "subtitle": ""}},
     {"has_cli": False, "data_overview": {"shipped": True}},
@@ -57,13 +66,13 @@ def touched_surfaces(changed: list[str], repo: Path = REPO) -> list[str]:
 
 def text_sources(repo: Path = REPO) -> list[str]:
     globs = surface_globs(repo)
-    tracked = git(repo, "ls-files").splitlines()
+    tracked = [path for path in git(repo, "ls-files", "-z").split("\0") if path]
     return sorted(path for path in tracked if path.endswith(TEXT_SUFFIXES) and matches_any(path, globs))
 
 
 def changed_paths(repo: Path, base: str, head: str) -> list[str]:
-    out = git(repo, "diff", "--no-renames", "--name-only", f"{base}...{head}", "--")
-    return [line for line in out.splitlines() if line]
+    out = git(repo, "diff", "-z", "--no-renames", "--name-only", f"{base}...{head}", "--")
+    return [path for path in out.split("\0") if path]
 
 
 def _flag_variants(context: dict) -> list[tuple[str, dict]]:
