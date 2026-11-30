@@ -1241,7 +1241,7 @@ export const ChatPage = ({
   }, [lifecycle, queryClient, topicView, active])
   const mainReadOnOpen = useRef<string | null>(null)
   useEffect(() => {
-    if (!active) mainReadOnOpen.current = null
+    if (!active || mainReadOnOpen.current !== chatId) mainReadOnOpen.current = null
     if (!active || !railRow || document.visibilityState !== 'visible') return
     if (mainReadOnOpen.current === railRow.session_id) return
     mainReadOnOpen.current = railRow.session_id
@@ -1254,7 +1254,7 @@ export const ChatPage = ({
       },
       () => undefined,
     )
-  }, [lifecycle, queryClient, railRow, active])
+  }, [lifecycle, queryClient, railRow, active, chatId])
   const started =
     session.state.items.some(
       (item) =>
