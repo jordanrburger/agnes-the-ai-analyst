@@ -1,17 +1,19 @@
 import { Tabs, TabsContent } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
-import { CodeBlock, AppLink, FactList, Note, StateView, StatusMark } from '../../patterns'
+import { CodeBlock, Note } from '../../patterns'
 import type { ApiClient } from '../../api/client'
+import type { FlowLane } from '../../patterns/flowLayout'
 import type { StepEdit } from './editor/DiagramEditor'
 import type { StatusTone } from '../../patterns/statusWords'
 import { dateTime, durationText } from '../../patterns/moment'
-import { workflowRunHref } from './paths'
+import { PartyMark } from './PartyMark'
 import type { StepDetail, StepTitles } from './present'
 import { QueryRows } from './QueryRows'
 import { queryResultOf } from './queryResult'
 import { agentTextOf, StepAnswer, supportCode } from './RunDetail'
 import { approvalCause, approvalOf, previewOf, stepErrorCode, stepState } from './runs'
 import { StepActivity } from './StepActivity'
+import { StepCardHead } from './StepCardHead'
 import { StepSettingsTab } from './StepSettingsTab'
 import { StepWaitPanel } from './StepWaitPanel'
 import { answerRows } from './taskAnswer'
@@ -20,11 +22,15 @@ import { useNow } from './useNow'
 
 type Tab = 'run' | 'activity' | 'settings'
 
+export interface StepParty {
+  title: string
+  lane?: FlowLane
+}
+
 export interface StepCardProps {
   api: ApiClient
   workflowId: string
   runId: string
-  instance?: boolean | null
   title: string
   kindLabel?: string
   status: { tone: StatusTone; label: string }
@@ -32,8 +38,10 @@ export interface StepCardProps {
   sentBack: boolean
   finished: boolean
   agent?: AgentRunRef
-  from: readonly string[]
-  to: readonly string[]
+  from: readonly StepParty[]
+  to: readonly StepParty[]
+  lane?: FlowLane
+  onClose?: () => void
   does: { text: string; details: StepDetail[] } | undefined
   origins: readonly FieldOrigin[]
   stepKey?: string
@@ -57,7 +65,7 @@ export function instanceLine(step: RunStep, now: Date): string {
     .join(' · ')
 }
 
-function Output({ step, title }: { step: RunStep; title: string }) {
+function outputOf(step: RunStep, title: string): ReactNode {
   const query = queryResultOf(step.output)
   if (query) return <QueryRows result={query} output={step.output} title={title} />
   const answer = answerRows(step.output, agentTextOf(step))
@@ -66,6 +74,40 @@ function Output({ step, title }: { step: RunStep; title: string }) {
   return preview !== null ? (
     <CodeBlock code={preview} label={`Output of ${step.step_path}`} wrap />
   ) : null
+}
+
+function Output({ step, title }: { step: RunStep; title: string }) {
+  const body = outputOf(step, title)
+  if (body === null) return null
+  return (
+    <section
+      aria-label="Output"
+      className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:px-3 tw:pt-2 tw:pb-3"
+    >
+      <span className="tw:text-xs tw:text-muted-foreground">Output</span>
+      {body}
+    </section>
+  )
+}
+
+function Parties({ label, parties }: { label: string; parties: readonly StepParty[] }) {
+  if (parties.length === 0) return null
+  return (
+    <>
+      <dt className="tw:text-muted-foreground">{label}</dt>
+      <dd className="tw:m-0 tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
+        {parties.map((party) => (
+          <span key={party.title} className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5">
+            {party.lane && <PartyMark lane={party.lane} />}
+            {party.lane && <span className="tw:shrink-0">{party.lane.label} ·</span>}
+            <span className="tw:truncate tw:text-muted-foreground" title={party.title}>
+              {party.title}
+            </span>
+          </span>
+        ))}
+      </dd>
+    </>
+  )
 }
 
 function Outcome({ step, title, sentBack }: { step: RunStep; title: string; sentBack: boolean }) {
@@ -99,18 +141,12 @@ function InThisRun({
   finished,
   from,
   to,
-  link,
   waits,
 }: Pick<StepCardProps, 'steps' | 'title' | 'sentBack' | 'finished' | 'from' | 'to'> & {
-  link: ReactNode
   waits?: ReactNode
 }) {
   const now = useNow()
   const last = steps[steps.length - 1]
-  const flow = [
-    ...(from.length > 0 ? [{ label: 'From', value: from.join(', ') }] : []),
-    ...(to.length > 0 ? [{ label: 'To', value: to.join(', ') }] : []),
-  ]
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {last === undefined ? (
@@ -124,14 +160,21 @@ function InThisRun({
           <Output step={last} title={title} />
         </>
       )}
-      {flow.length > 0 && <FactList layout="properties" label="Where it sits" facts={flow} />}
+      {(from.length > 0 || to.length > 0) && (
+        <dl
+          aria-label="Where it sits"
+          className="tw:m-0 tw:grid tw:grid-cols-[3rem_1fr] tw:items-center tw:gap-x-2 tw:gap-y-1.5 tw:border-t tw:border-border tw:pt-2 tw:text-xs"
+        >
+          <Parties label="From" parties={from} />
+          <Parties label="To →" parties={to} />
+        </dl>
+      )}
       {last !== undefined && (
-        <span className="tw:text-sm tw:text-muted-foreground">
+        <span className="tw:text-xs tw:text-muted-foreground">
           {steps.length > 1 ? `Ran ${steps.length} times, showing the latest · ` : ''}
           {instanceLine(last, now)}
         </span>
       )}
-      {link}
     </div>
   )
 }
@@ -140,7 +183,6 @@ export function StepCard({
   api,
   workflowId,
   runId,
-  instance,
   title,
   kindLabel,
   status,
@@ -159,26 +201,33 @@ export function StepCard({
   onChange,
   onOpenTranscript,
   titles,
+  lane,
+  onClose,
 }: StepCardProps) {
   const [wanted, setWanted] = useState<Tab>('run')
   const tab = wanted === 'activity' && !agent ? 'run' : wanted
   const last = steps[steps.length - 1]
   const working = last !== undefined && stepState(last) === 'running'
   const agentName = agent ? (agent.agent_name ?? agent.agent_slug ?? null) : null
+  const who: FlowLane | undefined =
+    lane ??
+    (agent && agentName
+      ? {
+          id: `agent:${agentName}`,
+          label: agentName,
+          subtitle: 'Agent',
+          avatar: agent.agent_slug ?? agentName,
+        }
+      : undefined)
   return (
     <div className="tw:flex tw:flex-col tw:gap-3 tw:text-left">
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-xs tw:text-muted-foreground">
-          {kindLabel && <span>{kindLabel}</span>}
-          <StatusMark {...status} />
-        </div>
-        <span className="tw:text-sm tw:font-semibold tw:wrap-anywhere">{title}</span>
-        {agentName && (
-          <span className="tw:text-xs tw:text-muted-foreground tw:wrap-anywhere">
-            Agent: {agentName}
-          </span>
-        )}
-      </div>
+      <StepCardHead
+        kindLabel={kindLabel}
+        status={status}
+        title={title}
+        lane={who}
+        onClose={onClose}
+      />
       <Tabs
         compact
         rootClassName="tw:gap-3"
@@ -209,9 +258,6 @@ export function StepCard({
                   titles={titles}
                 />
               ) : undefined
-            }
-            link={
-              <AppLink href={workflowRunHref(workflowId, runId, instance)}>Open this run</AppLink>
             }
           />
         </TabsContent>

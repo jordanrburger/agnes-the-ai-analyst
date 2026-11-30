@@ -152,10 +152,10 @@ export const LANE_LABEL_WIDTH = 176
 const LANE_PAD = 14
 const LANE_GAP = 44
 const LANE_TURN = 12
-export const COMPACT_CARD: readonly [number, number] = [128, 42]
+export const COMPACT_CARD: readonly [number, number] = [84, 40]
 export const COMPACT_DOT = 24
-const COMPACT_GROUP_MIN = 128
-const COMPACT_LANE = { label: 200, pad: 6, gap: 26 } as const
+const COMPACT_GROUP_MIN = 200
+const COMPACT_LANE = { label: 160, pad: 7, gap: 14 } as const
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
@@ -243,7 +243,7 @@ export function elkOptions(vertical: boolean, narrow: boolean, compact = false):
     'elk.algorithm': 'layered',
     'elk.direction': vertical ? 'DOWN' : 'RIGHT',
     'elk.edgeRouting': 'ORTHOGONAL',
-    'elk.layered.spacing.nodeNodeBetweenLayers': compact ? '26' : vertical ? '34' : '40',
+    'elk.layered.spacing.nodeNodeBetweenLayers': compact ? '16' : vertical ? '34' : '40',
     'elk.spacing.nodeNode': compact ? '14' : narrow ? '22' : '26',
     'elk.spacing.edgeLabel': '4',
     'elk.layered.spacing.edgeNodeBetweenLayers': '16',

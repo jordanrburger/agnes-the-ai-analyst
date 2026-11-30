@@ -48,6 +48,7 @@ import { readinessByStep, withReadinessMarks } from './readinessMarks'
 import { StepFields } from './StepFields'
 import { StepPanel, stepKindWords, targetKey, type PanelTarget } from './StepPanel'
 import { DesignStepCard } from './DesignStepCard'
+import { CardSave } from '../StepSettingsTab'
 import { headingOf } from './StepFields'
 import { LaneSwitch } from '../LaneSwitch'
 import { runLanes, useLaneMode, viewerOf } from '../runLanes'
@@ -596,8 +597,14 @@ export function useDiagramEditor({
     const who =
       laneMode === 'who' && laned?.rows
         ? laned
-        : runLanes({ mode: 'who', model, definition, viewer: viewerOf(), design: true })
-    if (!who.rows) return null
+        : runLanes({
+            mode: 'who',
+            model,
+            definition,
+            viewer: viewerOf(),
+            design: true,
+            anyShape: true,
+          })
     const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
     return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
   }, [model, definition, instance, laneMode, laned])
@@ -680,6 +687,17 @@ export function useDiagramEditor({
     discard()
   }
   const startsOlder = editor.from < editor.base
+  const requestSave = () => {
+    if (held.size > 0) {
+      setSaveTried(true)
+      toast.warning(
+        `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
+      )
+      return
+    }
+    setSaveError(undefined)
+    setSaving(true)
+  }
   const changing = live && !cardEdit && (editor.dirty || editor.canRedo)
   let body: ReactNode
   if (!model) {
@@ -747,6 +765,20 @@ export function useDiagramEditor({
                 lane={whoLanes?.get(selectedNode)}
                 menu={
                   live && target.kind === 'step' ? structure.stepActions(target.name) : undefined
+                }
+                onClose={() => select(null)}
+                footer={
+                  live ? (
+                    <CardSave
+                      dirty={editor.dirty}
+                      saving={save.isPending}
+                      blocked={saveBlocked}
+                      activator={canActivate ? 'you' : 'the owner'}
+                      runVersion={null}
+                      onSave={requestSave}
+                      onCancel={cancel}
+                    />
+                  ) : undefined
                 }
               >
                 <StepFields {...fieldsOf(target)} />
@@ -823,17 +855,6 @@ export function useDiagramEditor({
     )
   }
 
-  const requestSave = () => {
-    if (held.size > 0) {
-      setSaveTried(true)
-      toast.warning(
-        `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
-      )
-      return
-    }
-    setSaveError(undefined)
-    setSaving(true)
-  }
   const bar = (
     <EditBar
       canUndo={editor.canUndo}
@@ -847,6 +868,7 @@ export function useDiagramEditor({
       onCancel={cancel}
       onSettings={() => select({ kind: 'settings' })}
       onSave={requestSave}
+      commit={!inCard}
     />
   )
 

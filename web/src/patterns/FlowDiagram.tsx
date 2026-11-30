@@ -71,7 +71,7 @@ import { formatNumber } from './numberFormat'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { StateView } from './StateView'
 import { StatusMark } from './StatusMark'
-import { FINISHED_WORD } from './statusWords'
+import { FINISHED_WORD, STATUS_WORDS } from './statusWords'
 import {
   FIT_PADDING,
   MAX_FLOW_NODES,
@@ -670,14 +670,12 @@ interface LinkData extends Record<string, unknown> {
   state?: RunState
 }
 
-const STATE_STROKE: Record<RunState, string> = {
-  done: 'var(--ds-accent-success-ink)',
+const STATE_STROKE: Partial<Record<RunState, string>> = {
   running: 'var(--ds-accent-info-ink)',
   failed: 'var(--ds-accent-danger-ink)',
   needs: 'var(--ds-accent-warn-ink)',
   stopped: 'var(--ds-text-secondary)',
   pending: 'var(--ds-text-muted)',
-  plain: 'var(--ds-text-muted)',
 }
 
 const DROP_STROKE: Record<Exclude<DropMark, undefined>, CSSProperties> = {
@@ -716,7 +714,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
         path={path}
         markerEnd={markerEnd}
         style={{
-          ...(data?.state ? { stroke: STATE_STROKE[data.state] } : {}),
+          ...(data?.state && STATE_STROKE[data.state] ? { stroke: STATE_STROKE[data.state] } : {}),
           ...(data?.state === 'pending' ? { strokeDasharray: '4 4' } : {}),
           ...(data?.reference ? { strokeDasharray: '5 4' } : {}),
           ...(shown && !drop ? { stroke: 'var(--ds-text-secondary)' } : {}),
@@ -1068,7 +1066,9 @@ function toFlow(
             type: MarkerType.ArrowClosed,
             width: 14,
             height: 14,
-            ...(edgeState(edge.to) ? { color: STATE_STROKE[edgeState(edge.to) as RunState] } : {}),
+            ...(STATE_STROKE[edgeState(edge.to) as RunState]
+              ? { color: STATE_STROKE[edgeState(edge.to) as RunState] }
+              : {}),
           },
   }))
   return { nodes, edges }
@@ -1434,7 +1434,6 @@ function Canvas({
           FIT_PADDING,
         ).zoom < MIN_ZOOM))
   const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
-  const banded = compact && layout.lanes !== undefined && !narrow
   const pinned = compact && !narrow
   const floating = pinned && fitsPinned(layout, width)
   useEffect(() => {
@@ -1529,7 +1528,7 @@ function Canvas({
               coveredRight={coveredRight}
               onRoom={compact && !floating ? onCardRoom : undefined}
               still={floating}
-              offset={floating ? belowFlow(layout, selectedId, width) : undefined}
+              align={floating ? cardAlign(layout, selectedId, width) : 'center'}
             />
           ) : null}
         </ReactFlow>
@@ -1546,12 +1545,12 @@ function Canvas({
   )
 }
 
-function belowFlow(layout: FlowLayout, id: string, width: number): number {
+function cardAlign(layout: FlowLayout, id: string, width: number): 'start' | 'end' {
   const node = absolutize(layout.nodes).find((placed) => placed.id === id)
-  if (!node) return CARD_OFFSET
-  const { zoom } = pinnedViewport(layout, width)
-  const rest = (layout.height - node.y - node.height) * zoom
-  return Math.round(rest + (layout.lanes ? 0 : PINNED_PAD) + CARD_OFFSET)
+  if (!node) return 'start'
+  const view = pinnedViewport(layout, width)
+  const left = view.x + node.x * view.zoom
+  return left + CARD_WIDTH + CARD_EDGE <= width ? 'start' : 'end'
 }
 
 function fitsPinned(layout: FlowLayout, width: number): boolean {
@@ -1575,7 +1574,9 @@ function editable(target: EventTarget | null): boolean {
 }
 
 const REVEAL_GAP = 24
-const CARD_OFFSET = 12
+const CARD_OFFSET = 10
+const CARD_WIDTH = 340
+const CARD_EDGE = 16
 const PINNED_PAD = 20
 const OPEN_LAYER =
   '[data-radix-popper-content-wrapper], [role="alertdialog"], [role="dialog"], [role="menu"]'
@@ -1593,14 +1594,14 @@ function SelectedCardView({
   coveredRight,
   onRoom,
   still = false,
-  offset = CARD_OFFSET,
+  align = 'center',
 }: {
   nodeId: string
   card: FlowSelectedCard
   coveredRight: number
   onRoom?: (room: number) => void
   still?: boolean
-  offset?: number
+  align?: 'start' | 'center' | 'end'
 }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -1739,8 +1740,8 @@ function SelectedCardView({
       nodeId={nodeId}
       isVisible
       position={Position.Bottom}
-      offset={offset}
-      align="center"
+      offset={CARD_OFFSET}
+      align={align}
     >
       <div
         ref={ref}
@@ -1807,13 +1808,13 @@ function Legend({ lanes }: { lanes: readonly FlowLane[] }) {
   )
 }
 
-const STATE_ORDER: readonly RunState[] = [
-  'done',
-  'running',
-  'failed',
-  'needs',
-  'stopped',
-  'pending',
+const STATE_KEY: readonly (readonly [RunState, string])[] = [
+  ['done', FINISHED_WORD],
+  ['running', STATUS_WORDS.running],
+  ['failed', STATUS_WORDS.failed],
+  ['needs', STATUS_WORDS['needs-you']],
+  ['stopped', STATUS_WORDS.stopped],
+  ['pending', STATUS_WORDS.scheduled],
 ]
 
 function StateLegend({
@@ -1823,23 +1824,17 @@ function StateLegend({
   nodes: readonly FlowNodeSpec[]
   statuses: Readonly<Record<string, FlowStatus>>
 }) {
-  const words = new Map<RunState, string>()
-  for (const node of nodes) {
-    if (node.shape === 'pill' || node.shape === 'end' || node.shape === 'group') continue
-    if (node.shape === 'slot') continue
-    const status = statuses[node.id]
-    const state = runStateOf(status)
-    if (!words.has(state))
-      words.set(state, state === 'done' ? FINISHED_WORD : (status?.label ?? ''))
-  }
-  const shown = STATE_ORDER.filter((state) => words.get(state))
-  if (shown.length === 0) return null
+  const stopped = nodes.some(
+    (node) =>
+      ['card', 'gate', 'stack'].includes(node.shape) && runStateOf(statuses[node.id]) === 'stopped',
+  )
+  const shown = STATE_KEY.filter(([state]) => state !== 'stopped' || stopped)
   return (
     <div className="flow-diagram__states" aria-hidden>
-      {shown.map((state) => (
+      {shown.map(([state, word]) => (
         <span key={state} className="flow-diagram__state" data-state={state}>
           <span className="flow-diagram__state-swatch" />
-          {words.get(state)}
+          {word}
         </span>
       ))}
     </div>

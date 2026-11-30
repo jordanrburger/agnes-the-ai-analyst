@@ -88,8 +88,8 @@ function renderCard(extra: Partial<StepCardProps> = {}) {
     steps: [STEP],
     sentBack: false,
     finished: true,
-    from: ['Starts'],
-    to: ['Send summary'],
+    from: [{ title: 'Starts' }],
+    to: [{ title: 'Send summary' }],
     does: undefined,
     origins: [],
     onOpenTranscript: vi.fn(),
@@ -118,7 +118,7 @@ describe('StepCard', () => {
     unmount()
     renderCard({ agent: AGENT })
     expect(screen.getByRole('tab', { name: 'Activity' })).toBeTruthy()
-    expect(screen.getByText('Agent: Invoice reader')).toBeTruthy()
+    expect(screen.getByText('Invoice reader')).toBeTruthy()
   })
 
   it('offers Save and Cancel in Step settings only after a field changed, and Cancel restores it', async () => {

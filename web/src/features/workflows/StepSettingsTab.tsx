@@ -7,6 +7,44 @@ import { fieldOriginFacts, ORIGINS_LABEL, type StepDetail } from './present'
 import { stepFacts } from './StepFacts'
 import type { FieldOrigin } from './types'
 
+export function CardSave({
+  dirty,
+  saving,
+  blocked,
+  activator,
+  runVersion,
+  onSave,
+  onCancel,
+}: {
+  dirty: boolean
+  saving: boolean
+  blocked: string | null
+  activator: string
+  runVersion: number | null
+  onSave: () => void
+  onCancel: () => void
+}) {
+  if (!dirty) return null
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2 tw:border-t tw:border-border tw:pt-3">
+      <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+        {`${runVersion !== null ? `This run keeps version ${runVersion}. ` : ''}Saving adds a new version; runs use it once ${activator} ${activator === 'you' ? 'activate' : 'activates'} it.`}
+      </p>
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
+        <Button type="button" variant="invisible" size="small" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="button" size="small" disabledReason={blocked ?? undefined} onClick={onSave}>
+          {saving ? 'Saving…' : 'Save as a new version'}
+        </Button>
+      </div>
+      {blocked !== null && !saving && (
+        <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{blocked}</p>
+      )}
+    </div>
+  )
+}
+
 function EditFooter({
   edit,
   stepKey,
@@ -23,27 +61,15 @@ function EditFooter({
       </p>
     ) : null
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        {`${runVersion !== null ? `This run keeps version ${runVersion}. ` : ''}Saving adds a new version; runs use it once ${edit.activator} ${edit.activator === 'you' ? 'activate' : 'activates'} it.`}
-      </p>
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <Button
-          type="button"
-          size="small"
-          disabledReason={edit.blocked ?? undefined}
-          onClick={edit.save}
-        >
-          {edit.saving ? 'Saving…' : 'Save as a new version'}
-        </Button>
-        <Button type="button" variant="invisible" size="small" onClick={() => edit.cancel(stepKey)}>
-          Cancel
-        </Button>
-      </div>
-      {edit.blocked !== null && !edit.saving && (
-        <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{edit.blocked}</p>
-      )}
-    </div>
+    <CardSave
+      dirty
+      saving={edit.saving}
+      blocked={edit.blocked}
+      activator={edit.activator}
+      runVersion={runVersion}
+      onSave={edit.save}
+      onCancel={() => edit.cancel(stepKey)}
+    />
   )
 }
 

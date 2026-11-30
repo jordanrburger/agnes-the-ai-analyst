@@ -642,13 +642,14 @@ a.flow-diagram__node:focus-visible {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: 416px;
+  width: 340px;
   max-width: calc(100vw - 48px);
-  max-height: min(540px, 70vh);
+  max-height: min(560px, 72vh);
   overflow: auto;
-  padding: 12px 16px 14px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-xl);
+  padding: 12px 14px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius-card);
+  font-size: var(--fs-13, 13px);
   background: var(--ds-surface-float, var(--ds-surface));
   color: var(--ds-text-primary);
   box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
@@ -658,9 +659,9 @@ a.flow-diagram__node:focus-visible {
   --chip-ink: var(--ds-text-secondary);
   --chip-line: var(--ds-border-strong);
   --chip-fill: var(--ds-surface);
-  gap: 6px;
-  padding: 4px 8px;
-  border-color: var(--chip-line);
+  gap: 5px;
+  padding: 0 6px;
+  border: 1.5px solid var(--chip-line);
   border-radius: var(--ds-radius-md);
   background: var(--chip-fill);
   box-shadow: none;
@@ -668,13 +669,23 @@ a.flow-diagram__node:focus-visible {
 
 .flow-diagram__chip[data-state='done'] {
   --chip-ink: var(--ds-accent-success-ink);
-  --chip-line: color-mix(in oklab, var(--ds-accent-success-ink) 45%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='done'][data-lane] {
+  --chip-line: color-mix(in oklab, var(--lane-main) 40%, var(--ds-surface));
+  --chip-fill: color-mix(in oklab, var(--lane-main) 9%, var(--ds-surface));
 }
 
 .flow-diagram__chip[data-state='running'] {
   --chip-ink: var(--ds-accent-info-ink);
   --chip-line: color-mix(in oklab, var(--ds-accent-info-ink) 55%, var(--ds-surface));
   --chip-fill: color-mix(in oklab, var(--ds-accent-info-ink) 7%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='running'][data-lane] {
+  --chip-line: var(--lane-main);
+  --chip-fill: color-mix(in oklab, var(--lane-main) 16%, var(--ds-surface));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--lane-main) 18%, transparent);
 }
 
 .flow-diagram__chip[data-state='failed'] {
@@ -687,6 +698,7 @@ a.flow-diagram__node:focus-visible {
   --chip-ink: var(--ds-accent-warn-ink);
   --chip-line: var(--ds-accent-warn-ink);
   --chip-fill: color-mix(in oklab, var(--ds-accent-warn-ink) 10%, var(--ds-surface));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ds-accent-warn-ink) 16%, transparent);
 }
 
 .flow-diagram__chip[data-state='pending'] {
@@ -697,9 +709,10 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__chip[data-selected] {
+  border-color: var(--chip-line);
   background: var(--chip-fill);
-  border-color: var(--ds-state-selected-line);
-  box-shadow: 0 0 0 1px var(--ds-state-selected-line);
+  outline: 2px solid var(--ds-text-primary);
+  outline-offset: 2px;
 }
 
 .flow-diagram__chip-mark {
@@ -712,8 +725,8 @@ a.flow-diagram__node:focus-visible {
   display: -webkit-box;
   overflow: hidden;
   min-width: 0;
-  font-size: var(--fs-12, 12px);
-  line-height: 15px;
+  font-size: 11.5px;
+  line-height: 14px;
   font-weight: var(--fw-500, 500);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -758,17 +771,19 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__canvas[data-banded] {
-  background: var(--ds-surface);
-  box-shadow: inset 0 0 0 1px var(--ds-border);
+  background: color-mix(in oklab, var(--ds-text-primary) 5%, transparent);
 }
 
 .flow-diagram__chip-lane {
   border-bottom-color: var(--ds-border);
 }
 
-.flow-diagram__chip-lane .flow-diagram__lane-label {
-  border-right: 1px solid var(--ds-border);
-  background: var(--ds-surface-sunken);
+.flow-diagram__chip-lane .flow-diagram__lane-name {
+  font-size: 12.5px;
+}
+
+.flow-diagram__chip-lane .flow-diagram__lane-subtitle {
+  font-size: var(--fs-11, 11px);
 }
 
 .flow-diagram__states {
@@ -816,7 +831,11 @@ a.flow-diagram__node:focus-visible {
   border-style: dashed;
 }
 
-.flow-diagram__canvas[data-floating],
+.flow-diagram__canvas[data-floating] {
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+}
+
 .flow-diagram__canvas[data-floating] .react-flow,
 .flow-diagram__canvas[data-floating] .react-flow__renderer,
 .flow-diagram__canvas[data-floating] .react-flow__viewport {
@@ -842,8 +861,8 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__chip-lane .flow-diagram__lane-label {
-  gap: 10px;
-  padding: 0 14px;
+  gap: 9px;
+  padding: 0 10px 0 14px;
 }
 
 .flow-diagram__chip[data-state='plain'][data-lane] {
@@ -855,12 +874,18 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__chip[data-menu] {
-  padding-right: 26px;
+  padding-right: 6px;
+}
+
+.flow-diagram__chip[data-selected] ~ .flow-diagram__menu {
+  display: none;
 }
 
 .flow-diagram__chip ~ .flow-diagram__menu {
   top: 50%;
   right: 3px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
   transform: translateY(-50%);
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { readBootstrap } from '../../bootstrap'
 import { supportsLaneRows, type FlowLane, type FlowNodeSpec } from '../../patterns/flowLayout'
+import { agentColorFor } from '../../patterns/identityColors'
 import { WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { findBody } from './passes'
 import { describeApproval } from './plain'
@@ -56,7 +57,7 @@ const AGNES: FlowLane = {
   id: 'agnes',
   label: 'Agnes',
   subtitle: 'Data, checks, artifacts',
-  color: 'slate',
+  color: 'teal',
   glyph: 'action',
 }
 const NAME_MAX = 32
@@ -80,6 +81,7 @@ export function runLanes(input: {
   starter?: string | null
   viewer?: { name?: string | null; email?: string | null }
   design?: boolean
+  anyShape?: boolean
 }): RunLanes {
   const { mode, model, definition, steps = [], agentRuns, starter, viewer, design = false } = input
   const mine = new Set(
@@ -91,7 +93,7 @@ export function runLanes(input: {
     mine.has(name.toLowerCase())
       ? { id: 'person:you', label: 'You', color: 'violet', glyph: 'person' }
       : personLane(name, subtitle)
-  if (mode === 'none' || !supportsLaneRows(model.nodes)) {
+  if (mode === 'none' || (!input.anyShape && !supportsLaneRows(model.nodes))) {
     return { rows: false, lanes: [], nodes: model.nodes }
   }
   if (mode === 'kind') {
@@ -127,13 +129,14 @@ export function runLanes(input: {
       const ref = step ? agentRuns?.[step.id] : undefined
       const name = ref?.agent_name ?? ref?.agent_slug ?? resolve(definition, body.agent)
       if (!name) return place(AGNES)
+      const avatar = ref?.agent_slug ?? ref?.agent_id ?? name
       return place({
         id: `agent:${name.toLowerCase()}`,
         label: clip(name, NAME_MAX),
         subtitle: 'Agent',
-        color: 'navy',
+        color: agentColorFor(avatar).name,
         glyph: 'agent',
-        avatar: ref?.agent_slug ?? ref?.agent_id ?? name,
+        avatar,
       })
     }
     if (kind === 'human') {
@@ -153,7 +156,7 @@ export function runLanes(input: {
             id: `connection:${connection.toLowerCase()}`,
             label: clip(connection, NAME_MAX),
             subtitle: 'Connection',
-            color: 'cobalt',
+            color: 'slate',
             glyph: 'plug',
           })
         }
@@ -162,7 +165,11 @@ export function runLanes(input: {
     return place(AGNES)
   }
   const nodes = model.nodes.map((node, index) => ({ ...node, lane: laneFor(node, index) }))
-  return { rows: true, lanes: [...lanes.values()], nodes: slotsFollow(nodes, model) }
+  return {
+    rows: supportsLaneRows(model.nodes),
+    lanes: [...lanes.values()],
+    nodes: slotsFollow(nodes, model),
+  }
 }
 
 function slotsFollow(nodes: FlowNodeSpec[], model: DiagramModel): FlowNodeSpec[] {

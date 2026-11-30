@@ -50,7 +50,6 @@ import { stepsOf } from './editor/ops'
 import { stepTitles, type StepTitles } from './present'
 import { CheckFix } from './ReadinessFix'
 import { ALL_OF, APPROVALS_KEY, READINESS_ALL, RUNS_KEY, RUN_KEY, SHOW_KEY } from './keys'
-import { workflowPage } from './paths'
 import { readinessHref } from './readiness'
 import {
   approvalCause,

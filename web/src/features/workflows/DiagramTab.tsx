@@ -6,7 +6,7 @@ import { FactList, IconButton, LoadFailed, Note, StateView, useNarrow } from '..
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
-import { diagramModel, stepAnchor } from './diagram'
+import { stepAnchor } from './diagram'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
 import { useDesignerSurface, useDesignerView } from './WorkflowDesigner'
 import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './keys'
@@ -26,15 +26,6 @@ import { useHoldBelow } from './editor/holdInPlace'
 import { SavedVersionNote } from './SavedVersionNote'
 import { UndoControl } from './UndoControl'
 import { workflowError } from './errors'
-
-function reveal(anchor: string): void {
-  const row = document.getElementById(anchor)
-  if (!row) return
-  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  row.tabIndex = -1
-  row.focus({ preventScroll: true })
-  row.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
-}
 
 const RECIPIENTS = 'agnes.recipients'
 const NARROW_EDIT =
@@ -78,7 +69,6 @@ export function DiagramTab({
   const router = useRouter()
   const selectId = useId()
   const heldId = useId()
-  const switchHeldId = useId()
   const id = show.artifact_id
   const [saved, setSaved] = useState<number | null>(null)
   const [activating, setActivating] = useState<number | null>(null)
@@ -124,7 +114,6 @@ export function DiagramTab({
   const runParam = typeof search.run === 'string' && search.run !== '' ? search.run : null
   const stepParam = typeof search.step === 'string' && search.step !== '' ? search.step : null
   const fromUrl = false
-  const [selected, setSelected] = useState<string | null>(null)
   const [chosenRun, setChosenRun] = useState<string | null>(null)
   const trashed = show.artifact_status === 'trashed'
   const mayEdit = canEdit && !trashed && head !== null
@@ -138,7 +127,6 @@ export function DiagramTab({
     setYamlStart(null)
     setSaved(next)
     setActivating(activating ? next : null)
-    setSelected(null)
     setPick({ version: next, basis: `${active}:${next}` })
   }
   const designerView = useDesignerView()
@@ -224,27 +212,13 @@ export function DiagramTab({
     () => new Map([...actions].map(([name, action]) => [name, action.title])),
     [actions],
   )
-  const plain = useMemo(
-    () => diagramModel(drawn ?? {}, { appNames, actions }),
-    [drawn, appNames, actions],
-  )
   const steps = useMemo(
     () => (drawn ? summarizeSteps(drawn, { appNames, actionTitles }) : []),
     [drawn, appNames, actionTitles],
   )
-  const open = useCallback(
-    (stepId: string) => {
-      const path = plain.info.get(stepId)?.path
-      if (path === undefined) return
-      setSelected(stepId)
-      reveal(stepAnchor(path))
-    },
-    [plain],
-  )
   const choose = useCallback(
     (next: number, dropRun: boolean) => {
       setPick({ version: next, basis })
-      setSelected(null)
       if (!dropRun) return
       setChosenRun(null)
       const { pathname, searchStr } = router.state.location

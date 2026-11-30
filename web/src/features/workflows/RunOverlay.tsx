@@ -33,7 +33,7 @@ import { LaneSwitch } from './LaneSwitch'
 import { runLanes, useLaneMode, viewerOf } from './runLanes'
 import { isOpen, sentBackSteps } from './runs'
 import type { StepEdit } from './editor/DiagramEditor'
-import { StepCard } from './StepCard'
+import { StepCard, type StepParty } from './StepCard'
 import type {
   AgentRunRef,
   Definition,
@@ -245,7 +245,7 @@ export function RunOverlayDiagram({
   const whoLanes = useMemo(() => {
     if (!model || !definition) return null
     const who =
-      laneMode === 'who' && laned
+      laneMode === 'who' && laned?.rows
         ? laned
         : runLanes({
             mode: 'who',
@@ -255,8 +255,8 @@ export function RunOverlayDiagram({
             agentRuns: pinned?.agent_runs,
             starter: pinned?.initiator_name,
             viewer: viewerOf(),
+            anyShape: true,
           })
-    if (!who.rows) return null
     const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
     return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
   }, [
@@ -285,13 +285,18 @@ export function RunOverlayDiagram({
   const origins = info?.stepKey ? (pinned?.field_origins?.[info.stepKey] ?? []) : []
   const does = info ? described.find((entry) => entry.path === info.path) : undefined
   const sentBack = useMemo(() => sentBackSteps(rootSteps), [rootSteps])
-  const edgeTitles = (side: 'from' | 'to', nodeId: string): string[] => {
+  const edgeParties = (side: 'from' | 'to', nodeId: string): StepParty[] => {
     const other = side === 'from' ? 'to' : 'from'
-    const names = (model?.edges ?? [])
-      .filter((edge) => !edge.reference && edge[other] === nodeId)
-      .map((edge) => model?.nodes.find((n) => n.id === edge[side])?.title)
-      .filter((title): title is string => title !== undefined && title !== '')
-    return [...new Set(names)]
+    const seen = new Set<string>()
+    const out: StepParty[] = []
+    for (const edge of model?.edges ?? []) {
+      if (edge.reference || edge[other] !== nodeId) continue
+      const near = model?.nodes.find((n) => n.id === edge[side])
+      if (!near?.title || seen.has(near.title)) continue
+      seen.add(near.title)
+      out.push({ title: near.title, lane: laneOf(near.id) })
+    }
+    return out
   }
   const last = mine[mine.length - 1]
   const stepKey = info?.stepKey
@@ -306,7 +311,6 @@ export function RunOverlayDiagram({
               api={api}
               workflowId={id}
               runId={runId}
-              instance={show.instance}
               title={node.title}
               kindLabel={node.kindLabel}
               status={statuses[opened] ?? { tone: 'stopped', label: STATUS_WORDS.stopped }}
@@ -314,8 +318,10 @@ export function RunOverlayDiagram({
               sentBack={last !== undefined && sentBack.has(last.id)}
               finished={finished}
               agent={last ? pinned?.agent_runs?.[last.id] : undefined}
-              from={edgeTitles('from', opened)}
-              to={edgeTitles('to', opened)}
+              from={edgeParties('from', opened)}
+              to={edgeParties('to', opened)}
+              lane={laneOf(opened)}
+              onClose={closeCard}
               does={does}
               origins={origins}
               stepKey={stepKey}
