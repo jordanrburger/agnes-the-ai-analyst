@@ -25,7 +25,15 @@ from src.corporate_memory.conflict_owner import (
     owner_words,
     statement_author,
 )
-from src.corporate_memory.conflict_reports import disputed_item_ids, note_version, open_conflict_ids
+from src.corporate_memory.conflict_reports import (
+    added_items,
+    disputed_item_ids,
+    extend,
+    is_held,
+    note_version,
+    open_conflict_ids,
+    shareable,
+)
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
     MAX_STATEMENT_CHARS,
@@ -815,7 +823,8 @@ class _Run:
         domain_ids = set(_domain_ids(decision, signal))
         scope = _proposed_scope(decision, self._author_scope(signal))
         organisation = MemoryReader.organisation()
-        for proposal_id in open_conflict_ids(disputed_item_ids(decision.target_id, decision.conflict_item_ids)):
+        disputed = disputed_item_ids(decision.target_id, decision.conflict_item_ids)
+        for proposal_id in open_conflict_ids(disputed):
             proposal = self.proposals.get(proposal_id, reader=organisation) or {}
             payload = proposal.get("payload") or {}
             if (
@@ -823,17 +832,25 @@ class _Run:
                 or str(payload.get("scope") or ALL) != scope
                 or payload.get("admin_only") is True
                 or payload.get("approved_upstream")
+                or (self.autopilot and not is_held(proposal))
                 or self._withholds_owner_path(proposal_id, signal)
             ):
                 continue
+            extra = added_items(proposal, disputed)
+            if extra is None:
+                continue
             known = {e.get("user_id") for e in proposal.get("evidence") or [] if e.get("user_id")}
-            if self._attach(proposal_id, signal):
-                if signal.get("user_id") not in known and note_version(
-                    proposal_id, decision.statement, signal.get("user_id")
-                ):
-                    self.stats["conflict_versions"] += 1
-                self.stats["joined_conflicts"] += 1
-                return True
+            if not self._attach(proposal_id, signal):
+                continue
+            extend(proposal, extra)
+            if (
+                signal.get("user_id") not in known
+                and shareable([_evidence(signal)])
+                and note_version(proposal, decision.statement, signal.get("user_id"))
+            ):
+                self.stats["conflict_versions"] += 1
+            self.stats["joined_conflicts"] += 1
+            return True
         return False
 
     def _joins_open_conflict(self, proposal_id: str | None, signal: dict) -> bool:
@@ -841,6 +858,8 @@ class _Run:
             return False
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         if proposal.get("status") not in OPEN_STATUSES or not is_conflict(proposal):
+            return False
+        if self.autopilot and not is_held(proposal):
             return False
         if not self._attach(proposal_id, {**signal, ROUTED_AS_MEMORY_KEY: True}):
             return False

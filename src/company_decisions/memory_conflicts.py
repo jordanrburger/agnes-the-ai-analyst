@@ -219,13 +219,16 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
 
 def _fileable(proposal: dict[str, Any] | None) -> bool:
     from src.corporate_memory.conflict_owner import is_conflict
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
+    payload = (proposal or {}).get("payload") or {}
     return (
         proposal is not None
         and proposal.get("status") in OPEN_STATUSES
-        and (proposal.get("payload") or {}).get("admin_only") is not True
+        and payload.get("admin_only") is not True
         and is_conflict(proposal)
+        and (bool(payload.get(SCREENED_KEY)) or not autopilot())
     )
 
 

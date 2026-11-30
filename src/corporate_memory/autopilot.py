@@ -243,8 +243,10 @@ def _disputed_active(proposal: dict[str, Any]) -> bool:
     items = memory_items_repo()
     found = (items.get(i, reader=MemoryReader.organisation()) for i in contradicted_item_ids(proposal))
     target = _target(proposal)
-    return target is not None and target.get("status") == "active" and any(
-        i is not None and i.get("status") == "active" for i in found
+    return (
+        target is not None
+        and target.get("status") == "active"
+        and any(i is not None and i.get("status") == "active" for i in found)
     )
 
 
@@ -252,9 +254,7 @@ def _reject(proposal: dict[str, Any], reason: str, done: Callable[..., Settled])
     from src.corporate_memory.review import ReviewError, decide
 
     try:
-        decide(
-            str(proposal["id"]), decision="reject", actor_id=AUTOPILOT_ACTOR, note=reason, policy_decision="auto"
-        )
+        decide(str(proposal["id"]), decision="reject", actor_id=AUTOPILOT_ACTOR, note=reason, policy_decision="auto")
     except ReviewError as exc:
         logger.info("brain autopilot: contradiction %s not dropped: %s", proposal["id"], exc.code)
         return done("skipped", exc.code)
@@ -264,22 +264,18 @@ def _reject(proposal: dict[str, Any], reason: str, done: Callable[..., Settled])
 
 
 def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..., Settled]) -> Settled:
-    from src.company_decisions.memory_conflicts import file_for_proposal, question_key_for
+    from src.company_decisions.memory_conflicts import file_for_proposal
     from src.corporate_memory.ai_judge import screen_conflict
-    from src.corporate_memory.conflict_reports import SCREENED_KEY
-    from src.repositories import decision_requests_repo, improvement_proposals_repo
+    from src.corporate_memory.conflict_reports import SCREENED_KEY, is_held
+    from src.repositories import improvement_proposals_repo
 
     proposal_id = str(proposal["id"])
-    payload = proposal.get("payload") or {}
-    filed = decision_requests_repo().find_open_for_key(question_key_for(proposal_id))
-    if filed is None and not payload.get(SCREENED_KEY):
+    if not is_held(proposal):
         if not _disputed_active(proposal):
             return _reject(proposal, GONE_NOTE, done)
         if not any(row.get("withdrawn_at") is None for row in proposal.get("evidence") or []):
             return done("skipped", "no visible evidence yet")
-        verdict = screen_conflict(
-            judging.model(), proposal, target=_target(proposal), timeout_s=JUDGE_TIMEOUT_SECONDS
-        )
+        verdict = screen_conflict(judging.model(), proposal, target=_target(proposal), timeout_s=JUDGE_TIMEOUT_SECONDS)
         if verdict is None:
             return done("error", "the model gave no usable answer; the next sweep retries")
         if not verdict.approve:
@@ -396,8 +392,8 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
 
     if not autopilot_on():
         return {"status": "skipped", "reason": "brain_autopilot off"}
-    repaired = repair_misrouted(AUTOPILOT_ACTOR)
     judging = Judging(extractor=extractor)
+    repaired = repair_misrouted(AUTOPILOT_ACTOR, lambda proposal_id: settle_quietly(proposal_id, judging))
     judged = 0
     remaining = 0
     ids = open_memory_proposal_ids()
