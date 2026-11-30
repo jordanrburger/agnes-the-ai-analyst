@@ -14,7 +14,7 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   cap: 'Earlier read',
 }
 
-const SHOWN_SOURCES = 6
+const SCROLL_AFTER = 8
 
 const SourceLine = ({ source }: { source: OutsideSource }) => {
   const kind = KIND_WORDS[source.kind] ?? 'Outside source'
@@ -53,14 +53,16 @@ export const OutsideContentBanner = ({
           ? {
               summary: `What it read: ${pluralize(count, 'source')}`,
               body: (
-                <>
-                  {state.sources.slice(-SHOWN_SOURCES).map((source, index) => (
+                <div
+                  className="tw:max-h-48 tw:overflow-y-auto"
+                  role="region"
+                  aria-label="Sources this conversation read"
+                  tabIndex={count > SCROLL_AFTER ? 0 : undefined}
+                >
+                  {state.sources.map((source, index) => (
                     <SourceLine key={`${source.kind}:${source.label}:${index}`} source={source} />
                   ))}
-                  {count > SHOWN_SOURCES && (
-                    <div>{`and ${pluralize(count - SHOWN_SOURCES, 'earlier source')}`}</div>
-                  )}
-                </>
+                </div>
               ),
             }
           : undefined
