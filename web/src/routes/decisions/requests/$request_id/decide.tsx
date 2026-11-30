@@ -3,6 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { ApiError } from '../../../../api/errors'
 import { decisionsApi } from '../../../../features/decisions/api'
+import {
+  conflictOptions,
+  conflictSides,
+  type ConflictSides,
+} from '../../../../features/decisions/ConflictChoice'
 import { deciderField } from '../../../../features/decisions/decider'
 import { forSomeoneElse } from '../../../../features/decisions/form'
 import {
@@ -24,7 +29,6 @@ export const Route = createFileRoute('/decisions/requests/$request_id/decide')({
 
 const RECORD = 'record'
 const LINK = 'link'
-const MEMORY_CONFLICT = 'memory_conflict'
 const REVIEW_DATE = { regex: '^\\d{4}-\\d{2}-\\d{2}$', message: 'Use a date like 2027-01-31.' }
 
 interface FormData {
@@ -35,38 +39,6 @@ interface FormData {
 function optional(value: unknown): string | null {
   const trimmed = String(value ?? '').trim()
   return trimmed === '' ? null : trimmed
-}
-
-function isConflict(request: DecisionRequest): boolean {
-  return request.origin === MEMORY_CONFLICT
-}
-
-function conflictFields(request: DecisionRequest): FormSection['fields'] {
-  if (!isConflict(request)) return []
-  return [
-    ...request.readings.map((reading, index) => ({
-      kind: 'readonly' as const,
-      name: `reading_${index}`,
-      label: String(reading.label ?? ''),
-      value: String(reading.statement ?? ''),
-    })),
-    {
-      kind: 'select',
-      name: 'memory_conflict_choice',
-      label: 'Company memory keeps',
-      required: true,
-      options: [
-        { value: 'new', label: 'The newer statement' },
-        { value: 'current', label: 'What company memory says now' },
-      ],
-      help: 'The newer statement replaces the item in company memory; keeping what company memory says now rejects the change. The chosen statement becomes the decision, and either way the item stops being disputed.',
-    },
-  ]
-}
-
-function conflictChoice(values: FormValues): DecisionRequestDecideInput {
-  const choice = values.memory_conflict_choice
-  return choice === 'new' || choice === 'current' ? { memory_conflict_choice: choice } : {}
 }
 
 function decidedText(result: DecisionRequestDecided): string {
@@ -105,18 +77,7 @@ function DecideRequestRoute() {
     retry: false,
   })
 
-  const submit = async (values: FormValues) => {
-    const body: DecisionRequestDecideInput =
-      values.mode === LINK
-        ? { link_decision_id: String(values.link_decision_id ?? ''), ...conflictChoice(values) }
-        : {
-            title: String(values.title ?? '').trim(),
-            statement: optional(values.statement),
-            rationale: optional(values.rationale),
-            decided_by_user_id: optional(values.decided_by_user_id),
-            review_by: optional(values.review_by),
-            ...conflictChoice(values),
-          }
+  const send = async (body: DecisionRequestDecideInput) => {
     let result: DecisionRequestDecided
     try {
       result = await client.decide(requestId, body)
@@ -130,6 +91,52 @@ function DecideRequestRoute() {
     await navigate({ to: requestPath(requestId), ignoreBlocker: true })
   }
 
+  const submit = (values: FormValues) =>
+    send(
+      values.mode === LINK
+        ? { link_decision_id: String(values.link_decision_id ?? '') }
+        : {
+            title: String(values.title ?? '').trim(),
+            statement: optional(values.statement),
+            rationale: optional(values.rationale),
+            decided_by_user_id: optional(values.decided_by_user_id),
+            review_by: optional(values.review_by),
+          },
+    )
+
+  const settle = (values: FormValues) =>
+    send({
+      memory_conflict_choice: values.memory_conflict_choice === 'new' ? 'new' : 'current',
+      rationale: optional(values.rationale),
+    })
+
+  const conflictSection = (data: FormData, sides: ConflictSides): FormSection => ({
+    id: 'settle',
+    title: 'Settle it',
+    fields: [
+      {
+        kind: 'choice',
+        name: 'memory_conflict_choice',
+        label: 'Which statement is right',
+        required: true,
+        requiredMessage: 'Pick one of the two statements.',
+        layout: 'columns',
+        disabled: !data.request.can_decide,
+        options: conflictOptions(sides),
+      },
+      {
+        kind: 'multiline',
+        name: 'rationale',
+        label: 'Why (optional)',
+        maxLength: 4000,
+      },
+    ],
+    values: { memory_conflict_choice: '', rationale: '' },
+    submitLabel: 'Confirm',
+    submitDisabled: !data.request.can_decide,
+    onSubmit: settle,
+  })
+
   const recording = (values: FormValues) => values.mode !== LINK
 
   const section = (data: FormData): FormSection => ({
@@ -137,7 +144,6 @@ function DecideRequestRoute() {
     title: 'Decision',
     fields: [
       { kind: 'readonly', name: 'question', label: 'Question', value: data.request.question },
-      ...conflictFields(data.request),
       {
         kind: 'select',
         name: 'mode',
@@ -145,7 +151,7 @@ function DecideRequestRoute() {
         required: true,
         options: [
           { value: RECORD, label: 'A new decision' },
-          ...(data.active.length > 0 && !isConflict(data.request)
+          ...(data.active.length > 0
             ? [{ value: LINK, label: 'A decision that already exists' }]
             : []),
         ],
@@ -173,7 +179,7 @@ function DecideRequestRoute() {
         label: 'Statement',
         required: true,
         maxLength: 2000,
-        visibleWhen: (values) => recording(values) && !isConflict(data.request),
+        visibleWhen: recording,
         help: 'What was decided, phrased so an agent can follow it.',
       },
       {
@@ -184,7 +190,7 @@ function DecideRequestRoute() {
         visibleWhen: recording,
       },
       deciderField(decisions, bootstrap.user, {
-        visibleWhen: (values) => recording(values) && !isConflict(data.request),
+        visibleWhen: recording,
         help: 'Someone else decided it? Pick them; the decision stays pending, and the request open, until they confirm.',
         areaOf: () => data.request.domain_id ?? undefined,
       }),
@@ -206,10 +212,9 @@ function DecideRequestRoute() {
       rationale: '',
       decided_by_user_id: bootstrap.user.id ?? '',
       review_by: '',
-      memory_conflict_choice: '',
     },
     submitLabel: 'Decide',
-    submitDisabled: !data.request.can_decide,
+    submitDisabled: !data.request.can_decide || data.request.origin === 'memory_conflict',
     submitConfirm: (values) =>
       values.mode === LINK
         ? {
@@ -234,20 +239,41 @@ function DecideRequestRoute() {
   return (
     <FormPage<FormData>
       query={query}
-      header={(data) => ({
-        eyebrow: 'Decision request',
-        title: 'Decide this request',
-        subtitle: 'Record the decision it asks for, or answer it with one that already exists.',
-        back: { href: requestPath(data.request.id), label: data.request.question },
-      })}
+      header={(data) => {
+        const sides = conflictSides(data.request)
+        return sides
+          ? {
+              eyebrow: 'Contradiction in the Brain',
+              title: sides.question,
+              subtitle: 'The one you pick is what every agent uses from then on.',
+              back: { href: requestPath(data.request.id), label: 'The request' },
+            }
+          : {
+              eyebrow: 'Decision request',
+              title: 'Decide this request',
+              subtitle:
+                'Record the decision it asks for, or answer it with one that already exists.',
+              back: { href: requestPath(data.request.id), label: data.request.question },
+            }
+      }}
       notes={(data) =>
-        !data.request.can_decide && (
+        data.request.origin === 'memory_conflict' && !conflictSides(data.request) ? (
           <Note tone="warn">
-            This request is closed, waiting for a decider, or outside the domains you decide for.
+            What the Brain held for this contradiction has changed since it was asked, so it can no
+            longer be settled here. Go back to the request and reload it.
           </Note>
+        ) : (
+          !data.request.can_decide && (
+            <Note tone="warn">
+              This request is closed, waiting for a decider, or outside the domains you decide for.
+            </Note>
+          )
         )
       }
-      sections={(data) => [section(data)]}
+      sections={(data) => {
+        const sides = conflictSides(data.request)
+        return [sides ? conflictSection(data, sides) : section(data)]
+      }}
       loading="Loading the request"
       failed={
         query.error instanceof ApiError &&
