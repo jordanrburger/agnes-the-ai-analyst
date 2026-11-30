@@ -1690,14 +1690,14 @@ function SelectedCardView({
   }, [nodeId])
   useEffect(() => {
     if (!still) return
-    const onDown = (event: PointerEvent) => {
+    const onOutside = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (!target || ref.current?.contains(target)) return
+      if (!target || !target.isConnected || ref.current?.contains(target)) return
       if (target.closest('.react-flow') || target.closest(OTHER_LAYER)) return
       closeRef.current()
     }
-    document.addEventListener('pointerdown', onDown)
-    return () => document.removeEventListener('pointerdown', onDown)
+    document.addEventListener('click', onOutside)
+    return () => document.removeEventListener('click', onOutside)
   }, [still])
   useEffect(() => {
     const el = ref.current
