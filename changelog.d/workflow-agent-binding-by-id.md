@@ -1,2 +1,0 @@
-### Fixed
-- **Workflows**: a workflow that binds one of its owner's agents by the agent's id, as the workflow designer sometimes writes it, now activates and runs like one bound by the slug; before, the designer's own check passed it and activation refused it with "no agent … exists for this owner". An id still reaches only the owner's own agents: another person's agent, a deleted agent or a copy made for a lent agent stays refused. The designer is told to bind agents by slug.

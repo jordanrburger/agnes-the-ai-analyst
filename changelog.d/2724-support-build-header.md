@@ -1,2 +1,0 @@
-### Changed
-- **Every call to the support intake now names the build the instance runs.** The sender adds `X-Agnes-Build: <build_tag>`, the value `/api/version` reports as `build_tag`, to every request, the `changes` pull included, so the support intake learns which build a private-network instance runs. No header while the tag is empty, `unknown` or not a plain tag. A support intake that does not read it ignores it, so the two sides deploy in any order and the contract version stays 1.

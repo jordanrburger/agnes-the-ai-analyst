@@ -1,2 +1,0 @@
-### Added
-- **`agnes admin search-models check` tells an admin whether the search models answer, before `better_search` goes on.** The server calls the saved embedding model (and the re-ranking model, when set) once with a sample text and reports `ok`, `slow`, `failed` with the reason, or `off` per model, including a vector length that differs from `search.embeddings.dimensions`. REST: `GET /api/admin/search/check`. See `docs/CONFIGURATION.md`.

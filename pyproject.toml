@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "2026.48.0"
+version = "2026.49.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -543,4 +543,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "50e207b358cded2c0893528fe72503c3a0e1c43be830137d4beadf844b39733c"
+released_changelog_sha256 = "9f456c5ba90a55ebb41689dfcbc1ed512cbc2b1da01e1cedb13ba4b046d839fe"

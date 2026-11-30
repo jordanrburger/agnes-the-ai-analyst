@@ -1,2 +1,0 @@
-### Internal
-- **Artifact search sections can hold the vectors of two built-in models side by side.** The primary key of `artifact_search_sections` now includes the model fingerprint. While an instance moves to another built-in model, the index job builds the new model's section vectors without deleting the serving ones, queries keep using the serving model, and the vectors of the previous model are removed in bounded steps after the switch. Nothing changes while the transition is off.

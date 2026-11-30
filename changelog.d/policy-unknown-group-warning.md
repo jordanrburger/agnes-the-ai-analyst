@@ -1,2 +1,0 @@
-### Added
-- **Admin → Tables warns when a table access policy names a group that does not exist.** A policy that compares `$user_groups` with a group key the instance does not have (a typo, or a label where the key such as `okta:<id>` is needed) gives that audience no rows. Saving still works; the save response and the registry list carry `policy_unknown_groups`, and Tables shows one notice listing the tables and group names. See `docs/table-access-policies.md`.

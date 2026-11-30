@@ -1,3 +1,0 @@
-### Changed
-
-- Behind the new `agent_opens_ready` switch (off by default), a new agent opens its conversation with its greeting and is ready to use, wherever it was made: it no longer asks what to do and what to check before acting with the 1–4 / S choices. A check-before rule the person states while creating the agent is saved on it, and can be set later in its chat or on its page. An agent still waiting for its setup answers stops asking them. A card that waits only because the person never chose an approval level now says that Always ask is the default instead of "You chose to approve every change".

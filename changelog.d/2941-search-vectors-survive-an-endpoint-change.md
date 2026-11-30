@@ -1,2 +1,0 @@
-### Changed
-- **Moving between the GPU endpoint and the built-in model no longer re-indexes artifacts.** The label stored with each artifact vector contained the endpoint address, so removing `search.embeddings.url`, setting it, or pointing it at another address made every stored vector stale and embedded the whole corpus again, although the model was the same. The label now holds the model, the vector length and the revision only, and an upgrade rewrites the labels already stored. Changing the model, the vector length or `search.embeddings.model_revision` still re-indexes.

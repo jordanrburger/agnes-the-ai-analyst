@@ -1,2 +1,0 @@
-### Added
-- **The fleet export says how long a new source takes to reach a first graph answer.** A new `graph_onboarding` table, one row per kind of source connection: when it was connected, when its first successful extraction started and finished, when its first claim appeared, when the graph was first used, and how many configuration changes people made before that first use. Timestamps and one count; no connection, collection or person name leaves the instance. See `app/user_docs/ops-export.md`.

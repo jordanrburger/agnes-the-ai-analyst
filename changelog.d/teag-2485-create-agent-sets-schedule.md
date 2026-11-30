@@ -1,3 +1,0 @@
-### Fixed
-
-- Creating an agent from chat now also sets the schedule and the other settings the person asked for on the new agent in the same answer, applied or shown as a card by their approval level, instead of sending them to the new agent's chat. A schedule with no time gets a default (weekly Monday 09:00, daily 09:00, monthly the 1st at 09:00, in the person's time zone; where the schedule is stored in UTC and 09:00 on the 1st is still the previous month there, more than nine hours ahead of UTC, the monthly default is the 2nd at 09:00 and the answer names that day; a schedule kept in its own time zone stays on the 1st), and anything that could not be given to the agent is named in one line.

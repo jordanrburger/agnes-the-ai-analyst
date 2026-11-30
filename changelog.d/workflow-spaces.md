@@ -1,2 +1,0 @@
-### Added
-- **Workflows can be grouped in Spaces.** Add a workflow to a Space, or take it out, with **Add to space…** in its ⋯ menu or Quick look panel, the same picker Artifacts use. The Spaces that hold workflows show above the Workflows list as folders with a workflow count, and a click narrows the list to that Space. The workflow list API returns each workflow's visible `spaces` and a `spaces_enabled` flag.

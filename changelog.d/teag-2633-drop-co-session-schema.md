@@ -1,2 +1,0 @@
-### Internal
-- **Postgres drops the co-drive schema.** Migration `0640_drop_co_sessions` removes the `chat_session_participants` table and the `chat_sessions.is_co_session` column, which nothing has read or written since the co-drive endpoints were removed. Its downgrade recreates both empty. The C4 figures are re-rendered from the current model and the `SessionFlow` TLA+ model loses the invite path.
