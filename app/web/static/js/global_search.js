@@ -462,7 +462,7 @@
     const out = [];
     ((data && data.sections) || []).forEach((section) => {
       if (!section || !section.label) return;
-      (section.items || []).concat(section.more || []).forEach((page) => {
+      (section.items || []).forEach((page) => {
         if (!page || !page.label || !page.href) return;
         out.push({
           label: section.label + " › " + page.label,

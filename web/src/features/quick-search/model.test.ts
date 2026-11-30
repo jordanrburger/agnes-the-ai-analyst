@@ -129,7 +129,7 @@ describe('quick search', () => {
 })
 
 describe('pageItems', () => {
-  it('lists every page of an app menu section, the menu name as context', () => {
+  it('lists the pages of an app menu section, the menu name as context', () => {
     const page = (tab: string, label: string) => ({
       tab_id: tab,
       label,
@@ -151,9 +151,8 @@ describe('pageItems', () => {
     })
     expect(items.map((item) => [item.title, item.sub, item.href])).toEqual([
       ['Income statement', 'Financial · Finance app', '/apps/view/finance?tab=income'],
-      ['Manual adjustments', 'Financial · Finance app', '/apps/view/finance?tab=adjust'],
     ])
-    const groups = quickGroups('manual', { agents: [], conversations: [], pages: items }, [])
+    const groups = quickGroups('income', { agents: [], conversations: [], pages: items }, [])
     expect(groups.map((group) => [group.label, group.items.length])).toEqual([['Pages', 1]])
   })
 })

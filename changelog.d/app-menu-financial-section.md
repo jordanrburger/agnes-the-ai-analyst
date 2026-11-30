@@ -14,15 +14,15 @@
   itself, so there is no blank frame; Agnes reloads the frame only if the app doesn't report the
   new page within 1.5 seconds. Back and Forward step through the pages without reloads too.
 - **The left-menu section works in every sidebar state.** Expanded, its pages are text rows
-  under the section name and a last "More pages…" row opens the app's other pages, so no page
-  is a dead end; folding the section keeps the current page visible under its name. With the
+  under the section name, exactly the pages the admin chose; folding the section keeps the
+  current page visible under its name, and an app page outside the section shows as the
+  current row only while it is open. With the
   sidebar collapsed, the section is one icon that opens its pages (click or keyboard), marked
   current on any of them. On a phone the section flows with the menu, which opens at the
   current page. A page that only repeats a listed one (same screen, another view of it) marks
   that page instead of showing separately. `GET /api/app-menu` returns the other pages as
   `more` and the repeats as each item's `aliases`.
-- **Search (⌘K) finds an app's pages** from its left-menu section, including the ones under
-  More pages.
+- **Search (⌘K) finds the pages** in an app's left-menu section.
 - **"Skip to Ask Agnes"** jumps from the page header straight to the Ask box under an app.
 
 ### Changed
@@ -30,7 +30,7 @@
   section doesn't list.
 - **The Left menu settings say who will actually see the section** (everyone, the shared groups,
   or, for a private app, only its owner, collaborators and admins), that hidden pins come back
-  when the section is removed, and how many pages stay under More pages.
+  when the section is removed, and how many pages stay off the menu.
 - **Pin to menu explains pages already in a section** and lets you unpin an older pin the
   section now hides. The header menu item for the app's settings is called "App settings".
 - **The Ask bar keeps the page it's about visible as a chip once you start typing.**

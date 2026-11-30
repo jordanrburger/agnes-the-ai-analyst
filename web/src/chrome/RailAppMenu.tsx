@@ -85,12 +85,6 @@ function pageMenuItems(
   })
 }
 
-function morePages(section: AppMenuSection, pathname: string, searchStr: string) {
-  const more = section.more ?? []
-  if (more.length === 0) return null
-  return pageMenuItems(section, more, pathname, searchStr)
-}
-
 function RailAppMenuButton({
   section,
   pathname,
@@ -102,13 +96,9 @@ function RailAppMenuButton({
 }) {
   const pages = [...section.items, ...(section.more ?? [])]
   const on = pages.some((item) => itemIsActive(section, item, pathname, searchStr))
-  const every = morePages(section, pathname, searchStr)
-  const items: OverflowMenuItem[] = [
-    ...pageMenuItems(section, section.items, pathname, searchStr).map((item, index) =>
-      index === 0 ? { ...item, heading: section.label } : item,
-    ),
-    ...(every ? [{ label: 'More pages', items: every, separator: true }] : []),
-  ]
+  const items: OverflowMenuItem[] = pageMenuItems(section, section.items, pathname, searchStr).map(
+    (item, index) => (index === 0 ? { ...item, heading: section.label } : item),
+  )
   return (
     <div className="rail-nav rail-app-menu-button" data-app-menu={section.app_slug}>
       <OverflowMenu
@@ -165,7 +155,6 @@ function RailAppMenuSection({
     : elsewhere
       ? [...section.items, elsewhere]
       : section.items
-  const every = morePages(section, pathname, searchStr)
   return (
     <div
       className={`rail-nav rail-nav-pinned rail-chatsec rail-app-menu${collapsed ? ' is-collapsed' : ''}`}
@@ -210,24 +199,6 @@ function RailAppMenuSection({
             </AppLink>
           )
         })}
-        {!collapsed && every && (
-          <OverflowMenu
-            label={`More ${section.label} pages`}
-            items={every}
-            side="right"
-            align="start"
-            trigger={
-              <button
-                type="button"
-                className="rail-i rail-app-menu-item rail-app-menu-more"
-                data-app-menu-more={section.app_slug}
-              >
-                <span className="rail-app-menu-indent" aria-hidden="true" />
-                <span className="rail-i-label">More pages…</span>
-              </button>
-            }
-          />
-        )}
       </div>
     </div>
   )

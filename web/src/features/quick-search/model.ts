@@ -72,7 +72,7 @@ export const agentItems = (sources: QuickSources): QuickItem[] =>
 
 export const pageItems = (sources: QuickSources): QuickItem[] =>
   (sources.pages ?? []).flatMap((section) =>
-    [...section.items, ...(section.more ?? [])].map((page) => ({
+    section.items.map((page) => ({
       kind: 'page' as const,
       key: `page:${section.app_slug}:${page.tab_id}`,
       title: page.label,

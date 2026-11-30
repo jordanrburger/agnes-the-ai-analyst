@@ -27,16 +27,17 @@ afterEach(() => {
 })
 
 describe('RailAppMenu', () => {
-  it('lists the pages as text rows, marks the current one and offers the other pages', async () => {
+  it('lists only the chosen pages as text rows and marks the current one', () => {
     render(<RailAppMenu sections={[financial]} iconMode={false} {...at('cash')} />)
     const group = screen.getByRole('group', { name: 'Financial' })
     const current = within(group).getByRole('link', { name: 'Cash flow' })
     expect(current).toHaveAttribute('aria-current', 'page')
-    expect(within(group).getByRole('link', { name: 'Income statement' })).not.toHaveAttribute(
-      'aria-current',
-    )
-    await userEvent.click(within(group).getByRole('button', { name: 'More pages…' }))
-    expect(await screen.findByRole('menuitem', { name: 'Signals' })).toBeInTheDocument()
+    expect(
+      within(group)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Income statement', 'Cash flow'])
+    expect(within(group).queryByRole('button', { name: /More pages/ })).toBeNull()
   })
 
   it('keeps the current page visible when the section is folded', async () => {
@@ -48,7 +49,6 @@ describe('RailAppMenu', () => {
         .getAllByRole('link')
         .map((link) => link.textContent),
     ).toEqual(['Cash flow'])
-    expect(within(group).queryByRole('button', { name: 'More pages…' })).toBeNull()
   })
 
   it('shows a page from outside the section as the current row', () => {
@@ -85,7 +85,7 @@ describe('RailAppMenu', () => {
       'page',
     )
     expect(screen.getByRole('menuitem', { name: 'Income statement' })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'More pages' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /More pages/ })).toBeNull()
   })
 
   it('leaves the icon rail button unmarked on another app page', () => {

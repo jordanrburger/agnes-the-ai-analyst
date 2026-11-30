@@ -77,8 +77,8 @@ function PagePicker({
       {leftOut.length > 0 && (
         <p className="tw:text-xs tw:text-muted-foreground">
           {leftOut.length === 1
-            ? 'The one page left out stays reachable under More pages… at the end of the section and in search.'
-            : `The ${leftOut.length} pages left out stay reachable under More pages… at the end of the section and in search.`}
+            ? 'The one page you leave out stays off the menu; people still reach it from links inside the app.'
+            : `The ${leftOut.length} pages you leave out stay off the menu; people still reach them from links inside the app.`}
         </p>
       )}
       {rest.length > 0 && (

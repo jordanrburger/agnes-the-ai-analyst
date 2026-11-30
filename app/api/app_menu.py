@@ -46,7 +46,7 @@ class AppMenuSection(BaseModel):
     )
     more: list[AppMenuItem] = Field(
         default_factory=list,
-        description="The app's other declared pages, neither listed nor covered, in declared order.",
+        description="The app's other declared pages, neither listed nor covered; used to mark one as current while it is open.",
     )
 
 
