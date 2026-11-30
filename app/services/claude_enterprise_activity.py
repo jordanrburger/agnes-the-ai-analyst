@@ -242,7 +242,7 @@ def _leaderboard(
         if tokens or requests
     ]
     if not rows:
-        return {"rows": [], "top_count": 0, "teams": []}
+        return None
     ordered = ranked(rows, key=lambda row: (row["tokens"], row["requests"], row["active_days"]))
     top = [row for row in ordered if row["rank"] <= LEADERS_TOP_N][:LEADERS_MAX_ROWS]
     shown = {id(row) for row in top}
