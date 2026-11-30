@@ -1405,9 +1405,7 @@ def test_concurrent_claims_never_hand_one_notification_to_two_senders(world, aut
 
 
 def test_topic_created_without_title(world, topics_on):
-    created = world.client.post(
-        f"/api/v1/agents/{world.agent_id}/topics", json={}, headers=_auth(world.grantee_token)
-    )
+    created = world.client.post(f"/api/v1/agents/{world.agent_id}/topics", json={}, headers=_auth(world.grantee_token))
     assert created.status_code == 201, created.text
     assert created.json()["title"] is None
 

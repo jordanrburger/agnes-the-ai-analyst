@@ -2740,7 +2740,9 @@ def chat_topics(
 @topic_app.command("new")
 def chat_topic_new(
     slug: str = typer.Argument(..., help="Agent slug"),
-    title: str | None = typer.Argument(None, help="Topic title; without one the topic is named from its first question"),
+    title: str | None = typer.Argument(
+        None, help="Topic title; without one the topic is named from its first question"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
