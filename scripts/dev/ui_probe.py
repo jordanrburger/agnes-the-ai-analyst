@@ -554,8 +554,10 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         "summary": {
             "cells": len(cells),
             "measured": len(measured),
+            "errored": len(cells) - len(measured),
             "within_budget": within,
             "share_within_budget": round(within / len(measured), 3) if measured else None,
+            "share_of_all_cells": round(within / len(cells), 3) if cells else None,
         },
         "cells": cells,
     }
@@ -604,8 +606,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Runs per cell: {cfg['runs']} (median); TBT: {cfg['tbt_runs']} run(s) at {cfg['cpu_throttle']}x CPU slowdown",
         f"- Budget: median CLS <= {budgets['cls_max']} and overflow <= {budgets['overflow_px_max']} px",
         "",
-        f"**Cells within budget: {summary['within_budget']} of {summary['measured']}"
-        + (f" ({summary['share_within_budget'] * 100:.0f}%)**" if summary["share_within_budget"] is not None else "**"),
+        f"**Cells within budget: {summary['within_budget']} of {summary['cells']}"
+        f" ({summary['measured']} measured, {summary['errored']} errored)**",
         "",
         "| Page | Width | Budget | CLS | Overflow px | Extra skeletons | JS KB (transfer / decoded) | TTFB ms | LCP ms | Settle ms | API wait ms | TBT ms | Commits | Notes |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",

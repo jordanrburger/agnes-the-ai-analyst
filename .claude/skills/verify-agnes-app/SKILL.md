@@ -194,7 +194,9 @@ PORT=$(.claude/skills/verify-agnes-app/scripts/port.sh)
 for the launch; `9100` by default). It takes
 about 2.5 minutes for the 30 cells; `--pages home,library --widths 768
 --runs 1` is the quick check for one fix. It is report only: the exit code is
-0 whenever it ran, and 2 only when the instance or the browser is unavailable.
+0 whenever it ran, and 2 only when it cannot run: the instance or the
+browser is unavailable, or the `--storage-state` file does not exist. A page
+that lands on `/login` or answers 400 or higher is an ERROR cell, not a pass.
 
 It writes `ui-probe-<commit>.json` and `.md` into `--out-dir`, both stamped
 with the commit of the checkout that ran it and the instance's `/api/version`.
@@ -205,7 +207,9 @@ bytes on a cold first visit (transferred and decoded), TTFB, LCP, settle (the
 last request or DOM change, once 500 ms stay quiet), time spent waiting on
 `/api/` calls, React commits, and TBT from one extra load at 4x CPU slowdown.
 A cell is within budget when its median CLS is at most 0.1 and its overflow
-at most 2 px; the report opens with the share of cells within budget.
+at most 2 px; the report opens with the cells within budget out of all cells,
+with how many were measured and how many errored, so two runs compare only
+when the errored count is the same.
 
 Compare a change by running the probe on the base commit and on yours with
 the same flags and reading the two Markdown tables side by side; one load of
