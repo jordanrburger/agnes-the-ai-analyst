@@ -8,6 +8,7 @@ export type EffectiveAccess = components['schemas']['EffectiveAccessResponse']
 export type AccessItem = EffectiveAccess['items'][number]
 export type TablePolicyRow = EffectiveAccess['tables'][number]
 export type TokenItem = components['schemas']['TokenListItem']
+export type SetupTokenItem = components['schemas']['SetupTokenItem']
 export type PhoneCall = components['schemas']['PhoneCall']
 export type PhoneNumber = components['schemas']['PhoneNumber']
 export type PhonePin = components['schemas']['PhonePin']
@@ -44,6 +45,7 @@ export const profileKeys = {
   profile: ['me', 'profile'] as const,
   access: ['me', 'profile', 'effective-access'] as const,
   tokens: ['me', 'profile', 'tokens'] as const,
+  setupTokens: ['me', 'profile', 'setup-tokens'] as const,
   phoneNumbers: ['me', 'profile', 'phone-numbers'] as const,
   phoneCalls: ['me', 'profile', 'phone-calls'] as const,
   phonePin: ['me', 'profile', 'phone-pin'] as const,
@@ -82,6 +84,11 @@ export function meProfileApi(api: ApiClient) {
       ),
     revokeToken: (id: string) =>
       unwrap(api.DELETE('/auth/tokens/{token_id}', { params: { path: { token_id: id } } })),
+    setupTokens: () => unwrap(api.GET('/api/user/setup-tokens')),
+    revokeSetupToken: (id: string) =>
+      unwrap(
+        api.DELETE('/api/user/setup-tokens/{token_id}', { params: { path: { token_id: id } } }),
+      ),
     phoneNumbers: () => unwrap(api.GET('/api/me/phone-numbers')).then((r) => r.numbers),
     phoneCalls: () => unwrap(api.GET('/api/me/phone-calls')).then((r) => r.calls),
     phonePin: () => unwrap(api.GET('/api/me/phone-pin')),

@@ -474,10 +474,12 @@ async def session_status(session_id: str, name: str = Depends(_name)) -> dict:
 
 
 @app.get("/computers/{name}/sessions", dependencies=[Depends(_check_token)])
-async def list_sessions(name: str = Depends(_name)) -> list[str]:
+async def list_sessions(name: str = Depends(_name), include_stopped: bool = False) -> list[str]:
     incus = _incus()
     if not await _running(incus, name):
         return []
+    if include_stopped:
+        return await _sessions().held_ids(incus, name)
     return await _sessions().live_ids(incus, name)
 
 

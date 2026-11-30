@@ -87,8 +87,16 @@ watching**, and a text view.
 
 **Comments** opens a panel beside the artifact with its comments, by status.
 You can reply, add a comment on the document and, when you are allowed to,
-mark a comment addressed, dismiss it or reopen it. Commenting on a selected
-passage is done on the web.
+mark a comment addressed, dismiss it or reopen it.
+
+To comment on a passage, select the text and choose **Comment on selection**
+in the toolbar or in the right-click menu. The panel opens with the quoted
+passage above the comment box; **Comment on the whole document instead**
+removes it. While the panel is open, passages with open comments are
+highlighted in the artifact, and clicking one opens its comment. **Show in
+text** on a passage comment, including an addressed or dismissed one, scrolls
+to it, or says why it cannot: the passage changed, is not on screen, or
+appears more than once.
 
 ## Several servers
 

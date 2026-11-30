@@ -60,18 +60,23 @@ def test_collections_purge_handler_reingests_after_purge_in_order(monkeypatch):
     from app.worker import kinds as kinds_mod
 
     order = []
+    monkeypatch.setattr("app.api.collections._derived_rows_for_file", lambda corpus_id, file_id: [{"id": "t"}])
+    monkeypatch.setattr(
+        "src.ingest.collection_rebuild.schedule_collection_rebuild",
+        lambda corpus_id: order.append(("rebuild owed", corpus_id)),
+    )
     monkeypatch.setattr(
         "app.api.collections._purge_derived_tabular_row_for_file",
-        lambda corpus_id, file_id: order.append(("purge", corpus_id, file_id)),
+        lambda corpus_id, file_id, rebuild: order.append(("purge", corpus_id, file_id, rebuild)) or set(),
     )
     monkeypatch.setattr(
         "src.ingest.runner.ingest_file",
-        lambda file_id: order.append(("ingest", file_id)) or "indexed",
+        lambda file_id, defer_rebuild: order.append(("ingest", file_id, defer_rebuild)) or "needs_review",
     )
 
     kinds_mod._run_collections_purge({"corpus_id": "c1", "file_id": "f1", "reingest_after_purge": True})
 
-    assert order == [("purge", "c1", "f1"), ("ingest", "f1")]
+    assert order == [("rebuild owed", "c1"), ("purge", "c1", "f1", False), ("ingest", "f1", True)]
 
 
 def test_collections_purge_handler_no_reingest_when_flag_absent(monkeypatch):
