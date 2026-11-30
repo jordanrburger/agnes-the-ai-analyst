@@ -281,6 +281,7 @@ class Context:
     deadline: float = 0.0
     run_id: str = field(default_factory=lambda: uuid4().hex)
     progress: Any = None
+    watch: Any = None
 
     def meta(self) -> dict[str, Any]:
         return {
@@ -364,6 +365,10 @@ def _entries(ctx: Context, run: Any) -> dict[str, dict]:
         return ctx.failed(failure, run)
     if _clock() >= ctx.deadline:
         return ctx.failed(Failure("deadline", "deadline", "the run reached its time limit"), run)
+    if ctx.watch is not None and not ctx.watch.proceed():
+        return ctx.failed(
+            Failure(BUSY, "refresh_stopped", "this refresh stopped before these numbers were computed"), run
+        )
     try:
         results = _sql(ctx, run)
     except Exception:
@@ -709,6 +714,7 @@ def run(
     attempt: str,
     expires_at: str,
     ttl_s: int,
+    watch: Any = None,
 ) -> Batch:
     ctx = Context(
         live=live,
@@ -721,6 +727,7 @@ def run(
         attempt=attempt,
         expires_at=expires_at,
         ttl_s=ttl_s,
+        watch=watch,
     )
     if not fetch_queries(manifest):
         return Batch({})

@@ -380,10 +380,12 @@
     return seconds > 0 ? seconds : 3600;
   }
 
-  function announce(reason) {
+  function announce(reason, names) {
     var said = reason === "sync" || reason === "progress" ? reason : undefined;
     for (var i = 0; i < listeners.length; i++) {
-      try { listeners[i](Agnes.freshness(), said); } catch (err) { continue; }
+      try {
+        if (said === "progress") { listeners[i](Agnes.freshness(), said, names.slice()); } else { listeners[i](Agnes.freshness(), said); }
+      } catch (err) { continue; }
     }
   }
 
@@ -834,7 +836,7 @@
     }
     try {
       for (var k = 0; k < woken.length; k++) { woken[k].wake(); }
-      announce("progress");
+      announce("progress", fresh);
     } finally {
       for (name in delivering) { pass.delivered[name] = delivering[name]; }
       delivering = null;

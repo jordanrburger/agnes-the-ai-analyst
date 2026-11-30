@@ -459,7 +459,14 @@
     subscribed = true;
     window.Agnes.components = window.AgnesComponents;
     var initial = true;
-    window.Agnes.onData(function (freshness, reason) {
+    window.Agnes.onData(function (freshness, reason, completed) {
+      if (reason === "progress") {
+        var done = Array.isArray(completed) ? completed : [];
+        registry.slice().forEach(function (el) {
+          if (typeof el.reads === "function" && el.reads(done)) { el.update(); }
+        });
+        return;
+      }
       var next = fingerprint(freshness);
       var changed = next !== dataFingerprint;
       dataFingerprint = next;
@@ -557,6 +564,10 @@
         var index = registry.indexOf(this);
         if (index >= 0) { registry.splice(index, 1); }
         if (teardown) { teardown(this); }
+      }
+
+      reads(names) {
+        return queryNames(this).some(function (name) { return names.indexOf(name) >= 0; });
       }
 
       selection() {

@@ -1310,6 +1310,7 @@ class LiveDataService:
                     attempt=attempt,
                     expires_at=expires_at,
                     ttl_s=ttl_s,
+                    watch=watch,
                 )
         try:
             if watch is not None and not watch.holds():
@@ -1391,10 +1392,20 @@ class LiveDataService:
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
             if catalog_due and not catalog_newer:
+                later = str((newer or {}).get("progressive_attempt") or "")
+                ahead = {
+                    name: entry
+                    for name, entry in ((newer or {}).get("results") or {}).items()
+                    if later > attempt and isinstance(entry, dict) and str(entry.get("last_attempt_at") or "") > attempt
+                }
+                results = {name: entry for name, entry in results.items() if name not in ahead}
                 results = self._recheck_viewer(conn, manifest, results, previous, prior_refreshed_at, attempt)
-                results = retain(conn, results=results)
+                held = {str(entry["result_id"]) for entry in ahead.values() if entry.get("result_id")}
+                results = {**retain(conn, results=results, protected=held), **ahead}
                 catalog = {name: _catalog_entry(entry) for name, entry in results.items()}
                 payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": catalog}
+                if ahead:
+                    payload["progressive_attempt"] = later
                 self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
             fetched = batch.commit(conn, finished) if batch is not None else {}
         current = (self._valid_viewer_catalog(artifact, newer) if catalog_newer else None) or {}

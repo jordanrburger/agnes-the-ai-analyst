@@ -310,6 +310,36 @@ const scenarios = {
       polls: calls.filter(c => c.key === 'GET /refresh/r1').map(c => c.query)};
   },
 
+  async progress_updates_only_completed_panels() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const step = (sequence, completed, snapshots) => [200, {...running, sequence, completed, refused: {}, omitted: [], snapshots}];
+    routes = {
+      'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
+        {name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}, {name: 'b'}, {name: 'c'}]}]],
+      'GET /b': [[409, {error: 'refresh_required'}]],
+      'POST /a/runs': [[200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]]}]],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [step(1, ['b'], {b: {columns: ['value'], rows: [[2]]}}), step(1, [], {}),
+        step(2, ['c'], {c: {columns: ['value'], rows: [[3]]}}), [200, {...running, status: 'done', sequence: 3,
+          completed: [], refused: {}, omitted: [], snapshots: {}, refreshed: true, generation: 0}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const filtered = new defined['agnes-kpi']();
+    filtered.setAttribute('query', 'a');
+    filtered.setAttribute('value', 'value');
+    filtered.connectedCallback();
+    filtered.applyRange({last_days: 90});
+    const plain = new defined['agnes-kpi']();
+    plain.setAttribute('query', 'b');
+    plain.setAttribute('value', 'value');
+    plain.connectedCallback();
+    await settle();
+    const before = count('POST /a/runs');
+    for (let poll = 0; poll < 3; poll++) { await runNext(); await settle(); }
+    return {before, during: count('POST /a/runs'), plain: plain.textContent, reads: count('GET /b')};
+  },
+
   async announce_refetches_only_changed_data() {
     const manifest = (stamp, stale) => [200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
       {name: 'a', refreshed_at: stamp, stale_seconds: stale}, {name: 'b', refreshed_at: stamp, stale_seconds: stale}]}];
@@ -646,6 +676,10 @@ def test_parallel_cold_panels_share_one_refresh():
     assert announced["synced"] == {"a": 1, "b": 2}
     assert announced["polled"] == {"a": 2, "b": 3}
     assert announced["changed"] == {"a": 3, "b": 4}
+
+    selective = _run("progress_updates_only_completed_panels")
+    assert selective["during"] == selective["before"] and selective["reads"] == 1
+    assert "2" in selective["plain"]
 
     progressive = _run("progressive_refresh_delivers_each_entry")
     assert progressive["afterFirst"] == ["a"]

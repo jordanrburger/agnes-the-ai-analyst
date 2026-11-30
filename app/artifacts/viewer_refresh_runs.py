@@ -218,7 +218,7 @@ def _execute(run: ViewerRun, watch: _Watch) -> None:
     except Exception as exc:
         run.finish("failed", error=run.refusal or error_answer(exc))
     else:
-        status = "stopped" if run.stopping else "done"
+        status = "stopped" if run.expired() else "done"
         run.finish(status, names=list((answer or {}).get("results") or {}), meta=answer)
     finally:
         _release(run)
