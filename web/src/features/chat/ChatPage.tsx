@@ -85,6 +85,7 @@ import { callTarget } from './voiceAgent'
 import { agentPageMenu, openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF } from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
+  afterNextPaint,
   shownSession,
   useArtifactsReport,
   useHistoryPaintedReport,
@@ -117,7 +118,7 @@ import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
 import { usePickedConnections } from '../chat-connections/useConnectionEntry'
-import { claimSignInReturn, signInReturn } from '../chat-connections/signInReturn'
+import { returnedSignIn, signInMessage, takeSignIn } from '../chat-connections/signInReturn'
 import {
   dataAppTitle,
   httpHref,
@@ -1335,18 +1336,29 @@ export const ChatPage = ({
     connectionCardsLive &&
     computersSettled
   useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
-  const signedIn =
-    !historyPainted || readOnly || paused || busy || session.state.turnInFlight
-      ? null
-      : signInReturn(session.state.items, chatId)
-  const signedInKey = signedIn?.key ?? null
-  const signedInText = signedIn?.text ?? null
-  const sendRef = useRef(session.send)
-  sendRef.current = session.send
+  const signedInSource = historyPainted && !busy ? returnedSignIn(chatId) : null
+  const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
+  signInLive.current = {
+    items: session.state.items,
+    blocked: readOnly || paused || session.state.turnInFlight,
+    send: session.send,
+  }
   useEffect(() => {
-    if (!signedInKey || !signedInText || !claimSignInReturn(signedInKey)) return
-    sendRef.current(signedInText)
-  }, [signedInKey, signedInText])
+    if (!chatId || !signedInSource) return
+    let cancelSecond = () => {}
+    const cancelFirst = afterNextPaint(() => {
+      cancelSecond = afterNextPaint(() => {
+        if (!takeSignIn(chatId, signedInSource)) return
+        const live = signInLive.current
+        const text = live.blocked ? null : signInMessage(live.items, chatId, signedInSource)
+        if (text) live.send(text)
+      })
+    })
+    return () => {
+      cancelFirst()
+      cancelSecond()
+    }
+  }, [chatId, signedInSource])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,

@@ -21,6 +21,7 @@ import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
 import { returnParams } from './returnParams'
+import { markSignInStarted } from './signInReturn'
 
 const FAILED = 'That didn’t work. Try again.'
 
@@ -101,7 +102,11 @@ export const ConnectionOfferCard = ({
 
   const liveHref = useRef(card.href ?? '')
   liveHref.current = current.href ?? liveHref.current
-  const retry = useRef<() => void>(() => openConnect(liveHref.current))
+  const startSignIn = () => {
+    markSignInStarted(card.session_id, current.source_id)
+    openConnect(liveHref.current)
+  }
+  const retry = useRef<() => void>(startSignIn)
   const liveSource = current.source_id
   useEffect(() => {
     if (!liveSource || liveSource === card.source_id) return
@@ -160,12 +165,7 @@ export const ConnectionOfferCard = ({
 
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
-      <Button
-        variant="primary"
-        size="small"
-        disabled={busy}
-        onClick={() => openConnect(current.href ?? '')}
-      >
+      <Button variant="primary" size="small" disabled={busy} onClick={startSignIn}>
         Connect {current.name}
       </Button>
     ) : current.kind === 'connect' && current.href ? (

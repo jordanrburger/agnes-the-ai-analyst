@@ -3,9 +3,42 @@ import { notConnectedTarget } from '../chat/toolText'
 import { connectionCardOf } from './connectionCardResult'
 import { returnParams } from './returnParams'
 
-export type SignInReturn = { key: string; text: string }
+const STARTED_PREFIX = 'agnes.chat.signInStarted:'
 
-const STORAGE_PREFIX = 'agnes.chat.signInAnnounced:'
+const startedKey = (chatId: string, sourceId: string) => `${STARTED_PREFIX}${chatId}:${sourceId}`
+
+export const markSignInStarted = (
+  chatId: string | null | undefined,
+  sourceId: string | null | undefined,
+) => {
+  if (!chatId || !sourceId) return
+  try {
+    window.sessionStorage.setItem(startedKey(chatId, sourceId), '1')
+  } catch {
+    return
+  }
+}
+
+export const returnedSignIn = (chatId: string | null): string | null => {
+  const sourceId = returnParams().get('connected')
+  if (!chatId || !sourceId) return null
+  try {
+    return window.sessionStorage.getItem(startedKey(chatId, sourceId)) === null ? null : sourceId
+  } catch {
+    return null
+  }
+}
+
+export const takeSignIn = (chatId: string, sourceId: string): boolean => {
+  try {
+    const key = startedKey(chatId, sourceId)
+    if (window.sessionStorage.getItem(key) === null) return false
+    window.sessionStorage.removeItem(key)
+    return true
+  } catch {
+    return false
+  }
+}
 
 const cardName = (message: ChatMessage, sourceId: string, chatId: string): string | null => {
   for (const part of message.parts) {
@@ -18,30 +51,15 @@ const cardName = (message: ChatMessage, sourceId: string, chatId: string): strin
   return null
 }
 
-export const signInReturn = (
+export const signInMessage = (
   items: readonly TranscriptItem[],
-  chatId: string | null,
-): SignInReturn | null => {
-  const sourceId = returnParams().get('connected')
-  if (!chatId || !sourceId) return null
+  chatId: string,
+  sourceId: string,
+): string | null => {
   const last = [...items].reverse().find((item) => item.kind === 'message')
   if (last?.kind !== 'message') return null
   const message = last.message
   if (message.role !== 'assistant' || message.streaming) return null
   const name = cardName(message, sourceId, chatId)
-  if (!name) return null
-  return {
-    key: `${STORAGE_PREFIX}${chatId}:${sourceId}:${message.id}`,
-    text: `I signed in to ${name}. Please continue.`,
-  }
-}
-
-export const claimSignInReturn = (key: string): boolean => {
-  try {
-    if (window.sessionStorage.getItem(key) !== null) return false
-    window.sessionStorage.setItem(key, '1')
-    return true
-  } catch {
-    return true
-  }
+  return name ? `I signed in to ${name}. Please continue.` : null
 }

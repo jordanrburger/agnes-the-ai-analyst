@@ -130,6 +130,7 @@ import { applyFacets } from '../../patterns/facets'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
 import { clearWhenChanged } from '../../patterns/listState'
+import { defaultAgentChatPath } from '../../features/chat-connections/returnParams'
 
 type AgentsSearch = {
   q?: string
@@ -502,7 +503,7 @@ function AgentsRoute() {
       defaultAgent &&
       (search.open === defaultAgent.id || search.open === defaultAgent.slug)
     ) {
-      if (!search.run) window.location.replace('/chat')
+      if (!search.run) window.location.replace(defaultAgentChatPath(window.location.search))
       return
     }
     const target =
