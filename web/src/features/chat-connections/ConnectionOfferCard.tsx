@@ -19,6 +19,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
+import { cardHintFor, rememberCardHint } from '../agents-list/revealHints'
 import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
 import { returnParams } from './returnParams'
 import { markSignInStarted } from './signInReturn'
@@ -55,14 +56,32 @@ const adminModePaused = (): boolean => {
   }
 }
 
+const cardRef = (card: ConnectionCard) => card.source_id ?? `service:${card.name}`
+
+const rememberedCard = (card: ConnectionCard): ConnectionCard | null => {
+  const hint = cardHintFor(card.session_id, cardRef(card))
+  return hint ? ({ ...card, ...hint } as ConnectionCard) : null
+}
+
 const liveCardQuery = (card: ConnectionCard, client: ChatConnectionsClient) => ({
-  queryKey: connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`),
+  queryKey: connectionCardKey(card.session_id, cardRef(card)),
   queryFn: () =>
-    client.card(
-      card.source_id ? { sourceId: card.source_id } : { service: card.name },
-      card.session_id,
-    ),
-  initialData: card,
+    client
+      .card(card.source_id ? { sourceId: card.source_id } : { service: card.name }, card.session_id)
+      .then((live) => {
+        rememberCardHint(card.session_id, cardRef(card), {
+          kind: live.kind,
+          source_id: live.source_id ?? null,
+          href: live.href ?? null,
+          oauth_setup_href: live.oauth_setup_href ?? null,
+          admin: live.admin ?? null,
+          attach: live.attach ?? null,
+          owner: live.owner ?? null,
+          redirect: live.redirect ?? null,
+        })
+        return live
+      }),
+  initialData: rememberedCard(card) ?? card,
   initialDataUpdatedAt: 0,
   retry: retryWhileServerIsAway,
   refetchOnWindowFocus: 'always' as const,
@@ -73,7 +92,13 @@ export function useConnectionCardsLive(
   client: ChatConnectionsClient,
 ): boolean {
   const states = useQueries({ queries: cards.map((card) => liveCardQuery(card, client)) })
-  return states.every((state) => state.dataUpdatedAt > 0 || state.isError || state.failureCount > 0)
+  return states.every(
+    (state, index) =>
+      state.dataUpdatedAt > 0 ||
+      state.isError ||
+      state.failureCount > 0 ||
+      rememberedCard(cards[index]!) !== null,
+  )
 }
 
 export const ConnectionOfferCard = ({
