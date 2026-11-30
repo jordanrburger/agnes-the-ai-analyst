@@ -125,6 +125,7 @@ from app.chat.profiles import (
     get_profile,
 )
 from app.chat.provider import SandboxCapacityError
+from app.chat.brain_sources import BrainSourceResolver, attach_brain_sources
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
@@ -3817,6 +3818,7 @@ def _message_sources(
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
+    brain_resolver: BrainSourceResolver | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -3846,6 +3848,14 @@ def _message_sources(
         getattr(m, "session_id", None),
         as_of=getattr(m, "created_at", None),
         resolver=record_resolver,
+    )
+    attach_brain_sources(
+        sources,
+        m.content,
+        (prior_tool_calls or []) + (m.tool_calls or []),
+        brain_resolver or BrainSourceResolver(user),
+        as_of=getattr(m, "created_at", None),
+        chat_id=getattr(m, "session_id", None),
     )
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
@@ -4009,6 +4019,7 @@ def _message_row(
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
+    brain_resolver: BrainSourceResolver | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -4053,6 +4064,7 @@ def _message_row(
                     prior_uses,
                     subject_ref,
                     record_resolver,
+                    brain_resolver,
                 )
             }
             if m.role == "assistant"
@@ -4159,6 +4171,7 @@ def _message_rows(
     prior_tool_results: list[Any] = list(seed_tool_results or [])
     artifact_cache = ArtifactResolver(user)
     record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
+    brain_resolver = BrainSourceResolver(user)
     out: list[dict] = []
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
@@ -4177,6 +4190,7 @@ def _message_rows(
                 prior_uses,
                 subject_ref,
                 record_resolver,
+                brain_resolver,
             )
         )
         if m.role == "user" and m.id in instruction_events:

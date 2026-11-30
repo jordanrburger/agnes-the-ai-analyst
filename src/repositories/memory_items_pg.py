@@ -609,6 +609,60 @@ class MemoryItemsPgRepository:
                         found.setdefault(item_id, set()).add(str(user_id))
         return {item_id: frozenset(people) for item_id, people in found.items()}
 
+    def last_taught(
+        self, item_ids: Sequence[str], *, reader: MemoryReader, as_of: datetime | None = None
+    ) -> dict[str, tuple[datetime, list[str]]]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        proposals = ImprovementProposal.__table__
+        evidence = ImprovementProposalEvidence.__table__
+        stmt = sa.select(
+            revisions.c.item_id,
+            revisions.c.revision,
+            revisions.c.created_at,
+            revisions.c.created_by,
+            revisions.c.proposal_id,
+        ).where(revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(self._admitted(reader)))
+        if as_of is not None:
+            stmt = stmt.where(revisions.c.created_at <= as_of)
+        latest: dict[str, tuple[int, datetime, str | None, str | None]] = {}
+        with self._engine.connect() as conn:
+            for item_id, revision, created_at, created_by, proposal_id in conn.execute(stmt):
+                key = str(item_id)
+                if key not in latest or int(revision) > latest[key][0]:
+                    latest[key] = (int(revision), created_at, created_by, proposal_id)
+            proposal_ids = sorted({str(row[3]) for row in latest.values() if row[3]})
+            speakers: dict[str, list[str]] = {}
+            proposers: dict[str, str] = {}
+            if proposal_ids:
+                for proposal_id, user_id in conn.execute(
+                    sa.select(evidence.c.proposal_id, evidence.c.user_id)
+                    .where(
+                        evidence.c.proposal_id.in_(proposal_ids),
+                        evidence.c.user_id.is_not(None),
+                        evidence.c.withdrawn_at.is_(None),
+                    )
+                    .order_by(evidence.c.created_at.desc(), evidence.c.id)
+                ):
+                    speakers.setdefault(str(proposal_id), []).append(str(user_id))
+                for proposal_id, created_by in conn.execute(
+                    sa.select(proposals.c.id, proposals.c.created_by).where(
+                        proposals.c.id.in_(proposal_ids), proposals.c.created_by.is_not(None)
+                    )
+                ):
+                    proposers[str(proposal_id)] = str(created_by)
+        out: dict[str, tuple[datetime, list[str]]] = {}
+        for item_id, (_revision, created_at, created_by, proposal_id) in latest.items():
+            people = list(speakers.get(str(proposal_id), [])) if proposal_id else []
+            if proposal_id and str(proposal_id) in proposers:
+                people.append(proposers[str(proposal_id)])
+            if created_by:
+                people.append(str(created_by))
+            out[item_id] = (created_at, list(dict.fromkeys(people)))
+        return out
+
     def support_counts(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:

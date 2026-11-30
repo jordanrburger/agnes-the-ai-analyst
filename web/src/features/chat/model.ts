@@ -10,6 +10,7 @@ export type AgentQuestion = components['schemas']['AgentQuestionCard']
 export type ConversationArtifact = components['schemas']['ConversationArtifact']
 export type MessageSources = components['schemas']['MessageSources']
 export type SourceClaim = components['schemas']['SourceClaim']
+export type BrainSource = components['schemas']['BrainSource']
 export interface LiveStanding extends StoredStanding {
   messageId: string
 }

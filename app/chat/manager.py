@@ -2682,6 +2682,26 @@ class ChatManager:
 
             record_retrieved(decisions, user_id=owner.get("id"), source=SOURCE_CHAT, thread_id=str(live.chat_id))
 
+    def _attach_brain_sources(self, live: Any, frame: dict, owner: dict | None, recent_messages: list[Any]) -> None:
+        from app.chat.brain_sources import BrainSourceResolver, attach_brain_sources, brain_sources_on
+
+        try:
+            if not brain_sources_on():
+                return
+            person = owner if owner is not None else users_repo().get_by_email(live.user_email)
+            session_row = self._repo.get_session(live.chat_id) if person else None
+            reader = content_principal(session_row, dict(person)) if person and session_row is not None else None
+        except Exception:
+            logger.warning("brain sources: no reader for session %s", live.chat_id, exc_info=True)
+            return
+        calls: list[Any] = []
+        for earlier in reversed(recent_messages):
+            extend_tool_history(earlier, calls, [])
+        calls += frame.get("tool_calls") or []
+        attach_brain_sources(
+            frame["sources"], frame.get("content"), calls, BrainSourceResolver(reader), chat_id=live.chat_id
+        )
+
     def _done_completion(self, frame: dict, live: LiveSession | None = None) -> str:
         if getattr(self._runtime_for_session(live).provider, "done_provenance", False) is not True:
             return COMPLETION_UNVERIFIED
@@ -8322,6 +8342,7 @@ class ChatManager:
     ) -> None:
         if declares_records(frame["sources"]):
             self._attach_record_sources(live, frame["sources"])
+        self._attach_brain_sources(live, frame, owner, recent_messages)
         turn_parts = frame.get("parts")
         subject_ref = None
         session_row = None

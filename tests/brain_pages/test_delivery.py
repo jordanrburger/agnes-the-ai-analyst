@@ -111,3 +111,21 @@ def test_a_page_left_out_of_the_index_still_delivers_its_facts():
     pushed = {item["id"] for item in delivery.unpaged_facts(partial, items, None)}
     assert listed and pushed and pushed == {item["id"] for item in items} - listed
     assert not delivery.unpaged_facts(full, items, None)
+
+
+def test_an_answer_cites_a_page_it_linked_a_fact_it_cited_or_a_page_it_opened_and_named():
+    from app.chat.brain_sources import cited_pages, opened_refs
+
+    opened = opened_refs(
+        [
+            {"tool": "mcp__agnes__brain_page", "args": {"ref": "People"}},
+            {"tool": "Bash", "args": {"command": "agnes memory page 'Sales pipeline'"}},
+            {"tool": "mcp__elsewhere__brain_page", "args": {"ref": "Finance"}},
+        ]
+    )
+    assert opened == ["People", "Sales pipeline"]
+    answer = "Deals move after a demo (https://reader.example/p/art_sales). People get 25 days. Finance agrees."
+    assert [p.title for p, _ in cited_pages(PAGES, answer, opened, [])] == ["Sales pipeline", "People"]
+    assert [p.title for p, _ in cited_pages(PAGES, answer, [], [])] == ["Sales pipeline"]
+    cited = cited_pages(PAGES, answer, opened, ["mi_art_fin"])
+    assert [(p.title, items) for p, items in cited][-1] == ("Finance", ["mi_art_fin"])
