@@ -86,9 +86,6 @@ _QUERY_EVENTS_SCAN_LIMIT = 500
 _TOOLKIT_TOP_N = 4
 _TOOLS_SCAN_LIMIT = 200
 
-#: Top-N cutoff for the community leaderboard. A tie AT the cutoff keeps
-#: every tied row (competition ranking — see ``ranked``), so the rendered
-#: list can be slightly longer than this.
 _LEADERBOARD_TOP_N = 10
 
 _TEAM_MIN_MEMBERS = 5

@@ -101,6 +101,24 @@ without names. With the row rule from the setup above a person sees their own
 seat. Without it, everyone who has the package sees the totals of everyone. The
 heading says how many people the numbers cover.
 
+When the leaderboard is on (`activity_leaderboard`) and a person can read more
+than their own row, two more sections follow the leaderboard:
+
+- **Claude Enterprise (seat) leaderboard**: the top 10 seat users by tokens
+  outside Claude Code in the period, then requests, then active days, with
+  their name, team, requests, Claude Code tokens for reference and active days,
+  plus the reader's own row when they are not in the top 10. A seat user with
+  an Agnes account shows under their Agnes name and team; one without shows
+  under the first part of their email address.
+- **Claude Enterprise (seat) by team**: each team's tokens outside Claude Code
+  and requests, and how many seat users it has. Teams are the same as on the
+  leaderboard, and teams under five people are pooled into Other.
+
+With the row rule from the setup above, everyone sees only their own seat and
+these two sections stay hidden. Without it, everyone who has the package sees
+everyone's names and figures. They stay hidden too when a row rule hides token
+or request figures.
+
 A section is left out while its table has not synced, or when a row rule
 removes a column the section adds up, such as `email`.
 
