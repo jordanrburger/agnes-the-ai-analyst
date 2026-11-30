@@ -2455,6 +2455,7 @@ export const ChatPage = ({
           {!showLanding && chatId && !questionOffer && shownDecisionOffer && (
             <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <DecisionOfferCard
+                key={`${chatId}:${shownDecisionOffer.offer_id}`}
                 offer={shownDecisionOffer}
                 sentTo={decisionOffer?.sent_to ?? null}
                 seed={agent.seed}

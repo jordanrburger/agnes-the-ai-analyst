@@ -26,6 +26,7 @@ export const DECISION_OFFER_COPY = {
   answer: 'Answer',
   hide: 'Hide in this chat',
   hideBlocked: 'Send or clear your note first.',
+  hideWhileSending: 'Wait until your answer is sent.',
   twoAnswers: 'Two answers',
   notConfirmed: 'Not confirmed yet',
   isRight: (label: string) => `${label} is right`,
@@ -175,14 +176,14 @@ export const DecisionOfferBody = ({
   sentTo = null,
   client,
   onChange,
-  onDirtyChange,
+  onHoldChange,
   headless = false,
 }: {
   offer: DecisionOffer
   sentTo?: DecisionSentTo | null
   client: DecisionOfferClient
   onChange?: (next: DecisionOfferEnvelope) => void
-  onDirtyChange?: (dirty: boolean) => void
+  onHoldChange?: (reason: string | null) => void
   headless?: boolean
 }) => {
   const [settled, setSettled] = useState<Settled | null>(() => fromOutcome(offer))
@@ -193,7 +194,6 @@ export const DecisionOfferBody = ({
   const [other, setOther] = useState<PersonOption | null>(null)
   const [error, setError] = useState<string | null>(null)
   const dirty = settled === null && asking && note.trim() !== ''
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const pickerId = useId()
   const noteId = useId()
   const fail = (failure: unknown) => {
@@ -260,6 +260,12 @@ export const DecisionOfferBody = ({
   })
   const busy =
     answer.isPending || notSure.isPending || notMe.isPending || stop.isPending || ask.isPending
+  const hold = busy
+    ? DECISION_OFFER_COPY.hideWhileSending
+    : dirty
+      ? DECISION_OFFER_COPY.hideBlocked
+      : null
+  useEffect(() => onHoldChange?.(hold), [hold, onHoldChange])
   const run = (action: () => void) => () => {
     setError(null)
     action()
@@ -436,7 +442,7 @@ export const DecisionOfferCard = ({
   ...body
 }: Parameters<typeof DecisionOfferBody>[0] & { seed: string; onHide: () => void }) => {
   const [open, setOpen] = useState(body.offer.outcome !== null)
-  const [dirty, setDirty] = useState(false)
+  const [hold, setHold] = useState<string | null>(null)
   const { offer } = body
   const kind = KIND_BADGE[offer.kind]
   const sub = offer.asked_by
@@ -453,8 +459,8 @@ export const DecisionOfferCard = ({
             variant="invisible"
             size="icon-sm"
             label={DECISION_OFFER_COPY.hide}
-            disabled={dirty}
-            disabledReason={dirty ? DECISION_OFFER_COPY.hideBlocked : undefined}
+            disabled={hold !== null}
+            disabledReason={hold ?? undefined}
             onClick={onHide}
           >
             <XIcon size={16} aria-hidden />
@@ -462,7 +468,7 @@ export const DecisionOfferCard = ({
         }
       />
       {open ? (
-        <DecisionOfferBody key={offer.offer_id} {...body} onDirtyChange={setDirty} headless />
+        <DecisionOfferBody key={offer.offer_id} {...body} onHoldChange={setHold} headless />
       ) : (
         <ChatCardActions>
           <Button size="small" variant="secondary" onClick={() => setOpen(true)}>

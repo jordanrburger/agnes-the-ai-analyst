@@ -113,7 +113,7 @@ and **Not sure**, **Ask someone** and **Not me**.
   in Agnes, before anything else Agnes would ask them, and in the chat app they
   use with Agnes when they linked one. You get a notice when they answer, are
   not sure, or pass. A question nobody answers closes after two weeks.
-- A card starts as one line with the question; **Answer** opens it. It stays
+- A card starts small, with the question and an **Answer** button that opens it. It stays
   in its conversation until you answer it, unless you close it with **×**,
   which hides it in that conversation on this browser. A closed question stays
   open: it can come back in another conversation about it. You get at most one
