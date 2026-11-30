@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useQuery, useQueryClient, type Query } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { SidePanel, StateView } from '../../patterns'
+import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
@@ -14,6 +14,10 @@ import {
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { PanelSkeleton } from '../agents-list/skeletons'
 import { RunDetail } from '../agent-conversation/RunDetail'
+import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
+import { useRunStopping, useStopRun } from '../agents-list/runStop'
+import { PanelCard } from './PanelCard'
+import { unitsKey } from '../people/api'
 import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import type { CompactPanelApi } from './api'
@@ -23,6 +27,7 @@ import { ScheduleCard } from './ScheduleCard'
 import { WorksWithCard } from './WorksWithCard'
 
 const FIRST_PAINT_HOLD_MS = 10_000
+const UNITS_QUERY = JSON.stringify(unitsKey)
 const PANEL_KEYS = new Set([
   'agent-panel-settings',
   'agent-reach',
@@ -66,6 +71,10 @@ function usePanelSettled(
           (!enabledOnly || !query.isDisabled()) &&
           ((PANEL_KEYS.has(String(query.queryKey[0])) &&
             (query.queryKey[1] === agentId || query.queryKey[1] === slug)) ||
+            (query.queryKey[0] === 'agent-panel' &&
+              query.queryKey[1] === 'place' &&
+              query.queryKey[2] === agentId) ||
+            JSON.stringify(query.queryKey) === UNITS_QUERY ||
             (query.queryKey[0] === 'agent-panel-files' &&
               (sessionId === null || query.queryKey[1] === sessionId))),
       }).length > 0,
@@ -144,6 +153,13 @@ export function CompactAgentPanel({
   })
   const canManage = !recipient && agent.editable && !agent.is_default
   const [editing, setEditing] = useState(false)
+  const queryClient = useQueryClient()
+  const runStop = useRunStopping(client)
+  const [stopping, setStopping] = useState<string | null>(null)
+  const stop = useStopRun(client, () => {
+    onSchedulesChanged()
+    void queryClient.invalidateQueries({ queryKey: ['conversation-run', slug] })
+  })
   const { settled, probe } = usePanelSettled(agent.id, slug, sessionId, schedulesReady)
   return (
     <SidePanel
@@ -156,7 +172,7 @@ export function CompactAgentPanel({
       closeLabel="Hide panel"
       size="narrow"
       headless
-      lockEscape={editing}
+      lockEscape={editing || stopping !== null}
     >
       {detailRunId ? (
         detail.data ? (
@@ -168,6 +184,7 @@ export function CompactAgentPanel({
             client={client}
             onBack={() => onDetailRun(null)}
             onRunAgain={null}
+            onStop={recipient || !runStop.enabled ? null : setStopping}
           />
         ) : (
           <StateView
@@ -227,10 +244,33 @@ export function CompactAgentPanel({
               />
             )}
             <BudgetCard api={panelApi} agentId={agent.id} />
+            {peopleAvailable() && !agent.is_default ? (
+              <PlaceAbout
+                agentId={agent.id}
+                canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
+                frame={(part, title, body) => (
+                  <PanelCard card={part} title={title}>
+                    {body}
+                  </PanelCard>
+                )}
+              />
+            ) : null}
             {probe}
           </div>
         </>
       )}
+      <ConfirmAction
+        open={stopping !== null}
+        title="Stop this run?"
+        body="It ends at its next safe point."
+        confirmLabel="Stop run"
+        busy={stop.isPending}
+        onCancel={() => setStopping(null)}
+        onConfirm={() => {
+          if (stopping) stop.mutate(stopping)
+          setStopping(null)
+        }}
+      />
     </SidePanel>
   )
 }

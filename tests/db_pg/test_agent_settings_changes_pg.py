@@ -603,6 +603,49 @@ def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
     assert "deleting" in _agent(world)["system_prompt"]
 
 
+def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from src.repositories import agent_schedules_repo, mcp_sources_repo, per_user_secrets_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    world = settings_world
+    _at_level(world, "everything")
+    _grant_tools(("list_deals", True))
+    attached = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"connections": ["src_deals"]}})
+    assert attached.status_code == 201 and attached.json()["status"] == "applied", attached.text
+    refused = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "connections_not_ready"
+    assert detail["connections"] == [{"source_id": "src_deals", "name": "Deals", "needs": "sign_in_or_access"}]
+    assert agent_schedules_repo().list_for_agent(world.agent_id) == []
+    per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}}).json()
+    assert proposed["status"] == "pending", proposed
+    per_user_secrets_repo().delete("src_deals", "owner1")
+    stale = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "connections_not_ready", stale.text
+    per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
+    mcp_sources_repo().upsert(
+        id="src_deals",
+        name="Deals",
+        transport="http",
+        url="https://deals.example.com/mcp",
+        scope="per_user",
+        enabled=False,
+    )
+    disabled = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert disabled.status_code == 409, disabled.text
+    assert disabled.json()["detail"]["connections"][0]["needs"] == "admin_turned_off"
+    mcp_sources_repo().upsert(
+        id="src_deals", name="Deals", transport="http", url="https://deals.example.com/mcp", scope="per_user"
+    )
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
+
+
 def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_new_one(settings_world):
     world = settings_world
     _at_level(world, "everything")

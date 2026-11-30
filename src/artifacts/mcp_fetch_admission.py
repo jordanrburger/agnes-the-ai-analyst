@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from cachetools import TTLCache
 
+from src import refresh_auth_cache
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Fetch, Manifest, resolve_fetch_arguments
 
@@ -233,7 +234,7 @@ def _admit(fetch: Fetch, allowed: frozenset[str], sources_repo: Any, tools_repo:
     ref = fetch.tool_ref
     if ref not in allowed:
         return Admission(fetch.name, "fetch_tool_not_allowed", f"{ref} is not on this instance's list of fetch tools")
-    source = sources_repo.get_by_name(fetch.source)
+    source = refresh_auth_cache.mcp_source_by_name(sources_repo, fetch.source)
     if source is None or not source.get("enabled", True):
         return Admission(fetch.name, "fetch_source_unavailable", f"the MCP source {fetch.source} is not available")
     if str(source.get("scope") or "shared").lower() != "per_user":
@@ -243,7 +244,11 @@ def _admit(fetch: Fetch, allowed: frozenset[str], sources_repo: Any, tools_repo:
             f"the MCP source {fetch.source} does not sign in each person with their own account",
             source=source,
         )
-    candidates = [t for t in tools_repo.list_for_source(source["id"]) or [] if t.get("original_name") == fetch.tool]
+    candidates = [
+        t
+        for t in refresh_auth_cache.tools_for_source(tools_repo, source["id"]) or []
+        if t.get("original_name") == fetch.tool
+    ]
     tool = next((t for t in candidates if t.get("mode") == PASSTHROUGH), candidates[0] if candidates else None)
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         return Admission(fetch.name, "fetch_tool_unavailable", f"{ref} is not an enabled tool", source=source)

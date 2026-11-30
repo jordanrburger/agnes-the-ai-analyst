@@ -45,7 +45,7 @@ from connectors.mcp.client import (
     credential_origin,
     response_size,
 )
-from src import mcp_call_timings
+from src import mcp_call_timings, refresh_auth_cache
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
@@ -228,7 +228,7 @@ def _gate(
     if not authority.user_id:
         return PassthroughOutcome(FORBIDDEN, "no_owner", "not available to this token")
     tool, source = loaded if loaded is not None and loaded[0].get("tool_id") == tool_id else (None, None)
-    tool = tool or tool_registry_repo().get(tool_id)
+    tool = tool or refresh_auth_cache.tool(tool_registry_repo(), tool_id)
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         return PassthroughOutcome(UNAVAILABLE, "tool_not_found", "passthrough tool not found")
@@ -252,7 +252,7 @@ def _gate(
         return PassthroughOutcome(THROTTLED, "rate_limited", str(exc), retry_after=exc.retry_after_seconds, tool=tool)
 
     if source is None or source.get("id") != tool["source_id"]:
-        source = mcp_sources_repo().get(tool["source_id"])
+        source = refresh_auth_cache.mcp_source(mcp_sources_repo(), tool["source_id"])
     if source is None or not source.get("enabled", True):
         note_denial(authority, tool, "source_unavailable")
         return PassthroughOutcome(

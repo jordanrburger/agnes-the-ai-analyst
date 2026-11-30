@@ -339,6 +339,31 @@ def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(
     assert capture_pending()
 
 
+def test_take_control_takes_the_screen_named_and_hand_back_wakes_the_agent_helped(world, monkeypatch):
+    row = _screens_world(world, monkeypatch, "s-a")
+    resolved, resumed = [], []
+    monkeypatch.setattr("src.computers.hand._resolve", lambda row, word: resolved.append(word))
+    monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
+    monkeypatch.setattr(computers_api, "_session_of", lambda session_id, user: True)
+
+    async def resume(request, session_id, text, user):
+        resumed.append(session_id)
+
+    monkeypatch.setattr(computers_api, "_resume", resume)
+    base = f"/api/v1/computers/{row['id']}"
+    taken = world.http.post(f"{base}/take-control", json={"display": ":101"}, headers=world.owner).json()
+    assert taken["held_screen"]["agent_id"] == "a-b"
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert (resumed, resolved) == (["s-b"], [])
+    assert world.repo.get(row["id"])["hand_requested_at"] is not None
+    own = world.http.post(f"{base}/take-control", json={"display": ":99"}, headers=world.owner).json()
+    assert (own["held"], own["held_screen"]) == (True, None)
+    assert owner_browser_started(world)
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert (resumed, resolved) == (["s-b", world.session_id], ["Handed back"])
+    assert world.repo.get(row["id"])["hand_requested_at"] is None
+
+
 def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):
     row = _screens_world(world, monkeypatch, "s-a")
     world.live[:] = [item for item in world.live if item["agent_id"] != "a-a"]

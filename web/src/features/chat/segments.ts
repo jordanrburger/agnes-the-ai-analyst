@@ -1,3 +1,4 @@
+import { isMessageCall } from './messageCall'
 import { notConnectedTarget } from './toolText'
 import type { MessagePart, ToolPart } from './model'
 
@@ -53,7 +54,11 @@ export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
         )
           return last?.kind === 'text' ? [...out, { kind: 'gap', key: `gap-${index}` }] : out
         if (isSilentTool(part.tool)) return [...out, { kind: 'gap', key: `gap-${index}` }]
-        if (last?.kind === 'steps')
+        if (
+          last?.kind === 'steps' &&
+          !isMessageCall(part) &&
+          !last.parts.some((earlier) => isMessageCall(earlier))
+        )
           return [...out.slice(0, -1), { ...last, parts: [...last.parts, part] }]
         return [...out, { kind: 'steps', key: `steps-${index}`, parts: [part] }]
       }

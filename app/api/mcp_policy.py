@@ -96,7 +96,14 @@ def _granted_to_groups(tool_id: Any, group_ids: List[str]) -> bool:
     if not group_ids:
         return False
     if not request_memo.active():
-        return tool_registry_repo().is_granted_to_groups(tool_id, group_ids)
+        from src import refresh_auth_cache
+
+        tools = tool_registry_repo()
+        return refresh_auth_cache.refresh_cached(
+            ("tool_registry.is_granted_to_groups", tool_id, frozenset(group_ids)),
+            lambda: tools.is_granted_to_groups(tool_id, group_ids),
+            on=tools,
+        )
     ordered = sorted(group_ids)
     granted = request_memo.memoized(
         ("granted_tool_ids", tuple(ordered)), lambda: tool_registry_repo().granted_tool_ids_for_groups(ordered)
@@ -401,16 +408,20 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     ids = set(source_ids)
     if not ids:
         return set()
+    from src import refresh_auth_cache
     from src.repositories import resource_grants_repo
     from src.request_memo import memoized
 
     from app.resource_types import ResourceType
 
+    grants = resource_grants_repo()
     granted_anywhere = memoized(
         ("mcp_source_ids_with_any_grant",),
-        lambda: {
-            g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
-        },
+        lambda: refresh_auth_cache.refresh_cached(
+            ("resource_grants.mcp_source_ids_with_any_grant",),
+            lambda: {g["resource_id"] for g in grants.list_all(resource_type=ResourceType.MCP_SOURCE.value)},
+            on=grants,
+        ),
     )
     return ids - granted_anywhere
 

@@ -3513,6 +3513,10 @@ _EXEMPT: dict[str, str] = {
         "CLI-reachable (agnes auth sharepoint-refresh) and on /me/profile, not MCP-exposed: a once-a-minute "
         "operator-style refresh of the caller's own access, not an analyst tool a chat session needs"
     ),
+    "/api/me/stats/claude-enterprise": (
+        "page-only totals for the /me/activity section; the same rows are read from a terminal or an "
+        "agent with `agnes query` and the MCP query tool on the claude_enterprise tables"
+    ),
     "/api/me/stats/summary": (
         "self-scoped header of the /me/activity page (activity strip, leaderboard, "
         "last session upload) read by the web page only. It aggregates the "

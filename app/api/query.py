@@ -51,7 +51,9 @@ from connectors.internal.access import (
     execute_internal_query,
     find_internal_refs,
     is_internal_table,
-    is_switch_gated,
+    is_people_table,
+    people_scope_revision,
+    withheld_from_sessions,
 )
 from app.services.restricted_tables import policy_restricted_tables
 from src.access_policy import (
@@ -1040,7 +1042,8 @@ def _execute_internal_statement(
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
         raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}") from exc
-    return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
+    people_refs = [ref for ref in internal_refs if is_people_table(ref)]
+    return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs, people_refs)
 
 
 def _run_internal_query(
@@ -1132,7 +1135,9 @@ def internal_scope_revision(user, table_id: str, conn) -> str:
         "transcripts": internal_reads_transcripts(user, conn),
         "view_as": viewed and is_view_as(user),
     }
-    return "internal:" + ",".join(name for name, held in facts.items() if held)
+    revision = "internal:" + ",".join(name for name, held in facts.items() if held)
+    people = people_scope_revision(table_id)
+    return f"{revision};people:{people}" if people else revision
 
 
 def _usage_visible_to(user) -> bool:
@@ -1153,13 +1158,18 @@ def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
     return [
         ref
         for ref in internal_refs
-        if not internal_rows_unscoped(user, ref, conn) and not internal_rows_shared(user, ref, conn)
+        if not is_people_table(ref)
+        and not internal_rows_unscoped(user, ref, conn)
+        and not internal_rows_shared(user, ref, conn)
     ]
 
 
-def _internal_row_scope(internal_refs: list[str], shared_refs: list[str] | None = None) -> dict | None:
+def _internal_row_scope(
+    internal_refs: list[str], shared_refs: list[str] | None = None, people_refs: list[str] | None = None
+) -> dict | None:
     ids = list(dict.fromkeys(internal_refs))
     shared = list(dict.fromkeys(shared_refs or []))
+    people = list(dict.fromkeys(people_refs or []))
     notes = []
     if ids:
         names = ", ".join(f"'{i}'" for i in ids)
@@ -1167,9 +1177,12 @@ def _internal_row_scope(internal_refs: list[str], shared_refs: list[str] | None 
     if shared:
         names = ", ".join(f"'{i}'" for i in shared)
         notes.append(f"rows in {names} leave out the sessions other people marked private")
+    if people:
+        names = ", ".join(f"'{i}'" for i in people)
+        notes.append(f"rows in {names} cover the people the People page shows, everyone's alike")
     if not notes:
         return None
-    return {"policied_tables": ids + shared, "note": "; ".join(notes)}
+    return {"policied_tables": ids + shared + people, "note": "; ".join(notes)}
 
 
 # Functions that take `FROM` as an *argument separator* rather than a clause
@@ -2505,7 +2518,7 @@ def _catalog_request_prelude(
         parsed = local_gate.enforce()
         if isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
-                if is_switch_gated(_rid):
+                if withheld_from_sessions(_rid):
                     raise HTTPException(
                         status_code=403,
                         detail=f"Table '{_rid}' is not available to chat and agent sessions.",
@@ -3657,7 +3670,7 @@ def _bq_path_admin(user, sys_conn=None) -> bool:
 
 
 def _allowed_tables_for_gates(user, conn):
-    allowed = get_accessible_tables(user, conn)
+    allowed = get_accessible_tables(user, conn, reuse_in_refresh=True)
     if allowed is not None or not isinstance(user, dict):
         return allowed
     from app.auth.elevation import elevation_paused

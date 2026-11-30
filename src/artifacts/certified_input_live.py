@@ -3,13 +3,23 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
-from src.artifacts import certified_entries, error_text, fetch_live, provenance, result_records, run_dispatch
+from src.artifacts import (
+    certified_entries,
+    entry_timings,
+    error_text,
+    fetch_live,
+    provenance,
+    reader_params,
+    result_records,
+    run_dispatch,
+)
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import (
     BUDGET_EXHAUSTED,
@@ -20,6 +30,7 @@ from src.artifacts.fetch_live import (
     UNAVAILABLE,
     Failure,
 )
+from src.refresh_auth_cache import refresh_scope
 from src.semantic import certified_query_inputs as query_inputs
 from src.semantic.certified_query import CertifiedQueryError
 from src.source_access import bq_references
@@ -116,9 +127,10 @@ def failure_of(exc: CertifiedQueryError, state: certified_entries.Current) -> Fa
 def _source_id(source: str | None) -> str | None:
     if source is None:
         return None
+    from src import refresh_auth_cache
     from src.repositories import mcp_sources_repo
 
-    row = mcp_sources_repo().get_by_name(source)
+    row = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source)
     return str(row["id"]) if row else None
 
 
@@ -347,40 +359,71 @@ def refresh(run: Run) -> dict[str, dict]:
     shown = {q.name: served(live, artifact, q, viewer, have[q.name]) for q in queries if q.name in have}
     due = [q for q in queries if due_at(live, artifact, have.get(q.name), shown.get(q.name), now) <= now]
     workers = min(len(due), live.viewer_query_workers())
-    with run_dispatch.shared_dispatch():
+    with refresh_scope(viewer), run_dispatch.shared_dispatch():
+        plans = [_plan(artifact["id"], query) for query in due]
         if workers <= 1:
-            ran = [_refresh_one(run, query) for query in due]
+            ran = [_refresh_one(run, query, plan.timing) for query, plan in zip(due, plans, strict=True)]
         else:
-            order = _fetching_first(due)
+            order = _order(plans)
+            started = [(due[index], plans[index].timing) for index in order]
             contexts = [contextvars.copy_context() for _ in due]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
-                started = [due[index] for index in order]
-                done = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, started))
+                done = list(pool.map(lambda ctx, item: ctx.run(_refresh_one, run, *item), contexts, started))
             ran = [entry for _, entry in sorted(zip(order, done, strict=True), key=lambda pair: pair[0])]
     return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
 
 
-def _walks(query: Any) -> tuple[frozenset[str], bool]:
+class Plan(NamedTuple):
+    walks: frozenset[str] = frozenset()
+    only_walks: bool = False
+    timing: str | None = None
+    hint_s: float = 0.0
+
+
+def _pages(fetch: dict[str, Any], limits: Any) -> int:
+    from src.artifacts.mcp_fetch import effective_max_pages
+
+    pages = effective_max_pages(fetch, limits)
+    return pages if isinstance(pages, int) and not isinstance(pages, bool) else 1
+
+
+def _plan(artifact_id: Any, query: Any) -> Plan:
+    from src.artifacts.mcp_fetch import fetch_limits
+
     try:
         state = certified_entries.current(query)
         if state.lapse is not None or not state.has_inputs or state.definition is None:
-            return frozenset(), False
-        return query_inputs.walk_keys(state.definition, state.values or {})
+            return Plan()
+        values = state.values or {}
+        fetches = query_inputs.bound_inputs(state.definition, values)
+        walks, only_walks = query_inputs.walk_keys(state.definition, values)
+        limits = fetch_limits()
+        authored = {
+            name: {"relative": value}
+            for name, value in (state.stored or {}).items()
+            if reader_params.is_relative(value)
+        }
+        keyed = query_inputs.bound_inputs(state.definition, {**values, **authored})
+        timing = entry_timings.key(artifact_id, query.name, state.definition, state.certification, keyed)
+        hint = entry_timings.hint_s(max((_pages(fetch, limits) for fetch in fetches), default=1))
+        return Plan(walks, only_walks, timing, hint)
     except Exception:
-        return frozenset(), False
+        return Plan()
 
 
-def _fetching_first(due: list[Any]) -> list[int]:
+def _order(plans: list[Plan]) -> list[int]:
+    expected = [entry_timings.estimate(plan.timing) or plan.hint_s for plan in plans]
+    ranked = sorted(range(len(plans)), key=lambda index: -expected[index])
     claimed: set[str] = set()
-    replays: list[bool] = []
-    for query in due:
-        keys, only_walks = _walks(query)
-        replays.append(only_walks and bool(keys) and keys <= claimed)
-        claimed |= keys
-    return sorted(range(len(due)), key=replays.__getitem__)
+    replays: dict[int, bool] = {}
+    for index in ranked:
+        plan = plans[index]
+        replays[index] = plan.only_walks and bool(plan.walks) and plan.walks <= claimed
+        claimed |= plan.walks
+    return sorted(ranked, key=replays.__getitem__)
 
 
-def _refresh_one(run: Run, query: Any) -> dict:
+def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
     live = run.live
     key = _key(run.artifact, run.manifest, run.viewer, query.name)
     lease = f"{LEASE_PREFIX}:{fetch_live._digest(key)[:32]}"
@@ -403,7 +446,16 @@ def _refresh_one(run: Run, query: Any) -> dict:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
         if done is not None and str(done.get("committed_at") or "") >= run.attempt:
             return done
-        return _commit(run, query, key, *_execute(run, query))
+        entry, lines, seconds = _execute(run, query)
+        committed = _commit(run, query, key, entry, lines)
+        if (
+            timing is not None
+            and seconds is not None
+            and committed.get("run_id") == run.run_id
+            and committed.get("error") is None
+        ):
+            entry_timings.record(timing, seconds)
+        return committed
     finally:
         live.cache.lease_release(lease, run.run_id)
         try:
@@ -455,40 +507,40 @@ def _stored_bytes(entry: dict, lines: list[str]) -> int:
     return len(_meta_json(entry)) + sum(map(len, lines))
 
 
-def _execute(run: Run, query: Any) -> tuple[dict, list[str] | None]:
+def _execute(run: Run, query: Any) -> tuple[dict, list[str] | None, float | None]:
     state = certified_entries.current(query)
     user_id = person_id(run.viewer)
     bound = binding(state, user_id)
     if state.lapse is not None:
-        return run.lapsed(query, certified_entries.Hold(state.lapse, str(state.message)), bound), None
+        return run.lapsed(query, certified_entries.Hold(state.lapse, str(state.message)), bound), None, None
     resolution = certified_entries.resolution_of(state)
     if not state.has_inputs:
         superseded = certified_entries.CERTIFICATION_SUPERSEDED
         held = certified_entries.Hold(superseded, certified_entries.LAPSE_TEXT[superseded])
-        return run.lapsed(query, held, bound), None
+        return run.lapsed(query, held, bound), None, None
     attempted = certified_entries.attempt_evidence(resolution)
     outcome = _gate(state, run.viewer) or _compute(run, query, state, resolution)
     if isinstance(outcome, Failure):
-        return run.failed(outcome, bound, attempted), None
-    values, lines = outcome
+        return run.failed(outcome, bound, attempted), None, None
+    values, lines, seconds = outcome
     newer = certified_entries.moved(query, state.certification)
     if newer is not None:
-        return run.lapsed(query, newer, bound), None
-    failure = fetch_live._without_memo(lambda: _gate(state, run.viewer))
-    if failure is None and fetch_live._without_memo(lambda: binding(state, user_id)) != bound:
+        return run.lapsed(query, newer, bound), None, None
+    failure = fetch_live.fresh(lambda: _gate(state, run.viewer))
+    if failure is None and fetch_live.fresh(lambda: binding(state, user_id)) != bound:
         failure = Failure(
             CHANGED,
             "binding_changed",
             "the connection or the tool settings changed while these numbers were fetched; refresh again",
         )
     if failure is not None:
-        return run.failed(failure, bound, attempted), None
-    return run.entry(values, bound), lines
+        return run.failed(failure, bound, attempted), None, None
+    return run.entry(values, bound), lines, seconds
 
 
 def _compute(
     run: Run, query: Any, state: certified_entries.Current, resolution: certified_entries.Resolution
-) -> tuple[dict, list[str]] | Failure:
+) -> tuple[dict, list[str], float | None] | Failure:
     from src.artifacts.live_data import _ViewerQueryBusy
     from src.query_inputs import input_refusal
     from src.source_access.refusals import refused_connection
@@ -512,6 +564,7 @@ def _compute(
             "the tables this query reads could not be verified, so its rows are not kept",
         )
     before = live._read_versions(dependencies)
+    started = time.monotonic()
     try:
         fetched = query_inputs.fetch(state.definition, state.specs, state.values, viewer, query_inputs.RUN_ARTIFACT)
     except CertifiedQueryError as exc:
@@ -521,9 +574,12 @@ def _compute(
         return Failure("failed", query_inputs.INPUT_FAILED, "the inputs of this query could not be fetched")
     if not query_inputs.enabled():
         return Failure(UNAVAILABLE, certified_entries.FEATURE_DISABLED, certified_entries.INPUTS_OFF_TEXT)
+    seconds = time.monotonic() - started
     try:
         with live.viewer_query_slot(viewer), bq_references.collect_source_bases() as bases:
+            sql_started = time.monotonic()
             result = live._run(query, viewer, http_request=run.http_request, sql=sql, inputs=fetched.relations)
+            seconds += time.monotonic() - sql_started
         rows = [list(row) for row in result.rows]
         entry = {
             "columns": list(result.columns),
@@ -577,4 +633,4 @@ def _compute(
             "artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], error_text.raw_text(exc)
         )
         return Failure("sql", "query_failed", message, source=refused_connection(exc))
-    return entry, lines
+    return entry, lines, None if fetched.reused else seconds
