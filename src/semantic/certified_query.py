@@ -17,6 +17,7 @@ from src.semantic.metric_compiler import INT64_MAX, INT64_MIN, CompileError, lit
 CANON_VERSION = 1
 MAX_SQL_CHARS = 20_000
 MAX_PARAMETERS = 20
+HARD_MAX_PARAMETERS = 100
 MAX_ALLOWED_VALUES = 100
 MAX_STRING_VALUE_CHARS = 1000
 PARAM_TYPES = ("string", "int", "float", "bool", "date")
@@ -125,13 +126,13 @@ def _check_constraints(spec: ParamSpec, value: Any) -> None:
         raise CertifiedQueryError("parameter_out_of_range", f"parameter '{spec.name}' is above its maximum")
 
 
-def normalize_parameters(raw: Any) -> list[ParamSpec]:
+def normalize_parameters(raw: Any, *, max_parameters: int = MAX_PARAMETERS) -> list[ParamSpec]:
     if raw is None:
         return []
     if not isinstance(raw, list):
         raise CertifiedQueryError("invalid_parameter_spec", "parameters must be a list")
-    if len(raw) > MAX_PARAMETERS:
-        raise CertifiedQueryError("invalid_parameter_spec", f"at most {MAX_PARAMETERS} parameters are allowed")
+    if len(raw) > max_parameters:
+        raise CertifiedQueryError("invalid_parameter_spec", f"at most {max_parameters} parameters are allowed")
     specs: list[ParamSpec] = []
     seen: set[str] = set()
     for item in raw:
