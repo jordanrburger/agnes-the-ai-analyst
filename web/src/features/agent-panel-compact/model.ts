@@ -7,6 +7,7 @@ export type CardKey =
   | 'outputs'
   | 'schedule'
   | 'budget'
+  | 'admin'
   | 'about'
   | 'place'
   | 'responsibilities'
@@ -24,6 +25,7 @@ const CARD_KEYS: readonly CardKey[] = [
   'outputs',
   'schedule',
   'budget',
+  'admin',
   'place',
   'responsibilities',
 ]

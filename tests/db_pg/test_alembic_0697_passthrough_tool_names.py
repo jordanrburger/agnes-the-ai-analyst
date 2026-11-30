@@ -32,11 +32,11 @@ def _insert_tool(conn, tool_id: str, exposed_name: str, *, read_only: bool = Fal
     )
 
 
-def test_0696_renames_dotted_names_so_a_marked_tool_matches_the_name_chat_calls(pg_engine, monkeypatch):
+def test_0697_renames_dotted_names_so_a_marked_tool_matches_the_name_chat_calls(pg_engine, monkeypatch):
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "0695_absences_view_one_account")
+    command.upgrade(cfg, "0696_user_agent_admin_tools")
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -49,7 +49,7 @@ def test_0696_renames_dotted_names_so_a_marked_tool_matches_the_name_chat_calls(
         _insert_tool(conn, "src_coa.fi_chart_of_accounts.coa_submit", "fi_chart_of_accounts.coa_submit")
         _insert_tool(conn, "src_coa.plain", "coa_status")
 
-    command.upgrade(cfg, "0696_passthrough_tool_names")
+    command.upgrade(cfg, "0697_passthrough_tool_names")
 
     with pg_engine.connect() as conn:
         names = dict(conn.execute(sa.text("SELECT tool_id, exposed_name FROM tool_registry")).all())

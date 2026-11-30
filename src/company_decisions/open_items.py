@@ -4,8 +4,8 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 
 TWO_ANSWERS = "two_answers"
@@ -16,7 +16,6 @@ UNCONFIRMED = ("unverified", "failing")
 MATCH_TERM = "term"
 MATCH_EMBEDDING = "embedding"
 MATCH_LEXICAL = "lexical"
-SAME_TOPIC_EMBEDDING = 0.62
 SAME_TOPIC_LEXICAL = 0.3
 STATEMENT_MAX = 600
 AUTOPILOT = "brain_autopilot"
@@ -49,6 +48,7 @@ class OpenItem:
     terms: tuple[str, ...] = ()
     domain_id: str | None = None
     item_ids: tuple[str, ...] = ()
+    names: tuple[str, ...] = ()
     proposal_id: str | None = None
     author_ids: frozenset[str] = field(default_factory=frozenset)
     waits_for_review: bool = False
@@ -61,6 +61,10 @@ class OpenItem:
     @property
     def public_id(self) -> str:
         return public_id(self.link_key or self.key)
+
+    @property
+    def mentions(self) -> tuple[str, ...]:
+        return self.names or self.terms
 
     @property
     def parties(self) -> frozenset[str]:
@@ -135,6 +139,31 @@ _CALCULATION = re.compile(
 )
 
 
+def _defined_in(text: str, term: str) -> bool:
+    folded = _fold(text)
+    if _fold(term) not in folded:
+        return False
+    if any(pattern.search(folded) for pattern in _defining_patterns(term)):
+        return True
+    for part in re.split(r"(?<=[.;!?])\s+", folded):
+        label = re.match(r"\W*" + re.escape(_fold(term)) + r"\s*:", part)
+        if (
+            label is not None
+            and _FORMULA.search(_LINK.sub(" ", _MARKDOWN_LINK.sub(r"\1", part[label.end() :]))) is not None
+        ):
+            return True
+    return False
+
+
+_MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"\S+://\S+|\bwww\.\S+")
+_FORMULA = re.compile(
+    r"\b(?:divided by|multiplied by|times|minus|plus|sum of|average of|ratio of|share of|percentage of"
+    r"|count only|counted as|calculated as|computed as|defined as|equals|means)\b"
+    r"|[\w)](?:\s*[+/×÷*=]\s*|\s+-\s+)[\w(]|^\s*="
+)
+
+
 def defines_term(text: str, term: str) -> bool:
     folded = _fold(text)
     if _fold(term) not in folded:
@@ -191,6 +220,15 @@ def load_definitions(user: Mapping[str, Any] | None = None) -> list[Definition]:
     return list(found.values())
 
 
+def _named(text: str, definitions: Sequence[Definition]) -> tuple[str, ...]:
+    return tuple(sorted({v for d in definitions for v in d.variants if names_term(text, v)}))
+
+
+def _topic(subject: str, statements: Sequence[str], definitions: Sequence[Definition]) -> tuple[str, ...]:
+    defined = {v for d in definitions for v in d.variants for s in statements if _defined_in(s, v)}
+    return tuple(sorted(set(_named(subject, definitions)) | defined))
+
+
 def _support_source(item: Mapping[str, Any], support: int) -> str:
     people = "1 person" if support == 1 else f"{support} people"
     when = item.get("updated_at")
@@ -244,19 +282,20 @@ def _unconfirmed_items(
         if item.get("verification") not in UNCONFIRMED:
             continue
         text = f"{item.get('title') or ''}. {item.get('statement') or ''}"
-        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
         statement = _short(item.get("statement"))
+        subject = _short(item.get("title") or statement)
         out.append(
             OpenItem(
                 key=f"unconfirmed:{item['id']}:r{item.get('revision') or 1}:{item.get('verification')}",
                 kind=NOT_CONFIRMED,
-                subject=_short(item.get("title") or statement),
+                subject=subject,
                 question=f"Agnes uses a fact nobody has confirmed: “{statement}” Is it right?",
                 readings=(
                     Reading("yes", "Yes, it's right", ""),
                     Reading("no", "No, it's wrong", ""),
                 ),
-                terms=tuple(terms),
+                terms=_topic(subject, [_full(item.get("statement"))], definitions),
+                names=_named(text, definitions),
                 domain_id=(item.get("domain_ids") or [None])[0],
                 item_ids=(str(item["id"]),),
                 author_ids=teachers.get(str(item["id"]), frozenset()),
@@ -301,8 +340,6 @@ def _conflicts(
         subject = _short(payload.get("title") or current[0].get("title") or newer)
         readings = [Reading("A", _full(current[0].get("statement")), "In the Brain now")]
         readings.append(Reading("B", newer, "New statement"))
-        text = f"{subject}. {newer}"
-        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
         current_people = frozenset().union(*(teachers.get(str(i["id"]), frozenset()) for i in current))
         out.append(
             OpenItem(
@@ -312,7 +349,8 @@ def _conflicts(
                 subject=subject,
                 question=f"Agnes has two answers about {subject}. Which is right?",
                 readings=tuple(readings),
-                terms=tuple(terms),
+                terms=_topic(subject, [_full(current[0].get("statement")), newer], definitions),
+                names=_named(f"{subject}. {newer}", definitions),
                 domain_id=(payload.get("domain_ids") or [None])[0],
                 item_ids=tuple(str(i["id"]) for i in current),
                 proposal_id=str(proposal["id"]),
@@ -379,8 +417,6 @@ def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequen
         if not statement:
             continue
         subject = _short(payload.get("title") or statement)
-        text = f"{subject}. {statement}"
-        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
         out.append(
             OpenItem(
                 key=f"waiting:{proposal['id']}:{_digest(statement)}",
@@ -388,7 +424,8 @@ def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequen
                 subject=subject,
                 question=f"A colleague taught Agnes: “{_short(statement)}” Is it right?",
                 readings=(Reading("yes", "Yes, it's right", ""), Reading("no", "No, it's wrong", "")),
-                terms=tuple(terms),
+                terms=_topic(subject, [statement], definitions),
+                names=_named(f"{subject}. {statement}", definitions),
                 domain_id=(payload.get("domain_ids") or [None])[0],
                 proposal_id=str(proposal["id"]),
                 author_ids=_proposal_authors(proposal),
@@ -477,7 +514,7 @@ def _with_owners(found: Sequence[OpenItem], definitions: Sequence[Definition]) -
     return [
         replace(
             item,
-            owner_ids=metric_owner_ids(item.terms, definitions),
+            owner_ids=metric_owner_ids(item.mentions, definitions),
             sides=tuple((label, _persons(people, known)) for label, people in item.sides),
         )
         for item in found
@@ -587,7 +624,9 @@ def match(
                 for v, item in zip(vectors[1:], items, strict=True)
             ]
             best = max(scored, key=lambda pair: pair[0])
-            return (best[1], MATCH_EMBEDDING) if best[0] >= SAME_TOPIC_EMBEDDING else None
+            from src.ingest.embeddings import builtin_same_topic_cosine
+
+            return (best[1], MATCH_EMBEDDING) if best[0] >= builtin_same_topic_cosine() else None
     from src.corporate_memory.retrieval import lexical_score
 
     score, best_item = max(((lexical_score(folded, item.subject), item) for item in items), key=lambda pair: pair[0])

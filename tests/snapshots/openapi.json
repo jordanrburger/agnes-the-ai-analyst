@@ -7117,6 +7117,57 @@
         "title": "AgentAccountability",
         "type": "object"
       },
+      "AgentAdminTools": {
+        "description": "Whether admin tools are on in the calling admin's own conversations with one of their agents.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "available": {
+            "description": "The agent can have admin tools: you own it and it is not narrowed.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Admin tools are on in your conversations with this agent.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the agent cannot have admin tools, when it cannot.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "agent_id",
+          "enabled",
+          "available"
+        ],
+        "title": "AgentAdminTools",
+        "type": "object"
+      },
+      "AgentAdminToolsUpdate": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AgentAdminToolsUpdate",
+        "type": "object"
+      },
       "AgentApprovalLevel": {
         "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows.",
         "properties": {
@@ -69396,6 +69447,83 @@
         "title": "EnterpriseEngagement",
         "type": "object"
       },
+      "EnterpriseLeader": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "claude_code_tokens": {
+            "title": "Claude Code Tokens",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_me": {
+            "title": "Is Me",
+            "type": "boolean"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "team_label": {
+            "title": "Team Label",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "display_name",
+          "team_label",
+          "tokens",
+          "requests",
+          "claude_code_tokens",
+          "active_days",
+          "is_me"
+        ],
+        "title": "EnterpriseLeader",
+        "type": "object"
+      },
+      "EnterpriseLeaderboard": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseLeader"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseTeam"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "top_count": {
+            "title": "Top Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "top_count",
+          "teams"
+        ],
+        "title": "EnterpriseLeaderboard",
+        "type": "object"
+      },
       "EnterpriseProduct": {
         "properties": {
           "counted_by_otel": {
@@ -69444,6 +69572,44 @@
         "title": "EnterpriseProduct",
         "type": "object"
       },
+      "EnterpriseTeam": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "seat_users": {
+            "title": "Seat Users",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "display_name",
+          "initials",
+          "seat_users",
+          "tokens",
+          "requests"
+        ],
+        "title": "EnterpriseTeam",
+        "type": "object"
+      },
       "EnterpriseUsage": {
         "properties": {
           "first_day": {
@@ -69467,6 +69633,16 @@
               }
             ],
             "title": "Last Day"
+          },
+          "leaderboard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseLeaderboard"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "only_you": {
             "title": "Only You",
@@ -285887,6 +286063,144 @@
         ]
       }
     },
+    "/api/me/preferences/admin-tools/agents/{agent_id}": {
+      "get": {
+        "description": "Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance.",
+        "operationId": "get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Admins only: turn admin tools on or off in your own conversations with one of your agents. Nobody else who talks to the agent is affected. Browser session only: a chat, agent or personal token is refused, so an agent can never give itself admin tools. `400 admin_tools_unavailable` for a narrowed agent, `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance. An open conversation gets the change with its next message.",
+        "operationId": "set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAdminToolsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAdminTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Admin Tools",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
     "/api/me/preferences/approval-level": {
       "get": {
         "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
@@ -287245,7 +287559,7 @@
     },
     "/api/me/stats/claude-enterprise": {
       "get": {
-        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage`` and ``engagement`` are ``null`` when the caller cannot\nread that table or it has not synced yet. A read that returns either is\naudited as ``usage.claude_enterprise_view``.",
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens\noutside Claude Code, with team totals, when the leaderboard is on and the\nrows are not only the caller's own; it is ``null`` otherwise, when no seat\nhas usage outside Claude Code in the period, or when a row policy masks a\ncolumn the ranking uses. ``usage`` and ``engagement`` are ``null`` when the\ncaller cannot read that table or it has not synced yet. A read that returns\neither is audited as ``usage.claude_enterprise_view``.",
         "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
         "parameters": [
           {
