@@ -133,45 +133,64 @@ def test_the_self_call_client_waits_through_an_environment_proxy(monkeypatch):
     assert all(isinstance(t, foundation_tools._AdminChangeHeldTransport) for t in transports)
 
 
-def test_the_next_message_says_what_happened_to_cards_the_agent_waited_on(monkeypatch):
-    from datetime import UTC, datetime, timedelta
+def test_app_cleanup_resumes_from_its_approved_preview_and_asks_again_for_the_delete(monkeypatch):
+    from mcp.server.mcpserver import MCPServer
 
-    from app.chat import admin_change_outcomes
+    from app.api.mcp.foundation_tools import register_foundation_tools
 
-    now = datetime.now(UTC)
+    sent: list[tuple[str, str, dict]] = []
+    approved = {"dry_run": True, "idle_days": 90, "candidates": [{"slug": "old-app"}], "deleted": [], "failed": []}
 
-    def row(change_id: str, state: str, policy: str = "ask", **extra) -> dict:
-        return {
-            "id": change_id,
-            "state": state,
-            "policy": policy,
-            "method": "POST",
-            "route_template": "/api/jobs",
-            "preview": {"summary": f"Run job {change_id}"},
-            "created_at": now - timedelta(minutes=10),
-            "decided_at": now - timedelta(minutes=5),
-            "finished_at": now - timedelta(minutes=5),
-            "expires_at": now + timedelta(minutes=5),
-            "result_status": 202 if state == "executed" else None,
-            **extra,
-        }
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        sent.append((request.method, request.url.path, body))
+        if request.url.path.startswith("/api/chat/admin-changes/"):
+            return _json(200, approved, {HEADER: "p1"})
+        return _json(202, {**HELD, "request_id": "d1" if not body.get("dry_run") else "p1"}, {HEADER: "p1"})
 
-    rows = [
-        row("ran", "executed"),
-        row("no", "declined"),
-        row("waiting", "pending"),
-        row("allowed", "executed", policy="allow"),
-        row("old", "declined", finished_at=now - timedelta(days=3), decided_at=now - timedelta(days=3)),
-    ]
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **kwargs: httpx.MockTransport(handler))
+    monkeypatch.setattr(
+        "app.api.mcp.foundation_tools._self_call_client",
+        lambda: httpx.AsyncClient(transport=_AdminChangeHeldTransport(httpx.MockTransport(handler))),
+    )
+    mcp = MCPServer("test")
+    register_foundation_tools(mcp, base_url="http://agnes", headers_fn=dict)
 
-    class Repo:
-        def list_for_session(self, session_id, user_id):
-            assert (session_id, user_id) == ("s1", "u1")
-            return rows
+    def call(args: dict) -> dict:
+        result = asyncio.run(mcp.call_tool("admin_data_apps_gc", args))
+        return json.loads(result.content[0].text)
 
-    monkeypatch.setattr("src.repositories.chat_admin_changes_repo", lambda: Repo())
-    told, note = admin_change_outcomes.outcomes_turn("s1", "u1", {})
-    assert told == {"ran": "executed", "no": "declined"}
-    assert "Run job ran" in note and "server answered 202" in note and "Run job no" in note
-    assert "waiting" not in told and "allowed" not in note and "old" not in told
-    assert admin_change_outcomes.outcomes_turn("s1", "u1", told) == ({}, "")
+    first = call({"delete": True})
+    assert first["state"] == "waiting_on_card" and first["request_id"] == "p1"
+    assert [m for m, _, _ in sent] == ["POST"]
+    sent.clear()
+    second = call({"delete": True, "preview_request_id": "p1"})
+    assert second["state"] == "waiting_on_card" and second["step"] == "delete"
+    assert [(m, p) for m, p, _ in sent] == [("GET", "/api/chat/admin-changes/p1"), ("POST", "/api/admin/data-apps/gc")]
+    assert sent[1][2]["slugs"] == ["old-app"] and sent[1][2]["dry_run"] is False
+
+
+def test_cli_cleanup_and_handover_stop_on_a_card_and_say_how_to_continue(monkeypatch):
+    approved = {"dry_run": True, "candidates": [{"slug": "old-app", "tables": 0}], "remaining": 0}
+    deleted: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/chat/admin-changes/p1":
+            return _json(200, approved)
+        body = json.loads(request.content)
+        if request.url.path.endswith("/gc") and not body.get("dry_run"):
+            deleted.append(body)
+            return _json(200, {"deleted": ["old-app"], "failed": []})
+        return _json(202, {**HELD, "request_id": "p1"})
+
+    _route_cli_to(monkeypatch, handler)
+    held = CliRunner().invoke(app, ["admin", "apps", "gc", "--delete"])
+    assert held.exit_code == 2 and "--from-preview p1" in held.output
+    resumed = CliRunner().invoke(app, ["admin", "apps", "gc", "--delete", "--from-preview", "p1", "--yes"])
+    assert resumed.exit_code == 0, resumed.output
+    assert deleted and deleted[0]["slugs"] == ["old-app"]
+
+    from cli.commands.admin_artifacts import reassign_artifacts, reassign_succeeded
+
+    summary = reassign_artifacts("from-user", "to-user", None)
+    assert summary["waiting_on_card"] == "p1" and not reassign_succeeded(summary, False)

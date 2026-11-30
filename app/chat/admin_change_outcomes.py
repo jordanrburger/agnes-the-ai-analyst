@@ -6,7 +6,7 @@ from typing import Any
 WINDOW = timedelta(hours=48)
 MAX_TOLD = 5
 DECIDED = {
-    "executed": "ran: the person chose Run it and the change was made",
+    "executed": "",
     "declined": "declined: the person chose Don't run, nothing changed",
     "expired": "expired: nobody decided in time, nothing changed",
     "failed": "did not complete: it may or may not have run, check before trying again",
@@ -27,13 +27,23 @@ def _decided_at(row: dict[str, Any], state: str) -> datetime:
 def _summary(row: dict[str, Any]) -> str:
     preview = row.get("preview")
     summary = str(preview.get("summary") or "").strip() if isinstance(preview, dict) else ""
-    return summary or f"{row.get('method')} {row.get('route_template') or row.get('path')}"
+    return summary or f"{row.get('method')} {row.get('path') or row.get('route_template')}"
+
+
+def _executed(status: Any) -> str:
+    if not isinstance(status, int):
+        return "the person chose Run it and it was sent, but its outcome is not known; check before trying again"
+    if status >= 500:
+        return f"the person chose Run it, but it failed on the server (HTTP {status}); check before trying again"
+    if status >= 400:
+        return f"the person chose Run it, but the server refused it (HTTP {status}), so nothing changed"
+    if status == 202:
+        return "the person chose Run it and the server accepted it (HTTP 202); it may still be running"
+    return f"ran: the person chose Run it and the change was made (HTTP {status})"
 
 
 def _line(row: dict[str, Any], state: str) -> str:
-    result = DECIDED[state]
-    if state == "executed" and row.get("result_status"):
-        result = f"{result} (the server answered {row['result_status']})"
+    result = _executed(row.get("result_status")) if state == "executed" else DECIDED[state]
     return f"- Admin change {row['id']} ({_summary(row)}): {result}."
 
 

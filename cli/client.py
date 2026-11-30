@@ -170,6 +170,14 @@ class AgnesTransportError(Exception):
         self.logfile_path = logfile_path
 
 
+class AdminChangeWaiting(AgnesTransportError):
+    exit_code = 2
+
+    def __init__(self, message: str, request_id: str) -> None:
+        super().__init__(message)
+        self.request_id = request_id
+
+
 class AgnesMaintenanceError(AgnesTransportError):
     def __init__(self, method: str | None, resp: Any):
         super().__init__(maintenance.friendly_message(method, resp))
@@ -670,12 +678,11 @@ def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
     request_id = admin_change_wait.pending_request_id(resp)
     if request_id is None:
         return resp
-    error = AgnesTransportError(
+    raise AdminChangeWaiting(
         "The change waits for the person on a card in the chat and has not run. Do not run the command again. "
-        + admin_change_wait.keep_waiting_hint(request_id)
+        + admin_change_wait.keep_waiting_hint(request_id),
+        request_id,
     )
-    error.exit_code = 2
-    raise error
 
 
 def api_get(

@@ -4,7 +4,9 @@ import json
 
 import typer
 
-from cli.client import api_get, api_post, error_detail
+from urllib.parse import quote
+
+from cli.client import AdminChangeWaiting, api_get, api_post, error_detail
 
 admin_data_apps_app = typer.Typer(
     help="See every app, hand one to another owner, remove unused ones.",
@@ -178,16 +180,42 @@ def gc(
         False, "--trash", help="Work on apps that stayed in trash longer than data_apps.trash_retention_days"
     ),
     trash_days: int = typer.Option(0, "--trash-days", min=0, help="With --trash: days in trash instead of the setting"),
+    from_preview: str = typer.Option(
+        "",
+        "--from-preview",
+        help="Id of a preview that waited on a card in the chat and was run; delete what it found without a new preview",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Preview or remove unused apps, or apps left in trash.
 
     Without --delete it only previews. With --trash it works on apps that stayed in trash too long.
+    In a chat the preview can wait on a card: after it is run, repeat with --delete --from-preview <id>.
     """
     scope = (
         {"trash": True, **({"trash_days": trash_days} if trash_days else {})} if trash else {"idle_days": unused_days}
     )
-    preview = api_post(f"{_API}/gc", json={**scope, "dry_run": True})
+    if from_preview:
+        preview = api_get(f"/api/chat/admin-changes/{quote(from_preview, safe='')}")
+        if preview.status_code == 202:
+            typer.echo(
+                f"The preview still waits on its card. Run `agnes chat admin-change wait {from_preview}` "
+                "and repeat this command once it has run.",
+                err=True,
+            )
+            raise typer.Exit(2)
+    else:
+        try:
+            preview = api_post(f"{_API}/gc", json={**scope, "dry_run": True})
+        except AdminChangeWaiting as waiting:
+            if not delete:
+                raise
+            typer.echo(
+                "The preview waits for the person on a card in the chat and has not run. After it is run, delete "
+                f"what it found with: agnes admin apps gc --delete --from-preview {waiting.request_id}",
+                err=True,
+            )
+            raise typer.Exit(2) from waiting
     if preview.status_code != 200:
         _fail(preview)
     found = preview.json()
