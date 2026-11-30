@@ -61,21 +61,19 @@ def turn_note_for(fresh: list[dict[str, Any]], earlier: list[dict[str, Any]]) ->
     )
 
 
-def fresh_rows(rows: list[dict[str, Any]], keys: frozenset[tuple[str, str, str]]) -> list[dict[str, Any]]:
-    return [row for row in rows if (row.get("turn_id"), row.get("anchor"), row.get("emoji")) in keys]
-
-
 def last_emoji(rows: list[dict[str, Any]]) -> str | None:
     return next((row["emoji"] for row in reversed(rows) if row.get("emoji")), None)
 
 
-def untold(chat_id: str) -> list[dict[str, Any]]:
+def untold(chat_id: str, keys: frozenset[tuple[str, str, str]] | None = None) -> list[dict[str, Any]]:
     from src.repositories import RequiresPostgresBackend, chat_message_reactions_repo
 
     try:
         from app.chat.context_clear import CLEAR_COMMAND
 
-        return chat_message_reactions_repo().untold(chat_id, cleared_by=CLEAR_COMMAND, limit=_NOTE_MAX_LINES)
+        return chat_message_reactions_repo().untold(
+            chat_id, cleared_by=CLEAR_COMMAND, limit=_NOTE_MAX_LINES, keys=sorted(keys) if keys is not None else None
+        )
     except RequiresPostgresBackend:
         return []
     except Exception:

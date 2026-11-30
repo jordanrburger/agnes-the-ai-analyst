@@ -74,16 +74,34 @@ class ChatMessageReactionsPgRepository:
             )
         return [dict(row) for row in rows]
 
-    def untold(self, session_id: str, *, cleared_by: str, limit: int = 20) -> list[dict[str, Any]]:
+    def untold(
+        self,
+        session_id: str,
+        *,
+        cleared_by: str,
+        limit: int = 20,
+        keys: list[tuple[str, str, str]] | None = None,
+    ) -> list[dict[str, Any]]:
+        if keys is not None and not keys:
+            return []
+        keyed = (
+            "AND (r.turn_id || chr(31) || r.anchor || chr(31) || coalesce(r.emoji, '')) = ANY(:keys)"
+            if keys is not None
+            else ""
+        )
+        params: dict[str, Any] = {"session_id": session_id, "cleared_by": cleared_by, "limit": limit}
+        if keys is not None:
+            params["keys"] = ["\x1f".join(key) for key in keys]
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        """
+                        f"""
                         SELECT r.id, r.turn_id, r.anchor, r.user_id, r.emoji, r.excerpt, r.updated_at, r.told_at
                         FROM chat_message_reactions r
                         WHERE r.session_id = :session_id
                           AND (r.told_at IS NULL OR r.updated_at > r.told_at)
+                          {keyed}
                           AND NOT EXISTS (
                             SELECT 1 FROM chat_messages c
                             WHERE c.session_id = :session_id AND c.role = 'system' AND c.content = :cleared_by
@@ -96,7 +114,7 @@ class ChatMessageReactionsPgRepository:
                         LIMIT :limit
                         """
                     ),
-                    {"session_id": session_id, "cleared_by": cleared_by, "limit": limit},
+                    params,
                 )
                 .mappings()
                 .all()

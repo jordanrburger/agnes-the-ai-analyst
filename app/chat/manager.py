@@ -10211,10 +10211,12 @@ class ChatManager:
                         text = data_app_edit_notes.note_for(app_edits) + text
                     reactions_to_tell = await asyncio.to_thread(chat_reactions.untold, live.chat_id)
                     if reaction_keys is not None:
-                        reactions_fresh = chat_reactions.fresh_rows(reactions_to_tell, reaction_keys)
+                        reactions_fresh = await asyncio.to_thread(chat_reactions.untold, live.chat_id, reaction_keys)
                         if chat_reactions.last_emoji(reactions_fresh) is None:
                             raise ReactionTurnMoot(live.chat_id)
-                        earlier = [row for row in reactions_to_tell if row not in reactions_fresh]
+                        fresh_ids = {row["id"] for row in reactions_fresh}
+                        earlier = [row for row in reactions_to_tell if row["id"] not in fresh_ids]
+                        reactions_to_tell = reactions_fresh + earlier
                         text = chat_reactions.turn_note_for(reactions_fresh, earlier) + text
                     elif reactions_to_tell:
                         text = chat_reactions.note_for(reactions_to_tell) + text
@@ -13674,7 +13676,6 @@ class ChatManager:
 
         if not await asyncio.to_thread(switch_value, "chat_reaction_turns"):
             return
-        await self.renew_conversation_segment(chat_id)
         live = self._live.get(chat_id)
         if (
             live is None
@@ -13692,8 +13693,7 @@ class ChatManager:
             or getattr(live, "channel_seat", False)
         ):
             return
-        rows = await asyncio.to_thread(chat_reactions.untold, chat_id)
-        if chat_reactions.last_emoji(chat_reactions.fresh_rows(rows, batch)) is None:
+        if chat_reactions.last_emoji(await asyncio.to_thread(chat_reactions.untold, chat_id, batch)) is None:
             return
         sender = live.user_email
         await self._refuse_if_job_session_busy(chat_id, None)
@@ -15683,7 +15683,7 @@ async def enforce_sender_limits(
         from app.chat.config import daily_topup_usd
 
         spend_cap += await asyncio.to_thread(daily_topup_usd, sender)
-        spent_usd = await asyncio.to_thread(daily_spend_usd, repo, sender)
+        spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
             recorded = asyncio.create_task(
                 asyncio.to_thread(record_cap_refusal, harness or config.harness, sender, chat_id, spend_cap, spent_usd)

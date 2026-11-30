@@ -28,7 +28,11 @@ def _reset_coordination():
 @pytest.fixture
 def untold(monkeypatch):
     rows: list[dict] = []
-    monkeypatch.setattr(manager_module.chat_reactions, "untold", lambda chat_id: list(rows))
+    monkeypatch.setattr(
+        manager_module.chat_reactions,
+        "untold",
+        lambda chat_id, keys=None: [row for row in rows if keys is None or _key(row) in keys],
+    )
     monkeypatch.setattr(
         manager_module.chat_reactions, "mark_told", lambda chat_id, told: [rows.remove(row) for row in told]
     )
