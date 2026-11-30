@@ -419,6 +419,20 @@ def check_declarations(
                 f"placeholder '${name}' is only allowed as a comparison operand, in an IN list, "
                 "as a BETWEEN bound or as a scalar function argument",
             )
+    for name in sorted(lists & set(parsed.names)):
+        in_tree = sum(
+            1
+            for column in _sentinel_columns(parsed.tree)
+            if _name_of(column) == name and isinstance(column.parent, exp.Is)
+        )
+        in_text = sum(
+            1 for span in parsed.spans if span.name == name and _IS_FOLLOWS.match(parsed.sql, span.end) is not None
+        )
+        if in_tree != in_text:
+            raise CertifiedQueryError(
+                "placeholder_position",
+                f"write the null check on list parameter '${name}' as `${name} IS NULL` or `${name} IS NOT NULL`",
+            )
 
 
 def _is_guard(node: exp.Expression, name: str) -> bool:
@@ -433,32 +447,38 @@ def _is_guard(node: exp.Expression, name: str) -> bool:
     )
 
 
-def _guarded(in_list: exp.In, name: str) -> bool:
-    node: exp.Expression = in_list
+def _reachable_from_filter(node: exp.Expression) -> bool:
     parent = node.parent
-    if isinstance(parent, exp.Not):
-        node, parent = parent, parent.parent
-    guarded = False
-    while isinstance(parent, (exp.Paren, exp.Or)):
-        if isinstance(parent, exp.Or) and any(
-            operand is not node and _is_guard(operand, name) for operand in (parent.this, parent.expression)
-        ):
-            guarded = True
-        node, parent = parent, parent.parent
-    if not guarded:
-        return False
     while isinstance(parent, (exp.Paren, exp.And)):
         node, parent = parent, parent.parent
     return isinstance(parent, (exp.Where, exp.Having))
 
 
+def _guarding_ors(tree: exp.Expression, name: str) -> list[tuple[exp.Expression, exp.Expression]]:
+    found: list[tuple[exp.Expression, exp.Expression]] = []
+    for node in tree.find_all(exp.Or):
+        if not _reachable_from_filter(node):
+            continue
+        left, right = node.this, node.expression
+        if _is_guard(left, name):
+            found.append((left, right))
+        if _is_guard(right, name):
+            found.append((right, left))
+    return found
+
+
+def _inside(column: exp.Column, ancestor: exp.Expression) -> bool:
+    return any(found is column for found in ancestor.find_all(exp.Column))
+
+
 def empty_list_reads_all(parsed: ParsedTemplate, name: str) -> bool:
-    lists = [
-        column.parent
-        for column in _sentinel_columns(parsed.tree)
-        if _name_of(column) == name and isinstance(column.parent, exp.In)
-    ]
-    return bool(lists) and all(_guarded(cast(exp.In, in_list), name) for in_list in lists)
+    occurrences = [column for column in _sentinel_columns(parsed.tree) if _name_of(column) == name]
+    if not any(isinstance(column.parent, exp.In) for column in occurrences):
+        return False
+    guards = _guarding_ors(parsed.tree, name)
+    return all(
+        any(_inside(column, guard) or _inside(column, branch) for guard, branch in guards) for column in occurrences
+    )
 
 
 def dependency_sql(sql: str) -> str:
@@ -479,16 +499,28 @@ class BoundQuery:
     values: dict[str, Any]
 
 
-def _list_replacement(value: tuple[Any, ...], in_list: bool) -> str:
+def _list_replacement(value: tuple[Any, ...], in_list: bool, portable_strings: bool = False) -> str:
     if not value:
         return "NULL"
     if in_list:
-        return ", ".join(_replacement(member) for member in value)
-    return _replacement(value[0])
+        return ", ".join(_replacement(member, portable_strings) for member in value)
+    return _replacement(value[0], portable_strings)
 
 
-def _replacement(value: Any) -> str:
+def _portable_text(value: str) -> str:
+    parts: list[str] = []
+    for index, chunk in enumerate(value.split("'")):
+        if index:
+            parts.append("CHR(39)")
+        if chunk:
+            parts.append(literal(chunk))
+    return f"CONCAT({', '.join(parts)})"
+
+
+def _replacement(value: Any, portable_strings: bool = False) -> str:
     try:
+        if portable_strings and isinstance(value, str) and "'" in value:
+            return _portable_text(value)
         text = literal(value)
     except CompileError as exc:
         raise CertifiedQueryError("invalid_parameter_value", exc.message) from None
@@ -519,16 +551,22 @@ def resolve_values(specs: list[ParamSpec], values: Any) -> dict[str, Any]:
     return resolved
 
 
-def bind(sql: str, specs: list[ParamSpec], values: Any, input_bindings: frozenset[str] = frozenset()) -> BoundQuery:
+def bind(
+    sql: str,
+    specs: list[ParamSpec],
+    values: Any,
+    input_bindings: frozenset[str] = frozenset(),
+    portable_strings: bool = False,
+) -> BoundQuery:
     parsed = parse_template(sql)
     check_declarations(parsed, specs, input_bindings)
     resolved = resolve_values(specs, values)
     lists = {s.name for s in specs if is_list(s.type)}
-    replacements = {name: _replacement(resolved[name]) for name in parsed.names if name not in lists}
+    replacements = {name: _replacement(resolved[name], portable_strings) for name in parsed.names if name not in lists}
 
     def rendered(name: str, in_list: bool) -> str:
         if name in lists:
-            return _list_replacement(resolved[name], in_list)
+            return _list_replacement(resolved[name], in_list, portable_strings)
         return replacements[name]
 
     pieces: list[str] = []
@@ -550,7 +588,9 @@ def bind(sql: str, specs: list[ParamSpec], values: Any, input_bindings: frozense
                 parent.set(
                     "expressions",
                     [
-                        exp.Null() if member is None else sqlglot.parse_one(_replacement(member), read="duckdb")
+                        exp.Null()
+                        if member is None
+                        else sqlglot.parse_one(_replacement(member, portable_strings), read="duckdb")
                         for member in members
                     ],
                 )

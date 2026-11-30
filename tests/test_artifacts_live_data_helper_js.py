@@ -1107,6 +1107,82 @@ const scenarios = {
     search.fire('input');
     return {narrowed, sent: last().options.params, none: filter.textContent};
   },
+
+  async encoded_like_the_server() {
+    const sets = {
+      ascii: Array.from({length: 90}, (_, i) => ('v' + i).padEnd(42, 'x')),
+      pairs32: Array.from({length: 32}, (_, i) => '\ud83d\ude00'.repeat(10) + String(i).padStart(2, '0')),
+      pairs33: Array.from({length: 33}, (_, i) => '\ud83d\ude00'.repeat(10) + String(i).padStart(2, '0')),
+    };
+    entries = {s: {parameters: [LIST]}};
+    const filters = {};
+    Object.keys(sets).forEach(key => {
+      make('agnes-kpi', {query: 's', value: 'value'}, 'k_' + key);
+      filters[key] = make('agnes-filter', {param: 'accounts', for: 'k_' + key, multiple: '', options: sets[key].join(',')});
+    });
+    await settle();
+    const out = {};
+    Object.keys(sets).forEach(key => {
+      sets[key].forEach(o => tick(filters[key], o));
+      out[key] = button(filters[key], 'Apply').disabled;
+    });
+    return out;
+  },
+
+  async late_component_of_another_type() {
+    entries = {s: {parameters: [LIST]}, i: {parameters: [{name: 'accounts', type: 'int[]', default: [], all: true}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'i', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
+  async default_outside_options() {
+    entries = {s: {parameters: [{name: 'accounts', type: 'string[]', default: ['A'], all: true}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const multi = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'B', multiple: ''});
+    const single = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'B'});
+    await settle();
+    const listed = rows(multi).map(r => [r.children[1].text, r.children[0].checked]);
+    const shown = find(selectOf(single), n => n.tagName === 'OPTION' && n.value === selectOf(single).value)[0].text;
+    await click(multi, 'Apply');
+    return {listed, shown, sent: last().options.params};
+  },
+
+  async sync_keeps_the_control() {
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', multiple: '', options: 'a,b,c,d,e,f,g,h'});
+    await settle();
+    const first = find(filter, n => n.tagName === 'INPUT' && n.type === 'search')[0];
+    first.value = 'a';
+    first.fire('input');
+    tick(filter, 'a');
+    dataListeners.slice().forEach(fn => fn({}, 'sync'));
+    await settle();
+    const second = find(filter, n => n.tagName === 'INPUT' && n.type === 'search')[0];
+    return {same: first === second, checked: rows(filter).map(r => [r.children[1].text, r.children[0].checked])};
+  },
+
+  async single_select_stays_within_the_cap() {
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const options = Array.from({length: 250}, (_, i) => 'v' + String(i).padStart(3, '0'));
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', options: options.join(',')});
+    await settle();
+    const search = find(filter, n => n.tagName === 'INPUT' && n.type === 'search')[0];
+    search.value = 'v240';
+    search.fire('input');
+    await pick(filter, 'v240');
+    search.value = '';
+    search.fire('input');
+    const texts = optionTexts(filter).filter(t => t !== 'All' && t !== 'Default');
+    return {count: texts.length, kept: texts.indexOf('v240') >= 0};
+  },
 };
 
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -1186,3 +1262,46 @@ def test_search_narrows_options_ignoring_case_and_accents_and_keeps_hidden_choic
     assert result["narrowed"] == ["Škoda Auto"]
     assert result["sent"] == {"accounts": ["Škoda Auto", "Tesla"]}
     assert "No option matches" in result["none"]
+
+
+def _server_bytes(values):
+    return len(json.dumps({"accounts": sorted(values)}, sort_keys=True, separators=(",", ":")))
+
+
+def test_the_size_check_encodes_params_exactly_like_the_server():
+    result = _filter("encoded_like_the_server")
+    sets = {
+        "ascii": [f"v{i}".ljust(42, "x") for i in range(90)],
+        "pairs32": ["\U0001f600" * 10 + f"{i:02d}" for i in range(32)],
+        "pairs33": ["\U0001f600" * 10 + f"{i:02d}" for i in range(33)],
+    }
+    assert {key: _server_bytes(values) > 4096 for key, values in sets.items()} == {
+        "ascii": False,
+        "pairs32": False,
+        "pairs33": True,
+    }
+    assert result == {"ascii": False, "pairs32": False, "pairs33": True}
+
+
+def test_a_component_added_later_refuses_a_report_param_of_another_type():
+    result = _filter("late_component_of_another_type")
+    assert result["newRuns"] == []
+    assert "This number does not support Accounts filtering" in result["late"]
+
+
+def test_a_published_default_missing_from_the_options_is_shown_and_kept_on_apply():
+    result = _filter("default_outside_options")
+    assert result["listed"] == [["B", False], ["A", True]]
+    assert result["shown"] == "A"
+    assert result["sent"] == {"accounts": ["A"]}
+
+
+def test_a_data_sync_with_the_same_options_keeps_the_control_and_its_focus():
+    result = _filter("sync_keeps_the_control")
+    assert result["same"] is True
+    assert result["checked"] == [["a", True]]
+
+
+def test_a_single_select_never_lists_more_than_the_cap():
+    result = _filter("single_select_stays_within_the_cap")
+    assert result == {"count": 200, "kept": True}

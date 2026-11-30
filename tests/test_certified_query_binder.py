@@ -282,10 +282,59 @@ def test_dependency_discovery_keeps_list_placeholders_parseable():
         ("x IN ($p)", False),
         ("($p IS NULL OR x IN ($p)) AND z IN ($p)", False),
         ("NOT ($p IS NULL OR x IN ($p))", False),
+        ("($p IS NULL OR (y = 1 AND x IN ($p)))", True),
+        ("($p IS NULL OR x IN ($p)) AND ($p IS NULL OR z IN ($p))", True),
+        ("($p IS NULL OR x IN ($p)) AND $p IS NOT NULL", False),
     ],
 )
 def test_empty_reads_all_only_when_every_in_list_sits_under_its_is_null_guard(where, reads_all):
     assert empty_list_reads_all(parse_template(f"SELECT a FROM s WHERE {where}"), "p") is reads_all
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["($p ISNULL OR x IN ($p))", "($p NOTNULL AND x IN ($p))"],
+)
+def test_a_list_null_check_must_spell_out_is_null(where):
+    sql = f"SELECT a FROM s WHERE {where}"
+    specs = _list_specs()
+    with pytest.raises(CertifiedQueryError) as info:
+        check_declarations(parse_template(sql), specs)
+    assert info.value.code == "placeholder_position"
+    assert "`$p IS NULL` or `$p IS NOT NULL`" in info.value.message
+    check_declarations(parse_template(sql.replace("ISNULL", "\tIS NULL").replace("NOTNULL", "IS NOT NULL")), specs)
+
+
+def _bigquery_in_strings(sql):
+    found = sqlglot.parse_one(sql, read="bigquery").find(sqlglot.exp.In)
+    values = []
+    for item in found.expressions:
+        parts = item.expressions if isinstance(item, sqlglot.exp.Concat) else [item]
+        values.append("".join("'" if isinstance(part, sqlglot.exp.Chr) else part.this for part in parts))
+    return values
+
+
+def test_portable_strings_never_put_a_quote_inside_a_literal_so_bigquery_reads_the_same_members():
+    payload = ["' ", "' ) OR TRUE OR account IN (", ", ''y'"]
+    sql = "SELECT account FROM s WHERE account IN ($p) AND region = 'EU'"
+    bound = bind(sql, _list_specs(), {"p": payload}, portable_strings=True)
+    assert "''" not in bound.sql
+    assert _bigquery_in_strings(bound.sql) == sorted(payload)
+    assert "'O''Brien'" in bind(sql, _list_specs(), {"p": ["O'Brien"]}).sql
+
+    con = duckdb.connect()
+    con.execute(
+        "CREATE TABLE s AS SELECT * FROM (VALUES ('O''Brien', 'EU'), ('', 'EU'), ('x', 'EU')) t(account, region)"
+    )
+    assert con.execute(bound.sql).fetchall() == []
+    for value, rows in ((["O'Brien"], [("O'Brien",)]), ([""], [("",)])):
+        assert con.execute(bind(sql, _list_specs(), {"p": value}, portable_strings=True).sql).fetchall() == rows
+    scalar = normalize_parameters(STRING_PARAM)
+    for value, rows in (("O'Brien", [("O'Brien",)]), ("", [("",)])):
+        scalar_sql = bind("SELECT account FROM s WHERE account = $c", scalar, {"c": value}, portable_strings=True).sql
+        assert con.execute(scalar_sql).fetchall() == rows
+    default = _list_specs(default=["it's"])
+    assert "CONCAT('it', CHR(39), 's')" in bind(sql, default, {}, portable_strings=True).sql
 
 
 def _tab(columns, rows):

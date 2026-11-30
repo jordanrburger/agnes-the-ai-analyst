@@ -207,16 +207,18 @@ Rules for `param` filters:
 
 - **Where a list goes in SQL.** A `string[]` or `int[]` placeholder may sit
   only as the whole list of an `IN`: `col IN ($p)` or `col NOT IN ($p)`, and
-  as `$p IS NULL` / `$p IS NOT NULL`. Anywhere else the publish is refused.
+  as `$p IS NULL` / `$p IS NOT NULL` written out (not `ISNULL`). Anywhere
+  else the publish is refused.
 - **Empty means All only with the guard.** The reader's *All* sends an empty
   list, and the filter offers *All* only when every `IN ($p)` sits under
   `$p IS NULL OR ...` as above. Without the guard an empty list matches no
-  rows and the filter offers *Default* (the published value) instead.
+  rows and the filter offers *Default* (the published value) instead. A
+  published default that is not among the options is still listed, selected.
 - **Lists are sets.** Order and repeats do not matter: `["B", "A", "A"]` is
   `["A", "B"]`.
 - **Limits.** At most 100 values in one selection, and the whole selection
-  (dates included) at most 4,096 bytes as JSON. Values must not contain a
-  backslash or a control character. The control disables *Apply* and says
+  (dates included) at most 4,096 bytes as JSON. Apostrophes are fine
+  (`O'Brien`); values must not contain a backslash or a control character. The control disables *Apply* and says
   why before the server would refuse.
 - **Options.** `options="a,b,c"` (fixed), or `options-query` plus
   `options-column`, read from the published result of that query (no filtered
@@ -229,7 +231,9 @@ Rules for `param` filters:
   checks every value the reader sends.
 - **One kind per name.** Every component the filter drives must declare the
   parameter with the same type; otherwise the filter is disabled and says
-  that its targets disagree.
+  that its targets disagree. A component added later whose query declares the
+  name with another type does not take the report's choice: it says it does
+  not support that filter.
 - **`multiple`** needs a list parameter. Without `multiple` the filter is a
   single choice (a select, searchable above 6 options); on a list parameter it
   sends a one-value list.

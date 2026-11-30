@@ -176,7 +176,7 @@ def bind_entry(query: Any, values: dict[str, Any] | None = None, day: date | Non
             name: resolve_relative(value, name, resolved_day) if name in dates else value
             for name, value in (values or {}).items()
         }
-        bound = bind(query.sql, declared, chosen)
+        bound = bind(query.sql, declared, chosen, portable_strings=True)
         for spec in declared:
             if spec.name in chosen:
                 _sendable(spec, _members(bound.values[spec.name]))

@@ -382,14 +382,35 @@
     return "This number does not support " + subject + " filtering";
   }
 
+  function fitsType(type, value) {
+    if (type === "string") { return typeof value === "string"; }
+    if (type === "int") { return Number.isSafeInteger(value); }
+    if (type === "float") { return typeof value === "number" && isFinite(value); }
+    if (type === "bool") { return typeof value === "boolean"; }
+    return true;
+  }
+
+  function fitsDeclaration(spec, value) {
+    var type = String(spec.type);
+    if (isListType(type)) {
+      var element = type.replace(/\[\]$/, "");
+      return Array.isArray(value) && value.every(function (member) { return fitsType(element, member); });
+    }
+    return !Array.isArray(value) && fitsType(type, value);
+  }
+
   function selectionRefused(name, selection) {
     var entry = entryInfo(name);
-    var chosen = Object.keys(paramsOf(selection));
+    var params = paramsOf(selection);
+    var chosen = Object.keys(params);
     if (entry && Array.isArray(entry.parameters)) {
       var named = Object.keys(selection.filters);
       if (named.length) { return "This number does not support " + titleCase(named[0]) + " filtering"; }
       for (var p = 0; p < chosen.length; p++) {
-        if (!declaredParam(entry, chosen[p])) { return "This number does not support " + titleCase(chosen[p]) + " filtering"; }
+        var spec = declaredParam(entry, chosen[p]);
+        if (!spec || !fitsDeclaration(spec, params[chosen[p]])) {
+          return "This number does not support " + titleCase(chosen[p]) + " filtering";
+        }
       }
       return selection.range && !rangeOf(entry) ? "This number does not support Period filtering" : "";
     }
@@ -1022,12 +1043,12 @@
   }
 
   function pyJson(value) {
-    if (Array.isArray(value)) { return "[" + value.map(pyJson).join(", ") + "]"; }
+    if (Array.isArray(value)) { return "[" + value.map(pyJson).join(",") + "]"; }
     if (value && typeof value === "object") {
-      return "{" + Object.keys(value).map(function (key) { return pyJson(key) + ": " + pyJson(value[key]); }).join(", ") + "}";
+      return "{" + Object.keys(value).sort().map(function (key) { return pyJson(key) + ":" + pyJson(value[key]); }).join(",") + "}";
     }
     if (typeof value === "string") {
-      return JSON.stringify(value).replace(/[^\x20-\x7e]/g, function (ch) {
+      return JSON.stringify(value).replace(/[\u0080-\uffff]/g, function (ch) {
         return "\\u" + ("000" + ch.charCodeAt(0).toString(16)).slice(-4);
       });
     }
@@ -1178,6 +1199,7 @@
   }
 
   function problemBox(el, text) {
+    if (el._param) { el._param.rendered = null; }
     var box = node("div", "agnes-filter-box");
     var label = node("label");
     label.appendChild(node("span", null, attr(el, "label") || attr(el, "param") || "Filter"));
@@ -1203,14 +1225,12 @@
     var current = st.has ? st.applied : st.shape.known ? st.shape.def : undefined;
     var members = current === undefined ? [] : Array.isArray(current) ? current : [current];
     var keys = values.map(valueKey);
-    if (st.has) {
-      members.forEach(function (member) {
-        if (keys.indexOf(valueKey(member)) < 0) {
-          keys.push(valueKey(member));
-          values.push(member);
-        }
-      });
-    }
+    members.forEach(function (member) {
+      if (keys.indexOf(valueKey(member)) < 0) {
+        keys.push(valueKey(member));
+        values.push(member);
+      }
+    });
     return { values: values, current: current };
   }
 
@@ -1250,7 +1270,11 @@
         if (matched.length < SEARCH_SHOWN) { matched.push(i); }
       }
     });
-    keep.forEach(function (i) { if (i >= 0 && matched.indexOf(i) < 0) { matched.push(i); } });
+    keep.forEach(function (i) {
+      if (i < 0 || matched.indexOf(i) >= 0) { return; }
+      if (matched.length >= SEARCH_SHOWN) { matched.pop(); }
+      matched.push(i);
+    });
     return { indexes: matched, total: total };
   }
 
@@ -1430,9 +1454,12 @@
         problemBox(el, found.note);
         return;
       }
+      var rendered = JSON.stringify([shape, found.values]);
+      if (st.rendered === rendered) { return; }
       st.shape = shape;
       st.values = found.values;
       renderParam(el);
+      st.rendered = rendered;
     });
   }
 
@@ -1442,7 +1469,7 @@
       problemBox(el, problem);
       return;
     }
-    if (!el._param) { el._param = { has: false, applied: undefined, draft: null, values: [], shape: null, ticket: 0, search: "" }; }
+    if (!el._param) { el._param = { has: false, applied: undefined, draft: null, values: [], shape: null, ticket: 0, search: "", rendered: null }; }
     problemBox(el, "Loading options");
     whenReady().then(function (available) {
       if (!available) {

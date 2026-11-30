@@ -488,7 +488,7 @@ def test_a_list_parameter_runs_with_the_readers_set_and_echoes_it_sorted(svc, re
 
     status, body, plan = _admit_list(runs, pub, {"accounts": ["O'Brien", "\u017dluv", "O'Brien"], "regions": 3})
     assert (status, body["status"]) == (200, "ready")
-    assert "account IN ('O''Brien', '\u017dluv')) AND region IN (3)" in runner.calls[-1]["sql"]
+    assert "account IN (CONCAT('O', CHR(39), 'Brien'), '\u017dluv')) AND region IN (3)" in runner.calls[-1]["sql"]
     assert body["filters"] == {"params": {"accounts": ["O'Brien", "\u017dluv"], "regions": [3], "segment": "retail"}}
     assert plan.param_names == ("accounts", "regions")
     reordered = runs.plan(pub, "orders_by_account", None, None, VIEWER, {"accounts": ["\u017dluv", "O'Brien"]})

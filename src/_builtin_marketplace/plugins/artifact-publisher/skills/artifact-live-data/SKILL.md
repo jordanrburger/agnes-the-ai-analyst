@@ -234,14 +234,18 @@ list of values:
 ```
 
 - **Two positions only.** `col IN ($p)` / `col NOT IN ($p)`, with `$p` the
-  whole list, and `$p IS NULL` / `$p IS NOT NULL`. Anywhere else (`=`,
-  `BETWEEN`, a function argument, `IN ($p, 'x')`, the select list) the
-  publish is refused. Each value is bound as a plain literal, so the same SQL
-  also runs on a warehouse table.
+  whole list, and `$p IS NULL` / `$p IS NOT NULL` written out (`ISNULL` and
+  `NOTNULL` are refused). Anywhere else (`=`, `BETWEEN`, a function argument,
+  `IN ($p, 'x')`, the select list) the publish is refused. Each value is
+  bound as a literal; a text with an apostrophe, such as `O'Brien`, is bound
+  as `CONCAT('O', CHR(39), 'Brien')`, so the same SQL also runs on a BigQuery
+  table.
 - **Empty means All only with the guard.** An empty list makes `$p IS NULL`
   true, so `($p IS NULL OR col IN ($p))` returns every row when the reader
   picked nothing. Without the guard an empty list matches no rows. The
-  report filter offers *All* only when every `IN ($p)` is guarded this way.
+  report filter offers *All* only when every other use of `$p` sits inside
+  the other side of such an `OR`, and that `OR` is joined to the rest of the
+  `WHERE` by `AND` only.
 - **Lists are sets.** Agnes removes repeats and sorts the values, so order
   never matters, in the page, the CLI and MCP alike.
 - **Limits.** At most 100 values in a list, each string up to 1,000

@@ -1240,15 +1240,23 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   members, `[]` allowed, a lone scalar taken as a one-member list; `allowed`
   constrains each member and `min`/`max` are refused. A list placeholder is
   accepted in two positions only, checked at declaration and at bind: the
-  whole list of `col [NOT] IN ($p)` (rendered as plain scalar literals, `NULL`
-  for `[]`) and the operand of `$p IS [NOT] NULL` (`NULL` for `[]`, else the
-  first member), so the bound SQL stays portable to whole-statement warehouse
-  pushdown. `($p IS NULL OR col IN ($p))` makes an empty selection mean all;
-  the manifest marks such a parameter `"all": true` only when every `IN`
-  occurrence has that exact `OR` guard. Every reader string value on an
-  artifact SQL entry (list member or scalar, defaults and `allowed` included)
-  with a backslash or a control character is refused, because DuckDB and
-  BigQuery read backslashes in literals differently.
+  whole list of `col [NOT] IN ($p)` (rendered as scalar literals, `NULL`
+  for `[]`) and the operand of `$p IS [NOT] NULL` spelled out with `IS`
+  (`ISNULL` and `NOTNULL` are refused; `NULL` for `[]`, else the first
+  member). `($p IS NULL OR col IN ($p))` makes an empty selection mean all;
+  the manifest marks a list parameter `"all": true` only when it has an `IN`
+  occurrence and every other occurrence sits in the other branch of an `OR`
+  that has `$p IS NULL` as a direct operand and is reached from `WHERE` or
+  `HAVING` through `AND` and parentheses only. On an artifact SQL entry
+  (`bind(..., portable_strings=True)` from `reader_params.bind_entry`, so
+  defaults too) a string value containing an apostrophe is rendered as
+  `CONCAT('O', CHR(39), 'Brien')`, so no emitted literal holds a quote
+  character: DuckDB and BigQuery read doubled quotes differently (BigQuery
+  has triple-quoted strings), and whole-statement BigQuery pushdown submits
+  the SQL untranspiled. Certified queries keep the doubled-quote literal.
+  Every reader string value on an artifact SQL entry (list member or scalar,
+  defaults and `allowed` included) with a backslash or a control character
+  is refused, because the two engines also read backslashes differently.
 - **`<agnes-filter param>`.** Drives one declared parameter on the components
   in `for` or, with `scope="report"`, every registered component whose query
   declares it (components connected later inherit it). Its targets must agree
