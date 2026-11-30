@@ -11371,6 +11371,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "scan_ocr": {
+            "kind": "object",
+            "hint": "Reading PDFs that have no text layer with the vision model.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "scan_ocr", "enabled"), True),
+                    "hint": (
+                        "On by default where a model credential exists. Turning this off sends no scanned page to "
+                        "the model provider. Read on every file; no restart required."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
@@ -12035,15 +12049,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "cards show helped counts; and the IdP Directory sync can be turned on in Admin > Directory. It also "
                 "opens every route the directory switch gates. OFF closes every People route and tool and reads "
                 "nothing from any provider; rows already stored stay stored. Needs a Postgres-backed instance."
-            ),
-        },
-        "library_upload_scan_ocr": {
-            "kind": "bool",
-            "default": _flag_default("features", "library_upload_scan_ocr", False),
-            "hint": (
-                "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
-                "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
-                "rejects such a PDF as a scan."
             ),
         },
         "everyone_plugins_automatic": {
@@ -15453,6 +15458,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
+            if flag.name == "scan_ocr" and not _flag_source(flag):
+                from src.ingest.scan_ocr import scan_ocr_enabled
+
+                default_val = scan_ocr_enabled()
             effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
             source = _flag_source(flag)
             if not source:

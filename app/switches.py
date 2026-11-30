@@ -3166,6 +3166,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="scan_ocr",
+        purpose="kill",
+        config_keys=("extraction", "scan_ocr", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read the pages of a PDF that has no text layer with the vision model, for uploads to collections "
+            "and SharePoint crawls. On when the instance has a model credential and nothing is set. Off, no page "
+            "is sent to a model: an uploaded scan is rejected and a crawled one is reported as empty."
+        ),
+    ),
+    Switch(
         name="extraction_facts_spend_cap",
         purpose="rollout",
         introduced="2026-11-04",
@@ -5698,26 +5714,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
             "sent, and promotions already submitted keep settling. Needs corporate memory and session "
             "analysis. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="library_upload_scan_ocr",
-        purpose="rollout",
-        issue=6418,
-        introduced="2026-11-03",
-        config_keys=("features", "library_upload_scan_ocr"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Scan OCR for files uploaded to a collection: a PDF with no text layer (page images only) is "
-            "transcribed by the vision model, with the same settings, triage and cost gate as a SharePoint "
-            "crawl, when `extraction.scan_ocr.enabled` is on too. A transcription that fails leaves the file "
-            "in Needs review with the reason. Off, or with scan OCR off: such a PDF is rejected as a scan, as "
-            "before. Read on every upload."
         ),
     ),
     Switch(
