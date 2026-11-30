@@ -234,7 +234,12 @@ const detailEntry = (entry: string) =>
     ? `${entry}&schedule=none`
     : entry
 
-function mount(overrides: Record<string, Handler> = {}, entry = PAGE, conversation = false) {
+function mount(
+  overrides: Record<string, Handler> = {},
+  entry = PAGE,
+  conversation = false,
+  switches: Bootstrap['switches'] = undefined,
+) {
   handlers.set('GET /api/v1/agent-schedules', () =>
     json({
       data: [ATTENTION_SCHEDULE],
@@ -288,6 +293,7 @@ function mount(overrides: Record<string, Handler> = {}, entry = PAGE, conversati
       { path: PAGE, spa: true },
       { path: '/agents/schedules', spa: true },
     ],
+    ...(switches ? { switches } : {}),
   }
   const history = createMemoryHistory({
     initialEntries: [conversation ? entry : detailEntry(entry)],
@@ -1008,6 +1014,60 @@ describe('AgentsPage', () => {
     expect(within(dialog).getByRole('link', { name: 'Use template' })).toHaveAttribute(
       'href',
       '/agents/build?template=t1',
+    )
+  })
+
+  it('creates a New agent in one click once the builder is retired', async () => {
+    const bodies: unknown[] = []
+    mount(
+      {
+        'POST /api/v1/agents': async (req) => {
+          bodies.push(await req.json())
+          return json({ id: 'new1', name: 'New agent' }, 201)
+        },
+      },
+      PAGE,
+      false,
+      { agent_builder_retired: true, agent_chat_setup: true },
+    )
+    await screen.findAllByText('Close checker')
+    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
+    await waitFor(() => expect(bodies).toEqual([{ name: '', created_via: 'agents_plus' }]))
+    expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
+  })
+
+  it('starts an agent from a template without the builder once it is retired', async () => {
+    const bodies: unknown[] = []
+    mount(
+      {
+        'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }),
+        'GET /api/v1/agent-templates/t1': () =>
+          json({ ...BUILTIN_DETAIL, id: 't1', name: 'Revenue digest', section: 'team' }),
+        'POST /api/v1/agents': async (req) => {
+          bodies.push(await req.json())
+          return json({ id: 'new2', name: 'Revenue digest' }, 201)
+        },
+        'POST /api/v1/agents/new2/apply-template': async (req) => {
+          bodies.push(await req.json())
+          return json({ agent_id: 'new2', applied: ['role'], proposals: [] })
+        },
+      },
+      PAGE,
+      false,
+      { agent_builder_retired: true },
+    )
+    await screen.findAllByText('Close checker')
+    await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
+    expect(within(dialog).queryByRole('link', { name: 'Start blank' })).toBeNull()
+    expect(within(dialog).queryByLabelText('Describe the job')).toBeNull()
+    await userEvent.click(within(dialog).getByRole('option', { name: /Revenue digest/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Use template' }))
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        { name: 'Revenue digest', created_via: 'agents_plus' },
+        { template_id: 't1' },
+      ]),
     )
   })
 

@@ -77,6 +77,8 @@ export interface NewAgentGalleryProps {
   linked?: AgentTemplateDetail
   categoryOrder?: readonly string[]
   owner?: TemplateOwnerActions
+  onUseTemplate?: (template: AgentTemplateItem) => void
+  using?: boolean
 }
 
 function TemplateDetailBody({
@@ -164,6 +166,8 @@ export function NewAgentGallery({
   linked,
   categoryOrder = [],
   owner,
+  onUseTemplate,
+  using = false,
 }: NewAgentGalleryProps) {
   const briefId = useId()
   const hintId = useId()
@@ -334,11 +338,19 @@ export function NewAgentGallery({
       </div>
     )
 
-  const primary = chosen ? (
+  const primary = !chosen ? null : onUseTemplate ? (
+    <Button
+      type="button"
+      disabledReason={using ? 'Creating the agent…' : undefined}
+      onClick={() => onUseTemplate(chosen.template)}
+    >
+      {using ? 'Creating…' : 'Use template'}
+    </Button>
+  ) : (
     <Button asChild>
       <AppLink href={templateHref(chosen.template)}>Use template</AppLink>
     </Button>
-  ) : null
+  )
 
   return (
     <DialogShell
@@ -365,48 +377,54 @@ export function NewAgentGallery({
           <Button type="button" variant="invisible" onClick={onCancel}>
             Cancel
           </Button>
-          <Button asChild variant="secondary">
-            <AppLink href={BLANK_AGENT_HREF}>Start blank</AppLink>
-          </Button>
+          {onUseTemplate ? null : (
+            <Button asChild variant="secondary">
+              <AppLink href={BLANK_AGENT_HREF}>Start blank</AppLink>
+            </Button>
+          )}
           {primary}
         </>
       }
     >
       <div className="agents-gallery">
-        <form className="agents-gallery__ask" onSubmit={draft}>
-          <Label htmlFor={briefId} className="agents-gallery__label">
-            Describe the job
-          </Label>
-          <Textarea
-            id={briefId}
-            aria-describedby={hintId}
-            minRows={2}
-            maxRows={4}
-            value={brief}
-            maxLength={2000}
-            placeholder="“Every Monday, list deals with stale close dates”"
-            onValueChange={setBrief}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                e.currentTarget.form?.requestSubmit()
-              }
-            }}
-          />
-          <div className="agents-gallery__ask-foot">
-            <p id={hintId} className="agents-gallery__hint">
-              {brand} drafts the instructions and settings for you to review.
-            </p>
-            <Button
-              type="submit"
-              variant="secondary"
-              disabledReason={brief.trim() ? undefined : 'Describe the job first.'}
-            >
-              Build it
-            </Button>
-          </div>
-        </form>
-        <h3 className="agents-gallery__label">Or start from a template</h3>
+        {onUseTemplate ? null : (
+          <form className="agents-gallery__ask" onSubmit={draft}>
+            <Label htmlFor={briefId} className="agents-gallery__label">
+              Describe the job
+            </Label>
+            <Textarea
+              id={briefId}
+              aria-describedby={hintId}
+              minRows={2}
+              maxRows={4}
+              value={brief}
+              maxLength={2000}
+              placeholder="“Every Monday, list deals with stale close dates”"
+              onValueChange={setBrief}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.currentTarget.form?.requestSubmit()
+                }
+              }}
+            />
+            <div className="agents-gallery__ask-foot">
+              <p id={hintId} className="agents-gallery__hint">
+                {brand} drafts the instructions and settings for you to review.
+              </p>
+              <Button
+                type="submit"
+                variant="secondary"
+                disabledReason={brief.trim() ? undefined : 'Describe the job first.'}
+              >
+                Build it
+              </Button>
+            </div>
+          </form>
+        )}
+        <h3 className="agents-gallery__label">
+          {onUseTemplate ? 'Start from a template' : 'Or start from a template'}
+        </h3>
         {state === 'ready' && categories.length <= 1 && total > QUICK_FILTER_THRESHOLD ? (
           <ListSearch
             count={total}

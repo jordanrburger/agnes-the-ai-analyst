@@ -733,7 +733,10 @@ function AgentsRoute() {
 
   const [naming, setNaming] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const startNew = () => (simpleList ? setNaming(true) : openGallery())
+  const builderRetired = bootstrap.switches?.agent_builder_retired ?? false
+  const oneClick = builderRetired && (bootstrap.switches?.agent_chat_setup ?? false)
+  const startNew = () =>
+    oneClick ? createNow.mutate() : simpleList ? setNaming(true) : openGallery()
   const openAgentById = (id: string) => {
     landingHeld.current = false
     setBadLink(false)
@@ -753,6 +756,27 @@ function AgentsRoute() {
     meta: { success: 'Agent created.' },
     onSuccess: async (created) => {
       setNaming(false)
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      openAgentById(created.id)
+    },
+  })
+  const createNow = useMutation({
+    mutationFn: () => client.create('', { createdVia: 'agents_plus' }),
+    meta: { success: 'Agent created.' },
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      openAgentById(created.id)
+    },
+  })
+  const fromTemplate = useMutation({
+    mutationFn: async (template: { id: string; name: string }) => {
+      const created = await client.create(template.name, { createdVia: 'agents_plus' })
+      await client.applyTemplate(created.id, template.id)
+      return created
+    },
+    meta: { success: 'Agent created from the template.' },
+    onSuccess: async (created) => {
+      setPicking(false)
       await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
       openAgentById(created.id)
     },
@@ -1874,6 +1898,8 @@ function AgentsRoute() {
         onRetry={() => void templateQuery.refetch()}
         value={picked}
         onChange={setPicked}
+        onUseTemplate={builderRetired ? (t) => fromTemplate.mutate(t) : undefined}
+        using={fromTemplate.isPending}
         onCancel={() => setPicking(false)}
         onBrowse={() => {
           setPicking(false)

@@ -119,7 +119,7 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
     )
     if starters:
         chips = "\n".join(f"- Start from the “{name}” template" for _, name in starters)
-        offer = "Or start from a template, or see [all templates](/agents?templates=1)."
+        offer = "Or start from a template, or see [all templates](/agents?from_template=1)."
         fence = f"```{SETUP_FENCE}"
         head, _, tail = text.partition(fence)
         text = f"{head}{offer}\n\n{fence}{tail}" if tail else f"{text}\n\n{offer}"
