@@ -8678,9 +8678,8 @@ belt-and-braces Postgres advisory lock and a 20-minute wall-clock budget
 next tick rather than losing its progress). Returns 202 with `{"status":
 "queued", "job_id"}` on a fresh enqueue, 409 with the in-flight `job_id`
 when a run is already `queued`/`running` (the idempotency-keyed dedupe —
-expected under a fast scheduler cadence, not an error), and 501 (typed
-`requires_worker_role`) when this process/instance has no worker role, so
-enqueueing would leave the job unclaimed forever.
+expected under a fast scheduler cadence, not an error). A role-split `api`
+replica enqueues too; the worker plane claims the job.
 
 `GET /api/admin/knowledge-packaging/status` reports the last run's outcome
 (`{"job_id", "status", "created_at", "finished_at", "result"}`, where

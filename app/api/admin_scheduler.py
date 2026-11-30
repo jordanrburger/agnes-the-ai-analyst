@@ -20,7 +20,9 @@ class SchedulerResult(BaseModel):
     error: str | None = Field(default=None, description="The start of the error; null when the run was ok.")
     source: Literal["scheduler", "job"] = Field(
         description="scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, "
-        "whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's."
+        "whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's; "
+        "or, as a failure, a job of that kind due for more than an hour that no worker has claimed (no job_id, at = "
+        "when it became due)."
     )
     job_id: str | None = None
 

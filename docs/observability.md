@@ -1241,11 +1241,16 @@ through a corpus's chunks (`CorpusChunksRepository.list_for_corpus_batch`,
 keyset-paginated by id) rather than materializing the whole corpus's rows —
 including every 384-dim embedding — in one call.
 
-**No worker role, no silent black hole.** `POST /api/admin/run-knowledge-packaging`
-checks `role_enabled(Role.WORKER)` before enqueueing — a process/instance with
-no worker role has no loop that will ever claim the job, and enqueueing anyway
-would leave it `queued` forever with no visible error. That case answers a
-typed `501` (`{"error": "requires_worker_role"}`) instead.
+**Role-split instances.** `POST /api/admin/run-knowledge-packaging` only
+enqueues, so it answers the same on every process: an `api` replica that serves
+the scheduler's call enqueues the job and a `worker` replica claims it, like the
+other enqueue-only admin runs. A job nobody claims stays `queued`. Once a job of
+a built-in row's kind has been due for more than an hour without a worker
+claiming it, Built-in jobs (Admin › Service workflows, `agnes admin jobs
+scheduled`, `GET /api/admin/scheduler/jobs`) shows that row's last result as
+failed, "due since … and no worker has picked it up", instead of the last
+finished run. The time is when the job became due: when it was queued, or for a
+retry, when its backoff ended.
 
 `GET /api/admin/knowledge-packaging/status` (`agnes admin knowledge packaging
 status`) reports the last run's outcome — including

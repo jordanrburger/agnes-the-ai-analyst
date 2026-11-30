@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 STATUS_FILE = "scheduler_status.json"
 LAST_RUN_FILE = "scheduler_last_run.json"
 STALE_AFTER = timedelta(minutes=5)
+UNCLAIMED_AFTER = timedelta(hours=1)
 
 
 def _state_dir() -> Path:
@@ -99,6 +100,29 @@ def _job_history(kinds: list[str]) -> dict[str, dict[str, Any]]:
         return {}
 
 
+def _unclaimed(kinds: list[str], now: datetime) -> dict[str, dict[str, Any]]:
+    if not kinds:
+        return {}
+    try:
+        from src.repositories import jobs_repo
+
+        due = jobs_repo().oldest_due_queued_by_kind(kinds)
+    except Exception:
+        logger.warning("scheduler jobs: could not read the queued jobs", exc_info=True)
+        return {}
+    waiting: dict[str, dict[str, Any]] = {}
+    for kind, value in due.items():
+        since = _moment(value)
+        if since is not None and now - since > UNCLAIMED_AFTER:
+            waiting[kind] = {
+                "state": "failed",
+                "at": since,
+                "error": f"due since {since.isoformat(timespec='seconds')} and no worker has picked it up",
+                "source": "job",
+            }
+    return waiting
+
+
 def _open_problems(user_id: str | None, kinds: list[str]) -> dict[str, dict[str, Any]]:
     if not kinds:
         return {}
@@ -147,6 +171,7 @@ def scheduler_jobs(user_id: str | None, *, now: datetime | None = None) -> dict[
     }
     kinds = sorted({k for k in kinds_by_row.values() if k})
     history = _job_history(kinds)
+    unclaimed = _unclaimed(kinds, now)
     from app.services.internal_job_problems import WATCHED
 
     watched = sorted({k for k in (*kinds, *kinds_by_row) if k in WATCHED})
@@ -161,8 +186,11 @@ def scheduler_jobs(user_id: str | None, *, now: datetime | None = None) -> dict[
         call = _call(outcomes.get(name))
         call_failure = _failure(failures.get(name))
         if kind:
-            last_result = _newest(_job(jobs.get("last")), call if call and call["state"] == "failed" else None)
-            last_failure = _newest(_job(jobs.get("failed")), call_failure)
+            waiting = unclaimed.get(kind)
+            last_result = waiting or _newest(
+                _job(jobs.get("last")), call if call and call["state"] == "failed" else None
+            )
+            last_failure = _newest(_job(jobs.get("failed")), call_failure, waiting)
         else:
             last_result = call
             last_failure = call_failure
