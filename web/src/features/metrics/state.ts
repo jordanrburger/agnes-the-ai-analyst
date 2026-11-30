@@ -1,4 +1,5 @@
 import type { ExclusiveFacet } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import type { StatusTone } from '../../patterns/statusWords'
 import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, ContractFields } from './types'
 
@@ -87,10 +88,10 @@ export function approvalStatus(state: string): { tone: StatusTone; label: string
 
 export function approverLabel(block: ApprovalBlock): string {
   if (!block.approved_by) return ''
-  const who =
+  const email =
     block.approved_by_email ??
-    (block.owner?.user_id === block.approved_by ? block.owner.email : null) ??
-    block.approved_by
+    (block.owner?.user_id === block.approved_by ? block.owner.email : null)
+  const who = personLabel({ id: block.approved_by, email })
   return block.admin_override ? `${who} (admin, on the owner’s behalf)` : who
 }
 

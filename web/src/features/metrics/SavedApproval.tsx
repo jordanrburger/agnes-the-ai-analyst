@@ -1,4 +1,5 @@
 import { FactList, Note, Timestamp, type Fact } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import { StateBadge } from './columns'
 import {
   ageLabel,
@@ -13,9 +14,14 @@ const list = (values: readonly string[]) => (values.length > 0 ? values.join(', 
 
 export function SavedApproval({ approval }: { approval: ApprovalBlock }) {
   const contract = asContractFields(approval.contract)
+  const owner = approval.owner
   const facts: Fact[] = [
     { label: 'State', value: <StateBadge state={approval.state} /> },
-    { label: 'Owner', value: approval.owner?.email ?? approval.owner?.user_id ?? 'No owner' },
+    {
+      label: 'Owner',
+      value: owner ? personLabel({ id: owner.user_id, email: owner.email }) : 'No owner',
+      title: owner?.email ? undefined : owner?.user_id,
+    },
   ]
   if (contract) {
     facts.push(

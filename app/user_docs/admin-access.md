@@ -375,7 +375,8 @@ formatting characters are refused).
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older
-ones as you scroll, and searching by owner email finds any of them.
+ones as you scroll, and you can search by owner email. Tokens and agents
+that still refer to a removed account show **Deleted user** as their owner.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access, Audit log access or Full data access, can be reset, deleted, deactivated or

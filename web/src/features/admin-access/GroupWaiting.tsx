@@ -4,7 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { ListRow } from '../../patterns'
 import { adminAgentsApi } from '../admin-agents/api'
 import { useAgentInventory, useShareRequests } from '../agent-sharing/api'
-import { askedText, type ShareRequest } from '../agent-sharing/requests'
+import { askedText, askerName, type ShareRequest } from '../agent-sharing/requests'
 import { useRequestReview } from '../agent-sharing/useRequestReview'
 import type { OverviewGroup } from './api'
 
@@ -40,7 +40,7 @@ export function WaitingList({
           key={request.request_id}
           interactive={false}
           title={row.name}
-          sub={`Asked by ${request.requested_by_email || row.owner_email || 'its owner'} · ${askedText(request, now)}`}
+          sub={`Asked by ${askerName(row, request)} · ${askedText(request, now)}`}
           action={
             <Button variant="secondary" onClick={() => onReview(request.request_id)}>
               Review

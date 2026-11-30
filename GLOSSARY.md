@@ -1808,6 +1808,10 @@ _Avoid_: Owner alert, metric digest
 
 Who may reach what in Agnes, and where the groups that decide it come from.
 
+**Deleted user**:
+A person whose Agnes account has been removed. Records that still refer to that account show **Deleted user** in place of the person's name.
+_Avoid_: Account gone, former user
+
 **Grant**:
 Giving a Group access to one resource, such as an agent, a table or a skill. The Access page's action for it is *Grant access*. A share an owner asked for stays a waiting share until an admin grants it.
 _Avoid_: Permission, entitlement, allow-list entry

@@ -34,6 +34,7 @@ from cli.error_render import render_error
 from cli.fixed_width import column_width, fixed_width_row
 from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
+from cli.issue_render import reporter_name
 from cli.query_hints import issue_not_found_hint
 
 issue_app = typer.Typer(help="Report a problem and follow your own reports", no_args_is_help=True)
@@ -379,7 +380,7 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str, s
                 f"#{r.get('number')}",
                 r.get("status"),
                 *team,
-                r.get("created_by_email"),
+                reporter_name(r),
                 _age(r.get("created_at")),
                 r.get("title"),
             )
