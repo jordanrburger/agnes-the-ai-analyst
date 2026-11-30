@@ -147,15 +147,20 @@ def _defined_in(text: str, term: str) -> bool:
         return True
     for part in re.split(r"(?<=[.;!?])\s+", folded):
         label = re.match(r"\W*" + re.escape(_fold(term)) + r"\s*:", part)
-        if label is not None and _FORMULA.search(_LINK.sub(" ", part[label.end() :])) is not None:
+        if (
+            label is not None
+            and _FORMULA.search(_LINK.sub(" ", _MARKDOWN_LINK.sub(r"\1", part[label.end() :]))) is not None
+        ):
             return True
     return False
 
 
+_MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _LINK = re.compile(r"\S+://\S+|\bwww\.\S+")
 _FORMULA = re.compile(
-    r"\b(?:divided by|multiplied by|times|minus|plus|sum of|average of|ratio of|share of|percentage of)\b"
-    r"|[\w)](?:\s*[+/×÷*]\s*|\s+-\s+)[\w(]"
+    r"\b(?:divided by|multiplied by|times|minus|plus|sum of|average of|ratio of|share of|percentage of"
+    r"|count only|counted as|calculated as|computed as|defined as|equals|means)\b"
+    r"|[\w)](?:\s*[+/×÷*=]\s*|\s+-\s+)[\w(]|^\s*="
 )
 
 
