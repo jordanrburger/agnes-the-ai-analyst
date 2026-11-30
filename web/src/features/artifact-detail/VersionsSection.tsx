@@ -1,13 +1,6 @@
 import { Badge, Button } from '@keboola/design'
 import { useState } from 'react'
-import {
-  IndexBody,
-  LoadFailed,
-  StatusMark,
-  Timestamp,
-  type Column,
-  type FailedQuery,
-} from '../../patterns'
+import { IndexBody, LoadFailed, Timestamp, type Column, type FailedQuery } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { ArtifactVersion } from './api'
 import { firstVersions, sortedVersions } from './model'
@@ -60,7 +53,6 @@ export function VersionsSection({
         </span>
       ),
     },
-    { id: 'state', header: 'State', cell: () => <StatusMark tone="ready" label="Live" /> },
     {
       id: 'note',
       header: 'Note',
