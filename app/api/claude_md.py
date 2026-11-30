@@ -101,7 +101,7 @@ _VALIDATION_STUB_CONTEXT = {
     # True here because a validation render stands in for the laptop document.
     "has_cli": True,
     "data_overview": {"shipped": False},
-    "user_memory": {"enabled": False},
+    "user_memory": {"enabled": False, "autopilot": False},
     "company_decisions": {"enabled": False},
     "tool_search": {"enabled": False},
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),
