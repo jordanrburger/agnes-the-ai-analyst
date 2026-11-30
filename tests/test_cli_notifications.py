@@ -268,6 +268,7 @@ def test_a_revoked_token_gets_the_classified_credential_error(monkeypatch, capsy
         code, out, _ = run_agnes_main(monkeypatch, capsys, "notifications", "list", "--json")
     finally:
         server.shutdown()
+        server.server_close()
         thread.join(timeout=5)
     assert code == 1
     assert json.loads(out)["error"] == "credential_expired"
