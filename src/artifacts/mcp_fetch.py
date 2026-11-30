@@ -18,6 +18,7 @@ from decimal import Context, Decimal
 from typing import Any, Awaitable, Callable, Iterable
 
 from src import mcp_call_timings
+from src import refresh_auth_cache
 from src.artifacts import run_dispatch
 from src.artifacts.queries import (
     MAX_DECIMAL_PRECISION,
@@ -600,14 +601,14 @@ def passthrough_tool(source: dict[str, Any] | None, tool_name: str) -> dict[str,
 
     if source is None:
         return None
-    rows = tool_registry_repo().list_named(source["id"], tool_name)
+    rows = refresh_auth_cache.tools_named(tool_registry_repo(), source["id"], tool_name)
     return next((tool for tool in rows if tool.get("mode") == PASSTHROUGH), None)
 
 
 def resolve_tool_id(source_slug: str, tool_name: str) -> str | None:
     from src.repositories import mcp_sources_repo
 
-    tool = passthrough_tool(mcp_sources_repo().get_by_name(source_slug), tool_name)
+    tool = passthrough_tool(refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source_slug), tool_name)
     return tool["tool_id"] if tool is not None else None
 
 

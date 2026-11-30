@@ -117,3 +117,47 @@ def refresh_cached(
     except TypeError:
         return compute()
     return store.lookup(keyed, compute)
+
+
+def user_row(repo: Any, user_id: str) -> Any:
+    return refresh_cached(("users.get_by_id", user_id), lambda: repo.get_by_id(user_id), principal=user_id, on=repo)
+
+
+def group_by_name(repo: Any, name: str) -> Any:
+    return refresh_cached(("user_groups.get_by_name", name), lambda: repo.get_by_name(name), on=repo)
+
+
+def group_ids(repo: Any, user_id: str) -> set[str]:
+    return refresh_cached(
+        ("user_group_members.list_groups_for_user", user_id),
+        lambda: set(repo.list_groups_for_user(user_id)),
+        principal=user_id,
+        on=repo,
+    )
+
+
+def group_meta(repo: Any, user_id: str) -> Any:
+    return refresh_cached(
+        ("user_group_members.list_groups_with_meta_for_user", user_id),
+        lambda: repo.list_groups_with_meta_for_user(user_id),
+        principal=user_id,
+        on=repo,
+    )
+
+
+def mcp_source(repo: Any, source_id: Any) -> Any:
+    return refresh_cached(("mcp_sources.get", source_id), lambda: repo.get(source_id), on=repo)
+
+
+def mcp_source_by_name(repo: Any, name: Any) -> Any:
+    return refresh_cached(("mcp_sources.get_by_name", name), lambda: repo.get_by_name(name), on=repo)
+
+
+def tool(repo: Any, tool_id: Any) -> Any:
+    return refresh_cached(("tool_registry.get", tool_id), lambda: repo.get(tool_id), on=repo)
+
+
+def tools_named(repo: Any, source_id: Any, tool_name: Any) -> Any:
+    return refresh_cached(
+        ("tool_registry.list_named", source_id, tool_name), lambda: repo.list_named(source_id, tool_name), on=repo
+    )

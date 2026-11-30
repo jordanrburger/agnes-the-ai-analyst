@@ -119,7 +119,9 @@ def _source_id(source: str | None) -> str | None:
         return None
     from src.repositories import mcp_sources_repo
 
-    row = mcp_sources_repo().get_by_name(source)
+    from src import refresh_auth_cache
+
+    row = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source)
     return str(row["id"]) if row else None
 
 

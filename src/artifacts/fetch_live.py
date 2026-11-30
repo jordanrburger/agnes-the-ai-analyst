@@ -75,7 +75,9 @@ def _tool_row(tools_repo: Any, source: dict | None, tool_name: str) -> dict | No
 
     if not isinstance(source, dict):
         return None
-    rows = tools_repo.list_named(source["id"], tool_name) or []
+    from src import refresh_auth_cache
+
+    rows = refresh_auth_cache.tools_named(tools_repo, source["id"], tool_name) or []
     return next((t for t in rows if t.get("mode") == PASSTHROUGH), rows[0] if rows else None)
 
 
@@ -100,7 +102,9 @@ def credential_identity(source: dict | None, user_id: str) -> str | None:
 
 
 def call_revision(fetch: Any, sources: Any, tools: Any, user_id: str | None) -> dict[str, Any]:
-    source = sources.get_by_name(fetch.source)
+    from src import refresh_auth_cache
+
+    source = refresh_auth_cache.mcp_source_by_name(sources, fetch.source)
     tool = _tool_row(tools, source, fetch.tool)
     return {
         "name": fetch.name,
