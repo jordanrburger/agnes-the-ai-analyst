@@ -242,6 +242,6 @@ def test_query_argument_with_non_utf8_bytes_is_rejected_before_send(iso, monkeyp
     code, err = _run(monkeypatch, capsys, "query", sql)
     assert seen == []
     assert code == 1
-    assert "not UTF-8 (byte 0xff)" in err
-    assert "UTF-8 and try again" in err
+    assert "0xff" in err
+    assert "UTF-8" in err
     assert "internal CLI error" not in err

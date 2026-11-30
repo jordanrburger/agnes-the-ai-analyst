@@ -821,9 +821,9 @@ def main() -> None:
         raise
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
         if isinstance(exc, (UnicodeDecodeError, UnicodeEncodeError)):
-            from cli.lib.user_input import bad_byte
+            from cli.lib.user_input import bad_argument_byte, bad_byte
 
-            byte = bad_byte(exc)
+            byte = bad_byte(exc) if isinstance(exc, UnicodeDecodeError) else bad_argument_byte(exc)
             if byte is not None:
                 log = _log_traceback(exc, context="text that is not UTF-8")
                 hint = (

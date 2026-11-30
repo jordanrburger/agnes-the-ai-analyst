@@ -11,12 +11,18 @@ import typer
 _UTF16_BOMS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
 
-def bad_byte(exc: UnicodeDecodeError | UnicodeEncodeError) -> str | None:
-    if isinstance(exc, UnicodeDecodeError):
-        return f"byte 0x{exc.object[exc.start : exc.start + 1].hex()}"
+def bad_byte(exc: UnicodeDecodeError) -> str:
+    return f"byte 0x{exc.object[exc.start : exc.start + 1].hex()}"
 
+
+def bad_argument_byte(exc: UnicodeEncodeError) -> str | None:
     failed = exc.object[exc.start : exc.end]
-    if exc.encoding == "utf-8" and failed and all("\udc80" <= char <= "\udcff" for char in failed):
+    if (
+        exc.encoding == "utf-8"
+        and failed
+        and all("\udc80" <= char <= "\udcff" for char in failed)
+        and any(failed in argument for argument in sys.argv[1:])
+    ):
         return f"byte 0x{ord(failed[0]) - 0xDC00:02x}"
     return None
 
