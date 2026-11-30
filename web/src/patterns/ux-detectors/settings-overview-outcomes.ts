@@ -153,7 +153,7 @@ function fromJsx(sf: ts.SourceFile, head: ts.JsxOpeningLikeElement): Finding | n
     'unnamed'
   const meta = attrs.get('meta')
   const metaValue = attributeValue(meta)
-  const summary: Summary = !meta ? 'missing' : !metaValue ? 'fixed' : classifySummary(metaValue)
+  const summary: Summary = !meta || !metaValue ? 'missing' : classifySummary(metaValue)
   const what = verdict(section, summary)
   return what
     ? { section, what: `<${head.tagName.getText(sf)}> ${what}`, line: lineOf(sf, head) }
