@@ -925,6 +925,17 @@ class ArtifactDataStatus(_Out):
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
     missing_columns: list[ArtifactDataMissingColumn] = []
+    oldest_as_of: str | None = Field(
+        default=None, description="When the oldest numbers shown were fetched (their as_of, else their refresh)."
+    )
+    as_of_due: bool = Field(
+        default=False, description="The oldest numbers shown are older than one cadence or from an earlier UTC day."
+    )
+    failed_updates: list[str] = Field(
+        default_factory=list, description="Queries that still show numbers although their last update failed."
+    )
+    withheld: list[str] = Field(default_factory=list, description="Queries whose numbers are not shown.")
+    not_computed: list[str] = Field(default_factory=list, description="Queries with no numbers yet.")
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
 
@@ -1173,6 +1184,14 @@ class ArtifactDataQuery(_Out):
     )
     stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
     run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    as_of: str | None = Field(
+        default=None,
+        description="Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+    )
+    attempt: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+    )
     missing_columns: dict[str, list[str]] | None = Field(
         default=None,
         description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
@@ -1382,6 +1401,14 @@ class ArtifactQueryResult(_Out):
     )
     stale: bool | None = Field(default=None, description="Queries over fetches: an earlier result after a failed run.")
     run_date: str | None = Field(default=None, description="Queries over fetches: the UTC date the run resolved.")
+    as_of: str | None = Field(
+        default=None,
+        description="Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+    )
+    attempt: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+    )
     refusal: dict[str, Any] | None = Field(
         default=None, description="Queries over fetches: why no numbers are shown (kind, source)."
     )

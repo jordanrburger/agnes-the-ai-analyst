@@ -194,7 +194,9 @@ it.each([true, false])(
     const failure = await saveSharing(client, baseline, wanted).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(SharingSaveFailure)
     const current = await readSharing(client, 'a')
-    expect(sharingSummary(sharingDraft(current))).toBe('You and the listed people and groups')
+    expect(sharingSummary(sharingDraft(current), undefined, { name: 'Ann', you: true })).toBe(
+      'You and the listed people and groups',
+    )
     expect(writes.map((write) => write.path)).toEqual([
       '/api/artifacts/a',
       '/api/artifacts/a/visibility',

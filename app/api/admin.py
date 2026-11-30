@@ -2864,6 +2864,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_cache_bytes_per_artifact",
         "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
+        "viewer_result_retention_s",
         "max_rows_per_query",
         "max_result_bytes",
         "action_approval_ttl_seconds",
@@ -2958,6 +2959,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
+    "viewer_result_retention_s": (0, 2592000),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -5467,6 +5469,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
+        "artifacts.limits.viewer_result_retention_s, "
         "artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
@@ -5557,6 +5560,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "viewer_result_retention_s"),
         ("limits", "max_rows_per_query"),
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
@@ -9337,6 +9341,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5,
                     "hint": (
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
+                    ),
+                },
+                "viewer_result_retention_s": {
+                    "kind": "int",
+                    "default": 259200,
+                    "hint": (
+                        "Seconds a reader's own last good result of a certified query with MCP inputs stays "
+                        "available to that reader while a newer one is fetched (0 to 2592000; never shorter than "
+                        "two refresh cadences). 0 turns this off: a failed refresh drops the result and numbers "
+                        "from an earlier day are not shown. Read per refresh."
                     ),
                 },
                 "max_working_copies_per_user": {

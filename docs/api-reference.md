@@ -939,10 +939,11 @@ credential-shaped (a JWT, a PEM block, a URL carrying userinfo or a long
 opaque token segment) is omitted everywhere else too. The response's
 `omitted_keys` lists every dropped path — nothing is silently discarded.
 `agnes admin config export`/`apply` wrap this endpoint and the partial-patch
-POST above into a round-trip: export the overlay to a file (the CLI prints
-a comment header + stderr note listing anything `omitted_keys` reported),
-review/edit it, commit it, and `apply` it to a new or existing instance
-through the exact same validated path an admin's form save would use. A
+POST above into a round-trip: export the overlay to a file, review or edit it,
+commit it, and `apply` it to a new or existing instance through the same
+validated path an admin's form save uses. The CLI reports nonempty
+`omitted_keys`, `hidden_invalid_keys` and `hidden_unknown_keys` separately on
+stderr and in YAML comments. JSON contains only the `sections` data. A
 partial file changes only what it names: a key left out keeps its current
 value and a key set to `null` is removed (a secret-named key is never sent,
 `null` included). `apply --dry-run` previews that merge on the exported
@@ -2730,6 +2731,10 @@ session-analysis snapshots list|take|show|compare|export`. MCP:
 ### `/api/admin/activity` — Activity feed
 
 With super admin mode on, these routes need Audit log access (`403 audit_log_access_required`); with it off they are admin-only.
+
+`action_prefix` and `resource_prefix` match the beginning of the action or
+resource literally. `%` and `_` are not wildcards in these filters. URL-encode
+a literal `%` as `%25` when building the query string.
 
 A row whose `resource`, `params`, `params_before` or `result_payload` holds an Okta or Entra
 group key (`okta:<id>`, `entra:<id>`) also carries `group_labels`, a map from each key to the
@@ -11940,6 +11945,23 @@ REST + web UI only: the left menu is arranged by each person for themselves, so 
 
 - /api/nav-pins
 - /api/nav-pins/{pin_id}
+
+### `/api/app-menu` — app pages as a shared left-menu section
+
+Behind the same `agent_data_app_access` switch as `/api/nav-pins`: every route answers `404 agent_data_app_access_disabled` while it is off. A person's own session or personal token only; an agent credential is refused. Postgres app-state only.
+
+An admin can turn the pages a hosted app declares (`tabs` in its `agnes-config/views.json`) into one named section of the left menu, for example a "Financial" section with the app's income statement, balance sheet and cash flow pages. Everyone who can open the app sees the section; nobody else does. It does not count toward a person's pins.
+
+`GET /api/app-menu` — `200 {sections}`: one entry per configured app the caller can open, ordered by `position`, then label. Each section is `{app_slug, app_name, label, items, covers, more}`; each item is `{tab_id, label, path, href, aliases}` in the admin's order, `label` and `path` are what the app declares for the page (the view opens `path` even when the app's agent description is not readable by the caller) and `href` is `/apps/view/<slug>?tab=<tab id>`. `covers` lists the other declared tab ids whose path, without its query, equals an item's (for example `/app/financials` when an item is `/app/financials?lens=income`); the web UI hides pins of those pages while the section exists, and each covered page is also listed in the `aliases` of the item at its path, so opening it marks that item current. `more` lists the app's other declared pages (neither listed nor covered) as items, in declared order; the left menu uses them only to mark the current page when one is open. A page the app no longer declares is left out, and a section left with no pages is not returned.
+
+`PUT /api/app-menu/{slug}` — admin only, body `{label, tab_ids, position?}`: creates or replaces the app's section and returns it as `GET` shows it. `label` is 1–40 characters, `tab_ids` 1–12 page ids (duplicates dropped); `422 tab_not_found` with the unknown `tab_ids` when the app does not declare one; `404 data_app_not_found` for an app the admin cannot open. Audited as `data_app.menu_section.set`.
+
+`DELETE /api/app-menu/{slug}` — admin only: `204`, or `404 app_menu_section_not_found`. Audited as `data_app.menu_section.remove`. Deleting the app removes its section too.
+
+REST + web UI only: the section arranges the web menu, so there is no CLI or MCP surface.
+
+- /api/app-menu
+- /api/app-menu/{slug}
 
 ### `/api/page-data` — values one web page reads
 

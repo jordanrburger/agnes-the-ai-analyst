@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0700_clear_false_outside_marks"
+    "0700_clear_false_outside_marks",
+    "0701_app_menu_sections"
   ],
-  "stamp": "0702_usage_session_user_idx"
+  "stamp": "0703_usage_session_user_idx"
 }

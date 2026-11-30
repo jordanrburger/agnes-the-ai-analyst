@@ -431,6 +431,8 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "DELETE /api/admin/workspace-prompt-template": "deletes_and_purges",
     "PUT /api/admin/workspace-prompt-template": "instance_config",
     "POST /api/admin/workspace-prompt-template/preview": "instance_config",
+    "DELETE /api/app-menu/{slug}": "deletes_and_purges",
+    "PUT /api/app-menu/{slug}": "instance_config",
     "POST /api/data-apps/compact-tables": "other_admin",
     "POST /api/data-apps/purge-trash": "deletes_and_purges",
     "POST /api/data-apps/reap-idle": "other_admin",
