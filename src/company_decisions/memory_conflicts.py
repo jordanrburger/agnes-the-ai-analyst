@@ -148,6 +148,9 @@ def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
     payload = proposal.get("payload") or {}
     authors = [str(proposal["created_by"])] if proposal.get("created_by") else []
     authors += [str(p) for p in payload.get("evidence_people") or proposal.get("evidence_people") or [] if p]
+    authors += [
+        str(e["user_id"]) for e in proposal.get("evidence") or [] if e.get("user_id") and e.get("withdrawn_at") is None
+    ]
     teachers = memory_items_repo().teachers([target_id], reader=MemoryReader.organisation())
     others = [i for i in items if str(i["id"]) != target_id and i.get("status") == "active"]
     subject = _clip(target.get("title") or proposal.get("subject") or request.get("question"), 300)
