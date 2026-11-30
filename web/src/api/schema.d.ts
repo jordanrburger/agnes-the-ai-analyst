@@ -52553,6 +52553,9 @@ export interface components {
             remove?: string[];
             tags?: string[] | null;
         };
+        TakeControlBody: {
+            display?: string | null;
+        };
         TaskContact: {
             email: string;
             name?: string | null;
@@ -137428,7 +137431,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TakeControlBody"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
