@@ -17887,6 +17887,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/stats/claude-enterprise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_claude_enterprise_activity_api_me_stats_claude_enterprise_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/stats/queries": {
         parameters: {
             query?: never;
@@ -34446,6 +34462,11 @@ export interface components {
             label: string;
             ref?: string | null;
         };
+        ClaudeEnterpriseActivityResponse: {
+            days: number;
+            engagement?: components["schemas"]["EnterpriseEngagement"] | null;
+            usage?: components["schemas"]["EnterpriseUsage"] | null;
+        };
         ClaudeMdResponse: {
             content: string;
         };
@@ -38439,6 +38460,33 @@ export interface components {
             segment_started_at?: string | null;
             session_id: string;
             unread: boolean;
+        };
+        EnterpriseCount: {
+            metric: string;
+            value: number | null;
+        };
+        EnterpriseEngagement: {
+            counts: components["schemas"]["EnterpriseCount"][];
+            first_day?: string | null;
+            last_day?: string | null;
+            only_you: boolean;
+            people: number;
+            synced_at?: string | null;
+        };
+        EnterpriseProduct: {
+            counted_by_otel: boolean;
+            product?: string | null;
+            requests: number | null;
+            tokens: number | null;
+        };
+        EnterpriseUsage: {
+            first_day?: string | null;
+            last_day?: string | null;
+            only_you: boolean;
+            people: number;
+            products: components["schemas"]["EnterpriseProduct"][];
+            synced_at?: string | null;
+            tokens_outside_claude_code: number | null;
         };
         EntityDraft: {
             body: string;
@@ -116794,6 +116842,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharePointAccessRefreshStarted"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_claude_enterprise_activity_api_me_stats_claude_enterprise_get: {
+        parameters: {
+            query?: {
+                days?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaudeEnterpriseActivityResponse"];
                 };
             };
             401: {

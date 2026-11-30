@@ -41,7 +41,7 @@ export function ComputerTab({
   return (
     <>
       <RunsOn computer={computer} changeable={changeable} />
-      <ComputerDock computerId={computer.id} embedded follow={follow} />
+      <ComputerDock computerId={computer.id} follow={follow} />
     </>
   )
 }

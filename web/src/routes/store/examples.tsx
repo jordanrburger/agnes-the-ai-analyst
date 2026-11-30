@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { ProseView } from '../../patterns/ProseView'
 import { StateView } from '../../patterns/StateView'
+import { LoadFailed } from '../../patterns/LoadFailed'
 import { storeExamplesApi, type GuardrailThresholds } from '../../features/store-examples/api'
 import { EXAMPLES_INTRO, examplesMarkdown } from '../../features/store-examples/examples'
 
@@ -31,7 +32,7 @@ function StoreExamplesRoute() {
       toc={false}
       footer={() => <AppLink href="/store/new">← Back to upload</AppLink>}
       loading="Loading submission examples…"
-      failed={<StateView state="failed" message="Failed to load the submission limits." />}
+      failed={<LoadFailed what="the submission limits" query={thresholds} />}
       notFound={<StateView state="not_found" message="Submission examples not found." />}
     />
   )

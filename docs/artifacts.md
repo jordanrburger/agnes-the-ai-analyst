@@ -1702,7 +1702,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   a follower whose call for a page differs from the recorded one (another
   credential, another byte allowance) walks the whole fetch again from page one
   with its own cursors, so a cursor is never sent upstream by an entry that did
-  not receive it. One refresh keeps at most `max_fetch_run_bytes` of
+  not receive it. The refresh starts every entry that walks a fetch no earlier
+  entry declares before the entries that would only replay one, so a refresh
+  worker is not held waiting for another entry's walk; results keep the
+  manifest order. One refresh keeps at most `max_fetch_run_bytes` of
   shared answers, each charged seven times its size; an answer that does not
   fit still reaches the calls already waiting for it but is not kept, and once
   the store is full new calls go to the upstream unshared. An input built

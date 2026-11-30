@@ -145,6 +145,20 @@ def operation_memo() -> Iterator[None]:
 
 
 @contextmanager
+def isolated_request_memo() -> Iterator[None]:
+    store: dict[Hashable, Any] = {}
+    reads = _request_read_store()
+    token = _install(store)
+    try:
+        yield
+    finally:
+        _memo.reset(token)
+        store.clear()
+        if reads is not None:
+            reads.nested[:] = [held for held in reads.nested if held is not store]
+
+
+@contextmanager
 def without_request_memo() -> Iterator[None]:
     token = _memo.set(None)
     try:

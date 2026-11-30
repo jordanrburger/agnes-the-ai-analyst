@@ -641,7 +641,7 @@ function AdminUsersRoute() {
       <InvitePanel
         open={inviting}
         onOpenChange={setInviting}
-        groups={{ data: groups.data, isPending: groups.isPending, isError: groups.isError }}
+        groups={groups}
         busy={invite.isPending}
         error={inviteError}
         onSubmit={(form) => invite.mutate({ form, confirmOutside: false })}
@@ -684,7 +684,7 @@ function AdminUsersRoute() {
       />
       <AudienceDialog
         account={audienceAccount}
-        groups={groups.data}
+        groups={groups}
         initial={audienceInitial}
         busy={saveAudience.isPending}
         error={audienceError}

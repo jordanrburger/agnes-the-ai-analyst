@@ -4,6 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { ProseView } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
+import { LoadFailed } from '../patterns/LoadFailed'
 import { mcpConnectApi } from '../features/mcp-connect/api'
 import { GenerateTokenButton } from '../features/mcp-connect/GenerateTokenButton'
 import { EditorSetup } from '../features/mcp-connect/EditorSetup'
@@ -61,7 +62,7 @@ function McpConnectRoute() {
       )}
       source={otherEditorsMarkdown}
       loading="Loading editor setup…"
-      failed={<StateView state="failed" message="Failed to load editor setup." />}
+      failed={<LoadFailed what="the editor setup" query={config} />}
       notFound={
         <StateView
           state="not_found"

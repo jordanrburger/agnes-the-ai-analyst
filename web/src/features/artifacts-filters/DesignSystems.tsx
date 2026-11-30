@@ -2,7 +2,7 @@ import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { IndexBody, matchesAllTerms, SidePanel, StateView, StatusMark } from '../../patterns'
+import { matchesAllTerms, SidePanel, StatusMark } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
@@ -268,76 +268,6 @@ export function DesignSystemCard({
         {owner && ` · ${owner}`}
       </span>
     </div>
-  )
-}
-
-export function DesignSystemsList({
-  rows,
-  state,
-  searching,
-  canAddStarters,
-  selectedKey,
-  onSelect,
-  onNew,
-  onClearSearch,
-}: {
-  rows: DesignSystemRow[]
-  state: 'loading' | 'failed' | 'ready'
-  searching: boolean
-  canAddStarters: boolean
-  selectedKey: string | undefined
-  onSelect: (row: DesignSystemRow) => void
-  onNew: () => void
-  onClearSearch: () => void
-}) {
-  useDesignSystemFonts(rows.flatMap((row) => row.font_links ?? []))
-  if (state === 'ready' && rows.length === 0)
-    return searching ? (
-      <StateView
-        state="nothing_found"
-        message="No design system matches this search."
-        action={
-          <Button type="button" variant="secondary" size="small" onClick={onClearSearch}>
-            Clear search
-          </Button>
-        }
-      />
-    ) : (
-      <StateView
-        state="empty"
-        message={
-          canAddStarters
-            ? 'No design systems yet. Add the starter design systems, or create one and publish its first version with agnes design-system version.'
-            : 'No design systems yet. Create one, then publish its first version with agnes design-system version.'
-        }
-        action={
-          <Button type="button" variant="primary" size="small" onClick={onNew}>
-            New design system
-          </Button>
-        }
-      />
-    )
-  if (state === 'loading') return <StateView state="loading" message="Loading design systems…" />
-  if (state === 'failed')
-    return <StateView state="failed" message="The design systems could not be loaded." />
-  return (
-    <IndexBody<DesignSystemRow>
-      view="cards"
-      columns={[]}
-      rows={rows}
-      rowKey={designSystemKey}
-      state="ready"
-      messages={{ loading: 'Loading design systems…', empty: null }}
-      selectedKey={selectedKey ?? null}
-      onRowActivate={onSelect}
-      card={(row) => (
-        <DesignSystemCard
-          row={row}
-          selected={selectedKey === designSystemKey(row)}
-          onSelect={() => onSelect(row)}
-        />
-      )}
-    />
   )
 }
 

@@ -2,7 +2,7 @@ import { useRouter, useRouterState } from '@tanstack/react-router'
 import { Button, Label, Select } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
-import { FactList, IconButton, Note, StateView, useNarrow } from '../../patterns'
+import { FactList, IconButton, LoadFailed, Note, StateView, useNarrow } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
@@ -11,7 +11,6 @@ import { DefinitionEditor, type EditStart } from './DefinitionEditor'
 import { useDesignerSurface, useDesignerView } from './WorkflowDesigner'
 import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './keys'
 import { versionChoices } from './runVersion'
-import { workflowError } from './errors'
 import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { HeldHint } from './HeldHint'
 import { useServiceAppNames } from './ServiceJobPicker'
@@ -22,6 +21,7 @@ import { useDiagramEditor } from './editor/DiagramEditor'
 import { useHoldBelow } from './editor/holdInPlace'
 import { SavedVersionNote } from './SavedVersionNote'
 import { UndoControl } from './UndoControl'
+import { workflowError } from './errors'
 
 function reveal(anchor: string): void {
   const row = document.getElementById(anchor)
@@ -318,17 +318,7 @@ export function DiagramTab({
     content = <StateView state="loading" message="Loading the definition…" />
   } else if (!surface.live && !loaded && fetched.isError) {
     content = (
-      <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
-        <StateView state="failed" message={workflowError(fetched.error)} />
-        <Button
-          type="button"
-          variant="secondary"
-          size="small"
-          onClick={() => void fetched.refetch()}
-        >
-          Try again
-        </Button>
-      </div>
+      <LoadFailed what="the definition" query={fetched} reason={workflowError(fetched.error)} />
     )
   } else if (!surface.live && !shown) {
     content = <StateView state="empty" message="This version has no definition to draw." />

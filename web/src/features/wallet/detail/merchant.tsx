@@ -9,6 +9,7 @@ import {
   type DetailSection,
   type OverflowMenuItem,
   type PageHeaderStatus,
+  type FailedQuery,
   type QueryLike,
 } from '../../../patterns'
 import { exposureApi, exposureKeys } from '../api/exposure'
@@ -46,7 +47,7 @@ export const MERCHANT_NOT_FOUND = 'This merchant does not exist'
 
 const NOT_FOUND = new ApiError(MERCHANT_NOT_FOUND, 404)
 
-export function useMerchantRecord(merchantId: string): QueryLike<Merchant> {
+export function useMerchantRecord(merchantId: string): QueryLike<Merchant> & FailedQuery {
   const api = useWalletApi()
   const valid = validId(merchantId) !== undefined
   const merchants = useQuery({
@@ -54,13 +55,16 @@ export function useMerchantRecord(merchantId: string): QueryLike<Merchant> {
     queryFn: () => merchantsApi(api).list(),
     enabled: valid,
   })
-  if (!valid) return { data: undefined, isPending: false, isError: true, error: NOT_FOUND }
-  if (merchants.isPending) return { data: undefined, isPending: true, isError: false, error: null }
+  const refetch = merchants.refetch
+  if (!valid) return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
+  if (merchants.isPending)
+    return { refetch, data: undefined, isPending: true, isError: false, error: null }
   if (merchants.isError)
-    return { data: undefined, isPending: false, isError: true, error: merchants.error }
+    return { refetch, data: undefined, isPending: false, isError: true, error: merchants.error }
   const merchant = merchants.data.find((m) => m.id === merchantId)
-  if (!merchant) return { data: undefined, isPending: false, isError: true, error: NOT_FOUND }
-  return { data: merchant, isPending: false, isError: false, error: null }
+  if (!merchant)
+    return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
+  return { refetch, data: merchant, isPending: false, isError: false, error: null }
 }
 
 export function Origin({ origin }: { origin: string }) {

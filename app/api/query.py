@@ -2624,6 +2624,7 @@ def run_catalog_query(
     shared_identity: bool = False,
     dry_run: bool = False,
     inputs: Mapping[str, query_inputs.InputRelation] | None = None,
+    semantic_advisory: bool = True,
 ) -> QueryResult:
     """Run ONE catalog statement under ``user``'s authority.
 
@@ -3159,23 +3160,16 @@ def run_catalog_query(
         # statement (see its declaration above), so `locally_executable`
         # means "the metric has an expression for the engine that produced
         # these numbers" rather than a guess from which tables were named.
-        try:
-            from app.api.semantic_models import semantic_validation_for_query
+        if semantic_advisory:
+            try:
+                from app.api.semantic_models import semantic_validation_for_query
 
-            response.semantic_validation = semantic_validation_for_query(
-                request.sql, user, conn, target_engine=_executed_engine
-            )
-        except Exception as exc:
-            # Never let an advisory break a delivered result -- a half-migrated
-            # database, an unreadable document, or a validator bug must cost
-            # the caller the warning, not the query.
-            #
-            # WARNING, not exception(): every failure mode here is systemic
-            # (schema, document, validator), so it fires on EVERY query — a
-            # per-query traceback buries the logs it is meant to explain. The
-            # message is carried so the line is still actionable.
-            logger.warning("semantic validation failed for query; returning the result without it: %s", exc)
-        _steps.lap("validate_ms")
+                response.semantic_validation = semantic_validation_for_query(
+                    request.sql, user, conn, target_engine=_executed_engine
+                )
+            except Exception as exc:
+                logger.warning("semantic validation failed for query; returning the result without it: %s", exc)
+            _steps.lap("validate_ms")
         # Determine action: remote when an external engine ran the statement
         # (BQ dry-run set non-empty, or a Databricks plan executed), local
         # otherwise. One audit action for both engines — the engine itself is

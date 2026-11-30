@@ -1,6 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import { PageSkeleton, SkeletonBlock, SkeletonCards, SkeletonRows } from './PageSkeleton'
+import {
+  PageSkeleton,
+  SkeletonBlock,
+  SkeletonCards,
+  SkeletonRows,
+  SkeletonShape,
+  SkeletonText,
+} from './PageSkeleton'
 
 const meta = {
   title: 'Patterns/PageSkeleton',
@@ -96,4 +103,16 @@ export const Block: Story = {
 
 export const Cards: Story = {
   render: () => <SkeletonCards label="Loading design systems…" />,
+}
+
+export const Shapes: Story = {
+  render: () => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, maxWidth: 320 }}>
+      <SkeletonShape size="avatar" round />
+      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, fontSize: 14 }}>
+        <SkeletonText width={60} size="title" />
+        <SkeletonText width={80} />
+      </div>
+    </div>
+  ),
 }

@@ -371,6 +371,7 @@ _CRASH_LOG_KINDS = frozenset(
         "model_unavailable",
         "subprocess_crashed",
         "server_restarting",
+        "computer_start_failed",
         "delivery_failed",
         "copilot_error",
         "budget_exhausted",
@@ -7777,6 +7778,10 @@ class ChatManager:
         provider = self._computer_provider
         if computer is None or provider is None:
             return None
+        from src.computers import service as computers_service
+
+        if await asyncio.to_thread(computers_service.pool_out_of_room):
+            raise await self._computer_start_failed(session, computer["id"], "computer_disk_full")
         if await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_required, session.id):
             await self._clear_plugins_on_computer(session, computer)
             await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_done, session.id)
@@ -8524,6 +8529,14 @@ class ChatManager:
             # `unknown_request`. The resolution/pop side stays below the
             # fan-out, where it belongs: a card must not stop being answerable
             # before its resolution has been published.
+            if frame.get("type") == "error" and frame.get("kind") == "computer_disk_full":
+                from src.computers.service import start_failure_message
+
+                frame.update(
+                    kind=ComputerStartFailed.code,
+                    reason="computer_disk_full",
+                    message=start_failure_message("computer_disk_full"),
+                )
             ftype = frame.get("type")
             card_raised_at = datetime.now(UTC)
             if ftype in ("approval_request", "question_request"):
@@ -9542,15 +9555,21 @@ class ChatManager:
             holds_repository_lease = await asyncio.to_thread(knowledge_repository_sandbox.ends_on_crash, live.chat_id)
             if self._shutting_down:
                 return
-            will_respawn = max(live.crash_count, live.restart_count) < 3 and not holds_repository_lease
-            await self._broadcast(
-                live,
-                {
-                    "type": "error",
-                    "kind": crash_recovery.RESTART_REASON if runner_outage and will_respawn else "subprocess_crashed",
-                    "auto_respawn": will_respawn,
-                },
+            start_refused = live.turn_error_kind == ComputerStartFailed.code
+            will_respawn = (
+                not start_refused and max(live.crash_count, live.restart_count) < 3 and not holds_repository_lease
             )
+            if not start_refused:
+                await self._broadcast(
+                    live,
+                    {
+                        "type": "error",
+                        "kind": crash_recovery.RESTART_REASON
+                        if runner_outage and will_respawn
+                        else "subprocess_crashed",
+                        "auto_respawn": will_respawn,
+                    },
+                )
             if not will_respawn:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:

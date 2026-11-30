@@ -37,6 +37,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, NamedTuple, TypeVar
 
+from src import mcp_call_timings
 from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 
 logger = logging.getLogger(__name__)
@@ -237,6 +238,7 @@ async def run_in_pool(func: Callable[..., _T], *args: Any) -> _T:  # noqa: UP047
 
 async def evaluate_async(instance: Any, schema: Any, ignored_paths: Any = ()) -> Verdict:
     """:func:`evaluate` for a caller on the event loop."""
+    timed = mcp_call_timings.offloaded(evaluate, wait_key="schema_wait_ms", run_key="schema_ms", cpu=False)
     if ignored_paths:
-        return await run_in_pool(evaluate, instance, schema, ignored_paths)
-    return await run_in_pool(evaluate, instance, schema)
+        return await run_in_pool(timed, instance, schema, ignored_paths)
+    return await run_in_pool(timed, instance, schema)

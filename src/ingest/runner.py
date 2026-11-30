@@ -253,13 +253,6 @@ class ScanOcrFailed(Exception):
     pass
 
 
-def _upload_scan_ocr_enabled() -> bool:
-    from app.switches import switch_value
-    from src.ingest import scan_ocr
-
-    return bool(switch_value("library_upload_scan_ocr")) and scan_ocr.scan_ocr_enabled()
-
-
 def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
     from src.ingest import scan_ocr
 
@@ -417,7 +410,9 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         try:
             result: ExtractResult | str = extract_document(source_document)
         except ScannedPdf:
-            if not _upload_scan_ocr_enabled():
+            from src.ingest import scan_ocr
+
+            if not scan_ocr.scan_ocr_enabled():
                 raise
             result = _transcribe_scanned_pdf(storage_path, filename)
             scan_ocr_used = True

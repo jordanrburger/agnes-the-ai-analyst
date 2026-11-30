@@ -6,6 +6,7 @@ import {
   CodeBlock,
   IndexBody,
   ListSearch,
+  LoadFailed,
   StateView,
   StatusMark,
   Timestamp,
@@ -15,7 +16,6 @@ import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFil
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
-import { workflowError } from './errors'
 import { VERSION_KEY } from './keys'
 import { ReadinessTab } from './ReadinessTab'
 import { SavedVersionNote } from './SavedVersionNote'
@@ -23,6 +23,7 @@ import type { WorkflowShow, WorkflowVersion } from './types'
 import { useVersionTest } from './useVersionTest'
 import { useDesignerVersion } from './WorkflowDesigner'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { workflowError } from './errors'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -46,6 +47,7 @@ export function useVersionYaml(api: ApiClient, show: WorkflowShow, version: numb
     yaml: cached ?? query.data,
     pending: cached === undefined && query.isPending && version !== null,
     error: query.error,
+    refetch: query.refetch,
   }
 }
 
@@ -269,7 +271,11 @@ export function DefinitionTab({
                 disabled={more.isPending}
                 onClick={() => more.mutate()}
               >
-                {more.isPending ? 'Loading…' : 'Show older versions'}
+                {more.isPending
+                  ? 'Loading…'
+                  : more.isError
+                    ? 'Try loading older versions again'
+                    : 'Show older versions'}
               </Button>
             ) : undefined
           }
@@ -306,7 +312,11 @@ export function DefinitionTab({
         {current.pending || (diffing && base.pending) ? (
           <StateView state="loading" message="Loading the definition…" />
         ) : current.error || base.error ? (
-          <StateView state="failed" message={workflowError(current.error ?? base.error)} />
+          <LoadFailed
+            what="the definition"
+            query={current.error ? current : base}
+            reason={workflowError((current.error ? current : base).error)}
+          />
         ) : (
           <CodeBlock
             code={(diffing ? newerYaml : current.yaml) ?? ''}

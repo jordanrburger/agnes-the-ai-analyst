@@ -145,7 +145,7 @@ Defaults from `src/computers/config.py`, all changed live in the `computers:` bl
 | `cpus` / `memory_mb` / `disk_gb` | 2 / 4096 / 20 per machine |
 | `max_running` | 0, no cap. A host-safety cap on machines running at once over the whole instance; above 0, `start` answers `409 computer_capacity` beyond it and a conversation that needed it fails its turn with that reason |
 | `max_per_owner` | 1 computer per person, agent computers included; a create beyond it answers `409 computer_limit_per_owner` |
-| `pool_min_free_gb` | 5 GiB that the pool `agnes` keeps free; below it a computer of an agent's own is refused with `409 computer_no_room` |
+| `pool_min_free_gb` | 5 GiB that the pool `agnes` keeps free; below it a computer of an agent's own is refused with `409 computer_no_room`. Separately, a conversation does not start its runner on a computer while the pool has less than 2 GiB free (`POOL_FULL_GB`), and a runner that fails to install the `agnes` CLI with under 64 MiB free reports `computer_disk_full`; both reach the chat as `computer_start_failed` with "its disk is full" (deleting files on the computer, or an admin making room in the pool; Reset does not help, because it keeps the home volume), and the runner is not restarted |
 | `idle_stop_minutes` | 60 |
 | `terminate_idle_days` | 0 (never) |
 
@@ -157,7 +157,7 @@ With `max_running` set, capacity is checked under a lock (`admit_start`). Size t
 
 An operator does this on the host; a session never does. The app and the sidecar find the pool by its name `agnes`, so the move keeps that name and nothing in `instance.yaml` changes:
 
-1. Attach a dedicated disk of 100 GiB or more to the host.
+1. Attach a dedicated disk of 100 GiB or more to the host. On the GCE module (`infra/modules/customer-instance`, infra-v1.54.0 or later), set `computers_disk_gb` on the instance: the apply creates a pd-balanced disk and attaches it, without replacing the VM, as `/dev/disk/by-id/google-agnes-computers`, so step 3 takes `source=/dev/disk/by-id/google-agnes-computers`. The disk is `prevent_destroy`: lowering the size (a replacement) or setting it back to 0 fails the plan, because once the pool lives there it holds the only copy of every home volume. Grow it instead: the size change is an in-place resize, then grow the pool on the host (`btrfs filesystem resize max <mount>` for btrfs, `zpool online -e <pool> /dev/disk/by-id/google-agnes-computers` for ZFS). To retire it, first move the pool off it with steps 2 to 4 below (export the home volumes, delete the machines, the home volumes and the pool after detaching it from the profiles, create it again elsewhere and import), then detach the disk (`gcloud compute instances detach-disk <vm> --disk <vm>-computers`), `terraform state rm` its resource, then set `computers_disk_gb` back to 0 in the same change and delete the disk in GCE.
 2. Hibernate every computer (`GET /api/admin/computers` shows none running) and export each home volume: `incus storage volume export agnes agnes-c-<id12>-home <file>`.
 3. Delete the machines (`incus delete agnes-c-<id12>`; their rows stay in the app) and the pool `agnes`, detaching it first from the profiles whose root disk names it, then create it again on the disk (`incus storage create agnes zfs source=/dev/<disk>`, or `btrfs`) and point those profiles back at it.
 4. Import each home volume: `incus storage volume import agnes <file> agnes-c-<id12>-home`. A computer's machine is recreated from the image at its next start, as after idle termination; its home comes back from the volume.

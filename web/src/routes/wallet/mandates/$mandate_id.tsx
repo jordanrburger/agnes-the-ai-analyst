@@ -11,7 +11,7 @@ import {
   useMandateRecord,
 } from '../../../features/wallet/detail/mandate'
 import { useWalletShell } from '../../../features/wallet/shell/useWalletShell'
-import { DetailPage, StateView } from '../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../patterns'
 
 const TASK_LIMIT = 120
 
@@ -52,7 +52,7 @@ function WalletMandateRoute() {
       sections={mandateSections}
       aside={mandateAside}
       loading="Loading mandate…"
-      failed={<StateView state="failed" message="Failed to load this mandate." />}
+      failed={<LoadFailed what="this mandate" query={query} />}
       notFound={<StateView state="not_found" message={MANDATE_NOT_FOUND} />}
     >
       {controls.dialogs}

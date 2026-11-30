@@ -1,19 +1,13 @@
 import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import {
-  Alert,
-  Badge,
-  Button,
-  ButtonInline,
-  FileUpload,
-  Skeleton,
-  TooltipProvider,
-} from '@keboola/design'
+import { Alert, Badge, Button, ButtonInline, FileUpload, TooltipProvider } from '@keboola/design'
 import {
   AppLink,
   ConfirmAction,
   ExpandableImage,
   FactList,
+  LoadFailed,
+  type FailedQuery,
   Note,
   StateView,
   StatusMark,
@@ -422,7 +416,7 @@ function AnswerHoldNote({
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
-  error: string | null
+  failed: FailedQuery | null
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
@@ -436,7 +430,7 @@ export interface IssueDetailSheetBodyProps {
 export function IssueDetailSheetBody({
   detail,
   loading,
-  error,
+  failed,
   composer,
   viewer = 'reporter',
   adminPanel,
@@ -451,7 +445,7 @@ export function IssueDetailSheetBody({
   const dropZone = useRef<HTMLDivElement>(null)
   const replyDrop = useReplyFileDrop(composer.attachments.onPick, dropZone)
 
-  if (error && !detail) return <StateView state="failed" message={'Failed to load: ' + error} />
+  if (failed && !detail) return <LoadFailed what="this report" query={failed} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)
@@ -585,7 +579,7 @@ export function IssueDetailSheetBody({
             }}
             {...replyDrop.form}
           >
-            <Suspense fallback={<Skeleton height="2xl" count={2} />}>
+            <Suspense fallback={<StateView state="loading" message="Loading the editor…" />}>
               <IssueCommentEditor
                 id="issue-comment-draft"
                 label={reply ? 'Reply' : 'Add a comment'}

@@ -7,7 +7,7 @@ import {
   type SsoTestResult,
   verdict,
 } from '../../../features/admin-sso-test/copy'
-import { DetailPage, FactList, Note, StateView } from '../../../patterns'
+import { DetailPage, FactList, LoadFailed, Note, StateView } from '../../../patterns'
 
 export const Route = createFileRoute('/admin/sso/test-result')({
   component: SsoTestResultRoute,
@@ -65,15 +65,7 @@ function SsoTestResultRoute() {
         },
       ]}
       loading="Loading the test result"
-      failed={
-        <StateView
-          state="failed"
-          size="page"
-          titleAs="h1"
-          title="The test result could not be loaded"
-          message="Reload the page, or run the SSO test sign-in again from Instance settings."
-        />
-      }
+      failed={<LoadFailed what="the test result" query={query} size="page" />}
       notFound={
         <StateView
           state="empty"

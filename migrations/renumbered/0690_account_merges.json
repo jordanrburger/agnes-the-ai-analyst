@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0690_extraction_run_days"
+    "0690_extraction_run_days",
+    "0691_source_modified_by"
   ],
-  "stamp": "0691_account_merges"
+  "stamp": "0692_account_merges"
 }

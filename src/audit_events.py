@@ -171,6 +171,11 @@ CATALOG: dict[str, AuditEvent] = {
         "store.submission.bundle_downloaded", "read", "A marketplace store submission's bundle was downloaded."
     ),
     "usage.ask": AuditEvent("usage.ask", "read", "A natural-language usage question was answered."),
+    "usage.claude_enterprise_view": AuditEvent(
+        "usage.claude_enterprise_view",
+        "read",
+        "Claude Enterprise usage totals were read on the Activity center, over the rows the caller may see.",
+    ),
     "usage.chat_cost": AuditEvent(
         "usage.chat_cost", "read", "Measured chat token/cost breakdown was read across users."
     ),

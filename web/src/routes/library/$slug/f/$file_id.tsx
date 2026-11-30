@@ -7,6 +7,7 @@ import {
   chatHref,
   ConfirmAction,
   DetailPage,
+  LoadFailed,
   Note,
   type OverflowMenuItem,
 } from '../../../../patterns'
@@ -241,7 +242,7 @@ function FileRoute() {
       }
       stickyAside
       loading="Loading file…"
-      failed={<StateView state="failed" message="Failed to load this file." />}
+      failed={<LoadFailed what="this file" query={query} />}
       notFound={<StateView state="not_found" message="This file no longer exists." />}
     >
       {page && previewing && (

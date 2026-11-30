@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { CodeBlock, FactList, StateView } from '../../patterns'
+import { CodeBlock, FactList, LoadFailed, StateView } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { SessionAnalysisApi } from './api'
 
@@ -14,7 +14,7 @@ function Disclosure({ client }: { client: SessionAnalysisApi }) {
     queryFn: () => client.promptDisclosure(),
   })
   if (query.isPending) return <StateView state="loading" message="Loading the prompt…" />
-  if (query.isError) return <StateView state="failed" message="Could not load the prompt." />
+  if (query.isError) return <LoadFailed what="the prompt" query={query} />
   const data = query.data
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">

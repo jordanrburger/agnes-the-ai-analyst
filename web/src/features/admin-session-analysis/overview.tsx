@@ -8,6 +8,7 @@ import {
   KpiTiles,
   ListSearch,
   Note,
+  LoadFailed,
   StateView,
   matchesAllTerms,
   type Column,
@@ -573,7 +574,7 @@ export function ToolsTable({
     queryFn: () => client.tools(days, corpus),
   })
   if (query.isPending) return <StateView state="loading" message="Loading tools…" />
-  if (query.isError) return <StateView state="failed" message="Failed to load tools." />
+  if (query.isError) return <LoadFailed what="the tools" query={query} />
   return (
     <CountTable
       label="Tool"

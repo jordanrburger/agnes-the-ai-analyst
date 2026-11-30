@@ -161,7 +161,8 @@
     "0687_chat_message_sender",
     "0688_schedule_proposal_undo",
     "0689_workflow_human_task_parts",
-    "0690_extraction_run_days"
+    "0690_extraction_run_days",
+    "0691_source_modified_by"
   ],
-  "stamp": "0691_account_merges"
+  "stamp": "0692_account_merges"
 }

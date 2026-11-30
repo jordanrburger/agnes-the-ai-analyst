@@ -15,7 +15,7 @@ import {
   summarySection,
 } from '../../../features/wallet/purchase-detail/sections'
 import { useWalletShell } from '../../../features/wallet/shell/useWalletShell'
-import { DetailPage, StateView } from '../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../patterns'
 
 export const Route = createFileRoute('/wallet/purchases/$purchase_id')({
   component: WalletPurchaseRoute,
@@ -53,7 +53,7 @@ function WalletPurchaseRoute() {
       sections={mainSections}
       aside={(purchase) => [summarySection(purchase)]}
       loading="Loading purchase…"
-      failed={<StateView state="failed" message="Failed to load this purchase." />}
+      failed={<LoadFailed what="this purchase" query={query} />}
       notFound={<StateView state="not_found" message="This purchase does not exist" />}
     >
       {controls.dialogs}

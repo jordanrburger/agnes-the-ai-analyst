@@ -663,7 +663,7 @@ Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
   is listed under `uploads/` in that conversation's **Files** panel (on the
-  Agents page, the agent panel's **Files** tab). To use
+  Agents page, the agent panel's **Outputs** card). To use
   it in another conversation, pick it from **From another chat** instead of
   uploading it again.
 - With the Copilot engine enabled, the assistant looks at an attached image,
@@ -803,7 +803,7 @@ in two places:
   **Open comments**, **Show beside chat** where available, and the file
   actions (**Preview**, **Download**, **Save to Library**, **Publish as
   artifact**). Past six entries a filter appears at the top. On the Agents
-  page the same artifacts head the agent panel's **Files** tab, above the
+  page the same artifacts head the agent panel's **Outputs** card, above the
   conversation's files and the files from its runs.
 
 Both only ever show an artifact you are allowed to open; otherwise nothing

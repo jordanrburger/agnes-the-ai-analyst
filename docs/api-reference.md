@@ -11853,6 +11853,7 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 - /api/me/setup-code
 - /api/me/sessions/ratings
 - /api/me/sharepoint-access/membership-refresh
+- /api/me/stats/claude-enterprise
 - /api/me/stats/queries
 - /api/me/stats/sessions
 - /api/me/stats/summary

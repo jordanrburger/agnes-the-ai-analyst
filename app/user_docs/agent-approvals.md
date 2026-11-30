@@ -31,6 +31,8 @@ Some actions always ask, whatever you choose:
 - sharing something with everyone, or making it public,
 - removing the password from a public link,
 - sending or scheduling a Slack message through a Slack connection,
+- sending, forwarding or replying to an email, or creating a filter (a filter can forward mail on
+  its own), through a Gmail connection,
 - plans the agent wants you to approve before it starts.
 
 Only a person answers a card. An agent, or a script it runs, cannot answer its own cards: the card

@@ -5,10 +5,10 @@ import {
   ConfirmAction,
   IndexBody,
   ListSearch,
+  LoadFailed,
   Note,
   PersonPicker,
   ResourceName,
-  StateView,
   matchesAllTerms,
   type Column,
   type PersonOption,
@@ -228,10 +228,7 @@ export function GroupMembers({
         />
       )}
       {members.isError ? (
-        <StateView
-          state="failed"
-          message={`Could not load the members: ${errorText(members.error)}`}
-        />
+        <LoadFailed what="the members" query={members} />
       ) : (
         <IndexBody<GroupMember>
           columns={columns}
