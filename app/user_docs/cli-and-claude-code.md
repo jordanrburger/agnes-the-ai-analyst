@@ -286,6 +286,9 @@ mode*:
 is there and on the server when it isn't, and prints a note saying where it
 ran. `--local` or `--remote` forces one or the other.
 
+If a SQL argument is rejected as not UTF-8, save the SQL as UTF-8 and pass
+it to `agnes query` again. The error shows the first invalid byte.
+
 `agnes query` prints a table by default. `--format json` or `--format csv`
 prints the rows as JSON or CSV instead (`--json` is short for `--format
 json`), and `--limit` caps the rows returned (1,000 unless you set it). Any

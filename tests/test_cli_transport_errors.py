@@ -226,3 +226,22 @@ def test_input_that_is_not_utf8_is_named_not_an_internal_error(iso, monkeypatch,
     assert code == 1
     assert "Error: text that is not UTF-8 (byte 0xe9); if you passed a file or piped input, save it as UTF-8" in err
     assert "internal CLI error" not in err
+
+
+def test_query_argument_with_non_utf8_bytes_is_rejected_before_send(iso, monkeypatch, capsys):
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.example.com")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(500)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    sql = b"SELECT \xff\xfe".decode("utf-8", errors="surrogateescape")
+    code, err = _run(monkeypatch, capsys, "query", sql)
+    assert seen == []
+    assert code == 1
+    assert "not UTF-8 (byte 0xff)" in err
+    assert "UTF-8 and try again" in err
+    assert "internal CLI error" not in err
