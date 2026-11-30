@@ -22,9 +22,9 @@ from typing import Any
 
 from app.auth.group_sources import group_labels
 from app.coordination import CoordinationUnavailable, coordination
-from app.services.person_labels import DELETED_USER
 from app.services.usage_stats import period_start as _period_start
 from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
+from src.person_labels import DELETED_USER
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,

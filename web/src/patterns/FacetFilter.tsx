@@ -215,7 +215,7 @@ function CatOptions({
   const [q, setQ] = useState('')
   const arrowFocus = useRef(false)
   const needle = q.trim()
-  const searchable = options.length > QUICK_FILTER_THRESHOLD
+  const searchable = options.length > QUICK_FILTER_THRESHOLD || (valueInTitle && options.length > 1)
   const hit = (v: string) => matchesAllTerms(valueInTitle ? [display(v), v] : display(v), needle)
   const optionText = (v: string) => (
     <span className="fbar-menu__opt-text" title={valueInTitle ? v : undefined}>
@@ -292,6 +292,7 @@ function CatOptions({
               className={optClass(v)}
               key={v}
               value={v}
+              aria-description={valueInTitle ? v : undefined}
               onFocus={() => {
                 arrowFocus.current = true
                 queueMicrotask(() => {
@@ -311,7 +312,11 @@ function CatOptions({
       ) : (
         options.map((v) => (
           <Label className={optClass(v)} key={v}>
-            <Checkbox checked={picked.includes(v)} onCheckedChange={() => onToggle(v)} />
+            <Checkbox
+              checked={picked.includes(v)}
+              onCheckedChange={() => onToggle(v)}
+              aria-description={valueInTitle ? v : undefined}
+            />
             {optionText(v)}
             {counts && <span className="fbar-menu__opt-n">{counts.get(v) ?? 0}</span>}
           </Label>

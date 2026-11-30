@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Literal
 from pydantic import BaseModel, Field, model_serializer
 
 from app.agent_looks import AgentAvatarLook, avatars_enabled, looks_for_agents
-from app.services.person_labels import DELETED_USER
+from src.person_labels import DELETED_USER
 
 logger = logging.getLogger(__name__)
 

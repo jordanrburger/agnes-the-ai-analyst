@@ -177,8 +177,10 @@ Admins work any report with `agnes admin issue list`, `show`, `reply`,
 and `triage-history` show what [Issue triage](/admin/issues/triage) shows. A team's commands are under
 `agnes issue --help`.
 
-Use `agnes admin issue list --json` to see reporter addresses and other
-values shortened with an ellipsis in the table.
+The text output shows **Deleted user** for a removed reporter or commenter.
+Use `agnes admin issue list --json` for recorded reporter addresses and other
+values shortened with an ellipsis in the table. JSON also includes an
+account's deletion status when available.
 
 Chat and MCP clients have the same actions as tools, such as
 `issue_queue_list`, `issue_reply`, `issue_reassign` and

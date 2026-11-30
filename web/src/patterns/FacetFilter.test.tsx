@@ -898,6 +898,12 @@ describe('FacetFilter options', () => {
     if (valueInTitle) {
       expect(screen.getByTitle('u1')).toHaveTextContent('Alex Smith')
       expect(screen.getByTitle('u2')).toHaveTextContent('Alex Smith')
+      expect(options[0]).toHaveAttribute('aria-description', 'u1')
+      expect(options[1]).toHaveAttribute('aria-description', 'u2')
+      const search = screen.getByRole('searchbox', { name: 'Search User options' })
+      fireEvent.change(search, { target: { value: 'u2' } })
+      expect(options[0]?.closest('label')).toHaveClass('fbar-menu__opt--miss')
+      expect(options[1]?.closest('label')).not.toHaveClass('fbar-menu__opt--miss')
     }
   })
 

@@ -806,17 +806,14 @@ def adoption_user_kpis(
     same computation behind that user's own /me/activity, so the admin view and
     the analyst view of one person's spend cannot drift apart.
 
-    That key is NARROWER than the one the numbers beside it use: the adoption
-    rows match ``user_id OR username`` so that legacy sessions ingested before
-    the v45 backfill (``user_id IS NULL``, username = the email local-part)
-    still count toward this person's activity. Pricing cannot follow them —
-    there is no id to attribute the spend to — so a user with legacy sessions
-    would otherwise read as tokens over N sessions priced over fewer, with
-    nothing on the card saying so. ``cost_unpriced_sessions`` is that
-    difference, measured with the SAME query and predicate (a second call with
-    an unmatchable username isolates the id-only population), and is ``0`` for
-    everyone whose sessions all carry an id. A non-zero value means
-    ``cost_usd`` understates the tokens next to it. ``upload_only`` is true
+    Adoption counts also include legacy sessions with no user ID whose
+    username matches the account's email local-part. Sessions with a different
+    user ID belong to that account even when the username matches.
+    Cost is available only for sessions that carry a user ID.
+    ``cost_unpriced_sessions`` counts the other sessions by comparing the
+    same query with and without the username fallback. A non-zero value
+    means the displayed cost covers fewer sessions than the displayed tokens.
+    ``upload_only`` is true
     when the person holds no telemetry token and none of their sessions
     received telemetry in the window (``null`` while the telemetry off
     notice switch is off).
