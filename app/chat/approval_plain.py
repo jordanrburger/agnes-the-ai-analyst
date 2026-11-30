@@ -334,6 +334,7 @@ def _web(args: dict, _source: str | None) -> Described:
     return "Read a web page", s
 
 
+_DESTRUCTIVE_VERBS = frozenset({"delete", "remove", "purge", "drop", "erase"})
 _DANGLING = re.compile(r" (?:for|to|from|of|with|in|on|about|as|by)$")
 _PLACEHOLDER = re.compile(r"( ?)\{(\w+)(?:\|([^}]*))?\}")
 
@@ -570,6 +571,7 @@ def build_plain_preview(
         "kind": "action",
         "tool": name or "tool",
         "headline": headline,
+        "destructive": headline.split(" ", 1)[0].lower() in _DESTRUCTIVE_VERBS,
         "readable": False,
         "artifact_title": None,
         "artifact_url": None,

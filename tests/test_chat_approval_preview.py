@@ -2077,6 +2077,11 @@ def test_the_sentence_names_the_agent_and_never_shows_an_opaque_id(seeded_app):
     assert said({"agent": uuid}, user_email="admin@test.com") == "Read your conversation with “Testovací agent”."
     assert said({"agent": uuid}, user_email="analyst@test.com") == "Read your conversation with an agent."
 
+    def destructive(arguments):
+        return build_plain_preview("mcp__agnes-foundation__admin_data_apps_gc", arguments)["destructive"]
+
+    assert destructive({"delete": True}) and not destructive({}), "the flag follows the call's mode, not its name"
+
 
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
     from app.chat.approval_plain import build_plain_preview

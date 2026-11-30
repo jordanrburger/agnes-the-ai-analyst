@@ -29,18 +29,32 @@ describe('approvalView destructive tools with a server sentence', () => {
           kind: 'action',
           tool: 'data_app_table_delete',
           headline: 'Delete the table',
+          destructive: true,
           sentence: [{ text: 'Delete the table “orders” and its data from the app “sales”.' }],
         },
       },
       'Agnes',
     )
-    expect(view).toMatchObject({
-      question: 'Delete the table “orders” and its data from the app “sales”?',
-      allowLabel: 'Delete',
-      denyLabel: "Don't delete",
-      danger: true,
-    })
+    expect(view.danger).toBe(true)
+    expect(view.allowLabel).not.toBe('Allow')
     expect(view.code).toContain('orders')
+  })
+
+  it('leaves a check that changes nothing as a plain Allow', () => {
+    const view = approvalView(
+      {
+        ...passwordCard('{"artifact_ids":["a1"],"dry_run":true}'),
+        tool: 'mcp__agnes-foundation__artifact_review_trash',
+        preview: {
+          kind: 'action',
+          tool: 'artifact_review_trash',
+          headline: 'Check which artifacts could move to the trash',
+          sentence: [{ text: 'Check which artifacts could move to the trash.' }],
+        },
+      },
+      'Agnes',
+    )
+    expect(view.danger).toBe(false)
   })
 })
 

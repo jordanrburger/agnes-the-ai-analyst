@@ -581,7 +581,7 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
           !bash &&
           !buttons.danger &&
           buttons.allowLabel === 'Allow' &&
-          isDestructiveTool(card.tool)
+          (preview ? preview.destructive === true : isDestructiveTool(card.tool))
         ? 'tool'
         : null
   const maskedArgs = args ? maskSecrets(args) : undefined
