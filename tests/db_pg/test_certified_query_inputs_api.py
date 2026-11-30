@@ -675,7 +675,8 @@ def test_inside_one_viewer_refresh_a_login_removed_between_pages_stops_the_fetch
         if len(calls) == 2:
             per_user_secrets_repo().delete("src_crm", "analyst1")
         month = f"2026-0{len(calls)}"
-        return _result({"series": {"total": {month: {"movements": {"Net New": {"accounts": 1}}}}}, "next": "more"})
+        page = {"series": {"total": {month: {"movements": {"Net New": {"accounts": 1}}}}}}
+        return _result({**page, "next": f"page-{len(calls) + 1}"})
 
     upstream = AsyncMock(side_effect=second_page_drops_the_login)
     with _upstream(call=upstream), refresh_scope(reader), pytest.raises(CertifiedQueryError) as refused:
