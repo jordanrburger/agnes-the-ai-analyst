@@ -114,7 +114,8 @@ that cleanup cannot find.
 
 The diff is what reached the daily instance since the last daily run. `<base>`
 is the head of the previous finished run, which `qa_ledger.py base` prints from
-the ledger's `runs.jsonl` ([`ledger.md`](ledger.md)); with no row there (the
+the ledger's `runs.jsonl` ([`ledger.md`](ledger.md); fast-forward the ledger
+worktree first); with no row there (the
 first run), the last `stable-*` tag before the previous `:daily` promotion. `<head>` is the commit of the build the instance
 runs:
 
@@ -277,6 +278,10 @@ After the findings are filed, record the run on the `qa-ledger` branch as
 [`ledger.md`](ledger.md) describes. Turn the scope's rows into a rows file,
 merge the agents' statuses (a row no agent reached becomes `not-reached`), then
 append and publish (`--issues-file` takes a JSON object from row id to Linear issue for failed rows):
+
+Bring the ledger worktree to the published tip first (`ledger.md`); on a day
+whose `scope/summary.json` has `rows_in_scope` 0, skip the first two commands
+and add `--empty-scope` to the append.
 
 ```bash
 cat "$RUN"/scope/must_check_D*.md > "$RUN/scope/rows.txt"

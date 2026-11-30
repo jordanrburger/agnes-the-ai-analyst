@@ -39,15 +39,40 @@ def charter_outcome(summary: dict) -> tuple[list[str], list[str]]:
     return reached, deferred
 
 
+def check_keys(run: Path) -> dict[str, str]:
+    keys: dict[str, str] = {}
+    for path in sorted((run / "scope").glob("must_check_*.md")):
+        for line in path.read_text().splitlines():
+            parts = line.split()
+            if len(parts) > 1 and parts[1].startswith("#") and "-" in parts[0]:
+                keys[parts[0]] = f"{parts[0].split('-')[0]}:{parts[1]}"
+    return keys
+
+
+def agents_end(run: Path, summary: dict) -> str | None:
+    ends = []
+    for cid in summary.get("charters", {}):
+        path = run / cid / "timing.json"
+        if path.exists():
+            end = json.loads(path.read_text()).get("end")
+            if end:
+                ends.append(end)
+    return max(ends) if ends else None
+
+
 def ledger_rows(run: Path, args: argparse.Namespace, date: str, issues: dict) -> list[dict]:
     path = run / "triage" / "coverage_final.csv"
     if not path.exists():
-        return []
+        if args.empty_scope:
+            return []
+        sys.exit(f"{path} is missing: run coverage_final.py --rows-file first, or pass --empty-scope for a day with no rows")
+    keys = check_keys(run)
     with path.open() as handle:
         rows = list(csv.DictReader(handle))
     return [
         {
             "row_id": r["id"],
+            "check_key": keys.get(r["id"], r["id"]),
             "charter": r.get("owner") or r.get("by") or "",
             "date": date,
             "instance": args.instance,
@@ -97,7 +122,7 @@ def cmd_append(args: argparse.Namespace) -> None:
         "started": summary.get("window_start"),
         "ended": ended,
         "duration_minutes": summary.get("minutes_to_verdict"),
-        "lanes": {"agents": None if skipped else ended},
+        "lanes": {"agents": None if skipped else agents_end(run, summary)},
         "tokens": args.tokens,
     }
     if not skipped:
@@ -124,6 +149,11 @@ def main() -> None:
     append.add_argument("--diff-class", choices=("empty", "docs-tests", "normal", "large"), required=True)
     append.add_argument("--tokens", type=int)
     append.add_argument("--issues-file", type=Path)
+    append.add_argument(
+        "--empty-scope",
+        action="store_true",
+        help="the scope had no rows, so no coverage_final.csv was written; without it a missing file stops the append",
+    )
     append.add_argument(
         "--skipped",
         metavar="REASON",

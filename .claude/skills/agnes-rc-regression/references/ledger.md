@@ -10,7 +10,7 @@ hashes only, never customer data, instance text, evidence bodies or secrets.
 `ledger.jsonl` remembers every tested inventory row and its outcome, so the
 next run knows what to leave alone and what to re-check. `runs.jsonl` has one
 row per run, so the next run knows where the previous one stopped. Both are
-append-only; a correction is a new row, the last row for a `row_id` wins.
+append-only; a correction is a new row, the last row for a `check_key` wins.
 
 `$RUN/runs.jsonl` of [`daily.md`](daily.md) step 1 is a different file: the
 step log of one run, kept on the operator's machine. The ledger's `runs.jsonl`
@@ -37,7 +37,7 @@ One object per line, one line per run (a skipped day is a line too).
 | `started` | UTC timestamp or null | `window_start` of `triage/summary.json` |
 | `ended` | UTC timestamp | `verdict_at`, or the append time when no verdict was logged |
 | `duration_minutes` | number or null | `minutes_to_verdict` of `triage/summary.json` |
-| `lanes` | object | end of each lane by name (`agents`; `automation` once the automated shards exist), null when the lane did not run |
+| `lanes` | object | end of each lane by name: `agents` is the latest `timing.json` end of the charter agents, null when none ran or the day was skipped; `automation` once the automated shards exist |
 | `tokens` | integer or null | the run's token total as the operator measured it; null when not measured |
 
 ## `ledger.jsonl`
@@ -47,7 +47,8 @@ plan's ledger fields; `run_id` ties a row to its `runs.jsonl` line.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `row_id` | string | the inventory row (`C1-12`) or a daily scope row (`D2-3`) |
+| `row_id` | string | the inventory row (`C1-12`) or a daily scope row (`D2-3`); a daily `row_id` is a position that restarts at 1 every run, so it joins a row to its run's checklist and issue links only |
+| `check_key` | string | the identity of the check across runs: for a daily row the charter, PR and variant (`D2:#8111A`), else the `row_id`; the last row for a `check_key` wins |
 | `charter` | string | the row's `owner` in `coverage_final.csv`, else the agent that recorded it |
 | `date` | `YYYY-MM-DD` | as in `runs.jsonl` |
 | `instance` | string | as in `runs.jsonl` |
@@ -55,7 +56,7 @@ plan's ledger fields; `run_id` ties a row to its `runs.jsonl` line.
 | `commit` | commit | `head` of the run |
 | `result` | string | the row's `status` in `coverage_final.csv`: `pass`, `fail`, `blocked:<reason>`, `deferred:<reason>`, `n/a:<reason>` or `not-reached` |
 | `issue` | string | the Linear issue for a failed row, else empty |
-| `evidence` | string | a repository-relative path or a link, never the evidence text; empty when none |
+| `evidence` | string | a link or repository-relative path, never the evidence text; empty by default, because a run's evidence lives on the operator's machine and a failed row's evidence is on its Linear issue (`issue`) |
 | `mode` | `daily` or `weekly` | |
 | `run_id` | string | the `runs.jsonl` line this row belongs to |
 
@@ -76,6 +77,15 @@ git fetch -q origin qa-ledger
 git worktree add --detach ~/agnes-rc-runs/qa-ledger origin/qa-ledger
 ```
 
+A worktree from an earlier run is brought to the published tip before anything
+is read. If the fast-forward fails, the worktree holds unpublished or diverged
+rows: stop and resolve that before selecting the scope.
+
+```bash
+git -C ~/agnes-rc-runs/qa-ledger fetch -q origin qa-ledger
+git -C ~/agnes-rc-runs/qa-ledger merge --ff-only origin/qa-ledger
+```
+
 Read the diff base before the scope step:
 
 ```bash
@@ -93,6 +103,12 @@ $PY -I $S/qa_ledger.py append --ledger-dir ~/agnes-rc-runs/qa-ledger --run-dir "
   --instance <daily-profile> --build-tag "$TAG" --base <base> --head <head> \
   --diff-class <empty|docs-tests|normal|large> --tokens <total>
 ```
+
+A day whose scope has no rows (`rows_in_scope` 0 in `scope/summary.json`) has no
+`coverage_final.csv`; pass `--empty-scope` then. Without it a missing file stops
+the append. A rollout switch that is off leaves its blocked switch-on part only
+in `daily_report.py`'s `switched_on_parts`: `coverage_final.py` does not carry
+`-on` entries, so the ledger holds the switch-off result alone.
 
 A day that is skipped appends `--skipped "<reason>"` instead of the coverage
 files; its row keeps the diff base where it was. Then publish:
