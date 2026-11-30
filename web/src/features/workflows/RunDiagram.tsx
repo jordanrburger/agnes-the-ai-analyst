@@ -1,7 +1,11 @@
+import { useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
+import { workflowsApi } from './api'
 import { diagramModel } from './diagram'
+import { contractMap } from './editor/ops'
+import { DSL_KEY } from './keys'
 import { workflowPage } from './paths'
 import { RunOverlayDiagram } from './RunOverlay'
 import type { Definition, WorkflowShow } from './types'
@@ -24,7 +28,24 @@ export function RunDiagram({
   canEdit: boolean
 }) {
   const router = useRouter()
-  const plain = useMemo(() => diagramModel(definition), [definition])
+  const client = useMemo(() => workflowsApi(api), [api])
+  const dsl = useQuery({
+    queryKey: DSL_KEY(false),
+    queryFn: () => client.dsl(false),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const actions = useMemo(
+    () =>
+      new Map(
+        [...contractMap(dsl.data?.contracts).values()].map((contract) => [
+          contract.name,
+          { title: contract.title, icon: contract.service_icon, service: contract.service },
+        ]),
+      ),
+    [dsl.data],
+  )
+  const plain = useMemo(() => diagramModel(definition, { actions }), [definition, actions])
   const changeStep = useMemo(
     () =>
       canEdit
@@ -49,6 +70,7 @@ export function RunDiagram({
       onShowVersion={NOTHING}
       chosen={runId}
       versionNote={false}
+      actions={actions}
       changeStep={changeStep}
     />
   )
