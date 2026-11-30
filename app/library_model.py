@@ -1747,14 +1747,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             file_type_key, file_type_label = _artefact_type(file_count, first_file)
             origin = library_origin(col)
             created = col.get("created_at")
-            # What this row can be FOUND by, beyond its own name/description
-            # — a one-file card additionally carries that file's
-            # own filename, since the card reads as the file, not a folder
-            # holding one. A multi-file folder carries nothing further here —
-            # `files` is never fetched for it at index-render time (round 2 of
-            # the incident fix, `_LIBRARY_FOLDER_PEEK`) — so searching by a
-            # filename INSIDE a folder now means opening it, same as searching
-            # by anything else on its detail page.
             fname = first_file.get("filename") if first_file else ""
             row = _library_row_base(
                 item_id=col["id"],
