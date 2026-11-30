@@ -5527,15 +5527,6 @@ FIELDS: dict[str, _Field] = {
         "estimate. A saved workspace prompt is unaffected. Off by default.",
         "control": "toggle",
     },
-    "features.plain_approval_cards": {
-        "label": "Plain-language approval cards",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
-        "and sandbox command; the raw call stays under Details. Off by default.",
-        "control": "toggle",
-    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
@@ -7555,6 +7546,16 @@ FIELDS: dict[str, _Field] = {
         "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
         "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
         "own answer.",
+        "control": "toggle",
+    },
+    "features.chat_reaction_turns": {
+        "label": "Let a reaction start a turn",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An emoji reaction on the agent's message, while the agent is not busy, lets it act at once: a 👍 "
+        "on its question or offer is a yes, and other reactions get no reply. Each such turn is billed like a "
+        "message. Off: the agent sees reactions only at the start of its next turn.",
         "control": "toggle",
     },
     "chat.durable_turn_lease_seconds": {

@@ -111,7 +111,7 @@ import { artifactsApi } from './artifactsApi'
 import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
-import { chatConnectionsApi } from '../chat-connections/api'
+import { chatConnectionsApi, connectionCardKey, type ConnectionCard } from '../chat-connections/api'
 import { useConnectionCardsLive } from '../chat-connections/ConnectionOfferCard'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import { packageAccessApi } from '../package-access/api'
@@ -204,6 +204,7 @@ import { QuestionOfferCard } from './QuestionOfferCard'
 import { useQuestionOffer } from './useQuestionOffer'
 import { DecisionOfferCard } from './DecisionOfferCard'
 import { decisionOfferApi } from './decisionOfferApi'
+import { isDecisionOfferHidden, rememberDecisionOfferHidden } from './decisionOfferHidden'
 import { decisionOfferKey, useDecisionOffer } from './useDecisionOffer'
 import { GapResolverCard } from './GapResolverCard'
 import { GAP_INTRO, gapCandidates, gapDone } from './gapResolver'
@@ -732,7 +733,7 @@ export const ChatPage = ({
     topic.data?.agent_id ??
     (backgroundRuns ? session.toolsNote?.agent_id : undefined) ??
     undefined
-  const agentRef = pickerAgent?.slug ?? agentId ?? null
+  const agentRef = agentId ?? null
   const panelAgent = resolvePanelAgent({
     threadAgentId: agentId,
     embeddedAgentId: embeddedIdentity?.id,
@@ -861,6 +862,7 @@ export const ChatPage = ({
   const runCards = useRunCards({
     client,
     agentRef: runsAgent,
+    scheduleAgent: runsAgent ? (pickerAgent?.slug ?? null) : null,
     sessionId: chatId,
     live: !earlier,
     admin,
@@ -1189,8 +1191,13 @@ export const ChatPage = ({
   const connectionCardsLive = useConnectionCardsLive(connectionCards, chatConnectionsClient)
   const approvalLevel = useChatApprovalLevel({
     api,
-    agentId: agentId ?? landingAgent?.id ?? null,
+    agentId: agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null,
     isDefault: chatId || !landingAgent ? isDefault : landingAgent.is_default === true,
+    known:
+      embeddedAgent === null ||
+      agentId !== undefined ||
+      embeddedIdentity !== undefined ||
+      threadKnown,
   })
   const inFlight = session.state.turnInFlight
   useEffect(() => {
@@ -1340,6 +1347,7 @@ export const ChatPage = ({
       lookingForMain,
       threadKnown,
       isTopic,
+      ownThread: conversationAgent !== null,
       conversationSettled: conversation.settled,
       readOnly: conversation.readOnly,
       liveSessionId: conversation.liveSessionId,
@@ -1358,8 +1366,14 @@ export const ChatPage = ({
   )
   const signInBlocked = readOnly || paused || session.state.turnInFlight
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
-  const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
+  const signInLive = useRef({
+    chatId,
+    items: session.state.items,
+    blocked: true,
+    send: session.send,
+  })
   signInLive.current = {
+    chatId,
     items: session.state.items,
     blocked: signInBlocked,
     send: session.send,
@@ -1369,17 +1383,31 @@ export const ChatPage = ({
     let cancelSecond = () => {}
     const cancelFirst = afterNextPaint(() => {
       cancelSecond = afterNextPaint(() => {
-        const live = signInLive.current
-        if (live.blocked || !takeSignIn(chatId, signedInSource)) return
-        const text = signInMessage(live.items, chatId, signedInSource)
-        if (text) live.send(text)
+        if (signInLive.current.blocked) return
+        void queryClient
+          .fetchQuery({
+            queryKey: connectionCardKey(chatId, signedInSource),
+            queryFn: () => chatConnectionsClient.card({ sourceId: signedInSource }, chatId),
+            staleTime: 30_000,
+          })
+          .then(
+            (card: ConnectionCard) => card.name,
+            () => null,
+          )
+          .then((name) => {
+            const live = signInLive.current
+            if (live.chatId !== chatId || live.blocked || !takeSignIn(chatId, signedInSource))
+              return
+            const text = signInMessage(live.items, chatId, signedInSource, name)
+            if (text) live.send(text)
+          })
       })
     })
     return () => {
       cancelFirst()
       cancelSecond()
     }
-  }, [chatId, signedInSource])
+  }, [chatId, signedInSource, queryClient, chatConnectionsClient])
   const [cardDecisions, setCardDecisions] = useState<{
     chatId: string | null
     decisions: CardDecision[]
@@ -1512,6 +1540,14 @@ export const ChatPage = ({
     questionNoneFor,
     client: decisionClient,
   })
+  const [hiddenOffer, setHiddenOffer] = useState<string | null>(null)
+  const shownDecisionOffer =
+    decisionOffer?.offer &&
+    chatId &&
+    hiddenOffer !== `${chatId}:${decisionOffer.offer.offer_id}` &&
+    !isDecisionOfferHidden(chatId, decisionOffer.offer.offer_id)
+      ? decisionOffer.offer
+      : null
   useWelcomeTour({
     eligible:
       chatId === null &&
@@ -2497,15 +2533,20 @@ export const ChatPage = ({
               />
             </div>
           )}
-          {!showLanding && chatId && !questionOffer && decisionOffer?.offer && (
+          {!showLanding && chatId && !questionOffer && shownDecisionOffer && (
             <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <DecisionOfferCard
-                offer={decisionOffer.offer}
-                sentTo={decisionOffer.sent_to}
+                key={`${chatId}:${shownDecisionOffer.offer_id}`}
+                offer={shownDecisionOffer}
+                sentTo={decisionOffer?.sent_to ?? null}
                 seed={agent.seed}
                 client={decisionClient}
                 onChange={(next) => {
                   if (next.offer) queryClient.setQueryData(decisionOfferKey(chatId), next)
+                }}
+                onHide={() => {
+                  rememberDecisionOfferHidden(chatId, shownDecisionOffer.offer_id)
+                  setHiddenOffer(`${chatId}:${shownDecisionOffer.offer_id}`)
                 }}
               />
             </div>

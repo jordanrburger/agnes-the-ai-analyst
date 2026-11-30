@@ -41,6 +41,9 @@ describe('sign-in return', () => {
     returnedWith('?session=chat-1&connected=linear')
     expect(returnedSignIn('chat-1')).toBe('linear')
     expect(signInMessage([message(offer('linear'))], 'chat-1', 'linear')).toContain('Linear')
+    expect(
+      signInMessage([message(offer('linear'))], 'chat-1', 'linear', 'Linear for Sales'),
+    ).toContain('Linear for Sales')
     expect(takeSignIn('chat-1', 'linear')).toBe(true)
     expect(takeSignIn('chat-1', 'linear')).toBe(false)
     expect(returnedSignIn('chat-1')).toBeNull()

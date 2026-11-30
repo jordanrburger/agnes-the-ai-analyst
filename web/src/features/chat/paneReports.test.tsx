@@ -7,6 +7,7 @@ const BASE = {
   lookingForMain: false,
   threadKnown: true,
   isTopic: false,
+  ownThread: true,
   conversationSettled: true,
   readOnly: false,
   liveSessionId: 's1',
@@ -23,6 +24,12 @@ describe('shownSession', () => {
       sessionId: 's1',
       pinned: true,
     })
+  })
+
+  it('keeps a chat with an agent that has no thread of its own in the address', () => {
+    expect(
+      shownSession({ ...BASE, ownThread: false, liveSessionId: null, conversationSettled: false }),
+    ).toEqual({ sessionId: 's1', pinned: true })
   })
 
   it('reports a new chat once the main conversation lookup is over', () => {

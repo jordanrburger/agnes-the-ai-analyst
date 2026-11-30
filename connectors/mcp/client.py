@@ -43,7 +43,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
-from connectors.mcp.bounded_session import BoundedClientSession
+from connectors.mcp.bounded_session import BoundedClientSession, tool_schema_namespace
 from connectors.mcp.run_sessions import RunSessions
 from src import mcp_call_timings
 
@@ -119,6 +119,7 @@ class ToolCallResult:
     too_large: bool = False
     images: tuple["RawImage", ...] = ()
     image_omissions: tuple["ImageOmission", ...] = ()
+    resource_text: str = ""
 
 
 IMAGE_MAX_ENCODED_BYTES = 10_000_000
@@ -238,16 +239,26 @@ def _to_call_result(
        invent rows.
     """
     text_parts: List[str] = []
+    resource_parts: List[str] = []
     block_types: List[str] = []
     for block in content_blocks:
         block_types.append(str(getattr(block, "type", None) or type(block).__name__))
         t = getattr(block, "text", None)
         if t is not None:
             text_parts.append(t)
+            continue
+        embedded = getattr(getattr(block, "resource", None), "text", None)
+        if isinstance(embedded, str):
+            resource_parts.append(embedded)
     text = "\n".join(text_parts)
+    resource_text = "\n".join(resource_parts)
     images, image_omissions, image_bytes = _collect_images(content_blocks)
 
-    size = response_size(text, structured, max_text_bytes) + image_bytes if max_text_bytes is not None else None
+    size = (
+        response_size(text, structured, max_text_bytes) + len(resource_text.encode("utf-8")) + image_bytes
+        if max_text_bytes is not None
+        else None
+    )
     if size is not None and max_text_bytes is not None and size > max_text_bytes:
         return ToolCallResult(
             text="",
@@ -278,6 +289,7 @@ def _to_call_result(
         response_bytes=size,
         images=images,
         image_omissions=image_omissions,
+        resource_text=resource_text,
     )
 
 
@@ -1334,6 +1346,9 @@ async def _open_session(
         # for why the pool key includes the resolved secret.
         from connectors.mcp import session_pool
 
+        schemas = tool_schema_namespace(
+            ("stdio", source.get("id"), session_pool.spec_key(params), caller_user_id, caller_agent_id)
+        )
         if session_pool.pool_enabled():
             # A per_user source must never share a warm process between two
             # users: resolved credentials are not proof of identity (two
@@ -1355,14 +1370,16 @@ async def _open_session(
                 key_salt = f"user:{caller_user_id}"
             probe.phase = "connect"
             async with session_pool.get_pool().acquire(params, key_salt=key_salt) as session:
-                yield session
+                with schemas:
+                    yield session
             return
         probe.phase = "connect"
         async with stdio_client(params) as (read, write):
             async with BoundedClientSession(read, write) as session:
                 probe.phase = "handshake"
                 await session.initialize()
-                yield session
+                with schemas:
+                    yield session
         return
 
     if transport in ("http", "sse"):
@@ -1382,19 +1399,23 @@ async def _open_session(
         if reader_credential_only and not headers:
             raise ReaderCredentialRequired(str(source.get("id") or ""))
         probe.remember_headers(headers)
+        slot = _reuse_slot(source, url, caller_user_id, caller_agent_id)
+        generation = _credential_generation(headers)
 
         if sessions is not None:
             async with sessions.checkout(
-                _reuse_slot(source, url, caller_user_id, caller_agent_id),
-                _credential_generation(headers),
+                slot,
+                generation,
                 lambda relay: _open_remote(transport, url, headers, relay),
                 probe,
             ) as reused:
-                yield reused
+                with tool_schema_namespace((transport, slot, generation)):
+                    yield reused
             return
         mcp_call_timings.flag("session_new", 1)
         async with _open_remote(transport, url, headers, probe) as session:
-            yield session
+            with tool_schema_namespace((transport, slot, generation)):
+                yield session
         return
 
     raise NotImplementedError(f"transport {transport!r} not supported (expected stdio | http | sse)")

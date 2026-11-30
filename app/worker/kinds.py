@@ -2575,6 +2575,12 @@ def _run_corpus_chunks_pages(payload: dict) -> dict:
     )
 
 
+def _run_collections_search_mirror(payload: dict) -> dict:
+    from src.ingest.search_mirror_job import run_mirror_job
+
+    return run_mirror_job(payload)
+
+
 def _run_graph_record_reconcile(payload: dict) -> dict:
     from src.record_route import run_reconcile_job
 
@@ -4389,6 +4395,16 @@ def register_all_kinds() -> None:
             name="corpus-chunks-pages",
             handler=_run_corpus_chunks_pages,
             lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="collections-search-mirror",
+            handler=_run_collections_search_mirror,
+            lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
         )

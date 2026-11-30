@@ -2140,7 +2140,7 @@ describe('AgentsPage landing', () => {
 })
 
 describe('AgentsPage paint gate', () => {
-  it('shows the agent list from a link before the conversation paints, holding back the rest', async () => {
+  it('loads the schedules with the agent list from a link, since the conversation waits on them', async () => {
     let scheduleCalls = 0
     window.history.replaceState(null, '', '/agents?open=a1')
     onTestFinished(() => window.history.replaceState(null, '', '/'))
@@ -2160,9 +2160,9 @@ describe('AgentsPage paint gate', () => {
       true,
     )
     expect(await screen.findByRole('link', { name: /Partner deal-desk/ })).toBeInTheDocument()
-    expect(scheduleCalls).toBe(0)
-    await conversation('Close checker')
     await waitFor(() => expect(scheduleCalls).toBe(1))
+    await conversation('Close checker')
+    expect(scheduleCalls).toBe(1)
   })
 
   it('keeps a conversation opened by slug in place until it paints', async () => {
@@ -2186,7 +2186,6 @@ describe('AgentsPage paint gate', () => {
     )
     const region = await conversation('Partner deal-desk')
     await screen.findByRole('link', { name: /Pipeline digest/ })
-    expect(scheduleCalls).toBe(0)
     expect(history.location.search).toContain('open=partner')
     expect(screen.getByRole('region', { name: 'Conversation with Partner deal-desk' })).toBe(region)
     await waitFor(() => expect(history.location.search).toContain('open=a4'))
