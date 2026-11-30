@@ -299,7 +299,7 @@ describe('Workflow detail', () => {
     expect(requestsTo('GET', '/api/workflow-runs/run-new')).toHaveLength(0)
   })
 
-  it('shows the run a link names in the Design / Run switch and Design clears it', async () => {
+  it('sends a run link on the diagram to the run page in Runs and keeps the diagram editable', async () => {
     const rendered = renderAt(`${PAGE}?run=run-new`, {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: () =>
@@ -313,15 +313,9 @@ describe('Workflow detail', () => {
         }),
     })
     await waitFor(() =>
-      expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'no'),
+      expect(rendered.router.state.location.search).toMatchObject({ tab: 'runs', run: 'run-new' }),
     )
-    expect(screen.queryByText(/Showing the run of/)).not.toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: /^Run/ })).toBeChecked()
-    fireEvent.click(screen.getByRole('radio', { name: 'Design' }))
-    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
-    await waitFor(() =>
-      expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'yes'),
-    )
+    expect(screen.queryByRole('radio', { name: 'Design' })).toBeNull()
   })
 
   it('checks the shown version, and asks the connections only on request', async () => {
@@ -1153,20 +1147,6 @@ describe('Workflow detail', () => {
     await waitFor(() => expect(rendered.router.state.location.searchStr).toBe(''))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(await screen.findByRole('dialog', { name: 'Designer' })).toBeInTheDocument()
-  })
-
-  it('says when a run of another version is drawn and drops the run when the version is switched', async () => {
-    const rendered = renderAt(`${PAGE}?run=run-live`, {
-      [`GET /api/workflow-runs/run-live`]: () =>
-        json({
-          ...RUN_LIVE_DETAIL,
-          reduced: false,
-          console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
-        }),
-    })
-    await screen.findByRole('button', { name: 'Show version 2' })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the newest version' }))
-    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
   })
 
   it('does not show a ready banner above a failed re-check', async () => {

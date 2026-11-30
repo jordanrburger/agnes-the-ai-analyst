@@ -102,6 +102,20 @@ export function StepSettingsTab({
         </SidePanelSection>
       )}
       {line && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{line}</p>}
+      {!edit && onChange && (
+        <div className="tw:flex tw:flex-col tw:gap-1">
+          {runVersion != null && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+              {`This run used version ${runVersion}. Changing the step changes the design, not this run.`}
+            </p>
+          )}
+          <div>
+            <ButtonInline type="button" onClick={onChange}>
+              Open in the full editor
+            </ButtonInline>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

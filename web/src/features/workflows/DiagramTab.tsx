@@ -14,11 +14,11 @@ import { versionChoices } from './runVersion'
 import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { HeldHint } from './HeldHint'
 import { useServiceAppNames } from './ServiceJobPicker'
-import { NO_RUN, RunOverlayDiagram } from './RunOverlay'
+import { LastRun } from './LastRun'
+import { NO_RUN } from './RunOverlay'
 import { CollectionName } from './StepFacts'
-import { RunSwitch, type RunMode } from './RunSwitch'
-import { hrefWithRun, newestRun, rememberedRun, rememberRun } from './runPick'
-import { workflowPage, workflowRunDiagramHref, workflowRunHref } from './paths'
+import { newestRun } from './runPick'
+import { workflowRunHref } from './paths'
 import { summarizeSteps, workflowState, type StepSummary } from './present'
 import type { Definition, WorkflowRun, WorkflowShow } from './types'
 import { useDiagramEditor } from './editor/DiagramEditor'
@@ -121,14 +121,15 @@ export function DiagramTab({
     () => (version && definition ? { version: version.version_number, definition } : null),
     [version, definition],
   )
-  const fromUrl = typeof search.run === 'string' && search.run !== ''
+  const runParam = typeof search.run === 'string' && search.run !== '' ? search.run : null
+  const stepParam = typeof search.step === 'string' && search.step !== '' ? search.step : null
+  const fromUrl = false
   const [selected, setSelected] = useState<string | null>(null)
   const [chosenRun, setChosenRun] = useState<string | null>(null)
   const trashed = show.artifact_status === 'trashed'
   const mayEdit = canEdit && !trashed && head !== null
   const onHead = wanted !== null && wanted === head
   const editHere = mayEdit && onHead
-  const overlay = fromUrl
   const runPicked = chosenRun !== null ? chosenRun !== NO_RUN : fromUrl
   const editorFree = editHere && !narrow && yamlStart === null
   const editing = editorFree && !runPicked
@@ -255,32 +256,16 @@ export function DiagramTab({
     },
     [basis, router],
   )
-  const shownRunId = fromUrl && typeof search.run === 'string' ? search.run : null
   useEffect(() => {
-    if (shownRunId !== null) rememberRun(id, shownRunId)
-  }, [id, shownRunId])
-  const switchRunId = shownRunId ?? rememberedRun(id) ?? newestRun(runs)?.id ?? null
-  const switchRun = runs?.find((run) => run.id === switchRunId)
-  const pickMode = (mode: RunMode) => {
-    if (mode === 'design') {
-      showDraft()
-      return
-    }
-    if (switchRunId === null) return
-    setChosenRun(null)
-    const { pathname, searchStr } = router.state.location
-    void router.navigate({ href: hrefWithRun(pathname, searchStr, switchRunId), replace: true })
-  }
-  const changeStep =
-    mayEdit && onHead && !narrow
-      ? {
-          has: (key: string) => steps.some((step) => step.name === key),
-          open: (key: string) => {
-            showDraft()
-            surface.selectStep(key)
-          },
-        }
-      : undefined
+    if (runParam === null) return
+    void router.navigate({ href: workflowRunHref(id, runParam, show.instance), replace: true })
+  }, [id, runParam, router, show.instance])
+  const selectStep = surface.selectStep
+  const stepKnown = stepParam !== null && steps.some((step) => step.name === stepParam)
+  useEffect(() => {
+    if (stepKnown && stepParam !== null && editing) selectStep(stepParam)
+  }, [stepKnown, stepParam, editing, selectStep])
+  const lastRun = show.deputy_view === true ? undefined : newestRun(runs)
   if (yamlStart) {
     return (
       <DefinitionEditor
@@ -370,23 +355,7 @@ export function DiagramTab({
       ) : undefined
     content = (
       <>
-        {show.deputy_view !== true && switchRunId !== null && (
-          <div>
-            <RunSwitch
-              mode={runPicked ? 'run' : 'design'}
-              run={switchRun}
-              textHref={workflowRunHref(id, switchRunId, show.instance)}
-              heldId={switchHeldId}
-              held={dirty && !runPicked}
-              onPick={pickMode}
-              runs={runs}
-              runHref={(runId) => workflowRunDiagramHref(id, runId, show.instance)}
-              runsHref={`${workflowPage(id, show.instance)}?tab=runs`}
-              designVersion={wanted ?? undefined}
-              onShowVersion={(next) => choose(next, true)}
-            />
-          </div>
-        )}
+        {lastRun && <LastRun run={lastRun} href={workflowRunHref(id, lastRun.id, show.instance)} />}
         <div ref={surface.frame} className="tw:flex tw:flex-col">
           <div ref={setAbove} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4 tw:empty:hidden">
             {!header && (reason || newestAction) && (
@@ -408,32 +377,7 @@ export function DiagramTab({
               </SectionCard>
             ) : null}
           </div>
-          <div className="tw:min-w-0">
-            {overlay ? (
-              <RunOverlayDiagram
-                api={api}
-                show={show}
-                version={wanted}
-                plain={plain}
-                plainSelected={selected}
-                onPlainOpen={open}
-                onShowVersion={(next) => choose(next, false)}
-                chosen={chosenRun}
-                versionNote={
-                  show.deputy_view === true ||
-                  switchRunId === null ||
-                  switchRun?.definition_version == null
-                }
-                idle={surface.body}
-                actions={actions}
-                changeStep={changeStep}
-                stepEdit={cardEdit ? surface.stepEdit : undefined}
-                editReason={reason}
-              />
-            ) : (
-              surface.body
-            )}
-          </div>
+          <div className="tw:min-w-0">{surface.body}</div>
         </div>
         <SectionCard id="workflow-steps" title="Steps as a list" collapsible="closed">
           <FactList

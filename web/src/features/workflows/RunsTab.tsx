@@ -27,7 +27,6 @@ import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunsFilterBar } from './RunsFilterBar'
-import { workflowRunDiagramHref } from './paths'
 import { RunDetail } from './RunDetail'
 import { useNow } from './useNow'
 import { useRuns, useRunsSummary } from './useRuns'
@@ -109,10 +108,7 @@ export function RunsTab({
       resetScroll: false,
     })
   }
-  const openRun = (runId: string) => {
-    if (show.deputy_view) setSelected(runId)
-    else void router.navigate({ href: workflowRunDiagramHref(id, runId, show.instance) })
-  }
+  const openRun = (runId: string) => setSelected(runId)
   const now = useNow()
   const day = dayKey(now)
   const filters = useMemo(() => parseFilters(raw, day), [raw, day])

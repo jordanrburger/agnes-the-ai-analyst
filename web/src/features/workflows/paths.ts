@@ -7,11 +7,3 @@ export function workflowPage(id: string, instance?: boolean | null): string {
 export function workflowRunHref(id: string, runId: string, instance?: boolean | null): string {
   return `${workflowPage(id, instance)}?tab=runs&run=${encodeURIComponent(runId)}`
 }
-
-export function workflowRunDiagramHref(
-  id: string,
-  runId: string,
-  instance?: boolean | null,
-): string {
-  return `${workflowPage(id, instance)}?tab=diagram&run=${encodeURIComponent(runId)}`
-}

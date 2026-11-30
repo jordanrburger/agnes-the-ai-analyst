@@ -31,9 +31,8 @@ const openRun = async (name: RegExp) => {
   const list = await runList()
   fireEvent.click(within(list).getAllByRole('button', { name })[0]!)
   const router = harness.latestRouter!
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: 'diagram' }))
-  const run = (router.state.location.search as { run: string }).run
-  await router.navigate({ href: `${RUNS}&run=${run}` })
+  await waitFor(() => expect((router.state.location.search as { run?: string }).run).toBeTruthy())
+  expect(router.state.location.search).toMatchObject({ tab: 'runs' })
   await screen.findByRole('button', { name: 'All runs' })
 }
 const manyRuns = (from: number, count: number) =>
@@ -159,11 +158,10 @@ describe('Workflow runs', () => {
     fireEvent.click(within(list).getByRole('button', { name: /^(?!More for).*Test/ }))
     await waitFor(() =>
       expect(harness.latestRouter!.state.location.search).toMatchObject({
-        tab: 'diagram',
+        tab: 'runs',
         run: RUN_TEST.id,
       }),
     )
-    await harness.latestRouter!.navigate({ href: `${RUNS}&run=${RUN_TEST.id}` })
     expect(await screen.findByText('escalate')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()

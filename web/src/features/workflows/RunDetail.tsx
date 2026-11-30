@@ -1,3 +1,5 @@
+import { ArrowLeftIcon } from '@keboola/design/icons'
+import { RunDiagram } from './RunDiagram'
 import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -755,6 +757,7 @@ export function RunDetail({
   const back = (
     <div>
       <Button type="button" variant="invisible" size="small" onClick={onBack}>
+        <ArrowLeftIcon size={14} aria-hidden />
         All runs
       </Button>
     </div>
@@ -977,6 +980,7 @@ export function RunDetail({
   const status = [
     <StatusMark key="mark" {...mark} />,
     <Timestamp key="when" value={run.started_at ?? run.created_at} />,
+    usedVersion != null ? `version ${usedVersion}` : null,
     elapsed,
     cost,
     going ? runNote(run) : null,
@@ -1016,13 +1020,6 @@ export function RunDetail({
               >
                 {replayAction[0]!.label}
               </Button>
-            )}
-            {!show.deputy_view && (
-              <AppLink
-                href={`${workflowPage(id, show.instance)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
-              >
-                Show on diagram
-              </AppLink>
             )}
             {canCancel(run) && !deputyOnly && (
               <Button
@@ -1081,6 +1078,16 @@ export function RunDetail({
           </Note>
         )}
       </SectionCard>
+      {!show.deputy_view && detail.console?.definition != null && (
+        <RunDiagram
+          api={api}
+          show={show}
+          runId={runId}
+          definition={detail.console.definition as Definition}
+          version={usedVersion ?? 0}
+          canEdit={isOwner}
+        />
+      )}
       {detail.console && going && <RunProgressView data={detail.console} run={run} />}
       {versionTest && notAcknowledged.length > 0 && (
         <SectionCard
