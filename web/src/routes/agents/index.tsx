@@ -74,6 +74,10 @@ import type { RailConversation } from '../../features/chat/api'
 import { useIdleAgentHistories } from '../../features/agents-list/useIdleAgentHistories'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/startTopic'
+import { agentRowMenu } from '../../features/agents-list/agentRowMenu'
+import { agentPageMenu } from '../../features/chat/agentPage'
+import { chatApi } from '../../features/chat/api'
+import { copyTranscript } from '../../features/chat/transcriptExport'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import {
@@ -261,6 +265,7 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
+  const chatClient = useMemo(() => chatApi(api), [api])
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
@@ -789,18 +794,39 @@ function AgentsRoute() {
     ]
   }
   const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
-    if (agent.is_default) return readItems(agent)
     const own = agent.mine && agent.ownership.kind === 'mine'
-    return [
-      ...readItems(agent),
-      ...(own && agent.editable
-        ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }]
-        : []),
-      ...(own && agent.deletable
-        ? [{ label: 'Delete…', danger: true, onSelect: () => openDelete(agent) }]
-        : []),
-      ...listingItems(agent),
-    ]
+    const mainSession = mainSessionOf(agent.id)
+    return agentRowMenu({
+      topicsOn,
+      onNewTopic: () =>
+        void startTopic(agent.id, (created) => {
+          topicChanged()
+          void navigate({
+            search: (s) => ({ ...s, open: agent.id, session: created.session_id, run: undefined }),
+          })
+        }),
+      onCopyTranscript: mainSession
+        ? () => void copyTranscript(chatClient, mainSession, agent.name, brand, true)
+        : undefined,
+      rowItems: [
+        ...readItems(agent),
+        ...(!agent.is_default && own && agent.editable
+          ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }]
+          : []),
+      ],
+      agentItems: agent.is_default
+        ? []
+        : [
+            ...agentPageMenu(agent, {
+              share: () => openShare(agent),
+              changeLook: () => openLook(agent),
+              saveTemplate: () => openSaveTemplate(agent),
+              duplicate: () => duplicate.mutate(agent),
+              remove: () => openDelete(agent),
+            }),
+            ...listingItems(agent),
+          ],
+    })
   }
 
   const templateHref = (template: AgentTemplate) => hrefForTemplate(template)
@@ -998,7 +1024,10 @@ function AgentsRoute() {
   useRailAgentCount(agents ? agents.length : null)
 
   const [topicsVersion, setTopicsVersion] = useState(0)
-  const [topicsOn] = useState(() => document.getElementById('rail-agents')?.dataset.topics === '1')
+  const [railTopics] = useState(
+    () => document.getElementById('rail-agents')?.dataset.topics === '1',
+  )
+  const topicsOn = railTopics || bootstrap.switches?.agent_topics === true
   const listTopics = useQuery({
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
@@ -1368,6 +1397,22 @@ function AgentsRoute() {
         listed: sharedAgents.filter((a) => a.listed !== false).length,
       }}
       onShared={() => setSharedOpen(true)}
+      under={(agent) =>
+        topicsOn &&
+        openAgent &&
+        agent.id === openAgent.id &&
+        listTopics.isSuccess &&
+        listTopics.data.length > 0 ? (
+          <TopicTree
+            agentId={agent.id}
+            agentName={agent.name}
+            topics={listTopics.data}
+            sessionId={search.session ?? null}
+            onOpen={openTopicInList}
+            actions={topicActions}
+          />
+        ) : null
+      }
     />
   ) : (
     <AgentsList
@@ -1420,16 +1465,6 @@ function AgentsRoute() {
             sessionId={search.session ?? null}
             onOpen={openTopicInList}
             actions={topicActions}
-            onNew={() =>
-              void startTopic(agent.id, (created) => {
-                queryClient.setQueryData<TopicItem[]>(['agent-topics-list', agent.id], (old) => [
-                  created,
-                  ...(old ?? []),
-                ])
-                openTopicInList(created.session_id)
-                void listTopics.refetch()
-              })
-            }
           />
         ) : null
       }

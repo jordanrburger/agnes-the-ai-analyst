@@ -1,5 +1,4 @@
-import { Button, ButtonInline } from '@keboola/design'
-import { PlusIcon } from '@keboola/design/icons'
+import { ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { Fragment, useEffect, useState, type MouseEvent } from 'react'
 import {
@@ -84,7 +83,6 @@ export function TopicTree({
   topics,
   sessionId,
   onOpen,
-  onNew,
   actions,
 }: {
   agentId: string
@@ -92,7 +90,6 @@ export function TopicTree({
   topics: TopicItem[]
   sessionId: string | null
   onOpen: (sessionId: string) => void
-  onNew: () => void
   actions: TopicActions
 }) {
   const lookNext = useLookNext()
@@ -150,10 +147,6 @@ export function TopicTree({
   )
   const actionsNode = (
     <div className="agents-topics__actions">
-      <Button type="button" variant="invisible" size="small" onClick={onNew}>
-        <PlusIcon aria-hidden size={14} />
-        New topic
-      </Button>
       {doneTopics.length > 0 ? (
         <ButtonInline
           color="muted"

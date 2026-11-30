@@ -4650,23 +4650,6 @@ html[data-ui-layout="rail"] .rail-topic-row.is-active .rail-topic-icon {
     color: inherit;
 }
 
-html[data-ui-layout="rail"] .rail-topic-new-form {
-    padding: 2px var(--rail-row-pad-x) 2px 0;
-}
-
-html[data-ui-layout="rail"] .rail-topic-new-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 4px 8px;
-    font: inherit;
-    font-size: var(--fs-13, 13px);
-    line-height: var(--lhr-13);
-    color: var(--ds-text-primary);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-btn);
-}
-
 html[data-ui-layout="rail"] .rail-topic-new-error {
     margin: 2px var(--rail-row-pad-x) 4px 0;
     font-size: var(--fs-12, 12px);

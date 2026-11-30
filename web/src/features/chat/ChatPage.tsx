@@ -2151,6 +2151,8 @@ export const ChatPage = ({
                         agentId={panelAgent}
                         currentId={chatId}
                         onPick={(item) => onOpen(item.id, !item.live)}
+                        topicsOn={agentTopics}
+                        onPickTopic={(sessionId) => onOpen(sessionId, true)}
                       />
                     )}
                     {chatId && !lookNext && (

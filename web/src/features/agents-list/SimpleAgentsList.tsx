@@ -1,6 +1,6 @@
 import { Button, Tooltip } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { formatNumber, KindTile, StateView, type OverflowMenuItem } from '../../patterns'
 import { ListRow } from '../../patterns/ListRow'
 import { pluralize } from '../../patterns/pluralize'
@@ -34,6 +34,7 @@ export interface SimpleAgentsListProps {
   onRenameDone: () => void
   shared: { total: number; listed: number }
   onShared: () => void
+  under?: (agent: AgentIndexRow) => ReactNode
 }
 
 export function SimpleAgentsList({
@@ -55,6 +56,7 @@ export function SimpleAgentsList({
   onRenameDone,
   shared,
   onShared,
+  under,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
   const [skeletonRows] = useState(rememberedListRows)
@@ -80,18 +82,20 @@ export function SimpleAgentsList({
       return (
         <section className="agents-simple__list" aria-label="Your agents">
           {shown.map((agent) => (
-            <SimpleAgentRow
-              key={agent.id}
-              agent={agent}
-              brand={brand}
-              open={agent.id === openId}
-              state={stateFor(agent)}
-              renaming={agent.id === renamingId}
-              menu={menuFor(agent)}
-              onOpen={onOpen}
-              onRename={onRename}
-              onRenameDone={onRenameDone}
-            />
+            <Fragment key={agent.id}>
+              <SimpleAgentRow
+                agent={agent}
+                brand={brand}
+                open={agent.id === openId}
+                state={stateFor(agent)}
+                renaming={agent.id === renamingId}
+                menu={menuFor(agent)}
+                onOpen={onOpen}
+                onRename={onRename}
+                onRenameDone={onRenameDone}
+              />
+              {under?.(agent)}
+            </Fragment>
           ))}
         </section>
       )
@@ -132,6 +136,7 @@ export function SimpleAgentsList({
             onOpen={onOpen}
           />
         ) : null}
+        {agnesShown ? under?.(agnesShown) : null}
         {rows()}
         {shared.total > 0 && !searching ? (
           <section className="agents-simple__list" aria-label="Shared with you">

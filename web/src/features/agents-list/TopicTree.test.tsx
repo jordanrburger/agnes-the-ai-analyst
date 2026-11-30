@@ -26,7 +26,6 @@ function mount(onOpen = vi.fn(), onNew = vi.fn(), onDone = vi.fn()) {
           topics={[topic('t1', 'Q3 cost spikes', true), topic('t2', 'Vendor invoices')]}
           sessionId="t2"
           onOpen={onOpen}
-          onNew={onNew}
           actions={{ onRename: vi.fn(), onDone, onReopen: vi.fn() }}
         />
       </QueryClientProvider>
@@ -56,12 +55,11 @@ describe('TopicTree', () => {
     ).toHaveAttribute('data-strong', 'true')
   })
 
-  it('opens a topic in place and starts a new one', async () => {
-    const { onOpen, onNew } = mount()
+  it('opens a topic in place and offers no New topic button', async () => {
+    const { onOpen } = mount()
     await userEvent.click(screen.getByRole('link', { name: /Q3 cost spikes/ }))
     expect(onOpen).toHaveBeenCalledWith('t1')
-    await userEvent.click(screen.getByRole('button', { name: 'New topic' }))
-    expect(onNew).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'New topic' })).toBeNull()
   })
 
   it('marks a topic done from its row menu', async () => {
@@ -88,7 +86,6 @@ describe('TopicTree', () => {
             )}
             sessionId={null}
             onOpen={vi.fn()}
-            onNew={vi.fn()}
             actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
           />
         </QueryClientProvider>
