@@ -7,7 +7,7 @@ There is no DuckDB half to parametrize against (PG-first ratchet, A3) — see
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -287,3 +287,64 @@ def test_graph_anchored_paths_leaves_out_rows_written_after_the_listing_began(pg
     ]
     later = listing_started_at + timedelta(minutes=1)
     assert len(repo.graph_anchored_paths(CORPUS_ID, "Projects/Aurora", updated_before=later)) == 2
+
+
+class _Readable:
+    """The one scope method the source-details read uses, with an optional
+    hidden file standing in for a file the reader cannot open."""
+
+    def __init__(self, hidden: str | None = None) -> None:
+        self.hidden = hidden
+
+    def readable_file_sources(self, alias):
+        from types import SimpleNamespace
+
+        if self.hidden is None:
+            return SimpleNamespace(text=f"corpus_file_sources AS {alias}", params={})
+        return SimpleNamespace(
+            text=f"(SELECT * FROM corpus_file_sources WHERE corpus_file_id <> :hidden) AS {alias}",
+            params={"hidden": self.hidden},
+        )
+
+
+def test_source_details_carry_link_change_time_and_author(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
+    linked = _add_file(cf_repo, sha256="s1")
+    dated_only = _add_file(cf_repo, sha256="s2")
+    bare = _add_file(cf_repo, sha256="s3")
+    repo.upsert(corpus_file_id=linked, corpus_id=CORPUS_ID, source_stable_id="graph:1", source_url="https://x/1")
+    repo.upsert(corpus_file_id=dated_only, corpus_id=CORPUS_ID, source_stable_id="graph:2")
+    repo.upsert(corpus_file_id=bare, corpus_id=CORPUS_ID, source_stable_id="graph:3")
+    changed = datetime(2026, 10, 6, 14, 30, tzinfo=UTC)
+    repo.set_source_revision(linked, changed, "Anna Fields")
+    repo.set_source_modified_at(dated_only, changed)
+
+    details = repo.source_details_for_ids(_Readable(), [linked, dated_only, bare, "missing"])
+
+    assert details[linked] == {
+        "source_url": "https://x/1",
+        "source_modified_at": changed,
+        "source_modified_by": "Anna Fields",
+    }
+    assert details[dated_only]["source_url"] is None
+    assert details[dated_only]["source_modified_by"] is None
+    assert bare not in details and "missing" not in details
+
+    repo.set_source_revision(linked, changed - timedelta(days=1), "Petr Novák")
+    assert repo.get(linked)["source_modified_at"] == changed
+    assert repo.get(linked)["source_modified_by"] == "Anna Fields"
+    later = changed + timedelta(days=1)
+    repo.set_source_revision(linked, later, None)
+    assert repo.get(linked)["source_modified_at"] == later
+    assert repo.get(linked)["source_modified_by"] is None
+
+
+def test_source_details_only_read_files_the_scope_can_read(pg_engine_at_head, monkeypatch):
+    repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
+    shown = _add_file(cf_repo, sha256="s1")
+    hidden = _add_file(cf_repo, sha256="s2")
+    for n, file_id in enumerate((shown, hidden)):
+        repo.upsert(corpus_file_id=file_id, corpus_id=CORPUS_ID, source_stable_id=f"graph:{n}")
+        repo.set_source_revision(file_id, datetime(2026, 10, 6, tzinfo=UTC), "Anna Fields")
+
+    assert set(repo.source_details_for_ids(_Readable(hidden=hidden), [shown, hidden])) == {shown}
