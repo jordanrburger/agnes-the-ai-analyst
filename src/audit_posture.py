@@ -3961,6 +3961,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_schedule_propose": "agent_schedule_proposals.create",
     "create_agent_from_conversation": "agent.create",
     "agent_creation_undo": "agent.delete",
+    "agent_template_apply": "agent.template_applied",
     "agent_settings_update": "agent.settings_change.apply",
     "agent_settings_undo": "agent.settings_change.undo",
     "agent_settings_withdraw": "agent.settings_change.withdraw",
