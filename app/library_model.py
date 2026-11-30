@@ -928,8 +928,8 @@ class LibraryRowModel:
     `detail_path`) — what Task 2's API serializer emits to a PAT/CLI caller,
     and no more. `page` holds everything else: the template-only vocabulary
     (`stack_endpoint`, `stack_body`, `owner_key`, the legacy `kind` field,
-    `children`, ...) that `library_page` needs to render
-    `library.html` unchanged, and that Task 2's serializer must never
+    `children`, ...) that the Library page's projection
+    (`project_page_row`) reads, and that Task 2's serializer must never
     forward to a caller who only asked for the Library.
     """
 
