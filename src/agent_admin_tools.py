@@ -76,7 +76,7 @@ _RAILS_HEADER = "\n\n---\n\n## Admin tools\n\n"
 
 _RAILS: dict[str, str] = {
     "on": (
-        "Your person is an admin and has turned on admin tools for their conversations with you: you can read "
+        "Your person is an admin and admin tools are on in their conversations with you: you can read "
         "and change what needs admin rights (people and accounts, groups and grants, instance settings, "
         "background jobs, telemetry and the like) with their admin rights, through the admin tools you find "
         "with tool search. Some changes wait for your person to approve them on a card in this conversation. "
