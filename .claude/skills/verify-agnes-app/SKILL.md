@@ -196,7 +196,9 @@ about 2.5 minutes for the 30 cells; `--pages home,library --widths 768
 --runs 1` is the quick check for one fix. It is report only: the exit code is
 0 whenever it ran, and 2 only when it cannot run: the instance or the
 browser is unavailable, or the `--storage-state` file does not exist. A page
-that lands on `/login` or answers 400 or higher is an ERROR cell, not a pass.
+that lands on `/login` or answers 400 or higher is a failed load. A cell whose
+loads all fail is an ERROR cell, not a pass; a cell with some failed loads is
+scored from the successful ones and carries an `n/m loads` note.
 
 It writes `ui-probe-<commit>.json` and `.md` into `--out-dir`, both stamped
 with the commit of the checkout that ran it and the instance's `/api/version`.
@@ -208,8 +210,8 @@ last request or DOM change, once 500 ms stay quiet), time spent waiting on
 `/api/` calls, React commits, and TBT from one extra load at 4x CPU slowdown.
 A cell is within budget when its median CLS is at most 0.1 and its overflow
 at most 2 px; the report opens with the cells within budget out of all cells,
-with how many were measured and how many errored, so two runs compare only
-when the errored count is the same.
+with how many were measured, errored or partial. Two runs compare only cell
+by cell: the same page and width must be measured in both, with the same loads.
 
 Compare a change by running the probe on the base commit and on yours with
 the same flags and reading the two Markdown tables side by side; one load of

@@ -439,6 +439,8 @@ def warnings_for(cell: dict[str, Any]) -> list[str]:
         out.append("extra skeleton")
     if cell.get("tbt_ms") is not None and cell["tbt_ms"] > BUDGET_TBT_MS:
         out.append("TBT over budget")
+    if cell["failed_runs"]:
+        out.append(f"{cell['runs'] - cell['failed_runs']}/{cell['runs']} loads")
     if cell["settled_runs"] < len(cell["cls_runs"]):
         out.append("not settled")
     if cell["status"] is not None and cell["status"] >= 400:
@@ -555,6 +557,7 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
             "cells": len(cells),
             "measured": len(measured),
             "errored": len(cells) - len(measured),
+            "partial": sum(1 for c in measured if c["failed_runs"]),
             "within_budget": within,
             "share_within_budget": round(within / len(measured), 3) if measured else None,
             "share_of_all_cells": round(within / len(cells), 3) if cells else None,
@@ -607,7 +610,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Budget: median CLS <= {budgets['cls_max']} and overflow <= {budgets['overflow_px_max']} px",
         "",
         f"**Cells within budget: {summary['within_budget']} of {summary['cells']}"
-        f" ({summary['measured']} measured, {summary['errored']} errored)**",
+        f" ({summary['measured']} measured, {summary['errored']} errored, {summary['partial']} with failed loads)**",
         "",
         "| Page | Width | Budget | CLS | Overflow px | Extra skeletons | JS KB (transfer / decoded) | TTFB ms | LCP ms | Settle ms | API wait ms | TBT ms | Commits | Notes |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
