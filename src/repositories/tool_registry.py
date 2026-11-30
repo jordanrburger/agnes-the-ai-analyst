@@ -14,6 +14,13 @@ PASSTHROUGH = "passthrough"
 _VALID_MODES = {MATERIALIZE, PASSTHROUGH}
 
 
+def _check_mode(mode: str, schedule: Optional[str]) -> None:
+    if mode not in _VALID_MODES:
+        raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
+    if mode == MATERIALIZE and not schedule:
+        raise ValueError("materialize mode requires a schedule")
+
+
 class ToolRegistryRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -54,10 +61,7 @@ class ToolRegistryRepository:
         read_only_hint: Optional[bool] = None,
         admin_read_only: Optional[bool] = None,
     ) -> None:
-        if mode not in _VALID_MODES:
-            raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
-        if mode == MATERIALIZE and not schedule:
-            raise ValueError("materialize mode requires a schedule")
+        _check_mode(mode, schedule)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO tool_registry
@@ -104,6 +108,61 @@ class ToolRegistryRepository:
                 now,
             ],
         )
+
+    def create(
+        self,
+        *,
+        tool_id: str,
+        source_id: str,
+        original_name: str,
+        exposed_name: str,
+        mode: str,
+        table_id: Optional[str] = None,
+        input_schema: Optional[Dict[str, Any]] = None,
+        description: Optional[str] = None,
+        mutating: bool = False,
+        pii_fields: Optional[List[str]] = None,
+        rate_limit_pm: Optional[int] = None,
+        schedule: Optional[str] = None,
+        enabled: bool = True,
+        projection_map: Optional[Dict[str, str]] = None,
+        read_only_hint: Optional[bool] = None,
+        admin_read_only: Optional[bool] = None,
+    ) -> bool:
+        """Insert a new tool row; an existing ``tool_id`` is left untouched.
+
+        Returns whether the row was inserted. ``upsert`` is the update path.
+        """
+        _check_mode(mode, schedule)
+        now = datetime.now(timezone.utc)
+        inserted = self.conn.execute(
+            """INSERT INTO tool_registry
+               (tool_id, source_id, original_name, exposed_name, mode, table_id,
+                input_schema, description, mutating, pii_fields, rate_limit_pm, schedule,
+                enabled, projection_map, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (tool_id) DO NOTHING
+               RETURNING tool_id""",
+            [
+                tool_id,
+                source_id,
+                original_name,
+                exposed_name,
+                mode,
+                table_id,
+                json.dumps(input_schema) if input_schema is not None else None,
+                description,
+                mutating,
+                json.dumps(pii_fields) if pii_fields is not None else None,
+                rate_limit_pm,
+                schedule,
+                enabled,
+                json.dumps(projection_map) if projection_map is not None else None,
+                now,
+                now,
+            ],
+        ).fetchone()
+        return inserted is not None
 
     def set_projection_map(self, tool_id: str, projection_map: Optional[Dict[str, str]]) -> None:
         """Set (or clear, with ``None``) which columns the projection reads.
