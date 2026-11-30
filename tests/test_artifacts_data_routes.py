@@ -561,6 +561,7 @@ def test_a_refresh_run_nobody_follows_schedules_no_more_work(data_client, reader
     run = _ended(runs, run_id)
     assert seen == {"proceed": False, "holds": True}
     assert run.status == "stopped" and run.refusal is None
+    live.on_watch = None
     assert _start_run(data_client, token) != run_id
 
 
