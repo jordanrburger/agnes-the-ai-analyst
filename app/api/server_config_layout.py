@@ -5517,15 +5517,6 @@ FIELDS: dict[str, _Field] = {
         "estimate. A saved workspace prompt is unaffected. Off by default.",
         "control": "toggle",
     },
-    "features.plain_approval_cards": {
-        "label": "Plain-language approval cards",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
-        "and sandbox command; the raw call stays under Details. Off by default.",
-        "control": "toggle",
-    },
     "features.settings_card_outcomes": {
         "label": "Agents know what happened to their settings cards",
         "area": "ai",

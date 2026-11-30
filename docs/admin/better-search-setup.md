@@ -117,7 +117,7 @@ new model is set to get that model's chunks per second.
    hours the rest would take.
 6. For artifact search, turn on `better_search` in `/admin/server-config`, or with
    `features: {better_search: true}` in the same file. It is a rollout switch, off
-   by default and separate from the model settings: a model alone never makes
+   by default (an instance created from the instance module starts with it on) and separate from the model settings: a model alone never makes
    artifact search semantic. Turn it on as part of a staged rollout, not as a
    side effect of the model setup (see
    [`feature-flags.md`](../feature-flags.md)).

@@ -1550,6 +1550,8 @@ class LiveSession:
     turn_outcome: str | None = None
     turn_last_assistant: dict | None = None
     turn_sender_email: str | None = None
+    turn_message_id: str | None = None
+    approval_origin_messages: dict[str, str] = field(default_factory=dict)
     sp_links_user: bool = True
     channel_seat: bool = False
     provider_kind: str = "docker"
@@ -2360,6 +2362,7 @@ class ChatManager:
         """
         self._start_turn_latency_clock(live)
         live.turn_sender_email = sender_email
+        live.turn_message_id = message_id
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -8556,14 +8559,18 @@ class ChatManager:
                     except Exception:
                         logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                         frame.pop("arguments", None)
-                if approval_plain.enabled():
-                    try:
-                        if str(frame.get("tool") or "").startswith("mcp__"):
-                            await asyncio.to_thread(approval_plain.attach_plain_preview, frame, plain_arguments)
-                        else:
-                            approval_plain.attach_plain_preview(frame, plain_arguments)
-                    except Exception:
-                        logger.warning("plain approval sentence failed for session %s", live.chat_id, exc_info=True)
+                try:
+                    if str(frame.get("tool") or "").startswith("mcp__"):
+                        await asyncio.to_thread(
+                            approval_plain.attach_plain_preview,
+                            frame,
+                            plain_arguments,
+                            user_email=live.user_email,
+                        )
+                    else:
+                        approval_plain.attach_plain_preview(frame, plain_arguments)
+                except Exception:
+                    logger.warning("plain approval sentence failed for session %s", live.chat_id, exc_info=True)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note
@@ -11102,12 +11109,19 @@ class ChatManager:
         if not request_id or request_id not in live.pending_approvals:
             return
         frame["parked"] = True
+        if live.turn_message_id:
+            live.approval_origin_messages[request_id] = live.turn_message_id
         self._card_facts.card_parked(
             live.chat_id,
             {
                 **{key: value for key, value in frame.items() if key not in ("seq", "id")},
                 "critical": request_id in live.critical_approvals,
                 "sharing": request_id in live.sharing_approvals,
+                **(
+                    {"origin_message_id": live.approval_origin_messages[request_id]}
+                    if request_id in live.approval_origin_messages
+                    else {}
+                ),
                 **(
                     {"slack_post_approval": live.slack_post_approvals[request_id]}
                     if request_id in live.slack_post_approvals
@@ -11144,6 +11158,9 @@ class ChatManager:
                 live.critical_approvals.add(request_id)
             if card.pop("sharing", False):
                 live.sharing_approvals.add(request_id)
+            origin_message_id = card.pop("origin_message_id", None)
+            if isinstance(origin_message_id, str) and origin_message_id:
+                live.approval_origin_messages[request_id] = origin_message_id
             approval_digest = card.pop("slack_post_approval", None)
             if isinstance(approval_digest, str):
                 live.slack_post_approvals[request_id] = approval_digest
@@ -11169,6 +11186,7 @@ class ChatManager:
             )
             live.pending_approvals.pop(request_id, None)
             live.slack_post_approvals.pop(request_id, None)
+            live.approval_origin_messages.pop(request_id, None)
             live.critical_approvals.discard(request_id)
             live.sharing_approvals.discard(request_id)
             frame = {"type": "approval_resolved", "request_id": request_id, "decision": runner.SUPERSEDED}
@@ -11830,6 +11848,7 @@ class ChatManager:
             await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, turn_id)
         resume = {"request_id": request_id, "decision": decision, **({"change": change} if change else {})}
         sender = sender_email or live.user_email
+        origin_message_id = live.approval_origin_messages.get(request_id) if by_person else None
         reserved = False
         slack_permit = None
         try:
@@ -11849,8 +11868,14 @@ class ChatManager:
                 if not slack_permit:
                     return Delivery(DeliveryOutcome.FAILED, critical_actions.PERSON_REQUIRED)
             await self._deliver_local_user_message(
-                live, "", turn_id=turn_id, sender_email=sender, approval_resume=resume
+                live,
+                "",
+                message_id=origin_message_id,
+                turn_id=turn_id,
+                sender_email=sender,
+                approval_resume=resume,
             )
+            live.approval_origin_messages.pop(request_id, None)
         except Exception:
             if slack_permit:
                 await asyncio.to_thread(slack_post_approval.revoke, slack_permit)

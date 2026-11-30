@@ -88,6 +88,36 @@ def test_prose_only_reports_what_arrived():
     assert result.block_types == ("text", "image")
 
 
+def test_an_embedded_text_resource_reaches_the_text():
+    from mcp.types import EmbeddedResource, TextResourceContents
+
+    blocks = [
+        _Block("successfully downloaded text file (SHA: abc)"),
+        EmbeddedResource(
+            type="resource",
+            resource=TextResourceContents(uri="repo://o/r/contents/a.py", mimeType="text/x-python", text="x = 1\n"),
+        ),
+    ]
+    result = _to_call_result(blocks)
+    assert result.text == "successfully downloaded text file (SHA: abc)"
+    assert result.resource_text == "x = 1\n"
+    assert result.data is None
+    assert result.block_types == ("text", "resource")
+
+
+def test_an_embedded_file_leaves_the_json_rows_alone():
+    from mcp.types import EmbeddedResource, TextResourceContents
+
+    blocks = [
+        _Block(json.dumps({"id": "1"})),
+        _Block(json.dumps({"id": "2"})),
+        EmbeddedResource(type="resource", resource=TextResourceContents(uri="file://a.txt", text="not json")),
+    ]
+    result = _to_call_result(blocks)
+    assert result.data == [{"id": "1"}, {"id": "2"}]
+    assert result.resource_text == "not json"
+
+
 def test_defaults_keep_existing_construction_working():
     """Callers (and tests) that build the result positionally must not break."""
     result = ToolCallResult(text="{}", data={}, is_error=False)

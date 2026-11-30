@@ -106,12 +106,20 @@ def test_a_new_chunk_is_mirrored_with_its_owner_metadata_and_the_vector_it_came_
         ]
     )
 
-    first, second, _ = _ids(pg_app, "cf_1")
+    first, second, empty = _ids(pg_app, "cf_1")
     docs = _docs(pg_app)
-    assert sorted(docs) == sorted([first, second])
+    assert sorted(docs) == sorted([first, second, empty])
+    assert docs[empty].content == ""
     assert docs[first].owner_ref == "col_a"
     assert docs[first].content == "alpha text"
-    assert docs[first].metadata == {"file_id": "cf_1", "ordinal": 0, "section_path": "A > B", "page": 3}
+    assert docs[first].metadata == {
+        "file_id": "cf_1",
+        "ordinal": 0,
+        "section_path": "A > B",
+        "page": 3,
+        "bbox": None,
+        "chunk_metadata": None,
+    }
     assert _vectors(pg_app) == [(first, _small())]
 
 
