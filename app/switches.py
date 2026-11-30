@@ -3851,7 +3851,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="agent_flags",
         purpose="rollout",
-        issue=99999,
+        issue=8783,
         introduced="2026-11-30",
         config_keys=("features", "agent_flags"),
         env_var="",
