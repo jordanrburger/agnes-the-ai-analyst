@@ -30,7 +30,7 @@ SELECT DISTINCT
   LEFT JOIN LATERAL (
         SELECT x.name, x.deactivated_at IS NULL AND x.active IS NOT FALSE AS active
           FROM users x
-         WHERE lower(x.email) = lower(p.primary_email) AND COALESCE(x.kind, 'human') NOT IN ('service', 'system')
+         WHERE lower(x.email) = lower(p.primary_email) AND x.kind::text <> 'service' AND x.kind::text <> 'system'
          ORDER BY (x.deactivated_at IS NULL AND x.active IS NOT FALSE) DESC, x.created_at NULLS LAST, x.id
          LIMIT 1
        ) u ON true
