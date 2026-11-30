@@ -573,15 +573,18 @@
     }).catch(function () {});
   }
 
-  function refreshOnOpen() {
-    if (!token || disconnected || refreshing || !manifest || manifest.mode !== "viewer") { return; }
-    if (manifest.held || !manifest.can_refresh) { return; }
+  function dueOnOpen() {
+    if (!token || disconnected || refreshing || !manifest || manifest.mode !== "viewer") { return false; }
+    if (manifest.held || !manifest.can_refresh) { return false; }
     var queries = manifest.queries || [];
-    var retained = false;
     for (var i = 0; i < queries.length; i++) {
-      if (queries[i] && queries[i].own_sign_in && queries[i].refreshed_at) { retained = true; }
+      if (queries[i] && queries[i].own_sign_in && queries[i].refreshed_at) { return true; }
     }
-    if (retained) { Agnes.refresh().catch(function () {}); }
+    return false;
+  }
+
+  function refreshOnOpen() {
+    if (dueOnOpen()) { Agnes.refresh().catch(function () {}); }
   }
 
   var HOLD_POLL_MS = 5000;
@@ -1603,7 +1606,7 @@
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
-      window.setTimeout(refreshOnOpen, 0);
+      if (dueOnOpen()) { window.setTimeout(refreshOnOpen, 0); }
       if (screenAsked) { screenSoon(); }
     }, function () {
       manifestSettled = true;
