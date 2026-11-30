@@ -29220,6 +29220,7 @@ export interface components {
             memory_count?: number | null;
             new_count?: number | null;
             request_id: string;
+            requested_by_deleted?: boolean | null;
             requested_by_email?: string | null;
             requested_by_owner: boolean;
             severity?: ("high" | "review" | "low" | "blocked") | null;
@@ -39922,6 +39923,7 @@ export interface components {
             skipped?: string[];
             tables_deleted: number;
             tables_kept: number;
+            trash: boolean;
         };
         GoneExtraction: {
             row: components["schemas"]["FacetRow"];
@@ -41151,6 +41153,7 @@ export interface components {
             waiting: boolean;
         };
         IssueComment: {
+            author_deleted?: boolean | null;
             author_display_name?: string | null;
             author_email?: string | null;
             author_id?: string | null;
@@ -41258,6 +41261,7 @@ export interface components {
             } | null;
             created_at: string;
             created_by: string;
+            created_by_deleted?: boolean | null;
             created_by_email?: string | null;
             created_by_name?: string | null;
             duplicate_of?: components["schemas"]["IssueDuplicateOf"] | null;
@@ -41474,6 +41478,50 @@ export interface components {
             kind: string;
             name: string;
         };
+        IssueSharedQueueEnvelope: {
+            categorizes?: boolean | null;
+            count: number;
+            data: components["schemas"]["IssueSharedQueueRow"][];
+            mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
+            responder_queue?: boolean | null;
+            truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        IssueSharedQueueRow: {
+            body?: string | null;
+            comment_count: number;
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            created_at: string;
+            created_by: string;
+            created_by_deleted?: boolean | null;
+            created_by_email?: string | null;
+            external_attempts: number;
+            external_category?: string | null;
+            external_error?: string | null;
+            external_filed_at?: string | null;
+            external_key?: string | null;
+            external_key_history: string[];
+            external_replies_closed: boolean;
+            external_updated_at?: string | null;
+            id: string;
+            kind: string;
+            last_activity_at: string;
+            next_attempt_at: string;
+            number: number;
+            page_url?: string | null;
+            removed_attachment_ids?: string[] | null;
+            resolution_note?: string | null;
+            resolved_at?: string | null;
+            resolved_by?: string | null;
+            screenshot_expected: boolean;
+            screenshot_path?: string | null;
+            source_surface: string;
+            status: string;
+            title: string;
+            updated_at: string;
+            webhook_delivered_at?: string | null;
+        };
         IssueStaffQueueEnvelope: {
             categorizes?: boolean | null;
             count: number;
@@ -41490,6 +41538,7 @@ export interface components {
             } | null;
             created_at: string;
             created_by: string;
+            created_by_deleted?: boolean | null;
             created_by_email?: string | null;
             created_by_name?: string | null;
             external_attempts: number;
@@ -51229,6 +51278,7 @@ export interface components {
             member_count?: number | null;
             note?: string | null;
             requested_by: string;
+            requested_by_deleted?: boolean | null;
             requested_by_email: string;
             requested_by_name?: string | null;
             requested_group_id: string;
@@ -109235,7 +109285,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueSharedQueueEnvelope"];
                 };
             };
             401: {

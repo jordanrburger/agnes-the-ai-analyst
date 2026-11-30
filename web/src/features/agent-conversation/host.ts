@@ -15,6 +15,7 @@ export interface AgentMenuActions {
 
 export interface AgentConversationHost {
   active: boolean
+  revealed?: boolean
   agent: AgentIndexRow | null
   schedules: readonly ScheduleRow[]
   scheduleHint?: ScheduleHint | null

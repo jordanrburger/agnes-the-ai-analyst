@@ -35,6 +35,7 @@ from cli.error_render import render_error
 from cli.fixed_width import column_width, fixed_width_cell, fixed_width_row
 from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
+from cli.issue_render import reporter_name
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import issue_not_found_hint
 
@@ -110,7 +111,7 @@ def list_queue(
     team_header = ("TEAM",) if teamed else ()
     typer.echo(fixed_width_row(widths, "#", "TICKET", "CATEGORY", *team_header, "STATUS", "REPORTER", "TITLE"))
     for r in rows:
-        reporter = r.get("created_by_email") or r.get("created_by") or ""
+        reporter = reporter_name(r)
         team = ((r.get("responder") or {}).get("name"),) if teamed else ()
         typer.echo(
             fixed_width_row(

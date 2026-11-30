@@ -1120,7 +1120,7 @@ What Agnes keeps between conversations, in one store. Every memory item has a Me
 
 **Company Memory**:
 The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
-Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory.
+Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory. Once settled, the page shows the statement that was chosen as **Picked** when it is no longer what the Brain says, what the Brain says as **In the Brain now**, and a new statement that was turned down as **Not kept**.
 _Avoid_: Corporate memory, Learned, knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
@@ -1807,6 +1807,10 @@ _Avoid_: Owner alert, metric digest
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Deleted user**:
+A person whose Agnes account has been removed. Records that still refer to that account show **Deleted user** in place of the person's name.
+_Avoid_: Account gone, former user
 
 **Grant**:
 Giving a Group access to one resource, such as an agent, a table or a skill. The Access page's action for it is *Grant access*. A share an owner asked for stays a waiting share until an admin grants it.

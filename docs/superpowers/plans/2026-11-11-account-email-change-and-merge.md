@@ -39,7 +39,7 @@
 
 **Files:**
 - Modify: `app/switches.py` (append a `Switch` after `memory_check_recovery`)
-- Create: `migrations/versions/0700_account_merges.py`
+- Create: `migrations/versions/0701_account_merges.py`
 - Create: `src/repositories/account_merges_pg.py`
 - Modify: `src/repositories/__init__.py` (factory `account_merges_repo()`, PG-only like `user_external_identities_repo`)
 - Create: `src/accounts/__init__.py` (empty), `src/accounts/errors.py`

@@ -24,6 +24,7 @@ from app.auth.group_sources import group_labels
 from app.coordination import CoordinationUnavailable, coordination
 from app.services.usage_stats import period_start as _period_start
 from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
+from src.person_labels import DELETED_USER
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -95,7 +96,6 @@ _SKILLS_TOP_N = 10
 _SKILLS_MIN_USERS = 3
 _CONTRIBUTORS_TOP_N = 10
 UNKNOWN_AUTHOR = "Unknown"
-DELETED_USER = "Deleted user"
 
 
 #: Re-exported: the one window boundary every ``days`` read shares — see

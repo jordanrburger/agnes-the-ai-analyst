@@ -923,6 +923,18 @@ person, 20 holds per conversation per hour, a declined digest refused for ten
 minutes, three declines pause `ask` in that conversation for 30 minutes, bodies
 up to 64 KiB of JSON or empty.
 
+The chat's clients answer the agent at once and do not hold the call while the
+card waits, so no engine's per-call limit (`chat.per_tool_call_seconds`, which
+the Copilot engine applies to every MCP call and the sandbox applies to every
+command) can cut a change the person has not decided yet. A foundation tool
+answers `409 admin_change_waiting_on_card` with the request id and tells the
+agent to follow it with `admin_change_wait` (one wait of up to 25 seconds per
+call); the `agnes` CLI exits `2` with the same id and `agnes chat admin-change
+wait <id>` waits up to 50 seconds. When the person decides after the agent
+stopped checking, its next message starts with what happened to each card it
+was waiting on (`app/chat/admin_change_outcomes.py`: ran, declined, expired or
+did not complete, the last five in 48 hours).
+
 Every `allow` writes an admin change record, `chat.admin_change.run` with
 `policy=allow` and the category, a row in the conversation, one notification
 per turn, and an entry in `GET /api/me/admin-changes`. The six routes are in

@@ -49,11 +49,15 @@ const stringArg = (part: ToolPart, key: string): string => {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 const recipient = (part: ToolPart): ExchangeAgent => {
   const out = messageCallOutcome(part)
-  const id = typeof out?.agent_id === 'string' && out.agent_id ? out.agent_id : undefined
+  const asked = stringArg(part, 'to')
+  const byId = AGENT_ID.test(asked) ? asked : undefined
+  const id = typeof out?.agent_id === 'string' && out.agent_id ? out.agent_id : byId
   const resolved = typeof out?.to === 'string' ? out.to.trim() : ''
-  const name = resolved || stringArg(part, 'to') || 'another agent'
+  const name = resolved || (byId ? '' : asked) || 'another agent'
   return id ? { id, name } : { name }
 }
 

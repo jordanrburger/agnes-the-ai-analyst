@@ -1242,7 +1242,8 @@ budget of a protected account. Every change is in the [Audit log](/admin/activit
 
 From the command line (technical): `agnes admin user daily-budget show <email>`,
 `agnes admin user daily-budget set <email> 30 --reason "Month-end close"` and
-`agnes admin user daily-budget clear <email>`.
+`agnes admin user daily-budget clear <email>`. For `set`, enter a finite dollar
+amount greater than zero. To remove the extra budget, use `clear` instead.
 
 ### AI providers in one list
 
@@ -1836,6 +1837,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  When an event refers to an account that has been removed, its user is
+  shown as **Deleted user**.
   With super admin mode on, reading the audit log of everyone needs Audit log
   access, which only a super admin grants (see [Admin guide: people, groups and
   access](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)).
@@ -1895,6 +1898,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
   sessions and count as active users.
+  Activity linked to a removed account appears under **Deleted user**.
   With the telemetry off notice switch on, a person who holds no telemetry
   token is marked **Uploads only** in Users by activity and on their own
   Adoption page: their numbers count only sessions uploaded from their
