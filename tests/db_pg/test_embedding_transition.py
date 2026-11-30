@@ -93,6 +93,27 @@ def test_the_target_vectors_take_over_in_one_step_when_none_is_missing(world):
     assert chunks.list_missing_embeddings(after_id=None, limit=10, model="bge-m3") == []
 
 
+def test_the_legacy_model_backfill_finds_missing_chunks_without_reading_every_stored_vector(world):
+    _chunk(world, "ck1", SMALL)
+    _chunk(world, "ck2", None)
+    chunks, state = _repos()
+    assert emb.serving_model_key() == "bge-small"
+
+    clause, _ = chunks._missing_filter("bge-small")
+    assert "cardinality(" not in clause
+    assert [r["id"] for r in chunks.list_missing_embeddings(after_id=None, limit=10, model="bge-small")] == ["ck2"]
+    assert "cardinality(" in chunks._missing_filter("bge-m3")[0]
+
+    state.set("bge-m3")
+    emb.reset_serving_cache()
+    _chunk(world, "ck3", LARGE)
+    assert "cardinality(" in chunks._missing_filter("bge-small")[0]
+    assert [r["id"] for r in chunks.list_missing_embeddings(after_id=None, limit=10, model="bge-small")] == [
+        "ck2",
+        "ck3",
+    ]
+
+
 def test_a_stored_vector_of_another_model_is_not_served_as_the_serving_one(world, monkeypatch):
     _chunk(world, "ck1", SMALL)
     chunks, state = _repos()
