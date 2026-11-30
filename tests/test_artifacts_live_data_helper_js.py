@@ -621,15 +621,13 @@ def _run(scenario: str) -> dict:
     return json.loads(run.stdout.strip().splitlines()[-1])
 
 
-def test_kept_numbers_show_first_and_one_refresh_runs_behind_them():
-    result = _run("refresh_on_open")
-    assert result["during"] == {"a": "old", "refreshing": True, "asked": 1}
-    assert result["oldest"] == "2026-11-24T07:59:00+00:00" and result["notComputed"] == ["b"]
-    assert result["joined"] == result["total"] == 1 and result["readFirst"] is True
-    assert result["after"] == "new" and result["cold"] == "b"
-
-
 def test_parallel_cold_panels_share_one_refresh():
+    kept = _run("refresh_on_open")
+    assert kept["during"] == {"a": "old", "refreshing": True, "asked": 1}
+    assert kept["oldest"] == "2026-11-24T07:59:00+00:00" and kept["notComputed"] == ["b"]
+    assert kept["joined"] == kept["total"] == 1 and kept["readFirst"] is True
+    assert kept["after"] == "new" and kept["cold"] == "b"
+
     result = _run("parallel_cold_panels")
     assert result["a"] == result["a2"] == [["a"]] and result["b"] == result["b2"] == [["b"]]
     assert result["first"] == 1
