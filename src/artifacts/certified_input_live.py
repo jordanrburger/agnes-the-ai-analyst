@@ -19,6 +19,7 @@ from src.artifacts import (
     provenance,
     reader_params,
     result_records,
+    row_cap,
     run_dispatch,
 )
 from src.artifacts.errors import ArtifactError
@@ -230,6 +231,8 @@ def _failed(failure: Failure, attempt: str | None, run_date: str | None = None) 
     )
     if failure.kind == NEEDS_CONNECTION and failure.source:
         entry["error_connection"] = failure.source
+    if failure.reason == row_cap.CODE:
+        entry.update(truncated=True, error_code=row_cap.CODE)
     return entry
 
 
@@ -746,6 +749,8 @@ def _compute(
         )
     except _ViewerQueryBusy as exc:
         return Failure(BUSY, "no_query_slot", str(exc))
+    except row_cap.PartialResult as exc:
+        return Failure("sql", exc.code, exc.message)
     except Exception as exc:
         refused = input_refusal(getattr(exc, "detail", None))
         message = str(refused.get("message") or refused["error"]) if refused else live._error_text(exc)

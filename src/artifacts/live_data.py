@@ -70,6 +70,7 @@ from src.artifacts import (
     provenance,
     reader_params,
     result_records,
+    row_cap,
     verified_metrics,
 )
 from src.artifacts.audience import COMPUTE
@@ -80,6 +81,7 @@ from src.job_priority import PERSON_STARTED
 from src.product_events import emit as product_events
 from src.request_memo import active as request_memo_active
 from src.request_memo import memoized
+from src.result_rows import max_result_bytes
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 from src.table_registry_read_scope import ensure_table_registry_read_scope
@@ -486,11 +488,13 @@ class LiveDataService:
                 entry["over"] = "fetches"
             if mode == "viewer" and certified_entries.reads_inputs(query):
                 entry["own_sign_in"] = True
+            served_row: dict | None = None
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
                 refreshed = _aware(row.get("refreshed_at"))
                 held = self._certified_hold(artifact, query, row, "shared")
                 hidden = withheld or query.name in stale or held is not None
+                served_row = None if hidden else row
                 entry.update(
                     result_generation=int(row.get("generation") or 0),
                     refreshed_at=_iso(refreshed),
@@ -502,6 +506,7 @@ class LiveDataService:
                 )
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
+                served_row = result
                 own = mode == "viewer" and certified_entries.reads_inputs(query)
                 stamp = result.get("refreshed_at") if own else _viewer_refreshed_at(cached, result)
                 refreshed = _aware_iso(stamp)
@@ -521,6 +526,16 @@ class LiveDataService:
                     verification = self._viewer_verification(query, viewer, kept, result, now)
                     if verification["missing_columns"]:
                         entry["missing_columns"] = verification["missing_columns"]
+            refusal = row_cap.stored_refusal(query.name, served_row)
+            if refusal is not None:
+                entry.update(
+                    refreshed_at=None,
+                    stale_seconds=None,
+                    row_count=None,
+                    truncated=False,
+                    last_error=refusal.message,
+                    error_code=row_cap.CODE,
+                )
             queries.append(entry)
         next_at = _soonest_due(groups) if groups is not None else self.next_allowed_at(artifact, viewer)
         return {
@@ -590,6 +605,14 @@ class LiveDataService:
                 "last_error": _TIME_BOUND_TEXT,
                 "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
             }
+        refusal = row_cap.stored_refusal(name, row)
+        if refusal is not None:
+            return _cap_refused_snapshot(
+                refusal,
+                include_rows=include_rows,
+                generation=row.get("generation"),
+                verification=verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
+            )
         if include_rows or query is not None and (query.metric is not None or query.certified is not None):
             payload = self._read_object(row.get("object_key"))
             readable = isinstance((payload or {}).get("rows"), list)
@@ -908,11 +931,17 @@ class LiveDataService:
                     # its last rows are exactly what it is no longer allowed
                     # to hand out, so they are dropped, not carried forward.
                     prior = None
-                if not certified_entries.carryable(query, prior):
+                over_cap = _over_cap(exc)
+                if isinstance(exc, row_cap.PartialResult) or not certified_entries.carryable(query, prior):
                     prior = None
-                results[query.name] = {"error": message, "row_count": (prior or {}).get("row_count") or 0}
+                results[query.name] = {
+                    "error": message,
+                    "row_count": (prior or {}).get("row_count") or 0,
+                    **({"error_code": row_cap.CODE} if over_cap else {}),
+                }
                 evidence = certified_entries.attempt_evidence(resolution) if prior is None else prior.get("evidence")
-                writes.append(self._carried_write(query, prior, message, evidence))
+                write = self._carried_write(query, prior, message, evidence)
+                writes.append({**write, "truncated": True} if over_cap else write)
                 continue
             self.store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
             results[query.name] = {
@@ -1072,6 +1101,18 @@ class LiveDataService:
             if result is None:
                 continue
             base, stored = stores[name]
+            refusal = row_cap.stored_refusal(name, result)
+            if refusal is not None:
+                served[name] = _cap_refused_snapshot(
+                    refusal,
+                    include_rows=include_rows,
+                    generation=0,
+                    verification=verified_metrics.evaluate(
+                        manifest.get(name), mode="viewer", row=stored, has_object=True, now=now
+                    ),
+                    extra=fetch_live.reader_fields(result),
+                )
+                continue
             stamp = _viewer_refreshed_at(base, result)
             refreshed = _aware_iso(stamp)
             verification = self._viewer_verification(manifest.get(name), viewer, stored, result, now)
@@ -1505,10 +1546,13 @@ class LiveDataService:
 
             message = self._error_text(exc)
             log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, error_text.raw_text(exc))
-            carried = None if _is_authorization_failure(exc) else previous.get(query.name)
+            dropped = _is_authorization_failure(exc) or isinstance(exc, row_cap.PartialResult)
+            carried = None if dropped else previous.get(query.name)
             if not certified_entries.carryable(query, carried):
                 carried = None
             entry = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+            if _over_cap(exc):
+                entry.update(truncated=True, error_code=row_cap.CODE)
             if attempted is not None and entry.get("evidence") is None:
                 entry["evidence"] = attempted
             connection = refused_connection(exc)
@@ -1825,6 +1869,9 @@ class LiveDataService:
         expires = _aware_iso(entry.get("expires_at"))
         if expires is None or expires <= datetime.now(UTC):
             return {**base, "state": "expired", "reason": "this result expired and is not recomputed"}
+        refusal = row_cap.stored_refusal(str(name), entry)
+        if refusal is not None:
+            return {**base, "state": "withheld", "reason": refusal.message, "error_code": row_cap.CODE}
         return {
             **base,
             "state": "ready",
@@ -2400,15 +2447,18 @@ class LiveDataService:
     ) -> Any:
         if getattr(query, "over_fetches", False):
             raise _fetch_execution_refusal()
+        cap = self._row_cap(query)
         result = self.runner.run(
             query.sql if sql is None else sql,
             user=user,
-            max_rows=self._row_cap(query),
+            max_rows=cap,
             timeout_s=int(self.limits.get("query_timeout_s", 60)),
             shared_identity=shared_identity,
             http_request=http_request,
             **({"inputs": inputs} if inputs is not None else {}),
         )
+        if result.truncated:
+            row_cap.check(query.name, len(result.rows), True, cap, max_result_bytes())
         # Normalized ONCE, here, so the size check, the stored object, the
         # viewer cache and the reader's JSON response all encode the same
         # values. The runner is a protocol: the catalog runner already
@@ -2460,12 +2510,20 @@ class LiveDataService:
             for name, row in current.items()
             if (hold := self._certified_hold(artifact, manifest.get(name), row, "shared")) is not None
         }
+        refused = {name: refusal for name, r in current.items() if (refusal := row_cap.stored_refusal(name, r))}
         return {
             "generation": self.data_repo.latest_generation(artifact["id"]),
             "results": {
                 name: (
                     {"row_count": None, "truncated": False, "error": held.get(name)}
                     if name in hidden or name in held
+                    else {
+                        "row_count": None,
+                        "truncated": False,
+                        "error": refused[name].message,
+                        "error_code": row_cap.CODE,
+                    }
+                    if name in refused
                     else {
                         "row_count": r.get("row_count") or 0,
                         "truncated": bool(r.get("truncated")),
@@ -3129,6 +3187,9 @@ class LiveDataService:
             stored = results.get(name) or {}
             if entry is None:
                 entry = _viewer_carry_forward(None, None, _ROWS_GONE, stored.get("last_attempt_at"))
+            refusal = row_cap.stored_refusal(name, entry)
+            if refusal is not None:
+                entry = _cap_refused_entry(entry, refusal)
             query = manifest.get(name)
             if certified_entries.reads_inputs(query):
                 entry = {**entry, "verification": self._viewer_verification(query, viewer, stored, entry, now)}
@@ -3336,6 +3397,37 @@ def _policy_reason(exc: BaseException) -> str | None:
     detail = getattr(exc, "detail", None)
     reason = detail.get("reason") if isinstance(detail, dict) else None
     return reason if isinstance(reason, str) and reason.startswith("policy_") else None
+
+
+def _over_cap(exc: BaseException) -> bool:
+    return isinstance(exc, row_cap.PartialResult) and exc.code == row_cap.CODE
+
+
+def _cap_refused_entry(entry: dict, refusal: ArtifactError) -> dict:
+    return {
+        **({"over": entry["over"]} if entry.get("over") else {}),
+        **_viewer_carry_forward(None, None, refusal.message, entry.get("last_attempt_at")),
+        "error_code": row_cap.CODE,
+    }
+
+
+def _cap_refused_snapshot(
+    refusal: ArtifactError, *, include_rows: bool, generation: Any, verification: dict, extra: dict | None = None
+) -> dict:
+    return {
+        **(extra or {}),
+        "columns": [],
+        **({"rows": []} if include_rows else {}),
+        "row_count": None,
+        "truncated": False,
+        "refreshed_at": None,
+        "stale_seconds": None,
+        "generation": generation or 0,
+        "last_error": refusal.message,
+        "error_code": row_cap.CODE,
+        "hint": refusal.hint,
+        "verification": verification,
+    }
 
 
 def _is_authorization_failure(exc: BaseException) -> bool:

@@ -441,6 +441,21 @@ def test_a_parameter_entry_publishes_its_defaults_and_re_runs_as_the_reader_for_
     assert body["filters"] == {"params": RANGE} and plan.param_names == ("from", "to")
 
 
+def test_a_parameter_run_over_its_row_cap_fails_with_the_row_cap_code(svc, repos, runs, runner, limits):
+    pub = _param_artifact(svc, repos, mode="viewer")
+    limits["max_rows_per_query"] = 1
+    runner.default = FakeResult(truncated=True)
+
+    _status, body, plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, reader=VIEWER, requested_by="u2", raw_params=RANGE
+    )
+
+    assert (body["status"], body["error_code"]) == ("failed", "row_cap_exceeded")
+    assert "rows" not in body and "more than 1 rows" in body["error"]
+    again = runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER, reader=VIEWER)
+    assert (again["status"], again["error_code"]) == ("failed", "row_cap_exceeded")
+
+
 @pytest.mark.parametrize(
     ("raw", "code"),
     [

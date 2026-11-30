@@ -331,6 +331,24 @@ def test_only_a_transient_failure_keeps_the_earlier_rows_and_never_extends_their
     assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
 
 
+def test_a_run_over_its_row_cap_keeps_the_code_and_no_rows(live, pub, upstream, runner, cache, limits):
+    assert _refresh(live, pub)["rows"] == [[1]]
+    _age(live, pub, cache, "big")
+    live._interval = lambda _artifact: 60
+    limits["max_rows_per_query"] = 1
+    runner.default.truncated = True
+
+    failed = _refresh(live, pub)
+
+    assert failed["rows"] == [] and failed["refreshed_at"] is None
+    assert failed["error_code"] == "row_cap_exceeded" and "more than 1 rows" in failed["error"]
+    snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert snapshot["verification"]["reason"] == "row_cap_exceeded"
+    stored = json.loads(cache.kv_get(certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")))
+    assert stored["truncated"] is True and stored["evidence"]["failed"] is True
+
+
 def _rotate(repos, pub) -> dict:
     with repos["pub"].engine.begin() as conn:
         repos["pub"].bump_share_generation(conn, pub["id"])

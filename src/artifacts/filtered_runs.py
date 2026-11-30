@@ -8,7 +8,15 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import error_text, provenance, reader_filters, reader_params, result_records, verified_metrics
+from src.artifacts import (
+    error_text,
+    provenance,
+    reader_filters,
+    reader_params,
+    result_records,
+    row_cap,
+    verified_metrics,
+)
 from src.artifacts.audience import COMPUTE
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
@@ -373,7 +381,13 @@ class FilteredRuns:
         if status == "running":
             return base
         if status != "ready":
-            return {**base, "status": "failed", "error": entry.get("error") or "the run failed"}
+            code = entry.get("error_code")
+            return {
+                **base,
+                "status": "failed",
+                "error": entry.get("error") or "the run failed",
+                **({"error_code": code} if code else {}),
+            }
         try:
             denial = self._serve_denial(artifact, entry, viewer)
         except Exception:
@@ -387,6 +401,9 @@ class FilteredRuns:
 
         if not result_open(artifact, disclosed_to, entry.get("tables")):
             return {**base, "status": "failed", "error": "these numbers read tables you were not allowed to see"}
+        refusal = row_cap.stored_refusal(str(entry.get("query")), entry)
+        if refusal is not None:
+            return {**base, "status": "failed", "error": refusal.message, "error_code": row_cap.CODE}
         manifest = self.live.manifest(artifact)
         query = manifest.get(str(entry["query"]))
         mode = artifact.get("data_mode") or "none"
@@ -671,6 +688,7 @@ class FilteredRuns:
                 "principal": plan.principal,
                 "error": message,
                 "authorization": _is_authorization_failure(exc),
+                **({"error_code": exc.code} if isinstance(exc, row_cap.PartialResult) else {}),
             }
             self._save(plan.run_key, entry, min(plan.ttl_s, _FAILURE_TTL_S))
             return entry
@@ -878,6 +896,10 @@ class FilteredRuns:
         if denial is not None:
             item["error"] = denial
             item["verification"] = verified_metrics.unavailable(query, now)
+            return item
+        refusal = row_cap.stored_refusal(str(entry.get("query")), entry)
+        if refusal is not None:
+            item["error"] = refusal.message
             return item
         columns = [c.get("name") if isinstance(c, dict) else c for c in entry.get("columns") or []]
         rows = entry.get("rows") or []

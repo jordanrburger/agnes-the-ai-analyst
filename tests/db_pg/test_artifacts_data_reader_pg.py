@@ -314,6 +314,35 @@ def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(
         assert refused.json()["detail"]["error"] == "audience_exceeded"
 
 
+def test_a_result_stored_truncated_is_refused_by_name_and_listed_as_a_query_error(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    with stack["data_repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_data_snapshots SET truncated = true WHERE artifact_id = :pid"),
+            {"pid": artifact["id"]},
+        )
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+
+    reader = client.get(f"/p/{artifact['share_id']}/data/revenue", headers=_auth(stack))
+    assert reader.status_code == 422, reader.text
+    assert reader.json()["error"] == "row_cap_exceeded" and "[[1]]" not in reader.text
+    manifest = client.get(f"/p/{artifact['share_id']}/data", headers=_auth(stack)).json()
+    assert manifest["queries"][0]["error_code"] == "row_cap_exceeded"
+
+    api = TestClient(client.app)
+    headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    named = api.get(f"/api/artifacts/{artifact['id']}/data/revenue", headers=headers)
+    assert named.status_code == 422 and named.json()["detail"]["error"] == "row_cap_exceeded"
+    listing = api.get(f"/api/artifacts/{artifact['id']}/data", headers=headers)
+    assert listing.status_code == 200
+    snapshot = listing.json()["snapshots"]["revenue"]
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert "row limit" in snapshot["last_error"]
+
+
 def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):
     """A row for a query the head no longer publishes is not reachable with a
     valid token -- the route answers ``no_such_query``, not the old rows."""
