@@ -2053,6 +2053,8 @@ class UsagePgRepository:
 
     # ── per-user variants ─────────────────────────────────────────────
 
+    _ADOPTION_USER_MATCH = "(user_id = :uid OR (user_id IS NULL AND username = NULLIF(:uname, '')))"
+
     def adoption_user_kpis(self, since: datetime, user_id: str, username: str) -> dict:
         p = {"since": since, "uid": user_id, "uname": username}
         with self._engine.connect() as conn:
@@ -2068,19 +2070,19 @@ class UsagePgRepository:
                                MAX(ended_at)
                           FROM usage_session_summary
                           WHERE started_at >= :since
-                            AND (user_id = :uid OR username = :uname)
+                            AND {self._ADOPTION_USER_MATCH}
                             AND {self.REAL_SESSION_PREDICATE}"""
                 ),
                 p,
             ).fetchone()
             e = conn.execute(
                 sa.text(
-                    """SELECT COUNT(DISTINCT tool_name),
+                    f"""SELECT COUNT(DISTINCT tool_name),
                               COUNT(DISTINCT skill_name),
                               COUNT(DISTINCT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE))
                          FROM usage_events
                          WHERE occurred_at >= :since
-                           AND (user_id = :uid OR username = :uname)"""
+                           AND {self._ADOPTION_USER_MATCH}"""
                 ),
                 p,
             ).fetchone()
@@ -2090,10 +2092,10 @@ class UsagePgRepository:
             # Headline KPIs filter; diagnostic breakdowns do not.
             models = conn.execute(
                 sa.text(
-                    """SELECT primary_model, COUNT(*) AS n
+                    f"""SELECT primary_model, COUNT(*) AS n
                          FROM usage_session_summary
                          WHERE started_at >= :since
-                           AND (user_id = :uid OR username = :uname)
+                           AND {self._ADOPTION_USER_MATCH}
                            AND primary_model IS NOT NULL
                          GROUP BY primary_model ORDER BY n DESC"""
                 ),
@@ -2129,7 +2131,7 @@ class UsagePgRepository:
                                COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                           FROM usage_session_summary
                           WHERE CAST((started_at AT TIME ZONE 'UTC') AS DATE) >= :sd
-                            AND (user_id = :uid OR username = :uname)
+                            AND {self._ADOPTION_USER_MATCH}
                             AND {self.REAL_SESSION_PREDICATE}
                           GROUP BY day ORDER BY day"""
                 ),
@@ -2141,11 +2143,11 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                    f"""SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
                               SUM(CASE WHEN skill_name IS NOT NULL THEN 1 ELSE 0 END)
                          FROM usage_events
                          WHERE CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) >= :sd
-                           AND (user_id = :uid OR username = :uname)
+                           AND {self._ADOPTION_USER_MATCH}
                          GROUP BY day ORDER BY day"""
                 ),
                 {"sd": start_date, "uid": user_id, "uname": username},
@@ -2156,10 +2158,10 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """SELECT skill_name, COUNT(*) AS n
+                    f"""SELECT skill_name, COUNT(*) AS n
                          FROM usage_events
                          WHERE occurred_at >= :since
-                           AND (user_id = :uid OR username = :uname)
+                           AND {self._ADOPTION_USER_MATCH}
                            AND skill_name IS NOT NULL
                          GROUP BY skill_name ORDER BY n DESC LIMIT :lim"""
                 ),
@@ -2176,7 +2178,7 @@ class UsagePgRepository:
                             WHERE user_id = :uid AND occurred_at >= :since AND tool_name IS NOT NULL
                            UNION ALL
                            SELECT tool_name FROM usage_events
-                            WHERE username = :uname AND user_id IS DISTINCT FROM :uid
+                            WHERE user_id IS NULL AND username = NULLIF(:uname, '')
                               AND occurred_at >= :since AND tool_name IS NOT NULL
                          ) t
                          GROUP BY tool_name ORDER BY n DESC, tool_name LIMIT :lim"""

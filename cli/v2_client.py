@@ -298,7 +298,8 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
                 for chunk in r.iter_bytes():
                     fh.write(chunk)
                     total += len(chunk)
-                os.fchmod(fh.fileno(), keep_mode)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fh.fileno(), keep_mode)
             if overwrite:
                 os.replace(tmp_path, dest)
             else:

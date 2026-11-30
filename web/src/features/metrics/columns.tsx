@@ -4,6 +4,7 @@ import { approvalStatus, approverLabel, attentionLabel } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
 import { StatusMark } from '../../patterns/StatusMark'
+import { DELETED_USER_LABEL } from '../../patterns/personLabel'
 
 export function metricTitle(row: MetricRow): string {
   return row.display_name || row.name || row.id
@@ -84,7 +85,16 @@ export function metricColumns(
     {
       id: 'owner',
       header: 'Owner',
-      cell: (row) => row.approval?.owner?.email ?? row.approval?.owner?.user_id ?? 'No owner',
+      cell: (row) => {
+        const owner = row.approval?.owner
+        return owner ? (
+          <span title={owner.email ? undefined : owner.user_id}>
+            {owner.email || <StatusMark tone="unavailable" label={DELETED_USER_LABEL} />}
+          </span>
+        ) : (
+          'No owner'
+        )
+      },
     },
     {
       id: 'state',

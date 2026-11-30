@@ -16,6 +16,7 @@ import type { Bootstrap } from '../../bootstrap'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
+import type { ScheduleHint } from './revealHints'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
 import { BackToAgents } from '../chat/ThreadHeader'
 import { StateView } from '../../patterns'
@@ -41,6 +42,7 @@ const NO_SCHEDULES: readonly ScheduleRow[] = []
 export interface ConversationContext {
   agent: AgentIndexRow
   schedules: readonly ScheduleRow[]
+  scheduleHint?: ScheduleHint | null
   topicsVersion: number
   schedulesReady?: boolean
 }
@@ -247,6 +249,8 @@ const KeptConversation = memo(function KeptConversation({
       active,
       agent: view?.agent ?? null,
       schedules: view?.schedules ?? NO_SCHEDULES,
+      scheduleHint: view?.scheduleHint ?? null,
+      schedulesReady: view?.schedulesReady ?? true,
       topicsVersion: view?.topicsVersion ?? 0,
       panelOpen,
       showRun,
@@ -490,17 +494,19 @@ export function ConversationPane(props: ConversationPaneProps) {
   const viewSchedules = context?.schedules
   const viewTopics = context?.topicsVersion ?? 0
   const viewReady = context?.schedulesReady ?? true
+  const viewHint = context?.scheduleHint ?? null
   const view = useMemo<ConversationContext | null>(
     () =>
       viewAgent && viewSchedules
         ? {
             agent: viewAgent,
             schedules: viewSchedules,
+            scheduleHint: viewHint,
             topicsVersion: viewTopics,
             schedulesReady: viewReady,
           }
         : null,
-    [viewAgent, viewSchedules, viewTopics, viewReady],
+    [viewAgent, viewSchedules, viewHint, viewTopics, viewReady],
   )
   const viewFor = (entry: Kept): ConversationContext | null =>
     view && (view.agent.id === entry.agentRef || view.agent.slug === entry.agentRef) ? view : null

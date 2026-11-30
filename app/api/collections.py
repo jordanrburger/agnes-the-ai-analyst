@@ -36,6 +36,7 @@ import logging
 import re
 import threading
 import unicodedata
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -816,7 +817,7 @@ def _purge_derived_tabular_rows(corpus_id: str) -> None:
     _remove_derived_tables(f"collection_{corpus_id}", deleted_ids)
 
 
-def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
+def _remove_derived_tables(source_name: str, table_ids: list[str], *, rebuild: bool = True) -> set[str]:
     from src.db import _get_data_dir
     from src.orchestrator import SyncOrchestrator, drop_extract_tables, rebuild_mutex
 
@@ -839,16 +840,18 @@ def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
                 except Exception as exc:
                     logger.warning("could not clean extract.duckdb for %s: %s", name, exc)
 
-    for name in source_names:
-        try:
-            SyncOrchestrator().rebuild_source(name)
-        except Exception as exc:
-            logger.warning("rebuild_source(%s) after derived-table purge failed: %s", name, exc)
+    if rebuild:
+        for name in source_names:
+            try:
+                SyncOrchestrator().rebuild_source(name)
+            except Exception as exc:
+                logger.warning("rebuild_source(%s) after derived-table purge failed: %s", name, exc)
 
     from app.api.v2_catalog import invalidate_for_table
 
     for table_id in table_ids:
         invalidate_for_table(table_id)
+    return source_names
 
 
 def _schedule_derived_purge(corpus_id: str, file_id: str | None = None) -> None:
@@ -982,7 +985,7 @@ def _refuse_reingest_of_policied_file(corpus_id: str, file_id: str) -> None:
     )
 
 
-def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
+def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str, *, rebuild: bool = True) -> set[str]:
     """Variant of ``_purge_derived_tabular_rows`` for a single file deletion.
 
     The table_id encoding is defined in ``src/ingest/tabular.py``::
@@ -997,11 +1000,76 @@ def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
     source_name = f"collection_{corpus_id}"
     matching = _derived_rows_for_file(corpus_id, file_id)
     if not matching:
-        return  # non-tabular file or not yet indexed — nothing to purge
+        return set()
     for row in matching:
         table_registry_repo().unregister(row["id"])
 
-    _remove_derived_tables(source_name, [row["id"] for row in matching])
+    return _remove_derived_tables(source_name, [row["id"] for row in matching], rebuild=rebuild)
+
+
+class ReingestRefused(RuntimeError):
+    pass
+
+
+POLICY_REFUSAL_REASON = (
+    "access_policy_protected_row: an admin must clear the table's access policy before the file can be re-ingested"
+)
+
+
+def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str], None]) -> None:
+    from src.ingest.runner import ingest_file, is_tabular_file
+
+    if _policied_derived_rows_for_file(corpus_id, file_id):
+        raise ReingestRefused(
+            f"access_policy_protected_row: derived table for file {file_id} in collection "
+            f"{corpus_id} carries an access policy; an admin must clear it before the file "
+            "can be re-ingested"
+        )
+    if _derived_rows_for_file(corpus_id, file_id):
+        owe(corpus_id)
+        sources = _purge_derived_tabular_row_for_file(corpus_id, file_id, rebuild=False)
+        for other in sources - {f"collection_{corpus_id}"}:
+            owe(other.removeprefix("collection_"))
+    row = corpus_files_repo().get(file_id)
+    try:
+        ingest_file(file_id, defer_rebuild=True)
+    finally:
+        if row and is_tabular_file(row):
+            owe((corpus_files_repo().get(file_id) or row)["corpus_id"])
+
+
+def _reingest_queued_file(corpus_id: str, file_id: str) -> None:
+    from src.ingest.collection_rebuild import schedule_collection_rebuild
+
+    _reingest_without_rebuild(corpus_id, file_id, schedule_collection_rebuild)
+
+
+def _ingest_files_then_rebuild(corpus_id: str, file_ids: list[str]) -> None:
+    from src.ingest.collection_rebuild import deferring_rebuild, rebuild_collection
+
+    touched: set[str] = set()
+    with deferring_rebuild(corpus_id):
+        try:
+            for file_id in file_ids:
+                try:
+                    _reingest_without_rebuild(corpus_id, file_id, touched.add)
+                except ReingestRefused:
+                    _park_failed_reingest(file_id, POLICY_REFUSAL_REASON)
+                except Exception:
+                    logger.exception("ingest of collection file %s failed", file_id)
+                    _park_failed_reingest(file_id, "reingest_failed: reingest the file")
+        finally:
+            for touched_id in sorted(touched):
+                try:
+                    rebuild_collection(touched_id)
+                except Exception:
+                    logger.exception("rebuild of collection %s after its ingests failed", touched_id)
+
+
+def _park_failed_reingest(file_id: str, reason: str) -> None:
+    cf_repo = corpus_files_repo()
+    if (cf_repo.get(file_id) or {}).get("processing_status") == "pending":
+        cf_repo.set_status(file_id, status="needs_review", detail={"tier": 1, "reason": reason})
 
 
 @router.patch("/{collection_id}")
@@ -1537,6 +1605,27 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
         path=row.get("path"),
         source_stable_id=source_stable_id,
     )
+
+
+def _hand_off_ingests(collection_id: str, file_ids: list[str]) -> None:
+    from src.repositories import jobs_repo
+
+    for fid in file_ids:
+        jobs_repo().enqueue(
+            "collections-purge",
+            payload={"corpus_id": collection_id, "file_id": fid, "reingest_after_purge": True},
+            idempotency_key=f"collections-purge:{collection_id}:{fid}",
+        )
+
+
+def _upsert_or_hand_off(
+    pending: list[str], collection_id: str, upload: UploadFile, **fields: Any
+) -> tuple[dict, bool, int] | None:
+    try:
+        return _upsert_corpus_file_serialized(collection_id, upload, **fields)
+    except Exception:
+        _hand_off_ingests(collection_id, pending)
+        raise
 
 
 def _upsert_corpus_file_serialized(
@@ -2135,18 +2224,8 @@ async def upload_files(
                 detail={"error": "source_acl_excluded_paths", "items": acl_offenders},
             )
 
-    # A content-changed match now keeps the row's id, and the derived
-    # `table_id` is computed from that id — so on a process WITHOUT the worker
-    # role the enqueued derived purge and an in-process `ingest_file` would
-    # target the SAME table and could land in either order, letting the purge
-    # delete the table the re-ingest just rebuilt. (The replaced delete+insert
-    # path was immune: the new row got a fresh id, hence a different
-    # `table_id`.) So on that plane the row's purge is withheld here and both
-    # halves ride one ordered `collections-purge` job with
-    # `reingest_after_purge=True`, exactly as `reingest_file` does.
     from app.roles import Role, role_enabled
 
-    _defer_purge_to_ordered_job = not role_enabled(Role.WORKER)
     keep_folder_after_upload = False
     if target_is_folder and corpus.get("origin") in (None, "uploaded"):
         keep_folder_after_upload = not await run_in_threadpool(_keep_upload_folder, collection_id)
@@ -2193,7 +2272,8 @@ async def upload_files(
             effective_path = path if storage_path is not None else None
             effective_stable_id = stable_id if storage_path is not None else None
             upserted = await run_in_threadpool(
-                _upsert_corpus_file_serialized,
+                _upsert_or_hand_off,
+                _to_ingest,
                 collection_id,
                 upload,
                 rejected_detail={"reason": "unsupported_type", "filename": fname},
@@ -2244,7 +2324,8 @@ async def upload_files(
             # False only for the unchanged-content short-circuit (rename/
             # move) — that row keeps whatever chunks/status it already had.
             upserted = await run_in_threadpool(
-                _upsert_corpus_file_serialized,
+                _upsert_or_hand_off,
+                _to_ingest,
                 collection_id,
                 upload,
                 path=path,
@@ -2257,7 +2338,7 @@ async def upload_files(
                 size_bytes=stored.size_bytes,
                 storage_path=stored.storage_path,
                 sources_repo=sources_repo,
-                defer_row_purge=_defer_purge_to_ordered_job,
+                defer_row_purge=True,
             )
             if upserted is None:
                 collection_gone = True
@@ -2280,35 +2361,16 @@ async def upload_files(
 
     # Kick off Tier-1 ingestion (tabular → registered DuckDB table; documents
     # → chunks). Rejected/unsupported files are not scheduled.
-    #
-    # Worker-role process (single-box `all`) → in-process BackgroundTask, and
-    # any derived purge already ran inline before it, so the order holds.
-    # Process WITHOUT the worker role → one ordered `collections-purge` job
-    # per file carrying `reingest_after_purge=True`, so the worker plane
-    # purges and re-ingests in that order inside a single job. The purge half
-    # is a no-op for a file that had nothing to purge (a new row, or an
-    # unchanged-content retry), and the idempotency key is the same one
-    # `_schedule_derived_purge` would have used, so this replaces the bare
-    # purge rather than racing it.
     if collection_gone:
         _to_ingest = [
             fid for fid in _to_ingest if (moved := cf_repo.get(fid)) and file_corpora_repo().get(moved["corpus_id"])
         ]
 
-    if _defer_purge_to_ordered_job:
-        from src.repositories import jobs_repo
-
-        for fid in _to_ingest:
-            jobs_repo().enqueue(
-                "collections-purge",
-                payload={"corpus_id": collection_id, "file_id": fid, "reingest_after_purge": True},
-                idempotency_key=f"collections-purge:{collection_id}:{fid}",
-            )
+    if role_enabled(Role.WORKER):
+        if _to_ingest:
+            background_tasks.add_task(_ingest_files_then_rebuild, collection_id, _to_ingest)
     else:
-        from src.ingest.runner import ingest_file
-
-        for fid in _to_ingest:
-            background_tasks.add_task(ingest_file, fid)
+        _hand_off_ingests(collection_id, _to_ingest)
 
     from fastapi.responses import JSONResponse
 
@@ -2561,6 +2623,10 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if fc_repo.get(target_id) is None:
         raise HTTPException(status_code=404, detail="target_not_found")
 
+    from src.ingest.collection_rebuild import collection_rebuild_live, is_awaiting_rebuild
+
+    if is_awaiting_rebuild(row) and collection_rebuild_live(collection_id):
+        raise HTTPException(status_code=409, detail="file_indexing")
     if source.get("origin") in (None, "uploaded") and source_managing_connection(collection_id) is None:
         fc_repo.keep_folder_if_not_single(collection_id)
     keep_folder_after_move = (
@@ -2747,7 +2813,11 @@ def _is_stale_processing(row: dict) -> bool:
     if updated_at.tzinfo is None:
         updated_at = updated_at.replace(tzinfo=UTC)
     cutoff = datetime.now(UTC) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES)
-    return updated_at < cutoff
+    if updated_at >= cutoff:
+        return False
+    from src.ingest.collection_rebuild import collection_rebuild_live, is_awaiting_rebuild
+
+    return not (is_awaiting_rebuild(row) and collection_rebuild_live(row["corpus_id"]))
 
 
 @router.post("/{collection_id}/files/{file_id}/reingest", status_code=202)
@@ -2763,7 +2833,9 @@ def reingest_file(
     Purges the file's derived artifacts first — the derived table_registry
     row/parquet for tabular files (chunks are cleared by the ingest itself,
     which is idempotent) — then resets the row to ``pending`` and re-runs
-    ``ingest_file``. Returns 202 with the pending row.
+    ``ingest_file``. Returns 202 with the pending row. A tabular file then
+    stays ``processing`` until one rebuild of its collection, shared with the
+    files queued alongside it, makes its table queryable.
 
     Worker-role process (single-box ``all``) → purge runs inline, then
     ``ingest_file`` is scheduled as a FastAPI BackgroundTask — unchanged from
@@ -2809,14 +2881,15 @@ def reingest_file(
         if role_enabled(Role.WORKER):
             mark_reingest_requested(file_id, row.get("processing_detail"))
             try:
-                _purge_derived_tabular_row_for_file(collection_id, file_id)
+                _purge_derived_tabular_row_for_file(collection_id, file_id, rebuild=False)
             except Exception:
                 _restore_status_after_failed_purge(file_id, row)
+                from src.ingest.collection_rebuild import schedule_collection_rebuild
+
+                schedule_collection_rebuild(collection_id)
                 raise
 
-            from src.ingest.runner import ingest_file
-
-            background_tasks.add_task(ingest_file, file_id)
+            background_tasks.add_task(_ingest_files_then_rebuild, collection_id, [file_id])
         else:
             from src.repositories import jobs_repo
 

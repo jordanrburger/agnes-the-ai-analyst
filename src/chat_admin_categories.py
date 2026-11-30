@@ -588,6 +588,7 @@ _ROUTINE = frozenset(
         "client-session-reprojection",
         "computers-idle-sweep",
         "conversation-export",
+        "collections-rebuild",
         "collections-search-mirror",
         "corporate-memory-improve",
         "corpus-chunks-embed",

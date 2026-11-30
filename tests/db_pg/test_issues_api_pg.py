@@ -73,13 +73,16 @@ def test_owner_boundary_is_404_not_403(state_backend, seeded_app_both):
         body=None,
         kind="bug",
         created_by="other-user",
-        created_by_email=None,
+        created_by_email="deleted@example.test",
         source_surface="web",
         page_url=None,
         context=None,
     )
     assert c.get(f"/api/issues/{theirs['id']}", headers=_auth(seeded_app_both["analyst_token"])).status_code == 404
-    assert c.get(f"/api/issues/{theirs['id']}", headers=_auth(seeded_app_both["admin_token"])).status_code == 200
+    admin = c.get(f"/api/issues/{theirs['id']}", headers=_auth(seeded_app_both["admin_token"]))
+    assert admin.status_code == 200
+    assert admin.json()["created_by_deleted"] is True
+    assert admin.json()["created_by_email"] == "deleted@example.test"
     put = c.put(
         f"/api/issues/{theirs['id']}/screenshot",
         content=PNG,
@@ -137,6 +140,7 @@ def test_comments_and_resolve(state_backend, seeded_app_both):
     theirs = c.post(f"/api/issues/{row['id']}/comments", json={"body": "on it"}, headers=adm).json()
     assert (mine["author_kind"], theirs["author_kind"]) == ("reporter", "admin")
     assert (mine["author_display_name"], theirs["author_display_name"]) == ("Analyst", "Admin")
+    assert (mine["author_deleted"], theirs["author_deleted"]) == (False, False)
 
     assert c.get("/api/admin/issues", headers=adm).json()["count"] >= 1
 

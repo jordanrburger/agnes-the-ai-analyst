@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import posixpath
+import signal
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -55,7 +56,8 @@ setsid sh -c '
     echo "$$" > "$d/lpid"
     exec 3<>"$d/in"
     if ! cd "$cwd"; then echo 126 > "$d/exit"; exit 0; fi
-    setpriv --reuid="$uid" --regid="$gid" --init-groups -- env PATH="$agent_path" bash -lc "exec \"\$@\"" \
+    setpriv --reuid="$uid" --regid="$gid" --init-groups -- env PATH="$agent_path" AGNES_COMPUTER_SESSION="${d##*/}" \
+        bash -lc "exec \"\$@\"" \
         agnes-session "$@" <&3 3<&- >>"$d/out" 2>>"$d/err" &
     child=$!
     sed "s/.*) //" "/proc/$child/stat" | cut -d" " -f20 > "$d/start"
@@ -144,6 +146,65 @@ if os.path.isdir(root):
             "err": size(os.path.join(d, "err")),
         })
 print(json.dumps(rows))
+"""
+
+KILL_TREE_SCRIPT = r"""
+import os, signal, sys
+
+root = int(sys.argv[1])
+marker = ("AGNES_COMPUTER_SESSION=%s" % sys.argv[2]).encode() if len(sys.argv) > 2 else None
+if not os.path.exists("/proc/%d" % root):
+    sys.exit(1)
+
+
+def marked(pid):
+    try:
+        with open("/proc/%d/environ" % pid, "rb") as handle:
+            return marker in handle.read().split(b"\0")
+    except OSError:
+        return False
+
+
+def tree():
+    children = {}
+    pids = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % entry) as handle:
+                parent = int(handle.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            continue
+        children.setdefault(parent, []).append(int(entry))
+        pids.append(int(entry))
+    todo = [root] + ([pid for pid in pids if marked(pid)] if marker else [])
+    found = []
+    while todo:
+        pid = todo.pop()
+        if pid in found:
+            continue
+        found.append(pid)
+        todo.extend(children.get(pid, []))
+    return found
+
+
+def send(pids, signum):
+    for pid in pids:
+        try:
+            os.kill(pid, signum)
+        except OSError:
+            pass
+
+
+seen = set()
+while True:
+    pids = [pid for pid in tree() if pid not in seen]
+    if not pids:
+        break
+    send(pids, signal.SIGSTOP)
+    seen.update(pids)
+send(seen, signal.SIGKILL)
 """
 
 FOLLOW_SCRIPT = r"""
@@ -319,9 +380,16 @@ class SessionRegistry:
     async def signal(self, incus: Incus, name: str, state: SessionState, signum: int) -> None:
         if state.pid is None:
             raise SessionExited(state.session_id)
-        code, _, _ = await incus.run(name, [KILL, f"-{signum}", str(state.pid)])
+        if signum == signal.SIGKILL:
+            argv = [PYTHON, "-c", KILL_TREE_SCRIPT, str(state.pid), state.session_id]
+        else:
+            argv = [KILL, f"-{signum}", str(state.pid)]
+        code, _, _ = await incus.run(name, argv)
         if code != 0:
             raise SessionExited(state.session_id)
+
+    async def held_ids(self, incus: Incus, name: str) -> list[str]:
+        return sorted(row.session_id for row in await self.states(incus, name) if row.state in ("running", "stopped"))
 
     async def frames(self, incus: Incus, name: str, session_id: str, out: int, err: int) -> AsyncIterator[str]:
         argv = [PYTHON, "-c", FOLLOW_SCRIPT, session_dir(session_id), str(out), str(err)]

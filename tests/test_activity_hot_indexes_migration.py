@@ -5,7 +5,7 @@ import pytest
 
 from src.models.audit import AuditLog
 
-migration = importlib.import_module("migrations.versions.0698_activity_hot_indexes")
+migration = importlib.import_module("migrations.versions.0700_activity_hot_indexes")
 
 
 @pytest.mark.parametrize("large", [False, True])

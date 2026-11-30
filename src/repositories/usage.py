@@ -1772,6 +1772,8 @@ class UsageRepository:
 
     # ── per-user variants (one user_id + legacy username) ──────────────
 
+    _ADOPTION_USER_MATCH = "(user_id = ? OR (user_id IS NULL AND username = NULLIF(?, '')))"
+
     def adoption_user_kpis(self, since: datetime, user_id: str, username: str) -> dict:
         s = self.conn.execute(
             f"""SELECT COALESCE(SUM(active_seconds), 0),
@@ -1783,16 +1785,16 @@ class UsageRepository:
                        COALESCE(SUM(tool_errors), 0),
                        MAX(ended_at)
                   FROM usage_session_summary
-                  WHERE started_at >= ? AND (user_id = ? OR username = ?)
+                  WHERE started_at >= ? AND {self._ADOPTION_USER_MATCH}
                     AND {self.REAL_SESSION_PREDICATE}""",
             [since, user_id, username],
         ).fetchone()
         e = self.conn.execute(
-            """SELECT COUNT(DISTINCT tool_name),
+            f"""SELECT COUNT(DISTINCT tool_name),
                       COUNT(DISTINCT skill_name),
                       COUNT(DISTINCT CAST(occurred_at AS DATE))
                  FROM usage_events
-                 WHERE occurred_at >= ? AND (user_id = ? OR username = ?)""",
+                 WHERE occurred_at >= ? AND {self._ADOPTION_USER_MATCH}""",
             [since, user_id, username],
         ).fetchone()
         # The per-user MODEL BREAKDOWN is deliberately NOT filtered: it answers
@@ -1800,9 +1802,9 @@ class UsageRepository:
         # showing up there is how you diagnose the artifact. Same rule as the
         # sessions browser — headline KPIs filter, diagnostic breakdowns do not.
         models = self.conn.execute(
-            """SELECT primary_model, COUNT(*) AS n
+            f"""SELECT primary_model, COUNT(*) AS n
                  FROM usage_session_summary
-                 WHERE started_at >= ? AND (user_id = ? OR username = ?)
+                 WHERE started_at >= ? AND {self._ADOPTION_USER_MATCH}
                    AND primary_model IS NOT NULL
                  GROUP BY primary_model ORDER BY n DESC""",
             [since, user_id, username],
@@ -1835,7 +1837,7 @@ class UsageRepository:
                        COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
-                    AND (user_id = ? OR username = ?)
+                    AND {self._ADOPTION_USER_MATCH}
                     AND {self.REAL_SESSION_PREDICATE}
                   GROUP BY day ORDER BY day""",
             [start_date, user_id, username],
@@ -1844,11 +1846,11 @@ class UsageRepository:
 
     def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         rows = self.conn.execute(
-            """SELECT CAST(occurred_at AS DATE) AS day,
+            f"""SELECT CAST(occurred_at AS DATE) AS day,
                       SUM(CASE WHEN skill_name IS NOT NULL THEN 1 ELSE 0 END)
                  FROM usage_events
                  WHERE CAST(occurred_at AS DATE) >= ?
-                   AND (user_id = ? OR username = ?)
+                   AND {self._ADOPTION_USER_MATCH}
                  GROUP BY day ORDER BY day""",
             [start_date, user_id, username],
         ).fetchall()
@@ -1856,9 +1858,9 @@ class UsageRepository:
 
     def adoption_user_top_skills(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT skill_name, COUNT(*) AS n
+            f"""SELECT skill_name, COUNT(*) AS n
                  FROM usage_events
-                 WHERE occurred_at >= ? AND (user_id = ? OR username = ?)
+                 WHERE occurred_at >= ? AND {self._ADOPTION_USER_MATCH}
                    AND skill_name IS NOT NULL
                  GROUP BY skill_name ORDER BY n DESC LIMIT ?""",
             [since, user_id, username, limit],
@@ -1867,9 +1869,9 @@ class UsageRepository:
 
     def adoption_user_top_tools(self, since: datetime, user_id: str, username: str, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT tool_name, COUNT(*) AS n
+            f"""SELECT tool_name, COUNT(*) AS n
                  FROM usage_events
-                 WHERE occurred_at >= ? AND (user_id = ? OR username = ?)
+                 WHERE occurred_at >= ? AND {self._ADOPTION_USER_MATCH}
                    AND tool_name IS NOT NULL
                  GROUP BY tool_name ORDER BY n DESC, tool_name LIMIT ?""",
             [since, user_id, username, limit],

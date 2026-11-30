@@ -8,6 +8,7 @@ import { useRunStopping, useStopRun } from '../agents-list/runStop'
 import { useAgentProblems, useRunNow } from '../agents-list/useAgentProblems'
 import { openAgentRunDetails } from '../chat/agentPage'
 import { useAgentConversationHost, type AgentConversationHost } from './host'
+import { rememberNoteHint } from '../agents-list/revealHints'
 
 function Problems({
   api,
@@ -52,6 +53,11 @@ function Problems({
     onCovered?.(new Set(coveredKey ? coveredKey.split(',') : []))
   }, [coveredKey, onCovered])
   useEffect(() => () => onCovered?.(new Set()), [onCovered])
+  const remembered = !host.scheduleHint && host.schedulesReady !== false
+  const shown = items.length > 0
+  useEffect(() => {
+    if (remembered) rememberNoteHint(agent.id, shown)
+  }, [remembered, agent.id, shown])
   if (items.length === 0) return null
   return (
     <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-2" style={chatColumn}>
