@@ -372,7 +372,7 @@ export const Transcript = ({
       )
       .filter(Boolean)
       .join('\n\n')
-    const renderAnswer = (shown: ChatMessage, final: boolean) => {
+    const renderAnswer = (shown: ChatMessage, final: boolean, whole?: ChatMessage) => {
       const latest = final && index === lastAnswer
       const answer = (
         <div key={shown.id} data-answer className="tw:empty:hidden">
@@ -423,6 +423,7 @@ export const Transcript = ({
             resultOnly={resultOnly}
             footless={!final}
             copyBefore={final ? copyBefore : ''}
+            whole={whole}
           />
         </div>
       )
@@ -442,7 +443,7 @@ export const Transcript = ({
           piece.kind === 'row' ? (
             <AgentExchangeLine key={piece.row.key} exchange={piece.row} identity={identity} />
           ) : (
-            renderAnswer(piece.message, piece.last)
+            renderAnswer(piece.message, piece.last, piece.whole)
           ),
         )}
       </Fragment>

@@ -20,7 +20,7 @@ export interface Exchange {
 }
 
 export type ExchangePiece =
-  | { kind: 'answer'; message: ChatMessage; last: boolean }
+  | { kind: 'answer'; message: ChatMessage; last: boolean; whole?: ChatMessage }
   | { kind: 'row'; row: Exchange }
 
 export interface ExchangeStep {
@@ -209,9 +209,10 @@ export const exchangePlan = (items: readonly TranscriptItem[]): ExchangeStep[] =
     if (final?.kind === 'answer')
       pieces[lastAnswer] = {
         kind: 'answer',
-        message: {
+        message: { ...message, parts: final.message.parts },
+        whole: {
           ...message,
-          parts: final.message.parts,
+          parts: pieces.flatMap((piece) => (piece.kind === 'answer' ? piece.message.parts : [])),
         },
         last: true,
       }

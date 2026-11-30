@@ -148,6 +148,7 @@ export const AssistantMessage = ({
   resultOnly = false,
   footless = false,
   copyBefore = '',
+  whole,
   viewAsk,
 }: {
   message: ChatMessage
@@ -183,6 +184,7 @@ export const AssistantMessage = ({
   resultOnly?: boolean
   footless?: boolean
   copyBefore?: string
+  whole?: ChatMessage
   viewAsk?: ViewAsk
 }) => {
   const next = useLookNext()
@@ -206,7 +208,8 @@ export const AssistantMessage = ({
     }),
     [chatId, message.id, viewSend, viewFocus, viewBlocked, replyAfter],
   )
-  const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
+  const provenance =
+    live || footless ? null : <AnswerProvenance message={whole ?? message} citations={citations} />
   const all = segmentsOf(message.parts)
   const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(() => {
@@ -542,7 +545,7 @@ export const AssistantMessage = ({
                 ? undefined
                 : COLLAPSE_AFTER_PX
           }
-          footer={provenance && next && !footless ? provenance : undefined}
+          footer={provenance && next ? provenance : undefined}
           actions={
             footless ||
             live ||

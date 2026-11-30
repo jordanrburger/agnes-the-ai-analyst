@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentMessageBody, exchangeMessages, exchangePlan } from './agentExchange'
-import type { MessagePart, ToolPart, TranscriptItem } from './model'
+import type { ChatMessage, MessagePart, ToolPart, TranscriptItem } from './model'
 
 const FRAME =
   'Message from agent "TEAG3109 Probe". Reply with message_agent(to="TEAG3109 Probe") when an answer is expected.'
@@ -95,6 +95,32 @@ describe('exchangePlan', () => {
       assistant('m1', [sent('t1', 'Context?'), query, sent('t2', 'Total is 3')]),
     ])
     expect(shape(plan[1])).toEqual(['row:out', 'answer(last):tool', 'row:out'])
+  })
+
+  it('keeps the files and the evidence of a split answer on its last part', () => {
+    const file = { id: 'f1' } as unknown as NonNullable<ChatMessage['files']>[number]
+    const items = [
+      user('u1', 'total, then tell Billing'),
+      {
+        kind: 'message',
+        message: {
+          id: 'm1',
+          role: 'assistant',
+          files: [file],
+          parts: [
+            { type: 'text', text: 'Total is 3.' },
+            sent('t1', 'Total is 3.'),
+            { type: 'text', text: 'I told Billing.' },
+          ],
+        },
+      } as TranscriptItem,
+    ]
+    const pieces = exchangePlan(items)[1]?.pieces ?? []
+    const answers = pieces.flatMap((piece) => (piece.kind === 'answer' ? [piece] : []))
+    expect(answers.map((piece) => piece.message.files?.length ?? 0)).toEqual([0, 1])
+    expect(answers[1]?.whole?.parts.map((part) => (part.type === 'text' ? part.text : ''))).toEqual(
+      ['Total is 3.', 'I told Billing.'],
+    )
   })
 
   it('leaves a refused message as an ordinary step', () => {
