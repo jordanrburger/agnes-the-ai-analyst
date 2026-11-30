@@ -383,17 +383,21 @@ def _fetching_first(due: list[Any]) -> list[int]:
     return sorted(range(len(due)), key=replays.__getitem__)
 
 
+STOPPED = "refresh_stopped"
+
+
 def _refresh_one(run: Run, query: Any) -> dict:
-    if run.watch is None:
-        return _refresh_entry(run, query)
-    if not run.watch.proceed():
-        return run.failed(
-            Failure(BUSY, "refresh_stopped", "this refresh stopped before these numbers were fetched; refresh again"),
-            Bound("", ""),
-        )
     entry = _refresh_entry(run, query)
-    run.watch.committed(query.name)
+    if run.watch is not None:
+        run.watch.committed(query.name)
     return entry
+
+
+def _stopped(run: Run) -> dict:
+    return run.failed(
+        Failure(BUSY, STOPPED, "this refresh stopped before these numbers were fetched; refresh again"),
+        Bound("", ""),
+    )
 
 
 def _refresh_entry(run: Run, query: Any) -> dict:
@@ -419,7 +423,11 @@ def _refresh_entry(run: Run, query: Any) -> dict:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
         if done is not None and str(done.get("committed_at") or "") >= run.attempt:
             return done
+        if run.watch is not None and not run.watch.proceed():
+            return _stopped(run)
         outcome = _execute(run, query)
+        if outcome[0].get("reason") == STOPPED:
+            return outcome[0]
         if run.watch is not None and not run.watch.holds():
             return run.failed(
                 Failure(CHANGED, "access_changed", "your access changed while these numbers were fetched"),
@@ -545,6 +553,8 @@ def _compute(
         return Failure(UNAVAILABLE, certified_entries.FEATURE_DISABLED, certified_entries.INPUTS_OFF_TEXT)
     try:
         with live.viewer_query_slot(viewer), bq_references.collect_source_bases() as bases:
+            if run.watch is not None and not run.watch.proceed():
+                return Failure(BUSY, STOPPED, "this refresh stopped before these numbers were computed")
             result = live._run(query, viewer, http_request=run.http_request, sql=sql, inputs=fetched.relations)
         rows = [list(row) for row in result.rows]
         entry = {

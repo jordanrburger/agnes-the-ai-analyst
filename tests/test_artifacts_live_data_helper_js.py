@@ -272,29 +272,38 @@ const scenarios = {
     const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
     const first = {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
       snapshots: {a: {columns: ['v'], rows: [['a']]}}};
-    const last = {...running, status: 'done', sequence: 3, completed: ['b'], refused: {}, omitted: [],
-      snapshots: {b: {columns: ['v'], rows: [['b']]}}, refreshed: true, generation: 0};
+    const quiet = {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}};
+    const second = {...running, sequence: 2, completed: ['b'], refused: {}, omitted: [],
+      snapshots: {b: {columns: ['v'], rows: [['b']]}}};
+    const last = {...running, status: 'done', sequence: 3, completed: [], refused: {}, omitted: [],
+      snapshots: {}, refreshed: true, generation: 0};
     routes = {
       'GET /': [MANIFEST],
       'POST /refresh': [[202, running]],
       'GET /a': [[409, {error: 'refresh_required'}]],
       'GET /b': [[409, {error: 'refresh_required'}]],
-      'GET /refresh/r1': [[200, first], [200, last]],
+      'GET /refresh/r1': [[200, first], [200, quiet], [200, second], [200, last]],
     };
     const Agnes = load();
     await settle();
     const got = {};
     let summary = null;
     let progress = 0;
-    Agnes.onData((freshness, reason) => { if (reason === 'progress') { progress += 1; } });
+    let listening = false;
+    const panels = {};
+    Agnes.onData((freshness, reason) => {
+      if (reason === 'progress') { progress += 1; }
+      if (!listening) { return; }
+      ['a', 'b'].forEach(name => Agnes.data(name).then(r => { panels[name] = r.rows; }, () => {}));
+    });
+    listening = true;
     ['a', 'b'].forEach(name => Agnes.data(name).then(r => { got[name] = r.rows; }));
     await settle();
     Agnes.refresh().then(s => { summary = s; });
     await runNext();
     const afterFirst = Object.keys(got);
-    await runNext();
-    await settle();
-    return {afterFirst, a: got.a, b: got.b, progress, status: summary && summary.status, run: summary && summary.run_id,
+    for (let poll = 0; poll < 3; poll++) { await runNext(); await settle(); }
+    return {afterFirst, a: got.a, b: got.b, progress, panels, status: summary && summary.status, run: summary && summary.run_id,
       leaked: summary ? ['snapshots', 'completed'].filter(k => k in summary) : null,
       reads: {a: count('GET /a'), b: count('GET /b')},
       posts: calls.filter(c => c.key === 'POST /refresh').map(c => c.query),
@@ -642,9 +651,10 @@ def test_parallel_cold_panels_share_one_refresh():
     assert progressive["afterFirst"] == ["a"]
     assert progressive["a"] == [["a"]] and progressive["b"] == [["b"]]
     assert progressive["reads"] == {"a": 1, "b": 1}
-    assert progressive["posts"] == ["progressive=1"] and progressive["polls"] == ["after=0", "after=1"]
+    assert progressive["posts"] == ["progressive=1"]
+    assert progressive["polls"] == ["after=0", "after=1", "after=1", "after=2"]
     assert (progressive["status"], progressive["run"], progressive["leaked"]) == ("done", "r1", [])
-    assert progressive["progress"] == 2
+    assert progressive["progress"] == 2 and progressive["panels"] == {"a": [["a"]], "b": [["b"]]}
 
 
 def test_the_token_is_renewed_before_it_expires():

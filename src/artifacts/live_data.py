@@ -1293,7 +1293,7 @@ class LiveDataService:
                     else certified_input_live.cached(self, artifact, manifest, viewer)
                 )
         batch = None
-        if fetch_plan is not None:
+        if fetch_plan is not None and (watch is None or watch.proceed()):
             from src.artifacts import fetch_live
 
             from src.refresh_auth_cache import refresh_scope
@@ -1569,18 +1569,20 @@ class LiveDataService:
         viewer_id: str,
         busy: Callable[[Any, _ViewerQueryBusy], dict[str, Any]],
         publish: Callable[..., dict[str, Any]] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[Any]:
         per_reader, _ = _viewer_query_concurrency()
         wait_s = max(0, int(self.limits.get("query_timeout_s", 60)))
 
-        def ran(query: Any) -> dict[str, Any]:
+        def ran(query: Any, ready: Callable[[], bool] | None = None) -> dict[str, Any] | None:
             try:
                 with _VIEWER_QUERY_SLOTS.hold(viewer_id, _viewer_query_concurrency, wait_s):
+                    if ready is not None and not ready():
+                        return None
                     return run(query)
             except _ViewerQueryBusy as exc:
                 return busy(query, exc)
 
-        def held(query: Any) -> dict[str, Any]:
+        def held(query: Any) -> dict[str, Any] | None:
             return ran(query) if publish is None else publish(query, ran)
 
         workers = min(len(queries), per_reader)
@@ -1593,7 +1595,7 @@ class LiveDataService:
     def _publish_viewer_entry(
         self,
         query: Any,
-        ran: Callable[[Any], dict[str, Any]],
+        ran: Callable[..., dict[str, Any] | None],
         *,
         artifact: dict,
         manifest: Manifest,
@@ -1607,23 +1609,29 @@ class LiveDataService:
         enforcement_mode: str,
         ttl_s: int,
     ) -> dict[str, Any]:
-        if not watch.proceed():
+        entry = ran(query, watch.proceed)
+        if entry is None:
             prior = previous.get(query.name)
             kept = prior if certified_entries.carryable(query, prior) else None
             return _viewer_carry_forward(kept, prior_refreshed_at, _RUN_STOPPED, attempt)
-        entry = ran(query)
         if not watch.holds():
             return entry
         key = self._viewer_cache_key(artifact, viewer)
         with certified_entries.run_scope(), _viewer_cache_reachable(), self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
             current = self._viewer_entry_at(key) or {}
-            stamp = str(current.get("refreshed_at") or "")
-            if stamp > attempt:
+            newest = max(str(current.get("refreshed_at") or ""), str(current.get("progressive_attempt") or ""))
+            if newest > attempt:
                 return entry
+            base = (current.get("results") or {}) if current.get("enforcement_mode") == enforcement_mode else {}
             checked = self._recheck_viewer(conn, manifest, {query.name: entry}, previous, prior_refreshed_at, attempt)
+            referenced = {
+                str(stored["result_id"])
+                for name, stored in base.items()
+                if name != query.name and isinstance(stored, dict) and stored.get("result_id")
+            }
             with lock:
-                protected = frozenset(published.values())
+                protected = frozenset(published.values()) | referenced
             entry = self._retain_viewer_results(
                 conn,
                 artifact=artifact,
@@ -1635,11 +1643,11 @@ class LiveDataService:
                 prior_refreshed_at=prior_refreshed_at,
                 protected=protected,
             )[query.name]
-            mine = (current.get("results") or {}) if stamp == attempt else {}
             payload = {
-                "refreshed_at": attempt,
+                "refreshed_at": current.get("refreshed_at") if base else None,
+                "progressive_attempt": attempt,
                 "enforcement_mode": enforcement_mode,
-                "results": {**mine, query.name: _catalog_entry(entry)},
+                "results": {**base, query.name: _catalog_entry(entry)},
             }
             self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
         if entry.get("result_id") and not entry.get("error") and entry.get("binding"):

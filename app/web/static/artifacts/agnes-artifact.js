@@ -70,7 +70,7 @@
   var timer = null;
   var pollSeconds = 0;
   var refreshing = null;         /* the ONE refresh in flight, see Agnes.refresh */
-  var pass = null;               /* what that refresh has delivered so far, per entry */
+  var pass = null;
   var renewing = null;           /* the ONE token renewal in flight */
   var renewTimer = null;
   var renewAt = 0;               /* Date.now() after which the token is renewed first */
@@ -786,12 +786,13 @@
     var seed = takeSeed(name);
     if (seed && delivering) { delivering[name] = seed; }
     if (seed) { return seedRead(seed, name); }
-    if (pass && pass.progressive && !pass.done[name]) {
+    if (pass && pass.progressive) {
       var kept = cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
       if (kept && !(kept.body.verification && seedLapsed(kept))) {
         return { promise: Promise.resolve(copyBody(kept.body)), at: kept.at };
       }
-      if (pass.cold[name]) { return { promise: Promise.reject(notYetRun()), at: 0 }; }
+      if (pass.done[name] && pass.delivered[name]) { return seedRead(pass.delivered[name], name); }
+      if (!pass.done[name] && pass.cold[name]) { return { promise: Promise.reject(notYetRun()), at: 0 }; }
     }
     return { promise: readRows(name), at: 0 };
   }
