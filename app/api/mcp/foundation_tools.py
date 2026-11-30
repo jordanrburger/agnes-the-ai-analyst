@@ -13654,7 +13654,10 @@ def register_foundation_tools(
         result is the newer of two things: the newest finished run of that kind,
         whoever started it (``source`` job, with its ``job_id``), and a scheduler
         call that failed to queue it at all (``source`` scheduler, a dispatch
-        failure such as an unreachable app or an HTTP error).
+        failure such as an unreachable app or an HTTP error). A job of that kind
+        that has been due for more than an hour with no worker claiming it
+        overrides the result as failed (``source`` job, no ``job_id``, ``at``
+        when it became due), and counts as a failure at that time.
         ``reported`` is false until the scheduler has
         written its status where the app can read it; ``stale`` is true when it
         has not reported for more than 5 minutes.

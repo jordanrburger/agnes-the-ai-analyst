@@ -6,4 +6,4 @@
   enqueue-only admin runs.
 - **Built-in jobs shows a job no worker picks up.** When a job of a built-in row's kind has been due for more than an
   hour and no worker has claimed it, Admin › Service workflows › Built-in jobs and `agnes admin jobs scheduled` show
-  the row as failed with the time it was queued, instead of the last finished run.
+  the row as failed with the time the job became due, instead of the last finished run.

@@ -1248,8 +1248,9 @@ other enqueue-only admin runs. A job nobody claims stays `queued`. Once a job of
 a built-in row's kind has been due for more than an hour without a worker
 claiming it, Built-in jobs (Admin › Service workflows, `agnes admin jobs
 scheduled`, `GET /api/admin/scheduler/jobs`) shows that row's last result as
-failed, "queued since … and no worker has picked it up", instead of the last
-finished run.
+failed, "due since … and no worker has picked it up", instead of the last
+finished run. The time is when the job became due: when it was queued, or for a
+retry, when its backoff ended.
 
 `GET /api/admin/knowledge-packaging/status` (`agnes admin knowledge packaging
 status`) reports the last run's outcome — including

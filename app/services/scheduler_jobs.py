@@ -117,7 +117,7 @@ def _unclaimed(kinds: list[str], now: datetime) -> dict[str, dict[str, Any]]:
             waiting[kind] = {
                 "state": "failed",
                 "at": since,
-                "error": f"queued since {since.isoformat(timespec='seconds')} and no worker has picked it up",
+                "error": f"due since {since.isoformat(timespec='seconds')} and no worker has picked it up",
                 "source": "job",
             }
     return waiting
@@ -190,7 +190,7 @@ def scheduler_jobs(user_id: str | None, *, now: datetime | None = None) -> dict[
             last_result = waiting or _newest(
                 _job(jobs.get("last")), call if call and call["state"] == "failed" else None
             )
-            last_failure = waiting or _newest(_job(jobs.get("failed")), call_failure)
+            last_failure = _newest(_job(jobs.get("failed")), call_failure, waiting)
         else:
             last_result = call
             last_failure = call_failure
