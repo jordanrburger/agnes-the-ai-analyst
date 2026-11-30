@@ -818,10 +818,11 @@ def _rerank_top(
         log.info("collections: re-ranking skipped: %s", exc)
         return top
     order = sorted(range(len(head)), key=lambda i: (-relevance[i], i))
+    chunks = [head[i][1] for i in order] + [chunk for _score, chunk in tail]
     ranked: list[tuple[float, dict[str, Any]]] = []
-    for (score, _chunk), i in zip(head, order, strict=True):
-        ranked.append((min(score, ranked[-1][0] - _RERANK_SCORE_STEP) if ranked else score, head[i][1]))
-    return ranked + tail
+    for (score, _chunk), chunk in zip(top, chunks, strict=True):
+        ranked.append((min(score, ranked[-1][0] - _RERANK_SCORE_STEP) if ranked else score, chunk))
+    return ranked
 
 
 def _search_with_meta(

@@ -1022,3 +1022,14 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
     pair = search(collection_scope([tied]), query, k=2)
     assert [h["ordinal"] for h in pair] == [1, 0]
     assert pair[0]["score"] > pair[1]["score"]
+
+    rerank_endpoint["settings"][("reranker", "top_n")] = 2
+    rerank_endpoint.update(favour="gamma")
+    triple = _seed(
+        "rerank-tail",
+        [{"ordinal": n, "text": f"invoice payment terms {word}"} for n, word in enumerate(("alpha", "beta", "gamma"))],
+    )
+    rows = search(collection_scope([triple]), query, k=3)
+    scores = [h["score"] for h in rows]
+    assert len(rows) == 3
+    assert scores == sorted(set(scores), reverse=True)
