@@ -2590,6 +2590,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.duplicate": AuditEvent(
         "agent.duplicate", "mutation", "A user made their own copy of an agent profile they can use."
     ),
+    "agent.template_applied": AuditEvent(
+        "agent.template_applied",
+        "mutation",
+        "The owner gave an agent a template's content; its suggested data and schedule became a proposal.",
+    ),
     "agent_template.edit": AuditEvent(
         "agent_template.edit", "mutation", "An owner edited an agent template's name, description or content."
     ),

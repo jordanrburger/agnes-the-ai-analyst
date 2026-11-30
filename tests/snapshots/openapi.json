@@ -12872,6 +12872,21 @@
         "title": "AppliedRequest",
         "type": "object"
       },
+      "ApplyTemplateRequest": {
+        "properties": {
+          "template_id": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Template Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_id"
+        ],
+        "title": "ApplyTemplateRequest",
+        "type": "object"
+      },
       "ApprovalBlock": {
         "properties": {
           "admin_override": {
@@ -51096,7 +51111,10 @@
           "created_via": {
             "anyOf": [
               {
-                "const": "builder",
+                "enum": [
+                  "builder",
+                  "agents_plus"
+                ],
                 "type": "string"
               },
               {
@@ -165621,6 +165639,35 @@
         "title": "TelemetryTestResult",
         "type": "object"
       },
+      "TemplateAppliedOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied",
+            "type": "array"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateProposal"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "applied",
+          "proposals"
+        ],
+        "title": "TemplateAppliedOut",
+        "type": "object"
+      },
       "TemplateFields": {
         "properties": {
           "data_gaps": {
@@ -165767,6 +165814,33 @@
           "content"
         ],
         "title": "TemplatePreviewRequest",
+        "type": "object"
+      },
+      "TemplateProposal": {
+        "properties": {
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "settings",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "fields"
+        ],
+        "title": "TemplateProposal",
         "type": "object"
       },
       "TemplatePutRequest": {
@@ -187699,7 +187773,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.48.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -307539,6 +307613,81 @@
           }
         },
         "summary": "List Agent Action Tools",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/apply-template": {
+      "post": {
+        "description": "Give an agent you own a template's content: its role, instructions, tone and greeting, and its name while the agent is still called New agent. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings proposal the owner confirms with Apply change on the card in the agent's conversation. From a chat only the owner's own live turn may do this (`403 human_turn_required`), and `self` names the agent of that chat. `404 agent_not_found` for an agent you do not own, `404 template_not_found` for a template you cannot read.",
+        "operationId": "apply_agent_template_api_v1_agents__agent_id__apply_template_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyTemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateAppliedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Agent Template",
         "tags": [
           "agents"
         ]

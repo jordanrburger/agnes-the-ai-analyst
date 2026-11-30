@@ -516,6 +516,30 @@ def save_agent_template(
     typer.echo(f"Saved template {item['name']} ({item['id']}) as {item['access']}")
 
 
+@agent_app.command("apply-template", rich_help_panel=_SECTION_TEMPLATES)
+def apply_agent_template(
+    slug: str = typer.Argument(..., help="Agent slug or id"),
+    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Give an agent you own a template's role, instructions, tone and greeting.
+
+    The template's suggested data and schedule are never applied: they become one
+    settings change waiting for you (`agnes agent settings-change list --status pending`).
+    """
+    agent_id = slug if _is_uuid(slug) else _resolve_agent(slug)["id"]
+    resp = api_post(f"/api/v1/agents/{_segment(agent_id, 'agent')}/apply-template", json={"template_id": template_id})
+    if resp.status_code != 200:
+        _fail(resp)
+    item = resp.json()
+    if as_json:
+        typer.echo(json.dumps(item, indent=2))
+        return
+    typer.echo(f"Set: {', '.join(item['applied']) or 'nothing new'}")
+    for proposal in item["proposals"]:
+        typer.echo(f"Waiting for you: {', '.join(proposal['fields'])} (settings change {proposal['id']})")
+
+
 _LEFT_OUT_NOUN = {
     "data_package": ("data package", "data packages"),
     "memory_domain": ("memory domain", "memory domains"),

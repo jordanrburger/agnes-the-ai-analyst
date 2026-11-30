@@ -706,6 +706,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/connection-access-requests": "connection.access_request.create",
     "PATCH /api/admin/connection-access-requests/{request_id}": "connection.access_request.decide",
     "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
+    "POST /api/v1/agents/{agent_id}/apply-template": "agent.template_applied",
     "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
     "PATCH /api/v1/agent-templates/{template_id}": "agent_template.edit",
     "POST /api/v1/agent-templates/{template_id}/update-from-agent": "agent_template.update_from_agent",

@@ -1288,6 +1288,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_task_start",
     "create_agent_from_conversation",
     "agent_creation_undo",
+    "agent_template_apply",
     "agent_settings_update",
     "agent_settings_undo",
     "agent_settings_withdraw",
@@ -2275,6 +2276,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_builder_propose",
         "agent_schedule_propose",
         "agent_creation_undo",
+        "agent_template_apply",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_withdraw",
@@ -3166,6 +3168,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
             (
                 "create_agent_from_conversation",
                 "agent_creation_undo",
+                "agent_template_apply",
                 "agent_settings_update",
                 "agent_settings_undo",
                 "agent_settings_withdraw",
@@ -6101,6 +6104,27 @@ def register_foundation_tools(
         )
         if status == 200:
             return {"status": "undone", **data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=False)
+    async def agent_template_apply(template_id: str, agent_id: str = "") -> dict:
+        """Start an agent from a template, when the person picks a template for it ("Start from the Weekly KPI digest template"): the agent gets the template's role, instructions, tone and greeting, and its name while it is still called New agent. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings card the person confirms with Apply change. Works only for an agent the person owns, in their own live turn.
+
+        Args:
+            template_id: The template's id, from ``agent_templates_list`` (a built-in one starts with ``builtin:``).
+            agent_id: The agent to give the template; empty means the agent of this chat.
+
+        Returns ``{agent_id, applied, proposals}``: the fields set and the proposals (``id``, ``fields``) waiting for the person. Tell the person what was set and that the card holds the rest.
+        Mirrors ``POST /api/v1/agents/{agent_id}/apply-template`` and ``agnes agent template apply``.
+        """
+        target = _path_segment(agent_id) if agent_id.strip() else "self"
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/agents/{target}/apply-template", json_body={"template_id": template_id}
+        )
+        if status == 200:
+            return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}

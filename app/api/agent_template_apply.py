@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Literal
+
+import duckdb
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from app.auth.dependencies import _get_db, require_person_or_their_agent_surface
+from src.repositories import agents_repo, chat_session_repo, users_repo
+
+router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
+
+CONTENT_FIELDS = ("role", "instructions", "tone", "greeting")
+
+
+class ApplyTemplateRequest(BaseModel):
+    template_id: str = Field(min_length=1, max_length=300)
+
+
+class TemplateProposal(BaseModel):
+    kind: Literal["settings"]
+    id: str
+    fields: list[str]
+
+
+class TemplateAppliedOut(BaseModel):
+    agent_id: str
+    applied: list[str]
+    proposals: list[TemplateProposal]
+
+
+def _err(status: int, code: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code})
+
+
+def _chat_session(request: Request) -> str | None:
+    state = getattr(request, "state", None)
+    payload = getattr(state, "token_payload", None) or {}
+    return getattr(state, "chat_session_id", None) or payload.get("chat_session_id") or None
+
+
+def apply_template(
+    agent: dict[str, Any], template_id: str, owner: dict[str, Any], conn: Any, session_id: str | None = None
+) -> dict[str, Any]:
+    from app.api.agent_settings_changes import AgentSettingsPatch, current_settings, plan_patch, propose_change
+    from app.api.agents_admin import UpdateAgentRequest, _plain_agent_name, update_agent
+    from app.api.agents_builder_shared import _template_prefill
+    from src.agent_chat_setup.names import is_placeholder_name
+
+    prefill = _template_prefill(template_id, owner)
+    content = {key: prefill[key] for key in CONTENT_FIELDS if prefill.get(key)}
+    title = _plain_agent_name(prefill.get("name", ""))
+    if title and is_placeholder_name(agent.get("name")):
+        content["name"] = title
+    if content:
+        asyncio.run(update_agent(str(agent["id"]), UpdateAgentRequest(**content), owner, conn))
+    agent = agents_repo().get_by_id(str(agent["id"])) or agent
+    current = current_settings(agent, str(owner["id"]))
+    suggested: dict[str, Any] = {}
+    wanted = [item for item in prefill.get("knowledge") or [] if item not in current["knowledge"]]
+    if wanted:
+        suggested["knowledge"] = [*current["knowledge"], *wanted]
+    schedule = prefill.get("suggested_schedule")
+    held = current["schedules"]
+    if schedule and title and not any(row["name"] == title for row in held):
+        suggested["schedules"] = [
+            *(
+                {
+                    "name": row["name"],
+                    "schedule_local": row["schedule"],
+                    "prompt": row["prompt"],
+                    "enabled": row["enabled"],
+                }
+                for row in held
+            ),
+            {"name": title, "schedule_local": schedule["cadence"], "prompt": schedule["prompt"], "enabled": True},
+        ]
+        suggested["timezone"] = "UTC"
+    proposals: list[dict[str, Any]] = []
+    if suggested:
+        values, _ = plan_patch(AgentSettingsPatch(**suggested), current, owner, agent)
+        if [key for key in values if not key.startswith("_")]:
+            values["_note"] = f"The {title or 'template'} template suggests these."
+            row = propose_change(
+                agent=agent, owner_id=str(owner["id"]), session_id=None, values=values, current=current
+            )
+            proposals.append(
+                {"kind": "settings", "id": str(row["id"]), "fields": sorted(k for k in values if not k.startswith("_"))}
+            )
+    return {"agent_id": str(agent["id"]), "applied": list(content), "proposals": proposals}
+
+
+@router.post("/{agent_id}/apply-template", response_model=TemplateAppliedOut)
+def apply_agent_template(
+    agent_id: str,
+    body: ApplyTemplateRequest,
+    request: Request,
+    user: dict = Depends(require_person_or_their_agent_surface),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict[str, Any]:
+    """Give an agent you own a template's content: its role, instructions, tone and greeting, and its name while the agent is still called New agent. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings proposal the owner confirms with Apply change on the card in the agent's conversation. From a chat only the owner's own live turn may do this (`403 human_turn_required`), and `self` names the agent of that chat. `404 agent_not_found` for an agent you do not own, `404 template_not_found` for a template you cannot read."""
+    from app.api.agent_settings_changes import _human_turn
+
+    owner = users_repo().get_by_id(str(user["id"]))
+    session_id = _chat_session(request)
+    if agent_id == "self" and session_id:
+        agent_id = str(getattr(chat_session_repo().get_session(session_id), "agent_id", None) or "")
+    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    if (
+        owner is None
+        or agent is None
+        or agent.get("deleted_at") is not None
+        or str(agent.get("owner_user_id")) != str(owner["id"])
+    ):
+        raise _err(404, "agent_not_found")
+    if session_id and not _human_turn(session_id, owner):
+        raise _err(403, "human_turn_required")
+    return apply_template(agent, body.template_id, owner, conn, session_id)

@@ -500,6 +500,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-templates": ("agent templates", "agent_templates_list"),
     "/api/v1/agents/{agent_id}/template": ("agent save-template", "agent_save_template"),
     "/api/v1/agents/{agent_id}/duplicate": ("agent duplicate", "agent_duplicate"),
+    "/api/v1/agents/{agent_id}/apply-template": ("agent apply-template", "agent_template_apply"),
     "/api/v1/agent-templates/{template_id}": ("agent edit-template", "agent_template_edit"),
     "/api/v1/agent-templates/{template_id}/update-from-agent": (
         "agent update-template",
