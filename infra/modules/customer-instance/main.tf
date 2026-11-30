@@ -382,8 +382,7 @@ locals {
   # for every VM, mirroring its historical `var.data_source` env behavior.
   instance_data_source_map = var.data_source != "" ? { type = var.data_source } : {}
   instance_features_seed = {
-    better_search  = true
-    bge_m3_default = true
+    better_search = true
   }
   # Assemble the top-level YAML map, dropping empty sub-blocks: `instance:` gets
   # the scalar branding keys plus custom_scripts (verbatim); `theme:` gets the
