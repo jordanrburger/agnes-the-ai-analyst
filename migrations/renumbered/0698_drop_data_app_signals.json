@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0698_agent_flags"
+    "0698_agent_flags",
+    "0699_upload_collection_labels"
   ],
-  "stamp": "0699_drop_data_app_signals"
+  "stamp": "0700_drop_data_app_signals"
 }
