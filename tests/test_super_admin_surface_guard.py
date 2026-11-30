@@ -204,6 +204,7 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/data_apps.py:_trash_visible_to": "decides who sees a trashed app's row; admin_reach is the elevation-aware check",
     "app/api/data_apps.py:restore_data_app": "owner or admin write, no content returned",
     "app/api/data_apps_identity.py:plan_identity_change": "only an admin binds an app the caller already edits to a service account; no content returned",
+    "app/api/data_apps_notifications.py:_sender": "an admin sends or closes a notification of an app; it only writes to the owner's Inbox and returns no content",
     "app/api/data_apps_tables.py:delete_data_app_table": "purge of an orphaned table, no content returned",
     "app/api/data_apps_tables.py:_packages_visible_to": "package names in an error",
     "app/artifacts/access.py:admin_level_narrowed": "only picks the wording of a refusal, grants nothing",
