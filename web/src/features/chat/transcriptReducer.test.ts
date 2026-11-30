@@ -488,6 +488,20 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
+  it('marks an answer that arrives finished in one frame as arrived live', () => {
+    const [answer] = messages(
+      run([
+        frame({
+          type: 'assistant_message',
+          content: 'Made it',
+          parts: [{ type: 'text', text: 'Made it' }],
+        }),
+      ]),
+    )
+    expect(answer?.streaming).toBe(false)
+    expect(answer?.arrivedLive).toBe(true)
+  })
+
   it('shows a question another tab sent, and does not repeat the one this tab sent', () => {
     const other = run([
       frame({
@@ -667,6 +681,9 @@ describe('transcript reducer', () => {
       frame({ type: 'activity', kind: 'thinking' }),
     ])
     expect(deciding.activity).toEqual({ kind: 'reaction', tool: null, emoji: '👎' })
+    const dropped = run([frame({ type: 'activity', kind: 'reaction', emoji: null })], deciding)
+    expect(dropped.activity).toBeNull()
+    expect(dropped.turnInFlight).toBe(false)
     const state = run(
       [
         frame({ type: 'assistant_message', content: '', parts: [], turn_id: 'b' }),

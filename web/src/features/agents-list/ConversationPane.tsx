@@ -16,6 +16,7 @@ import type { Bootstrap } from '../../bootstrap'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
+import type { ScheduleHint } from './revealHints'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
 import { BackToAgents } from '../chat/ThreadHeader'
 import { StateView } from '../../patterns'
@@ -41,6 +42,7 @@ const NO_SCHEDULES: readonly ScheduleRow[] = []
 export interface ConversationContext {
   agent: AgentIndexRow
   schedules: readonly ScheduleRow[]
+  scheduleHint?: ScheduleHint | null
   topicsVersion: number
   schedulesReady?: boolean
 }
@@ -68,6 +70,7 @@ export interface ConversationPaneProps {
   onSession?: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts?: (conversation: PanelConversation) => void
   onHistoryPainted?: () => void
+  onRevealed?: () => void
   fileAction?: FileRequest | null
   connectionPick?: number
   onConnectionsChanged?: () => void
@@ -105,6 +108,7 @@ interface PaneLink {
   session: (key: string, sessionId: string | null, pinned: boolean, picked?: boolean) => void
   artifacts: (key: string, conversation: PanelConversation) => void
   painted: (key: string) => void
+  revealed: (key: string) => void
   connectionAvailable: (key: string, agentId: string, available: boolean) => void
   connectionsChanged: (key: string, agentId: string | null) => void
   schedulesChanged: (key: string, agentId: string) => void
@@ -195,6 +199,9 @@ const KeptConversation = memo(function KeptConversation({
     rememberHeaderMeta([entry.agentRef, ...(agentId ? [agentId] : [])], has)
   }, [revealed, ready, active, entry.agentRef, agentId])
   useEffect(() => {
+    if (revealed) link.revealed(key)
+  }, [revealed, link, key])
+  useEffect(() => {
     if (revealed) return
     const timer = window.setTimeout(() => setRevealed(true), REVEAL_HOLD_MS)
     return () => window.clearTimeout(timer)
@@ -245,8 +252,11 @@ const KeptConversation = memo(function KeptConversation({
     () => ({
       ...callbacks,
       active,
+      revealed,
       agent: view?.agent ?? null,
       schedules: view?.schedules ?? NO_SCHEDULES,
+      scheduleHint: view?.scheduleHint ?? null,
+      schedulesReady: view?.schedulesReady ?? true,
       topicsVersion: view?.topicsVersion ?? 0,
       panelOpen,
       showRun,
@@ -255,7 +265,18 @@ const KeptConversation = memo(function KeptConversation({
       actions,
       onBack,
     }),
-    [callbacks, active, view, panelOpen, showRun, fileAction, connectionPick, actions, onBack],
+    [
+      callbacks,
+      active,
+      revealed,
+      view,
+      panelOpen,
+      showRun,
+      fileAction,
+      connectionPick,
+      actions,
+      onBack,
+    ],
   )
   return (
     <div
@@ -382,6 +403,9 @@ export function ConversationPane(props: ConversationPaneProps) {
       painted: (key) => {
         if (live(key)) latest.current.onHistoryPainted?.()
       },
+      revealed: (key) => {
+        if (live(key)) latest.current.onRevealed?.()
+      },
       connectionAvailable: (key, agent, available) => {
         remember(key, { connection: { agentId: agent, available } })
         if (live(key) && ours(agent)) latest.current.onConnectionAvailable?.(available)
@@ -490,17 +514,19 @@ export function ConversationPane(props: ConversationPaneProps) {
   const viewSchedules = context?.schedules
   const viewTopics = context?.topicsVersion ?? 0
   const viewReady = context?.schedulesReady ?? true
+  const viewHint = context?.scheduleHint ?? null
   const view = useMemo<ConversationContext | null>(
     () =>
       viewAgent && viewSchedules
         ? {
             agent: viewAgent,
             schedules: viewSchedules,
+            scheduleHint: viewHint,
             topicsVersion: viewTopics,
             schedulesReady: viewReady,
           }
         : null,
-    [viewAgent, viewSchedules, viewTopics, viewReady],
+    [viewAgent, viewSchedules, viewHint, viewTopics, viewReady],
   )
   const viewFor = (entry: Kept): ConversationContext | null =>
     view && (view.agent.id === entry.agentRef || view.agent.slug === entry.agentRef) ? view : null

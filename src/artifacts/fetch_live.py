@@ -171,6 +171,7 @@ class Failure:
     message: str
     source: str | None = None
     source_id: str | None = None
+    detail: str | None = None
 
     @property
     def authorization(self) -> bool:
@@ -779,12 +780,16 @@ def reader_fields(result: dict) -> dict[str, Any]:
     if "completeness" not in result and result.get("over") != OVER_FETCHES:
         return {}
     completeness = result.get("completeness") if isinstance(result.get("completeness"), dict) else None
+    attempt = result.get("attempt") if isinstance(result.get("attempt"), dict) else None
     out: dict[str, Any] = {
         **({"over": OVER_FETCHES} if result.get("over") == OVER_FETCHES else {}),
-        "complete": bool(completeness and completeness.get("complete")) and not result.get("error"),
+        "complete": bool(completeness and completeness.get("complete"))
+        and (attempt is not None or not result.get("error")),
         "completeness": completeness,
         "stale": bool(result.get("stale")),
         "run_date": result.get("run_date"),
+        **({"as_of": result["as_of"]} if result.get("as_of") else {}),
+        **({"attempt": attempt} if attempt is not None else {}),
     }
     kind = result.get("state")
     if kind in REFUSAL_KINDS:

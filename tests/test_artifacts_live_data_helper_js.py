@@ -221,6 +221,68 @@ const scenarios = {
     return {a: a.rows, b: b.rows, a2: a2.rows, b2: b2.rows, first, reads, after: calls.filter(c => c.key === 'POST /refresh').length};
   },
 
+  async refresh_on_open() {
+    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
+      {name: 'a', own_sign_in: true, refreshed_at: '1969-12-31T23:59:00+00:00', as_of: '1969-12-31T23:58:00+00:00',
+        run_date: '1969-12-31'},
+      {name: 'b', own_sign_in: true, refreshed_at: null}]};
+    routes = {
+      'GET /': [[200, kept], [200, {...kept, can_refresh: false}]],
+      'GET /a': [[200, {columns: ['v'], rows: [['old']]}]],
+      'GET /b': [[409, {error: 'refresh_required'}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['new']]}, b: {columns: ['v'], rows: [['b']]}}}]],
+    };
+    let open;
+    let asked = 0;
+    const gate = new Promise(r => { open = r; });
+    const gated = async (url, init) => {
+      if (init.method === 'POST' && url.split('?')[0].endsWith('/refresh')) { asked += 1; await gate; }
+      return fetch(url, init);
+    };
+    load({fetch: gated});
+    const Agnes = window.Agnes;
+    const shown = {};
+    Agnes.onData(() => { Agnes.data('a').then(r => { shown.a = r.rows[0][0]; }); });
+    await settle();
+    await runNext();
+    const fresh = Agnes.freshness();
+    const during = {a: shown.a, refreshing: fresh.refreshing, asked};
+    let cold = null;
+    Agnes.data('b').then(r => { cold = r.rows[0][0]; });
+    await settle();
+    const joined = asked;
+    open();
+    await settle();
+    await settle();
+    const firstRead = calls.findIndex(c => c.key === 'GET /a');
+    return {during, oldest: fresh.oldest_as_of, due: fresh.as_of_due, notComputed: fresh.not_computed, joined, total: asked,
+      after: shown.a, cold, readFirst: firstRead >= 0 && firstRead < calls.findIndex(c => c.key === 'POST /refresh')};
+  },
+
+  async late_read_after_open_refresh() {
+    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
+      {name: 'a', own_sign_in: true, refreshed_at: '1969-12-31T23:59:00+00:00'}]};
+    let release;
+    const deferred = new Promise(r => { release = r; });
+    routes = {
+      'GET /': [[200, kept], [200, {...kept, can_refresh: false}]],
+      'GET /a': [['defer', deferred]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['new']], verification: {status: 'unverified', reason: 'new'}}}}]],
+    };
+    const Agnes = load();
+    const painted = [];
+    Agnes.onData(() => { Agnes.data('a').then(r => { painted.push(r.rows[0][0]); }); });
+    await settle();
+    await runNext();
+    await settle();
+    release([200, {columns: ['v'], rows: [['old']], verification: {status: 'unverified', reason: 'old'}}]);
+    await settle();
+    const kept_ = await Agnes.verification('a');
+    return {painted, cached: kept_ && kept_.reason, reads: count('GET /a'), refreshes: count('POST /refresh')};
+  },
+
   async refresh_seeds_rows() {
     routes = {
       'GET /': [MANIFEST],
@@ -744,6 +806,14 @@ def _run(scenario: str) -> dict:
 
 
 def test_parallel_cold_panels_share_one_refresh():
+    kept = _run("refresh_on_open")
+    assert kept["during"] == {"a": "old", "refreshing": True, "asked": 1}
+    assert kept["oldest"] == "1969-12-31T23:58:00+00:00" and kept["due"] is True and kept["notComputed"] == ["b"]
+    assert kept["joined"] == kept["total"] == 1 and kept["readFirst"] is True
+    assert kept["after"] == "new" and kept["cold"] == "b"
+    late = _run("late_read_after_open_refresh")
+    assert late == {"painted": ["new", "new"], "cached": "new", "reads": 1, "refreshes": 1}
+
     result = _run("parallel_cold_panels")
     assert result["a"] == result["a2"] == [["a"]] and result["b"] == result["b2"] == [["b"]]
     assert result["first"] == 1
@@ -770,7 +840,7 @@ def test_parallel_cold_panels_share_one_refresh():
     assert selective["warmReads"] == [1, 1] and selective["progressive"] == ["progressive=1"]
 
     late = _run("a_late_read_never_replaces_a_delivered_entry")
-    assert (late["early"], late["listened"], late["later"], late["reads"]) == ([["old"]], [["new"]], [["new"]], 1)
+    assert (late["early"], late["listened"], late["later"], late["reads"]) == ([["new"]], [["new"]], [["new"]], 1)
 
     kept = _run("kpi_value_outlasts_the_still_running_timer")
     assert kept["shown"] == kept["after"] == "42" and kept["elapsed"] >= 15000

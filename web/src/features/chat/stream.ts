@@ -141,6 +141,7 @@ export interface StreamDeps {
   onTurn: (inFlight: boolean) => void
   onConnected: (inFlight: boolean) => void
   onReadOnly: (message: string) => void
+  waitForServer?: () => Promise<void>
 }
 
 export type CloseAction =
@@ -219,8 +220,14 @@ export const createChatStream = (deps: StreamDeps) => {
   let reopening: Promise<boolean> | null = null
   let resolveReopening: ((ok: boolean) => void) | null = null
   let stopTimer: ReturnType<typeof setTimeout> | null = null
-  let quiesce: { startedAt: number; attempt: number } | null = null
-  let restart: { startedAt: number; attempt: number } | null = null
+  let quiesce: {
+    startedAt: number
+    attempt: number
+    outlasted?: boolean
+    upgrade?: boolean
+  } | null = null
+  let restart: { startedAt: number; attempt: number; outlasted?: boolean } | null = null
+  let outlasting: number | null = null
   let runnerRecovery: 'waiting' | 'expired' | null = null
   let runnerRecoveryTimer: ReturnType<typeof setTimeout> | null = null
   let readOnly = false
@@ -361,11 +368,32 @@ export const createChatStream = (deps: StreamDeps) => {
     handleClose(current.chatId, ABNORMAL_CLOSE, '')
   }
 
+  const outlastOutage = (id: string, again: () => void): boolean => {
+    if (!deps.waitForServer) return false
+    if (outlasting === gen) return true
+    const at = gen
+    outlasting = at
+    void deps.waitForServer().then(() => {
+      if (outlasting === at) outlasting = null
+      if (at !== gen || chatId !== id || live) return
+      again()
+    })
+    return true
+  }
+
   const scheduleRestartReconnect = (id: string) => {
     const now = Date.now()
     restart = restart ?? { startedAt: now, attempt: 0 }
     const delay = restartReconnectDelay(restart.startedAt, now, restart.attempt)
     if (delay === null) {
+      if (
+        !restart.outlasted &&
+        outlastOutage(id, () => {
+          restart = { startedAt: Date.now(), attempt: 0, outlasted: true }
+          scheduleRestartReconnect(id)
+        })
+      )
+        return
       restart = null
       giveUp()
       return
@@ -398,8 +426,18 @@ export const createChatStream = (deps: StreamDeps) => {
   const scheduleQuiesce = (id: string, reason: string) => {
     const now = Date.now()
     quiesce = quiesce ?? { startedAt: now, attempt: 0 }
+    if (reason === 'server_upgrading') quiesce.upgrade = true
     const delay = quiesceDelay(quiesce.startedAt, now, quiesce.attempt)
     if (delay === null) {
+      if (
+        quiesce.upgrade === true &&
+        !quiesce.outlasted &&
+        outlastOutage(id, () => {
+          quiesce = { startedAt: Date.now(), attempt: 0, outlasted: true, upgrade: true }
+          scheduleQuiesce(id, reason)
+        })
+      )
+        return
       quiesce = null
       giveUp()
       return

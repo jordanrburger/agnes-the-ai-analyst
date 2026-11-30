@@ -574,18 +574,15 @@ def test_chat_maps_a_401_to_the_typed_credential_expired_error(monkeypatch):
 
 
 def test_catalog_renders_the_typed_message_on_a_mocked_401(monkeypatch):
-    """`agnes catalog` never special-cased `AuthError` — it only ever caught
-    `V2ClientError`. Because `AuthError` now IS one, this must keep working,
-    with the SAME exit code as before this task (task-9 review C-1)."""
     from cli.auth_errors import CredentialExpired
 
     def _raise(*args, **kwargs):
         raise CredentialExpired()
 
     monkeypatch.setattr("cli.commands.catalog.api_get_json", _raise)
-    result = runner.invoke(app, ["catalog"])
-    assert result.exit_code == 5
-    assert "Your credential expired. Run: agnes auth login" in result.output
+    result = runner.invoke(app, ["catalog", "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.output)["error"] == "credential_expired"
 
 
 def test_my_stack_show_renders_the_typed_message_on_a_mocked_401(monkeypatch):

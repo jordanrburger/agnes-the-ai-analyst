@@ -2969,7 +2969,7 @@ def _session_owner(chat_id: str) -> tuple[str | None, str]:
     return state.owner, _OWNER_LOCAL if state.owner == this_gw else _OWNER_ELSEWHERE
 
 
-async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
+async def forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
     """Tear `chat_id` down on the gateway that actually owns it.
 
     The API role has no `chat_manager` at all — sandboxes live in the
@@ -3069,7 +3069,7 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
 
     So: locally owned (or nobody else holding it) uses the local manager and
     its result; owned elsewhere — with or without a local manager — goes
-    through `_forward_kill_to_owner`, the one confirm path. `confirm` says
+    through `forward_kill_to_owner`, the one confirm path. `confirm` says
     whether the caller NEEDS that confirmation: the permanent delete does,
     because it is about to remove the only handle on the sandbox; archive
     does not, because its row survives.
@@ -3105,7 +3105,7 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
         if mgr is None:
             return True, ""
     elif mgr is None or state == _OWNER_ELSEWHERE:
-        ok = await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
+        ok = await forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
         return ok, "" if ok else "remote_teardown_unconfirmed"
     try:
         await mgr.kill(chat_id, reason=reason)
@@ -3595,6 +3595,8 @@ def _request_socket_turn_cancel(repo: ChatRepository, chat_id: str, user_email: 
 
 
 async def _cancel_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, user_email: str) -> str:
+    if mgr.drop_reaction_turn(chat_id) and not mgr.is_turn_in_flight(chat_id):
+        return "not_running"
     if durable_turns_enabled():
         decisions = await asyncio.to_thread(_request_socket_turn_cancel, ws.app.state.chat_repo, chat_id, user_email)
         if decisions is not None:
@@ -3642,6 +3644,18 @@ async def cancel_turns(
         snapshot = await asyncio.to_thread(turn_snapshot, chat_id, body.turn_ids)
         durable = snapshot is not None and snapshot.tracked
     if not body.turn_ids:
+        mgr = getattr(request.app.state, "chat_manager", None)
+        if mgr is not None and mgr.drop_reaction_turn(chat_id) and not mgr.is_turn_in_flight(chat_id):
+            await asyncio.to_thread(
+                log_safe,
+                user_id=user["id"],
+                action="chat.turn.cancel",
+                resource=f"session:{chat_id}",
+                params={"turn_ids": [], "states": [], "signal": "not_running"},
+            )
+            return TurnCancelResponse(
+                turns=[], durable=False, poll_url=f"/api/chat/sessions/{chat_id}/status", signal="not_running"
+            )
         if durable and await asyncio.to_thread(_conversation_tracked, chat_id):
             raise HTTPException(422, "turn_ids needs at least one turn id for a conversation with durable turns")
         signal = await asyncio.to_thread(_signal_running_turn, chat_id)

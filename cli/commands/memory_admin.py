@@ -1307,10 +1307,13 @@ def autopilot_run(
 ):
     """Let Agnes judge the open memory proposals now.
 
-    Agnes stores or rejects each one; conflicts stay with people.
+    Agnes stores or rejects each one; conflicts stay with people. Source gaps that carry a contradiction are
+    turned into contradictions first.
     """
     totals = {"approved": 0, "rejected": 0, "held": 0, "skipped": 0, "error": 0}
     results: list[dict] = []
+    converted: list[str] = []
+    merged: list[dict] = []
     held: set[str] = set()
     left = limit
     while True:
@@ -1328,6 +1331,8 @@ def autopilot_run(
         if resp.status_code != 200:
             _fail(resp, "run the autopilot")
         run = resp.json()
+        converted.extend((run.get("repaired") or {}).get("converted") or [])
+        merged.extend((run.get("repaired") or {}).get("merged") or [])
         results.extend(r for r in run["results"] if r["outcome"] != "held" or r["proposal_id"] not in held)
         held.update(r["proposal_id"] for r in run["results"] if r["outcome"] == "held")
         for key in ("approved", "rejected", "skipped", "error"):
@@ -1339,8 +1344,19 @@ def autopilot_run(
         if rejected or not run["remaining"] or not judged or (limit and left <= 0):
             break
     if as_json:
-        _echo_json({**totals, "remaining": run["remaining"], "results": results})
+        _echo_json(
+            {
+                **totals,
+                "remaining": run["remaining"],
+                "repaired": {"converted": converted, "merged": merged},
+                "results": results,
+            }
+        )
         return
+    for gap_id in converted:
+        typer.echo(f"{gap_id}: source gap turned into a contradiction")
+    for row in merged:
+        typer.echo(f"{row['source_gap_id']}: source gap merged into contradiction {row['into']}")
     for row in results:
         if row["outcome"] in ("approved", "rejected", "error"):
             trimmed = ", trimmed" if row.get("trimmed") else ""

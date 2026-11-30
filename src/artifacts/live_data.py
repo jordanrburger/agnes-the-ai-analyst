@@ -502,7 +502,8 @@ class LiveDataService:
                 )
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
-                stamp = _viewer_refreshed_at(cached, result)
+                own = mode == "viewer" and certified_entries.reads_inputs(query)
+                stamp = result.get("refreshed_at") if own else _viewer_refreshed_at(cached, result)
                 refreshed = _aware_iso(stamp)
                 entry.update(
                     refreshed_at=stamp,
@@ -1231,6 +1232,7 @@ class LiveDataService:
         # never a new one, so repeated failures cannot stretch their life.
         ttl_s = _VIEWER_CACHE_CADENCES * self._interval(artifact)
         expires_at = (started + timedelta(seconds=ttl_s)).isoformat()
+        retained_s = self.viewer_retention_s(artifact)
         run = functools.partial(
             self._viewer_entry,
             artifact=artifact,
@@ -1274,8 +1276,8 @@ class LiveDataService:
             viewer=viewer,
             http_request=http_request,
             attempt=attempt,
-            expires_at=expires_at,
-            ttl_s=ttl_s,
+            expires_at=(started + timedelta(seconds=retained_s)).isoformat(),
+            ttl_s=retained_s,
             enforcement_mode=enforcement_mode,
             watch=watch,
         )
@@ -1805,11 +1807,26 @@ class LiveDataService:
         self.cache.kv_set(ledger_key, json.dumps(body), ttl_s=longest)
 
     def reserve_inline_result(
-        self, conn: Any, ledger_key: str, catalog_key: str, key: str, size: int, ttl_s: int
+        self,
+        conn: Any,
+        ledger_key: str,
+        catalog_key: str,
+        key: str,
+        size: int,
+        ttl_s: int,
+        *,
+        reachable: frozenset[str] | None = None,
+        release: Callable[[str], None] | None = None,
+        current: Callable[[Any], bool] | None = None,
     ) -> ArtifactError | None:
         self.data_repo.lock_viewer_cache(conn, ledger_key)
         ledger, inline = self._viewer_ledger(ledger_key)
-        inline.pop(key, None)
+        if reachable is not None and (current is None or current(conn)):
+            for gone in [k for k in inline if k != key and k not in reachable]:
+                inline.pop(gone)
+                if release is not None:
+                    release(gone)
+        held = inline.pop(key, None)
         now = datetime.now(UTC).timestamp()
         items = [item for item in ledger if item["expires"] > now]
         catalog = (self._viewer_entry_at(catalog_key) or {}).get("results") or {}
@@ -1819,6 +1836,9 @@ class LiveDataService:
         refused = None
         if size and cap and used and used + size > cap:
             refused = _viewer_cache_full(used + size, cap)
+            if held is not None:
+                inline[key] = held
+                used += held["bytes"]
         elif size:
             inline[key] = {"bytes": size, "expires": now + ttl_s}
             used += size
@@ -2211,12 +2231,14 @@ class LiveDataService:
         key = ("certified_tables", sql, state.input_names)
         return list(memoized(key, lambda: self._query_tables(sql, state.input_names)))
 
-    def _certified_hold(self, artifact: dict, query: Any, row: dict | None, mode: str) -> certified_entries.Hold | None:
+    def _certified_hold(
+        self, artifact: dict, query: Any, row: dict | None, mode: str, *, as_recorded: bool = False
+    ) -> certified_entries.Hold | None:
         if getattr(query, "certified", None) is None:
             return None
         row = row or {}
         stored = any(row.get(key) for key in ("object_key", "rows", "row_count", "result_id"))
-        held = certified_entries.hold(query, row.get("evidence"), mode=mode, stored=stored)
+        held = certified_entries.hold(query, row.get("evidence"), mode=mode, stored=stored, as_recorded=as_recorded)
         if held is not None or not stored:
             return held
         try:
@@ -2444,7 +2466,7 @@ class LiveDataService:
         emptied = bool(stored.get("refreshed_at")) and not shown.get("refreshed_at")
         row = stored if shown.get("result_id") == stored.get("result_id") and not emptied else shown
         verification = verified_metrics.evaluate(query, mode="viewer", row=row, has_object=True, now=now)
-        if certified_entries.reads_inputs(query) and shown.get("error"):
+        if certified_entries.reads_inputs(query) and certified_input_live.refused(shown):
             return self._refused_input_verification(query, viewer, shown, verification, now)
         return verification
 
@@ -2490,7 +2512,7 @@ class LiveDataService:
             entry = certified_input_live.cached(self, artifact, self.manifest(artifact), user).get(query.name)
         if entry is None or not entry.get("refreshed_at"):
             return None
-        if certified_input_live.served(self, artifact, query, user, entry).get("error"):
+        if certified_input_live.refused(certified_input_live.served(self, artifact, query, user, entry)):
             return None
         return self.evidence_detail(entry.get("evidence"), user, tables_required=False)
 
@@ -2991,6 +3013,14 @@ class LiveDataService:
         default = int(self.limits.get("default_refresh_interval_s", 3600) or 3600)
         return max(floor, int(artifact.get("refresh_min_interval_s") or default))
 
+    def keeps_last_good(self) -> bool:
+        return int(self.limits.get("viewer_result_retention_s", VIEWER_RETENTION_DEFAULT_S) or 0) > 0
+
+    def viewer_retention_s(self, artifact: dict) -> int:
+        cadences = _VIEWER_CACHE_CADENCES * self._interval(artifact)
+        retained = int(self.limits.get("viewer_result_retention_s", VIEWER_RETENTION_DEFAULT_S) or 0)
+        return max(cadences, retained)
+
     def _object_key(self, artifact_id: str, name: str, *, generation: int, run: str) -> str:
         """Immutable, run-qualified: ``artifacts/{id}/data/g{gen}.{run}/{name}.json``,
         where ``run`` is ``{start_hex}.{nonce}``.
@@ -3485,6 +3515,7 @@ def _aware_iso(value: Any) -> datetime | None:
 #: One would expire it exactly when the next refresh becomes due, leaving a
 #: failure at that moment nothing to carry forward.
 _VIEWER_CACHE_CADENCES = 2
+VIEWER_RETENTION_DEFAULT_S = 259200
 
 
 def _viewer_query_concurrency() -> tuple[int, int]:

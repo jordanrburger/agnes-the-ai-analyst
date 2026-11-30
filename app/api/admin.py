@@ -64,6 +64,7 @@ from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
 from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
+from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -2540,6 +2541,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("chat", "marketplace_delivery", key)] = (int, 1, None)
     rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
     rules[("extraction", "scan_ocr", "concurrency")] = (int, 1, SCAN_OCR_MAX_CONCURRENCY)
+    rules[("extraction", "scan_ocr", "daily_spend_cap_usd")] = (float, 0, None)
     rules[("extraction", "scan_ocr", "triage", "preview_pages")] = (int, 1, None)
     for key in ("min_pages", "max_pages_for_preview"):
         rules[("extraction", "scan_ocr", "triage", key)] = (int, 0, None)
@@ -2603,42 +2605,6 @@ def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> N
                 status_code=422,
                 detail=f"{'.'.join(switch.config_keys)} must be one of {', '.join(switch.options)}, got {node!r}",
             )
-
-
-def _chat_admin_writes_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-
-    features = config.get("features")
-    return isinstance(features, dict) and coerce_flag_value(features.get("chat_admin_writes"), False)
-
-
-def _same_origin_apps_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-    from app.switches import get_switch
-
-    switch = get_switch("data_apps_allow_same_origin")
-    raw = os.environ.get(switch.env_var) if switch.env_var else None
-    if raw is None:
-        section = config.get("data_apps")
-        raw = section.get("allow_same_origin") if isinstance(section, dict) else None
-    return switch.default if raw is None else coerce_flag_value(raw, switch.default)
-
-
-def _validate_chat_admin_writes(before: dict, prospective: dict) -> None:
-    if not (_chat_admin_writes_flag(prospective) and _same_origin_apps_flag(prospective)):
-        return
-    if _chat_admin_writes_flag(before) and _same_origin_apps_flag(before):
-        return
-    raise HTTPException(
-        status_code=422,
-        detail={
-            "error": "chat_admin_writes_same_origin_apps",
-            "message": (
-                "Admin changes from a chat cannot be turned on while data apps run on the main origin "
-                "(data_apps.allow_same_origin). Turn that off first."
-            ),
-        },
-    )
 
 
 _CHAT_PROTECTED_REFUSAL = "This cannot be done from a chat. Make the change yourself in the web app."
@@ -2898,6 +2864,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_cache_bytes_per_artifact",
         "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
+        "viewer_result_retention_s",
         "max_rows_per_query",
         "max_result_bytes",
         "action_approval_ttl_seconds",
@@ -2992,6 +2959,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
+    "viewer_result_retention_s": (0, 2592000),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -5501,6 +5469,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
+        "artifacts.limits.viewer_result_retention_s, "
         "artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
@@ -5531,8 +5500,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "and _validate_agents_section refuses everything else"
     ),
 }
-
-_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
@@ -5593,6 +5560,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "viewer_result_retention_s"),
         ("limits", "max_rows_per_query"),
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
@@ -7043,7 +7011,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, starting and stopping hosted data apps. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "tables": {
@@ -7053,7 +7021,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for editing table descriptions and metadata, and syncing tables. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "jobs_routine": {
@@ -7063,7 +7031,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for starting and re-running routine background jobs. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "knowledge": {
@@ -7073,7 +7041,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for corporate memory items, reviews and standing instructions. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "semantic": {
@@ -7083,7 +7051,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for semantic models, certified queries and semantic checks. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_peoples_content": {
@@ -7093,7 +7061,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for changing content that belongs to other people. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "ownership_transfers": {
@@ -7103,7 +7071,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for handing the ownership of a resource to another person. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "authority_graph": {
@@ -7113,7 +7081,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for groups, memberships, grants and access policies. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "accounts": {
@@ -7123,7 +7091,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, deactivating and merging people and accounts. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "secrets_and_sign_in": {
@@ -7133,7 +7101,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for vault secrets, tokens and sign-in configuration. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "instance_config": {
@@ -7143,7 +7111,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for instance settings, connectors, sources and schedules. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "audit_trail": {
@@ -7153,7 +7121,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for retention and handling of the audit trail. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "deletes_and_purges": {
@@ -7163,7 +7131,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for deleting or purging data, and destructive maintenance. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_admin": {
@@ -7173,7 +7141,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for every other admin write that has no category of its own. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
     },
@@ -9375,6 +9343,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
+                "viewer_result_retention_s": {
+                    "kind": "int",
+                    "default": 259200,
+                    "hint": (
+                        "Seconds a reader's own last good result of a certified query with MCP inputs stays "
+                        "available to that reader while a newer one is fetched (0 to 2592000; never shorter than "
+                        "two refresh cadences). 0 turns this off: a failed refresh drops the result and numbers "
+                        "from an earlier day are not shown. Read per refresh."
+                    ),
+                },
                 "max_working_copies_per_user": {
                     "kind": "int",
                     "default": 100,
@@ -11395,6 +11373,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "the model provider. Read on every file; no restart required."
                     ),
                 },
+                "daily_spend_cap_usd": {
+                    "kind": "float",
+                    "default": DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD,
+                    "hint": (
+                        "Most scan OCR may spend in one UTC day, in US dollars. At the cap scanned documents wait "
+                        "until 00:00 UTC; 0 stops scan OCR. Needs the Postgres app-state backend: on DuckDB an unset amount "
+                        "leaves scan OCR uncapped and an amount set stops it. Read on every check."
+                    ),
+                },
             },
         },
         "schedule": {
@@ -12795,14 +12782,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
                 "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "settings_card_outcomes": {
-            "kind": "bool",
-            "default": _flag_default("features", "settings_card_outcomes", False),
-            "hint": (
-                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
-                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
             ),
         },
         "semantic_drafter_access": {
@@ -15793,6 +15772,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "settings_card_outcomes"): (
+        "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
+        "a card proposed by mistake. Send null to remove a leftover value."
+    ),
     ("features", "plain_approval_cards"): (
         "it is ignored; every approval card says in one plain sentence what the agent wants to do. "
         "Send null to remove a leftover value."
@@ -16241,11 +16224,7 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
-    _refuse_locked_switch_sections(
-        request.sections,
-        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
-        touched_only=True,
-    )
+    _refuse_locked_switch_sections(request.sections, sorted(request.sections), touched_only=True)
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -16434,7 +16413,6 @@ def update_server_config(
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
-        _validate_chat_admin_writes(before, prospective)
         _validate_chat_llm_route(before, prospective)
         _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
@@ -25408,28 +25386,9 @@ def run_knowledge_packaging(
     enqueue. Returns 409 with the in-flight ``job_id`` when a run is
     already ``'queued'``/``'running'`` (the scheduler's own cadence can
     legitimately outpace a slow pass — this is expected, not an error to
-    page on). Returns 501 (typed ``requires_worker_role``) when this
-    process has no worker role: enqueueing here would leave the job
-    ``'queued'`` forever with nothing to claim it — see
-    ``docs/observability.md`` -> "Knowledge packaging" for the operator
-    fix (give a process ``AGNES_ROLE`` including ``worker`` — the default
-    ``all`` role already does).
+    page on).
     """
-    from app.roles import Role, role_enabled
     from src.repositories import jobs_repo
-
-    if not role_enabled(Role.WORKER):
-        raise HTTPException(
-            status_code=501,
-            detail={
-                "error": "requires_worker_role",
-                "message": (
-                    "knowledge packaging needs the worker role — this process has no "
-                    "worker loop to claim the job. Run it on (or add) a process whose "
-                    "AGNES_ROLE includes 'worker' (the default 'all' role already does)."
-                ),
-            },
-        )
 
     job = jobs_repo().enqueue("knowledge-packaging", {}, idempotency_key="knowledge-packaging")
     already_in_progress = job["deduped"]

@@ -16,11 +16,62 @@ struct ArtifactReaderView: View {
     let visible: Bool
   }
 
+  private struct PassageDocument: Equatable {
+    let entry: Int?
+    let artifactID: String
+    let pageID: String?
+    let version: Int
+    let attempt: Int
+    let generation: Int
+  }
+
+  private struct MarkKey: Equatable {
+    let shown: Bool
+    let generation: Int
+    let marks: [PassageMark]
+  }
+
+  @State private var finishedAttempt: Int?
+  @State private var capturing = false
+
   private var commentsKey: CommentsKey {
     let ready = reader.phase == .document || reader.phase == .spaceIndex
     return CommentsKey(
       artifactID: ready ? reader.info?.id : nil, pageID: ready ? reader.current?.pageID : nil,
       version: ready ? reader.shownVersion : nil, visible: reader.showsComments && ready)
+  }
+
+  private var documentShown: Bool {
+    reader.phase == .document && reader.documentURL != nil && finishedAttempt == reader.attempt
+  }
+
+  private var passageDocument: PassageDocument? {
+    guard documentShown, let artifactID = reader.info?.id, let version = reader.shownVersion else { return nil }
+    return PassageDocument(
+      entry: reader.current?.id, artifactID: artifactID, pageID: reader.current?.pageID, version: version,
+      attempt: reader.attempt, generation: reader.passages.generation)
+  }
+
+  private var commentsMatchDocument: Bool {
+    guard let target = comments.target else { return false }
+    return target.artifactID == reader.info?.id && target.pageID == reader.current?.pageID
+      && target.version == reader.shownVersion
+  }
+
+  private var mayCommentOnSelection: Bool {
+    guard passageDocument != nil else { return false }
+    return !(commentsMatchDocument && comments.listing?.mayComment == false)
+  }
+
+  private var markKey: MarkKey {
+    var marks: [PassageMark] = []
+    if documentShown, commentsMatchDocument, let listing = comments.listing {
+      marks = listing.threads.compactMap { thread in
+        thread.anchor.map { PassageMark(id: thread.id, anchor: $0, open: (thread.status ?? .open) == .open) }
+      }
+      .sorted { $0.open && !$1.open }
+    }
+    return MarkKey(shown: documentShown, generation: reader.passages.generation, marks: marks)
   }
 
   var body: some View {
@@ -35,7 +86,8 @@ struct ArtifactReaderView: View {
           Divider().overlay(AgnesTheme.divider)
           ReaderCommentsInspector(
             comments: comments, account: account, onLink: { reader.openLink($0) },
-            onClose: { reader.showsComments = false })
+            onClose: { reader.showsComments = false },
+            onShowInText: documentShown && commentsMatchDocument ? { showInText($0) } : nil)
             .frame(width: 360)
         }
       }
@@ -51,6 +103,18 @@ struct ArtifactReaderView: View {
     }
     .onChange(of: comments.loadRevision) { _, _ in
       Task { await revealLinkedComment(entry: reader.current?.id) }
+    }
+    .task(id: markKey) {
+      let key = markKey
+      guard key.shown else { return }
+      await reader.passages.mark(key.marks)
+    }
+    .onAppear {
+      let passages = reader.passages
+      comments.onPassagePosted = { [weak passages] anchor in
+        guard let passages else { return }
+        Task { await passages.deselect(anchor) }
+      }
     }
     .task(id: reader.current?.id) {
       while !Task.isCancelled {
@@ -75,6 +139,51 @@ struct ArtifactReaderView: View {
       reader.moveCommentToPage(pageID)
     } else {
       reader.commentRevealed()
+    }
+  }
+
+  private func commentOnSelection() {
+    guard !capturing, mayCommentOnSelection, let bound = passageDocument else { return }
+    capturing = true
+    Task { @MainActor in
+      let captured = await reader.passages.capture()
+      capturing = false
+      guard passageDocument == bound else { return }
+      switch captured {
+      case .passage(let selection):
+        comments.startPassage(
+          selection.anchor, artifactID: bound.artifactID, pageID: bound.pageID, version: bound.version)
+      case .text(let quote):
+        comments.quoteInDraft(quote, artifactID: bound.artifactID, pageID: bound.pageID, version: bound.version)
+      case nil:
+        comments.cannotReadSelection(artifactID: bound.artifactID, pageID: bound.pageID, version: bound.version)
+      }
+      reader.showsComments = true
+    }
+  }
+
+  private func openThread(_ id: String) {
+    guard reader.showsComments, commentsMatchDocument else { return }
+    comments.focus(threadID: id)
+  }
+
+  private func showInText(_ thread: RemoteCommentThread) {
+    guard let bound = passageDocument else { return }
+    let id = thread.id
+    Task { @MainActor in
+      let shown = await reader.passages.reveal(id, anchor: thread.anchor)
+      guard passageDocument == bound, commentsMatchDocument else { return }
+      guard !shown else {
+        comments.notePlace(nil, threadID: id)
+        return
+      }
+      let note: String
+      switch reader.passages.places[id] {
+      case .ambiguous: note = Vocabulary.commentsSeveralInText
+      case .missing: note = thread.stale ? Vocabulary.commentsStaleNotInText : Vocabulary.commentsNotInText
+      case .found, nil: note = Vocabulary.commentsNotVisible
+      }
+      comments.notePlace(note, threadID: id)
     }
   }
 
@@ -106,6 +215,14 @@ struct ArtifactReaderView: View {
         .keyboardShortcut("r", modifiers: .command)
         .help(Vocabulary.artifactsReloadText)
         .accessibilityLabel(Vocabulary.artifactsReloadText)
+      if reader.passages.hasSelection, mayCommentOnSelection {
+        Button(action: commentOnSelection) {
+          Label(Vocabulary.commentsOnSelection, systemImage: "plus.bubble")
+            .labelStyle(.titleAndIcon)
+        }
+        .disabled(capturing)
+        .help(Vocabulary.commentsOnSelection)
+      }
       Toggle(isOn: $reader.showsComments) {
         HStack(spacing: 4) {
           Image(systemName: "text.bubble")
@@ -213,7 +330,11 @@ struct ArtifactReaderView: View {
           onNavigate: { reader.handle($0) },
           onAnswer: { attempt, status in reader.webAnswered(attempt: attempt, status: status) },
           onFail: { reader.webFailed(attempt: $0) },
-          onFinish: { _ in })
+          onFinish: { finishedAttempt = $0 },
+          passages: reader.passages,
+          offersComment: { copies in (copies || reader.passages.hasSelection) && mayCommentOnSelection },
+          onCommentSelection: commentOnSelection,
+          onPassage: openThread)
       }
     case .spaceIndex:
       SpaceIndexView(reader: reader, account: account)

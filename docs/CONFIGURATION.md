@@ -356,7 +356,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the Help menu's "Restart getting started" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
-| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. The sidebar then also leads with one "Ask or search" field in place of New chat and Search, groups its rows, and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
+| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. With Home enabled, Home comes first in the sidebar. One "Ask or search" field replaces New chat and Search. The sidebar groups its rows and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
 | Give named agents a glass-bot look: a colour and shape that tell them apart, chosen by Agnes and changeable by the owner. Off: the avatar routes answer 404 and agent payloads carry no `avatar`. Needs agent profiles on: while they are off, avatars keep the classic style. Owner choices are stored on Postgres only. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_glass_avatars_enabled` | `false` | `app.agent_looks.avatars_enabled()` |
 | Show the "What Agnes knows" map of the Knowledge Graph at the top of the Library's All view. Needs `graph` on; hides itself while the graph is empty. UI only. See [`feature-flags.md`](feature-flags.md) | — | `features.library_knowledge_map` | `false` | `get_library_knowledge_map_enabled()` |
 | Fold Apps into Artifacts: `/apps` opens Artifacts filtered to apps, the Apps sidebar row hides, and Artifacts gets Kind and Hosting filters. Needs Artifacts and data apps on. Off: `/apps` keeps its own page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifacts_apps_merged_enabled` | `false` | `get_artifacts_apps_merged_enabled()` |
@@ -1421,10 +1421,9 @@ override. See [`RBAC.md`](RBAC.md#token-scopes).
 
 ### Admin changes from a chat: `chat_admin_policy` and `chat_admin_trust`
 
-Both sections apply only while the `chat_admin_writes` switch is on. They are
+Both sections apply to admin changes from an admin's own chat. They are
 read on every call and editable in `/admin/server-config` under Chat, with no
 environment override and no restart. A chat can never write them, nor
-`features.chat_admin_writes`, `features.chat_admin_reads`,
 `chat.broker_admin_reads`, `data_apps.allow_same_origin` or
 `auth.allowed_domain`: the server-config and configure routes refuse a patch
 that touches one of them when it comes from a chat credential.
@@ -1441,7 +1440,7 @@ The categories are `data_apps`, `tables`, `jobs_routine`, `knowledge`,
 `semantic`, `other_peoples_content`, `ownership_transfers`, `authority_graph`,
 `accounts`, `secrets_and_sign_in`, `instance_config`, `audit_trail`,
 `deletes_and_purges` and `other_admin`. An invalid policy value falls back to
-the category's default. Turning `chat_admin_writes` on is refused while
+the category's default. Admin changes from a chat are unavailable while
 `data_apps.allow_same_origin` is on. List values are lower-cased.
 
 ## Annotated `instance.yaml` examples

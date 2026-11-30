@@ -6614,7 +6614,9 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     item["verification"] = snapshot["verification"]
     item["error"] = snapshot.get("last_error")
     item["inputs_off"] = certified_entries.inputs_off(query)
-    item["input_refused"] = bool(item["error"]) and certified_entries.reads_inputs(query)
+    item["input_refused"] = (
+        bool(item["error"]) and not snapshot.get("attempt") and certified_entries.reads_inputs(query)
+    )
     item["refreshed_at"] = snapshot.get("refreshed_at")
     columns = list(snapshot.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
     rows = snapshot.get("rows") or []

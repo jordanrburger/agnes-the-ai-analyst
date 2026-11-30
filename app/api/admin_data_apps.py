@@ -120,6 +120,7 @@ class GcCandidate(BaseModel):
 
 class GcResponse(BaseModel):
     dry_run: bool
+    trash: bool = False
     idle_days: int
     candidates: list[GcCandidate]
     deleted: list[str]
@@ -479,6 +480,7 @@ async def collect_idle_data_apps(
     )
     return GcResponse(
         dry_run=payload.dry_run,
+        trash=payload.trash,
         idle_days=window_days,
         candidates=candidates[:MAX_GC_PER_RUN] if payload.dry_run else candidates,
         deleted=deleted,

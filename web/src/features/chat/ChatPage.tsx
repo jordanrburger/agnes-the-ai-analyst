@@ -60,7 +60,7 @@ import {
   type FileRef,
   type PreviewTarget,
 } from './sessionFiles'
-import { replyHeadline } from './runCards'
+import { END, placeRuns, replyHeadline } from './runCards'
 import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
@@ -120,6 +120,7 @@ import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
 import { usePickedConnections } from '../chat-connections/useConnectionEntry'
 import { returnedSignIn, signInMessage, takeSignIn } from '../chat-connections/signInReturn'
+import { addDecision, type CardDecision, decisionMessage } from '../settings-changes/cardDecisions'
 import {
   dataAppTitle,
   httpHref,
@@ -223,9 +224,15 @@ import { isRecipient, rowStatus } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
-import type { Bootstrap } from '../../bootstrap'
+import { guardOn, type Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 import { ChatLoading } from './ChatLoading'
+import {
+  computerHintFor,
+  rememberComputerHint,
+  rememberTailHint,
+  tailHintFor,
+} from '../agents-list/revealHints'
 
 type UserMemory = NonNullable<Bootstrap['user_memory']>
 
@@ -455,7 +462,6 @@ export const ChatPage = ({
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
   const scheduleProposalsClient = useMemo(() => scheduleProposalsApi(api), [api])
-  const settingsChangesClient = useMemo(() => settingsChangesApi(api), [api])
   const conversationalAgentsClient = useMemo(() => conversationalAgentsApi(api), [api])
   const chatConnectionsClient = useMemo(() => chatConnectionsApi(api), [api])
   const workflowRunCardClient = useMemo(() => workflowRunCardApi(api), [api])
@@ -483,6 +489,7 @@ export const ChatPage = ({
   const lookupThread =
     agentConversations &&
     (row ? rowThread === 'main' || rowThread === 'topic' : chatId !== null && !sessions.isPending)
+  const [topicsOn] = useState(() => guardOn('agent_topics'))
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
@@ -495,7 +502,7 @@ export const ChatPage = ({
   const topic = useQuery({
     queryKey: ['chat', 'topic', chatId],
     queryFn: () => client.topic(chatId ?? ''),
-    enabled: chatId !== null && lookupThread && !rail.isPending && !railRow,
+    enabled: chatId !== null && lookupThread && topicsOn && !rail.isPending && !railRow,
     retry: false,
     meta: { errorShownInline: true },
   })
@@ -505,7 +512,8 @@ export const ChatPage = ({
     row !== undefined ||
     railRow !== undefined ||
     (!sessions.isPending &&
-      (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
+      (!lookupThread ||
+        (!rail.isPending && (railRow !== undefined || !topicsOn || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
@@ -558,6 +566,7 @@ export const ChatPage = ({
     conversationPrewarm: prepareConversation,
     backgroundRuns,
     adminChanges,
+    pageSurface: true,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
@@ -669,6 +678,7 @@ export const ChatPage = ({
   const panelInParent = embeddedAgent !== null && (host !== null || window.parent !== window)
   const pageAgent = embeddedAgent !== null ? (host?.agent ?? null) : null
   const pageSchedules = host?.schedules ?? NO_SCHEDULES
+  const pageSummary = host?.scheduleHint ?? pageSchedules
   const topicsVersion = host?.topicsVersion ?? 0
   const seenTopicsVersion = useRef(topicsVersion)
   useEffect(() => {
@@ -769,9 +779,17 @@ export const ChatPage = ({
     return () => document.removeEventListener('keydown', onKey)
   }, [backgroundRuns, active, sidePane, closeSidePane])
   const chatComputer = useAgentComputer(agentId ?? '')
-  const computersSettled = useComputersSettled()
+  const computerListSettled = useComputersSettled()
+  const computerAgent = agentId ?? embeddedIdentity?.id
+  const computerHint = computerAgent ? computerHintFor(computerAgent) : undefined
+  const computersSettled = computerListSettled || computerHint !== undefined
+  const knownComputer = computerListSettled ? chatComputer?.id : (computerHint ?? undefined)
+  useEffect(() => {
+    if (computerListSettled && computersAvailable() && agentId)
+      rememberComputerHint(agentId, chatComputer?.id ?? null)
+  }, [computerListSettled, agentId, chatComputer?.id])
   const conversationComputerId =
-    computersAvailable() && (chatId || host !== null) ? chatComputer?.id : undefined
+    computersAvailable() && (chatId || host !== null) ? knownComputer : undefined
   const paneComputerId = !panelInParent || host !== null ? (conversationComputerId ?? null) : null
   const startingComputer = session.state.turnInFlight && session.state.computerStarting === true
   const phone = useNarrow()
@@ -902,9 +920,9 @@ export const ChatPage = ({
     session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
   const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
   const pageLine =
-    headerAgent && !isTopic ? statusLine(headerAgent, pageSchedules, new Date(), false) : null
+    headerAgent && !isTopic ? statusLine(headerAgent, pageSummary, new Date(), false) : null
   const pageLoud =
-    headerAgent && !isRecipient(headerAgent) && !waitingOnHandoff(headerAgent, pageSchedules)
+    headerAgent && !isRecipient(headerAgent) && !waitingOnHandoff(headerAgent, pageSummary)
       ? rowStatus(headerAgent)
       : null
   const pageStatus = pageLine
@@ -1092,7 +1110,7 @@ export const ChatPage = ({
     client,
     chatId,
     sessions: sessions.data,
-    ready: !session.loading && active,
+    ready: !session.loading && active && host?.revealed !== false,
     quiet: () => !draft.value.trim() && !session.state.turnInFlight,
   })
 
@@ -1354,13 +1372,30 @@ export const ChatPage = ({
     }),
     host?.onSession ?? null,
   )
+  const runsAtEnd = useMemo(
+    () =>
+      runCards.settled && transcriptShown
+        ? placeRuns(
+            runCards.views.map((view) => view.entry),
+            session.state.items,
+          ).has(END)
+        : null,
+    [runCards.settled, runCards.views, transcriptShown, session.state.items],
+  )
+  useEffect(() => {
+    if (chatId && runsAtEnd !== null) rememberTailHint(chatId, runsAtEnd)
+  }, [chatId, runsAtEnd])
+  const runsSettled = runCards.settled || (chatId !== null && tailHintFor(chatId) === false)
   const historyPainted =
     transcriptShown &&
-    runCards.settled &&
+    runsSettled &&
     !approvalLevel.pending &&
     connectionCardsLive &&
     computersSettled
   useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
+  const cardsOpen = Object.values(session.state.decisions).some(
+    (card) => card.kind !== 'admin_change' && card.decision === null,
+  )
   const signInBlocked = readOnly || paused || session.state.turnInFlight
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({
@@ -1405,6 +1440,57 @@ export const ChatPage = ({
       cancelSecond()
     }
   }, [chatId, signedInSource, queryClient, chatConnectionsClient])
+  const [cardDecisions, setCardDecisions] = useState<{
+    chatId: string | null
+    decisions: CardDecision[]
+  }>({ chatId, decisions: [] })
+  const settingsChangesClient = useMemo(
+    () => ({
+      ...settingsChangesApi(api),
+      onDecided: (decision: CardDecision) =>
+        setCardDecisions((current) => ({
+          chatId,
+          decisions:
+            current.chatId === chatId ? addDecision(current.decisions, decision) : [decision],
+        })),
+    }),
+    [api, chatId],
+  )
+  const decisionsWaiting =
+    cardDecisions.chatId === chatId && cardDecisions.decisions.length > 0
+      ? cardDecisions.decisions
+      : null
+  const decisionsBlocked = signInBlocked || cardsOpen
+  const decisionsReady = historyPainted && !busy && !decisionsBlocked ? decisionsWaiting : null
+  const decisionsLive = useRef({
+    blocked: true,
+    send: session.send,
+    agentId: boundAgentId,
+    maxChars: messageMaxChars,
+  })
+  decisionsLive.current = {
+    blocked: decisionsBlocked,
+    send: session.send,
+    agentId: boundAgentId,
+    maxChars: messageMaxChars,
+  }
+  useEffect(() => {
+    if (!chatId || !decisionsReady) return
+    let cancelSecond = () => {}
+    const cancelFirst = afterNextPaint(() => {
+      cancelSecond = afterNextPaint(() => {
+        const live = decisionsLive.current
+        if (live.blocked) return
+        setCardDecisions({ chatId, decisions: [] })
+        const text = decisionMessage(decisionsReady, live.agentId, live.maxChars)
+        if (text) live.send(text)
+      })
+    })
+    return () => {
+      cancelFirst()
+      cancelSecond()
+    }
+  }, [chatId, decisionsReady])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,

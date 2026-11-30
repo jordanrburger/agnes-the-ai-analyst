@@ -1757,7 +1757,13 @@ next month. Dates are counted in UTC and worked out again at every refresh, so a
 without publishing again. When a new UTC day changes the resolved dates, the
 numbers of the earlier dates are hidden and the entry is refreshed when the
 report is opened; while an admin has metric governance turned off they can stay
-hidden until it is turned on again.
+hidden until it is turned on again. A certified query that reads MCP inputs in
+a report that shows each reader their own data is the exception while your
+admin keeps last numbers (72 hours by default, off when set to zero): your
+numbers from the earlier day stay visible, labelled with when they were
+fetched, until the new day's numbers arrive or that time runs out. A refusal,
+or a change to the query, its certification or your connection, hides them
+sooner (see below).
 
 To keep a report on the version that is certified today, use **Lock version** next
 to the query in the report's **Data** settings (owners and Editors). The report then keeps that
@@ -1782,6 +1788,22 @@ report names the column, for example `sales.amount`. Another reader with a full
 answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
+
+When you open such a report again, it shows your own last numbers at once and
+fetches newer ones behind them; the numbers update when the newer ones arrive.
+When those numbers are older than one refresh period, are from an earlier day,
+or the last update failed, the status bar and the artifact viewer's data menu
+say **Numbers as of** *time* (the time the oldest number on the page was
+fetched), add **The last update failed.** when it did, and name the numbers
+that are not shown or not computed yet. Numbers from an earlier day keep the period they were computed
+for: a report set to *today* shows yesterday's figures for yesterday until the
+new ones arrive, and their verification says the dates moved. If fetching
+newer numbers fails for a passing reason (the tool timed out, was busy or
+over its limit, or returned only part of its answer), you keep seeing your
+last numbers with a note about the failed attempt. Your last numbers are kept
+for you alone, for at most 72 hours by default, and are checked against your
+current access every time you open the report: losing access, a changed
+query or a new certification hides them at once.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
@@ -1855,7 +1877,8 @@ or not the report shows its document menu:
 - **Daily limit reached for these numbers.** The report has used up its
   calls to the tool for today (the day is counted in UTC). It keeps showing
   the numbers from its last refresh, with their date, until they expire,
-  which is at most two refresh periods after that refresh.
+  which is at most two refresh periods after that refresh (for a certified
+  query, the time your admin keeps your last numbers, 72 hours by default).
 
 The **Connect** link shows once per tool, however many numbers on the report
 need it. When several numbers hit the daily limit, the artifact viewer dates
@@ -2766,6 +2789,9 @@ agnes artifact link add <id> <other-id>
 agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
 agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
+
+Use `agnes artifact list --json` to see owner names and other values shortened
+with an ellipsis in the table.
 
 When the artifact's current version is pinned to an older one, publishing a new version
 succeeds but readers keep seeing the pinned one. `agnes artifact update` and

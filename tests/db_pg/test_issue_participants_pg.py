@@ -53,8 +53,8 @@ def test_a_participant_reads_and_replies_as_the_reporter_does_until_they_leave(e
     assert [(p["user_id"], p["you"]) for p in body["participants"]["people"]] == [("colleague1", True)]
     assert _get(env, issue, env["stranger"]).status_code == 404
 
-    shared = _get(env, "/api/issues/shared", env["colleague"]).json()
-    assert [r["id"] for r in shared["data"]] == [report["id"]]
+    [shared] = _get(env, "/api/issues/shared", env["colleague"]).json()["data"]
+    assert (shared["id"], shared["created_by_deleted"]) == (report["id"], False)
     assert _get(env, "/api/issues/mine", env["colleague"]).json()["data"] == []
 
     comment = add_comment(env["client"], report["id"], env["colleague"], "same here")
@@ -67,6 +67,14 @@ def test_a_participant_reads_and_replies_as_the_reporter_does_until_they_leave(e
     reporter_view = _get(env, issue, env["analyst_token"]).json()
     assert reporter_view["participants"]["can_invite"] is True
     assert reporter_view["participant_history"] is None
+
+    deleted = env["client"].delete("/api/users/analyst1", headers=auth(env["admin_token"]))
+    assert deleted.status_code == 204, deleted.text
+    [shared] = _get(env, "/api/issues/shared?q=analyst@test.com", env["colleague"]).json()["data"]
+    assert (shared["id"], shared["created_by_deleted"]) == (report["id"], True)
+    assert (shared["created_by"], shared["created_by_email"]) == ("analyst1", "analyst@test.com")
+    assert "created_by_name" not in shared and "external_reporter" not in shared
+    assert _get(env, "/api/issues/shared", env["stranger"]).json()["data"] == []
 
     assert _remove(env, report["id"], env["colleague"], "me").status_code == 204
     assert _get(env, issue, env["colleague"]).status_code == 404

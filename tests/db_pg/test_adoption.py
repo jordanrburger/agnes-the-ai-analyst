@@ -524,13 +524,13 @@ def test_adoption_top_skills(seeded_app_both):
 
 
 def _seed_for_analyst(repo) -> None:
-    """Seed under both the user_id (analyst1) and derived username
-    (analyst, the email local-part) the per-user query matches on."""
+    when = _when()
     repo.upsert_summary(
         _summary(
-            session_file="analyst/s9.jsonl",
-            username="analyst",
+            session_file="renamed/s9.jsonl",
+            username="renamed",
             user_id="analyst1",
+            started_at=when,
             active_seconds=7200,
             wall_seconds=9000,
             user_messages=20,
@@ -542,15 +542,56 @@ def _seed_for_analyst(repo) -> None:
         ),
         processor_version=1,
     )
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/legacy.jsonl",
+            username="analyst",
+            started_at=when,
+            active_seconds=1800,
+            user_messages=2,
+            tool_calls=3,
+            input_tokens=400,
+            output_tokens=50,
+            primary_model="claude-haiku",
+        ),
+        processor_version=1,
+    )
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/former.jsonl",
+            username="analyst",
+            user_id="former-analyst",
+            started_at=when,
+            active_seconds=3600,
+            user_messages=15,
+            tool_calls=12,
+            input_tokens=1000,
+            primary_model="claude-former",
+        ),
+        processor_version=1,
+    )
     repo.upsert_events(
         [
-            _event(username="analyst", user_id="analyst1", tool_name="Bash", skill_name="grpn:foo"),
-            _event(username="analyst", user_id="analyst1", tool_name="Bash"),
-            _event(username="analyst", user_id="analyst1", tool_name="Edit"),
+            _event(
+                username="renamed",
+                user_id="analyst1",
+                tool_name="Bash",
+                skill_name="grpn:foo",
+                occurred_at=when,
+            ),
+            _event(username="renamed", user_id="analyst1", tool_name="Bash", occurred_at=when),
+            _event(username="renamed", user_id="analyst1", tool_name="Edit", occurred_at=when),
+            _event(username="analyst", tool_name="Legacy", skill_name="grpn:legacy", occurred_at=when),
+            _event(
+                username="analyst",
+                user_id="former-analyst",
+                tool_name="Former",
+                skill_name="grpn:former",
+                occurred_at=when,
+            ),
         ],
         processor_version=1,
     )
-
 
 def test_adoption_user_kpis(seeded_app_both):
     from src.repositories import usage_repo
@@ -565,16 +606,17 @@ def test_adoption_user_kpis(seeded_app_both):
     b = r.json()
     assert b["user_id"] == "analyst1"
     assert b["email"] == "analyst@test.com"
-    assert b["active_hours"] == 2.0  # 7200s
-    assert b["sessions"] == 1
-    assert b["prompts"] == 20
-    # ALL calls: 50 native + 8 MCP + 2 subagent.
-    assert b["tool_calls"] == 60
+    assert b["active_hours"] == 2.5
+    assert b["sessions"] == 2
+    assert b["prompts"] == 22
+    assert b["tool_calls"] == 63
     assert b["tool_errors"] == 3
-    assert b["distinct_tools"] == 2  # Bash + Edit
-    assert b["distinct_skills"] == 1  # grpn:foo
+    assert b["distinct_tools"] == 3
+    assert b["distinct_skills"] == 2
     assert b["active_days"] == 1
-    assert b["models"][0]["model"] == "claude-opus"
+    assert b["cost_unpriced_sessions"] == 1
+    assert b["cost_unpriced_tokens"] == 450
+    assert {model["model"]: model["count"] for model in b["models"]} == {"claude-opus": 1, "claude-haiku": 1}
 
 
 def test_adoption_user_series_and_top(seeded_app_both):
@@ -587,13 +629,25 @@ def test_adoption_user_series_and_top(seeded_app_both):
     assert s.status_code == 200, s.text
     days = s.json()["days"]
     assert len(days) == 30
-    for d in days:
-        assert "tool_calls" in d and "skill_invocations" in d
+    assert sum(day["sessions"] for day in days) == 2
+    assert sum(day["prompts"] for day in days) == 22
+    assert sum(day["tool_calls"] for day in days) == 63
+    assert sum(day["skill_invocations"] for day in days) == 2
 
     tools = client.get("/api/admin/adoption/users/analyst1/top-tools?window=7d", headers=hdr)
     assert tools.status_code == 200, tools.text
-    by = {x["tool_name"]: x["invocations"] for x in tools.json()["rows"]}
-    assert by["Bash"] == 2 and by["Edit"] == 1
+    assert {row["tool_name"]: row["invocations"] for row in tools.json()["rows"]} == {
+        "Bash": 2,
+        "Edit": 1,
+        "Legacy": 1,
+    }
+
+    skills = client.get("/api/admin/adoption/users/analyst1/top-skills?window=7d", headers=hdr)
+    assert skills.status_code == 200, skills.text
+    assert {row["skill_name"]: row["invocations"] for row in skills.json()["rows"]} == {
+        "grpn:foo": 1,
+        "grpn:legacy": 1,
+    }
 
 
 def test_adoption_user_unknown_id_404(seeded_app_both):

@@ -1,8 +1,11 @@
 import type { components } from '../../api/schema'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { firstName, ownerLabel } from '../admin-agents/PendingBlock'
+import { firstName, ownerLabel, requesterDeleted } from '../admin-agents/PendingBlock'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
 import { pluralize } from '../../patterns/pluralize'
+import { personLabel } from '../../patterns/personLabel'
+
+export { pendingRequesterName as askerName } from '../admin-agents/PendingBlock'
 
 /** One waiting share request, with the agent it is about. */
 export interface ShareRequest {
@@ -39,10 +42,16 @@ export const requestName = (r: AnyRequest): string =>
 export const requestSeed = (r: AnyRequest): string =>
   isTemplateRequest(r) ? r.template.resource_id : r.row.id
 
+export const templateRequesterName = (r: TemplateShareRequest): string =>
+  personLabel({
+    id: r.requested_by,
+    name: r.requested_by_name,
+    email: r.requested_by_email,
+    deleted: r.requested_by_deleted === true,
+  })
+
 export const requestOwner = (r: AnyRequest): string =>
-  isTemplateRequest(r)
-    ? r.template.requested_by_name || r.template.requested_by_email
-    : ownerLabel(r.row)
+  isTemplateRequest(r) ? templateRequesterName(r.template) : ownerLabel(r.row)
 
 const requestOwnerKey = (r: AnyRequest): string =>
   isTemplateRequest(r) ? r.template.requested_by : (r.row.owner_id ?? ownerLabel(r.row))
@@ -135,15 +144,9 @@ export function peopleCount(
     : `${pluralize(n, 'person', 'people')} besides ${owner}`
 }
 
-/** Who asked, by name where we have one. */
-export function askerName(row: AdminAgentRow, request: AdminAgentPendingShare): string {
-  return request.requested_by_owner
-    ? ownerLabel(row)
-    : request.requested_by_email || ownerLabel(row)
-}
-
 export function askedByOwner(row: AdminAgentRow, request: AdminAgentPendingShare): boolean {
   if (request.requested_by_owner) return true
+  if (requesterDeleted(row, request)) return false
   const email = (request.requested_by_email ?? '').toLowerCase()
   return !email || email === (row.owner_email ?? '').toLowerCase()
 }
@@ -157,15 +160,17 @@ export function requestSearchText(item: AnyRequest): string[] {
   if (isTemplateRequest(item))
     return [
       item.template.resource_name,
-      item.template.requested_by_name ?? '',
+      templateRequesterName(item.template),
       item.template.requested_by_email,
+      item.template.requested_by,
       audience.group,
       audienceName(audience),
     ]
   const { row, request } = item
   return [
     row.name,
-    row.owner_name ?? '',
+    ownerLabel(row),
+    row.owner_id ?? '',
     row.owner_email ?? '',
     request.group ?? '',
     audienceName(request) ?? '',

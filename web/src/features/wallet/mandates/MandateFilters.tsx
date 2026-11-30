@@ -57,7 +57,14 @@ export function MandateFilters({
   const chips = MANDATE_ID_KEYS.flatMap((key) => {
     const id = search[key]
     if (!id) return []
-    return [{ key, label: `${FILTER_LABEL[key]}: ${names[key]?.[id] ?? id}` }]
+    const name = names[key]?.[id] ?? (key === 'user' ? undefined : id)
+    return [
+      {
+        key,
+        label: name ? `${FILTER_LABEL[key]}: ${name}` : FILTER_LABEL[key],
+        title: key === 'user' ? id : undefined,
+      },
+    ]
   })
 
   return (
@@ -97,6 +104,7 @@ export function MandateFilters({
                 <li key={person.id}>
                   <ButtonInline
                     type="button"
+                    title={person.deleted ? person.id : undefined}
                     onClick={() => {
                       onName('user', person.id, personLabel(person))
                       onChange({ ...search, user: person.id })
@@ -124,6 +132,7 @@ export function MandateFilters({
                 type="button"
                 variant="secondary"
                 size="small"
+                title={chip.title}
                 aria-label={`Remove filter ${chip.label}`}
                 onClick={() => onChange({ ...search, [chip.key]: undefined })}
               >

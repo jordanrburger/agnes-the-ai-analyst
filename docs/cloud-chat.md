@@ -1395,8 +1395,7 @@ serves every process in the sandbox, so a script the agent starts reaches the
 broker with no card. The sandbox never holds an API credential. The broker
 mints the replay identity per request, and the foundation tools call the API
 with a token only server-side code holds, so every chat request enters the API
-through code the server controls. With the `chat_admin_writes` rollout switch
-on, an admin's write from the person's own web chat is classified by
+through code the server controls. An admin's write from the person's own web chat is classified by
 `ChatAdminChangeMiddleware` and run, held for a card in the person's browser,
 or refused according to the instance's `chat_admin_policy`, and the broker
 replays an admin-route write on the `main` ticket only for such a chat (the
