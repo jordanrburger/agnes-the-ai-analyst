@@ -468,6 +468,7 @@ function DataAppViewRoute() {
     settingsHref: sheetHref('agents'),
     brand,
     canManage,
+    readOnly: ask.session.state.readOnly,
   })
 
   return (

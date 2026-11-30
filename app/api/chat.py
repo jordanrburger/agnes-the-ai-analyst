@@ -3831,13 +3831,23 @@ async def continue_session_without_plugins(
     takes plugins away. Reconnect or send the message again afterwards.
     A conversation whose agent is paused because its owner's account is
     deactivated answers 409 ``agent_owner_deactivated``: without plugins its
-    next turn is still refused, so only a retry after the fix helps.
+    next turn is still refused, so only a retry after the fix helps. A
+    conversation whose agent was deleted answers 409 ``agent_deleted``.
     """
     from app.auth.run_identity import OWNER_DEACTIVATED
     from app.chat.workdir import continue_without_plugins
 
     _reject_restricted_principal(user, "continue a conversation without plugins")
     await asyncio.to_thread(_require_own_session, request, chat_id, user["email"])
+    if await asyncio.to_thread(_session_agent_deleted, request, chat_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_deleted",
+                "message": "This conversation's agent was deleted. Its history and saved files remain readable; "
+                "start a new conversation to keep working.",
+            },
+        )
     if await asyncio.to_thread(_session_agent_owner_block, request, chat_id, user["email"]) == OWNER_DEACTIVATED:
         raise HTTPException(
             status_code=409,
@@ -4923,6 +4933,20 @@ def _session_agent_block(repo: Any, chat_id: str, sender_email: str) -> tuple[st
 
 def _session_agent_owner_block(request: Request, chat_id: str, user_email: str) -> str | None:
     return _session_agent_block(_get_repo(request), chat_id, user_email)[0]
+
+
+def _session_agent_deleted(request: Request, chat_id: str) -> bool:
+    repo = _get_repo(request)
+    try:
+        session = repo.get_session(chat_id) if repo is not None else None
+        agent_id = getattr(session, "agent_id", None) if session is not None else None
+        if not agent_id:
+            return False
+        agent = agents_repo().get_by_id(str(agent_id), include_managed=True)
+    except Exception:
+        logger.warning("chat: could not check whether the agent of %s was deleted", chat_id, exc_info=True)
+        return False
+    return agent is None or agent.get("deleted_at") is not None
 
 
 _PAUSE_RECHECK_S = 30.0

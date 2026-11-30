@@ -415,6 +415,7 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
         "session_plugins_changed",
         "session_plugins_unverifiable",
         "session_awaiting_import",
+        "agent_deleted",
     }
 )
 

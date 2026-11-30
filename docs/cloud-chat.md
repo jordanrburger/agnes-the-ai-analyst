@@ -1883,7 +1883,8 @@ all deliberate:
   `agnes chat sessions continue-without-plugins`, MCP
   `chat_continue_without_plugins`) writes `native_runtime/<chat_id>.without-plugins`,
   or answers 409 `agent_owner_deactivated` without writing it when the
-  conversation's agent is paused for its owner.
+  conversation's agent is paused for its owner, and 409 `agent_deleted` when
+  the agent was deleted.
   While it exists and the identity is unresolved, a runner launched with an
   empty marketplace (snapshot fingerprint `""`) passes, a paused runner with
   plugins is replaced through the stale branch, and an idle live runner with
