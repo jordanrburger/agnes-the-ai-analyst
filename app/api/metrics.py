@@ -404,7 +404,7 @@ async def import_metrics(
             on_delete=audit_prune,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
     if not report["written"]:
         raise HTTPException(

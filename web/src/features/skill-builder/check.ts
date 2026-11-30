@@ -32,7 +32,7 @@ export function checkRows(result: CheckResult, label: (field: string) => string)
     rows.push({
       severity: finding.severity || 'note',
       message: finding.message ?? '',
-      doc: finding.doc ?? undefined,
+      doc: finding.doc_url ?? undefined,
     })
   for (const component of result.components) {
     const name = `${component.type || 'file'}${component.name ? ` · ${component.name}` : ''}`

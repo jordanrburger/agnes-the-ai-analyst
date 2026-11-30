@@ -1,4 +1,5 @@
-import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
+import { Badge, Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { Check, ChevronDown, Globe, Lock, Pencil, Users } from '@keboola/design/icons'
 import {
   AccessCell,
@@ -182,6 +183,11 @@ function sharingOf(artifact: ArtifactView, publicLinks: boolean) {
     groups: { names: sharing?.groups ?? [] },
     people: sharing ? (sharing.people ?? null) : 0,
   }
+}
+
+export function onlyOwnerCanOpen(artifact: ArtifactView, publicLinks: boolean): boolean {
+  const { level, people } = sharingOf(artifact, publicLinks)
+  return level === 'private' && !people
 }
 
 function peopleWord(count: number): string {

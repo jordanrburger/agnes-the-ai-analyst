@@ -24,7 +24,6 @@ SECRET_BEARING_ENDPOINTS = [
     ("put", "/api/admin/slack-secrets", {"secret": SECRET}),
     ("put", "/api/admin/support-secrets/AGNES_SUPPORT_PUSH_SECRET", {"secret": SECRET}),
     ("put", "/api/admin/jira-secrets/api_token", {"secret": SECRET}),
-    ("put", "/api/admin/kai/e2b-key", {"secret": SECRET}),
 ]
 
 

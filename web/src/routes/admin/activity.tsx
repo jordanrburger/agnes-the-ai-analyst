@@ -9,7 +9,7 @@ import {
   type FilterKey,
 } from '../../features/admin-activity/api'
 import { activitySections, type ActivitySearch } from '../../features/admin-activity/sections'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
 
 const LIVE_INTERVAL = 30_000
 
@@ -90,6 +90,9 @@ function AdminActivityRoute() {
         menu: [
           { label: 'Telemetry', href: '/admin/telemetry' },
           { label: 'Sessions', href: '/admin/sessions' },
+          ...(bootstrap.flags?.guards.chat_admin_writes === true
+            ? [{ label: 'Admin changes by chats', href: '/me/admin-changes' }]
+            : []),
         ],
       })}
       sections={(data) =>
@@ -97,7 +100,6 @@ function AdminActivityRoute() {
           api,
           filters,
           live,
-          kpisFailed: kpis.isError,
           health: health.data?.sentence,
           setFilters,
           hrefFor: (patch) => hrefFor(search, patch),
@@ -112,7 +114,7 @@ function AdminActivityRoute() {
       }
       wide
       loading="Loading the audit log…"
-      failed={<StateView state="failed" message="Failed to load the audit log." />}
+      failed={<LoadFailed what="the audit log" query={kpis} />}
       notFound={<StateView state="not_found" message="The audit log is not available." />}
     />
   )

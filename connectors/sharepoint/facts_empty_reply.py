@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "extraction_facts_empty_reply_guard"
 DEFAULT_MIN_CHARS = table_parts.DEFAULT_TABLE_PART_CHARS
 STATUS = "empty_reply"
 RESCUED = "rescued"
@@ -23,11 +22,7 @@ STILL_EMPTY = "still_empty"
 _METADATA_RE = re.compile(r"```json\n(.*?)\n```", re.DOTALL)
 
 
-def min_chars() -> int | None:
-    from app.switches import switch_value
-
-    if not switch_value(SWITCH):
-        return None
+def min_chars() -> int:
     return table_parts._positive_setting("empty_reply_min_chars", DEFAULT_MIN_CHARS)
 
 
@@ -38,8 +33,7 @@ def _is_document_node(node: dict, doc_id: str) -> bool:
 def is_empty(work: _Work, nodes: Sequence[dict], edges: Sequence[dict]) -> bool:
     if work.part is not None or work.parts:
         return False
-    threshold = min_chars()
-    if threshold is None or work.sent_chars < threshold:
+    if work.sent_chars < min_chars():
         return False
     return not _has_facts(work, nodes, edges)
 

@@ -23,9 +23,9 @@ def test_rendered_waking_page_polls_and_reloads_on_ready():
         .get_template("data_app_waking.html")
         .render(readiness_url=url, start_grace_seconds=90, reachable_states=["running", "deploying"])
     )
-    match = re.search(r"<script>(.*?)</script>", html, re.DOTALL)
-    assert match is not None
-    script = match.group(1)
+    scripts = [s for s in re.findall(r"<script>(.*?)</script>", html, re.DOTALL) if "READINESS_URL" in s]
+    assert len(scripts) == 1
+    script = scripts[0]
     harness = """
 const vm = require('node:vm');
 const elements = {};
@@ -34,8 +34,8 @@ let reloads = 0;
 const context = {
   document: {getElementById: id => elements[id] ||= {textContent: '', hidden: true}},
   location: {reload: () => reloads++},
-  AbortController, Date,
-  setTimeout: () => 1, clearTimeout: () => {},
+  AbortController, Date, window: {},
+  setTimeout: (fn, ms) => { if (ms < 1000) fn(); return 1; }, clearTimeout: () => {},
   fetch: async (url, options) => {
     calls.push({url, credentials: options.credentials});
     return {ok: true, json: async () => ({ready: true, state: 'running'})};

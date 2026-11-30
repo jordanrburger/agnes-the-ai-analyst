@@ -202,22 +202,6 @@ def _node() -> str:
 # --- operator signals --------------------------------------------------------
 
 
-def test_no_surface_still_calls_the_caps_inert_on_the_engine_provider():
-    """The boot warning, readiness and the provider comment all said the two
-    token-derived caps are NOT enforced under kai-agent. They are (0.95.0,
-    app/chat/turn_usage.py) — TCRD-291 was one of them firing. A stale "not
-    enforced" is what sends the operator to debug the engine instead of the
-    knob, so every copy of the claim goes at once."""
-    main = Path("app/main.py").read_text(encoding="utf-8")
-    assert "configured but NOT enforced" not in main
-    readiness = Path("app/chat/readiness.py").read_text(encoding="utf-8")
-    assert 'provider == "kai-agent" and live' not in readiness
-    provider = Path("app/chat/kai_engine_provider.py").read_text(encoding="utf-8")
-    assert "caps unmetered" not in provider
-    doc = Path("docs/cloud-chat.md").read_text(encoding="utf-8")
-    assert "is a budget, not a context window" in doc
-
-
 # --- the socket survives a refusal -------------------------------------------
 
 

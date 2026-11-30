@@ -661,6 +661,11 @@ stands in for it and only says that a parent exists. A parent adds
 `--sub-issues <number of sub-issues>`. Every value is decided by Step 8, so
 none is left out as undecided.
 
+A web UI issue, one whose `**Where:**` line names a path under `web/` or
+`app/web/`, must carry at least one acceptance criterion: a list item under
+`## Acceptance criteria` (or `## Done when` on a task). Lint rule C14 is an
+error and keeps the issue at R0 until the criterion is added.
+
 Fix every `error` in the draft and lint again. **An `error` that cannot be
 fixed in the draft** (for example it needs a fact only the person has, or a
 label or type that does not exist) **stops the run before anything is

@@ -1,10 +1,16 @@
-import asyncio
 from types import SimpleNamespace
 
 import pytest
 
 from app.chat.runtime_workspace import WorkspaceTransferError, restore_workspace, save_workspace
 
+
+
+def _enter_engine(chat_id):
+    from app.chat import runtime_handoff
+
+    with runtime_handoff._locked_runtime_state(chat_id) as state:
+        state.update(runtime="kai-agent", seed_pending=False)
 
 def test_workspace_roundtrip_keeps_nested_files_and_previous_versions(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -145,80 +151,6 @@ def test_archive_invalid_member_never_publishes_partial_snapshot(tmp_path, monke
     assert not transfer.prepared(_session().id)
 
 
-def test_engine_export_requires_complete_manifest_and_verifies_nested_bytes(tmp_path, monkeypatch):
-    async def _run():
-        import hashlib
-
-        import httpx
-
-        from app.chat import runtime_workspace as transfer
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setattr(transfer, "revision", lambda *args: "r")
-        monkeypatch.setattr(transfer, "_capture_history", lambda *args: ("r", None, 0))
-        monkeypatch.setattr(transfer, "workspace_dir", lambda session: tmp_path / "session")
-        files = {"outputs/nested/data.csv": b"csv", ".hidden": b"hidden"}
-        calls = []
-
-        def serve(request):
-            calls.append(request.url.path)
-            path = request.url.params.get("path", "")
-            if request.url.path.endswith("/files"):
-                entries = {
-                    "": [{"name": "outputs", "type": "dir"}],
-                    "outputs": [{"name": "nested", "type": "dir"}],
-                    "outputs/nested": [{"name": "data.csv", "type": "file"}],
-                }
-                return httpx.Response(200, json={"entries": entries[path]})
-            return httpx.Response(200, content=files[path])
-
-        transport = httpx.MockTransport(serve)
-        with pytest.raises(WorkspaceTransferError, match="complete workspace"):
-            await transfer.export_engine_workspace(
-                _session(), None, base_url="http://engine", token="test", transport=transport
-            )
-        assert calls == []
-        manifest = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
-        assert (
-            await transfer.export_engine_workspace(
-                _session(), None, base_url="http://engine", token="test", expected_files=manifest, transport=transport
-            )
-            == 2
-        )
-        assert transfer.load_workspace(_session().id, revision="r") == files
-
-    asyncio.run(_run())
-
-
-def test_failed_engine_file_download_does_not_publish_snapshot(tmp_path, monkeypatch):
-    async def _run():
-        import httpx
-
-        from app.chat import runtime_workspace as transfer
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setattr(transfer, "revision", lambda *args: "r")
-        monkeypatch.setattr(transfer, "_capture_history", lambda *args: ("r", None, 0))
-
-        def serve(request):
-            if request.url.path.endswith("/files"):
-                return httpx.Response(200, json={"entries": [{"name": "lost.txt", "type": "file"}]})
-            return httpx.Response(404)
-
-        with pytest.raises(WorkspaceTransferError, match="disappeared"):
-            await transfer.export_engine_workspace(
-                _session(),
-                None,
-                base_url="http://engine",
-                token="test",
-                expected_files={"lost.txt": "hash"},
-                transport=httpx.MockTransport(serve),
-            )
-        assert not transfer.prepared(_session().id)
-
-    asyncio.run(_run())
-
-
 def test_restore_failure_rolls_back_all_previous_entries(tmp_path, monkeypatch):
     from app.chat import runtime_workspace as transfer
 
@@ -316,10 +248,10 @@ def test_preflight_inventory_includes_archived_profiles_and_current_engine_alias
         repositories, "users_repo", lambda: SimpleNamespace(list_all=lambda: [{"email": "person@example.com"}])
     )
     runtime_handoff.note_native_runtime_entry(_session().id)
-    runtime_handoff.note_engine_runtime_entry(_session().id)
+    _enter_engine(_session().id)
     initial = runtime_handoff.engine_chat_key(_session().id)
     runtime_handoff.note_native_runtime_entry(_session().id)
-    runtime_handoff.note_engine_runtime_entry(_session().id)
+    _enter_engine(_session().id)
     current = runtime_handoff.engine_chat_key(_session().id)
     assert current != initial
 
@@ -415,7 +347,7 @@ def test_preparation_cannot_be_reused_after_a_round_trip_with_unchanged_history(
     save_workspace(chat_id, {"report.csv": b"old"}, revision="same-history")
     assert load_workspace(chat_id, revision="same-history") == {"report.csv": b"old"}
     runtime_handoff.note_native_runtime_entry(chat_id)
-    runtime_handoff.note_engine_runtime_entry(chat_id)
+    _enter_engine(chat_id)
     with pytest.raises(WorkspaceTransferError, match="earlier runtime period"):
         load_workspace(chat_id, revision="same-history")
     save_workspace(chat_id, {"report.csv": b"new"}, revision="same-history")

@@ -75,19 +75,28 @@ the address, so a copied link opens the same chart or list.
 
 ### The Org chart
 
-The chart shows who reports to whom from the top, cards joined by lines, each
-card in its unit's colour. It opens on your line: each person above you and
-you, with a card such as **+ 7 more here** beside each of them in place of their
+The chart shows who reports to whom from the top, plain cards joined by thin
+lines. A card shows the person's name and role; rest the pointer on it for
+their unit and the rest. It opens on your line: each person above you and
+you, with a quiet **7 more** beside each of them in place of their
 peers, so the top and your card fit on screen; click it to show those peers.
-The path down to your card is drawn in colour and your card says **(you)**. If
+The line down to your card is the only one drawn in colour, your card has a
+coloured edge and says **(you)**. The numbers on the bottom edge of a card say
+how many people report to that person and, beside the agent mark, how many
+agents they are accountable for; click them to open or close what is under the
+card. Filled numbers mean the card is closed. A person's agents hang under
+their card as a short list of names. What a card says follows the zoom: zoomed
+out it is the name and role in a smaller box, zoomed far out the name alone,
+so more of the company fits, and at normal size the box also holds the
+unit, the email and an absence. If
 you are not in the directory yet, it opens from the top and says so.
 
 With a Highlight on, the chart opens the way down to each card it picks and
 fits them on screen: the people on the way stay, their other colleagues fold
-into one **+ N more here** card, and every card the Highlight does not pick is
-faded, a **+ N more here** card too unless a match is among the people it
-folds. A closed card says how many matches sit under it ("3 reports · 7 agents
-below"), and a line under the controls says how many there are in the company,
+into one **N more**, and every card the Highlight does not pick is
+faded, an **N more** too unless a match is among the people it
+folds. A card says how many matches sit under it ("7 agents
+below"), and a line above the chart's bar says how many there are in the company,
 in the unit, or from the person the chart starts at down. A Highlight with more than
 200 matches opens the first 200, then **Show the next N**. **Collapse all**
 returns to the highlight's paths and **Expand all** opens everything. **Needs fixing** marks people
@@ -113,8 +122,7 @@ column. Whatever the highlight, a card carries a small grey **Away** mark while
 the person is away today. Away says only that someone is away and until when,
 never why. People whose absences are not imported show nothing.
 
-The chart has its own bar: **Expand all** and **Collapse all** (which returns to your line) sit above the
-chart. **Expand all** opens branches level by level up to
+The chart has one bar above it: **Expand all** and **Collapse all** (which returns to your line) on the left and **Export…** on the right. **Expand all** opens branches level by level up to
 about 150 cards, keeps the card you were looking at where it was on screen, and
 then says "Showing N of M people" with **Expand more**. When the chart starts
 from someone else (**Start chart here** in a person's panel), a **From:** chip
@@ -123,7 +131,7 @@ level up, so you can climb the line above them a step at a time.
 
 The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
-**+**, **Fit** and **100%** above it (to find your own card, search for your name); the minimap beside the chart
+**+**, **Fit** and **100%** on the chart itself (to find your own card, search for your name); the minimap beside them
 shows where you are and a click on it moves there. **Export…** opens a dialog:
 PNG or SVG, the whole chart as it is open, only what is on screen, or the branch
 from the selected card, with or without agents and photos, only the highlighted
@@ -134,9 +142,10 @@ so a printed or shared copy says which colour is which. A choice
 that cannot run says why (a chart too large for a PNG, a branch with nobody
 selected); to get a PDF, print the SVG.
 
-An agent's card says "Accountable:" and the person who answers for it, and an
-agent that leads a unit sits in a dashed frame marked **Agent-led**. A closed
-card says how many people report to it and, with agents shown, how many agents
+An agent is a row with its face and name under the person who answers for it
+(rest the pointer on it to read "Accountable:" and their name), and an
+agent that leads a unit keeps a card and sits in a dashed frame marked **Agent-led**. The numbers on a
+card's edge say how many people report to it and, with agents shown, how many agents
 the person is accountable for that you may see (agents never count as reports);
 opening it loads them, and **Show N more direct reports** loads the rest of a
 branch you only see part of. A large top of the company comes fifty cards at a
@@ -209,7 +218,7 @@ reached from the chips. **Groups** under **Light up** in **Display** colours gro
 the Org chart each person's card shows a dot per coloured group they belong to
 (up to four, then **+N**; hover a dot for the group's name), each colour always
 in the same place on the card, and cards outside every coloured group fade.
-While Groups is on, cards drop their unit colour, so a colour on a card always
+Cards carry no unit colour, so a colour on a card always
 means a group. In **Display**, under the **Groups** switch, one line says how
 many groups are coloured; **Choose groups** opens the list, where each group has
 its own switch with its colour and member count (with more than six, a search
@@ -479,7 +488,7 @@ hours, and never twice about the same piece of work.
 
 The work that counts is what Agnes already records: a Help Record you
 confirmed, an artifact you read that someone else made, an Agent Question
-someone answered for you, a task an agent delivered or a delegation it served,
+someone answered for you, a delegation it served,
 memory someone taught, a certification someone resolved, and a thumbs-up on an
 agent's answer. Agnes never reads a conversation to find them; it looks only at
 who did what, and when.
@@ -543,7 +552,8 @@ a holiday cover sees who is out on which days, including a half day at either en
 most 50 absences in a range, earliest first; when there are more the search says so, and a shorter
 range shows the rest. Without the range,
 `--view away` lists who is away today. A server older than this release would ignore the range, so the
-CLI refuses it there. The MCP tool `directory_search` takes the same range as `away_from` and `away_to`.
+CLI refuses it there. The MCP tool `directory_search` takes the same range as `away_from` and `away_to`. The
+chat uses the same search: ask it who is away next week.
 
 The MCP tools are `directory_search`, `directory_units`, `directory_route`, `directory_person`,
 `directory_unit` (pass the unit's name or path as `unit`), `directory_groups`, `directory_group` (the group's id only; find it with `directory_groups`), `directory_reporting_lines` (also takes `access_group`), `directory_resolve`, `directory_changes`, `directory_job_description`, `directory_job_description_set`,

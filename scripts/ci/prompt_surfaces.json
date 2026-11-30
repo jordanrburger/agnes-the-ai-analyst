@@ -1,0 +1,848 @@
+{
+  "version": 1,
+  "description": "Every file whose text a model reads. CI uses it to tell that a change touches a prompt; flows is the vocabulary eval cases tag with their flow field.",
+  "kinds": {
+    "analyst_prompt": "Prompt text rendered into an analyst workspace or session context.",
+    "workspace_claude_md": "CLAUDE.md that ships inside a bundled workspace.",
+    "cli_skill": "Skill or slash-command text the CLI installs for the analyst's coding agent.",
+    "cli_rails": "Global rails the CLI writes into the analyst's agent configuration.",
+    "skill": "SKILL.md in a workspace, built-in marketplace or bundled seed, with the references it loads.",
+    "rails": "Rails text appended to an agent's system prompt.",
+    "agent_template": "Agent template or agent guide whose body becomes an agent's instructions.",
+    "admin_prompt_default": "Default of a prompt an admin can override.",
+    "mcp_tool_description": "Docstring or instructions an MCP client model reads as the tool description.",
+    "feature_prompt": "System prompt or instruction text of a single product feature that calls a model.",
+    "model": "Constant that picks the default model a feature calls."
+  },
+  "flows": {
+    "data_query": "An analyst or agent discovers tables, reads definitions and runs SQL over governed data.",
+    "chat_answer": "A chat turn in web chat, Slack or Telegram is answered, including titles, suggestions and delivery of files.",
+    "agent_run": "A configured or scheduled agent runs a task, is reviewed, or hands work to another agent.",
+    "onboarding": "A person or workspace is set up: install prompt, workspace files, connecting tools and sources.",
+    "memory": "Corporate memory, standing instructions and session analysis learn from and recall what was said.",
+    "tool_calling": "A model chooses and calls tools: MCP tools, the tool runtime, the CLI.",
+    "documents": "Documents are ingested, extracted, searched and cited, including SharePoint and OCR.",
+    "artifacts": "Artifacts and data apps are authored, reviewed, summarised and published.",
+    "governance": "Guard rails, sensitivity classification, anonymisation and answer review decide what may be shown.",
+    "monitoring": "Monitored indicators and workflows are evaluated and findings are delivered."
+  },
+  "surfaces": [
+    {
+      "path": "config/claude_md_template.txt",
+      "kind": "analyst_prompt",
+      "flows": [
+        "data_query",
+        "onboarding"
+      ],
+      "note": "Jinja template of the analyst CLAUDE.md"
+    },
+    {
+      "path": "config/agnes_workspace_template.txt",
+      "kind": "analyst_prompt",
+      "flows": [
+        "onboarding"
+      ],
+      "note": "AGNES_WORKSPACE.md rendered by agnes init"
+    },
+    {
+      "path": "app/initial_workspace_default/CLAUDE.md",
+      "kind": "workspace_claude_md",
+      "flows": [
+        "onboarding",
+        "data_query"
+      ]
+    },
+    {
+      "path": "cli/skills/agnes-data-querying.md",
+      "kind": "cli_skill",
+      "flows": [
+        "data_query"
+      ]
+    },
+    {
+      "path": "cli/skills/agnes-table-registration.md",
+      "kind": "cli_skill",
+      "flows": [
+        "data_query",
+        "onboarding"
+      ]
+    },
+    {
+      "path": "cli/skills/connectors.md",
+      "kind": "cli_skill",
+      "flows": [
+        "onboarding"
+      ]
+    },
+    {
+      "path": "cli/skills/corporate-memory.md",
+      "kind": "cli_skill",
+      "flows": [
+        "memory"
+      ]
+    },
+    {
+      "path": "cli/skills/deploy.md",
+      "kind": "cli_skill",
+      "flows": [
+        "onboarding"
+      ]
+    },
+    {
+      "path": "cli/skills/notifications.md",
+      "kind": "cli_skill",
+      "flows": [
+        "agent_run"
+      ]
+    },
+    {
+      "path": "cli/skills/security.md",
+      "kind": "cli_skill",
+      "flows": [
+        "governance"
+      ]
+    },
+    {
+      "path": "cli/skills/setup.md",
+      "kind": "cli_skill",
+      "flows": [
+        "onboarding"
+      ]
+    },
+    {
+      "path": "cli/skills/troubleshoot.md",
+      "kind": "cli_skill",
+      "flows": [
+        "tool_calling"
+      ]
+    },
+    {
+      "path": "cli/templates/global_rails.md",
+      "kind": "cli_rails",
+      "flows": [
+        "data_query",
+        "tool_calling"
+      ]
+    },
+    {
+      "path": "cli/templates/global_rails_codex.md",
+      "kind": "cli_rails",
+      "flows": [
+        "data_query",
+        "tool_calling"
+      ]
+    },
+    {
+      "path": "cli/templates/chief_of_staff_import.md",
+      "kind": "cli_skill",
+      "flows": [
+        "onboarding",
+        "memory"
+      ]
+    },
+    {
+      "path": "cli/templates/commands/agnes-wallet.md",
+      "kind": "cli_skill",
+      "flows": [
+        "tool_calling"
+      ]
+    },
+    {
+      "path": "cli/templates/commands/update-workspace.md",
+      "kind": "cli_skill",
+      "flows": [
+        "onboarding"
+      ]
+    },
+    {
+      "path": "cli/templates/commands/update-agnes-plugins.md",
+      "kind": "cli_skill",
+      "flows": [
+        "onboarding"
+      ]
+    },
+    {
+      "path": "cli/templates/commands/agnes-private.md",
+      "kind": "cli_skill",
+      "flows": [
+        "governance"
+      ]
+    },
+    {
+      "path": "app/initial_workspace_default/.claude/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "onboarding",
+        "tool_calling"
+      ]
+    },
+    {
+      "path": "src/_builtin_marketplace/plugins/agnes-analyst/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "data_query",
+        "chat_answer"
+      ],
+      "note": "SKILL.md and the references it loads"
+    },
+    {
+      "path": "src/_builtin_marketplace/plugins/agnes-operator/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "onboarding",
+        "governance"
+      ],
+      "note": "SKILL.md and the references it loads"
+    },
+    {
+      "path": "src/_builtin_marketplace/plugins/agent-wallet/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "tool_calling"
+      ],
+      "note": "SKILL.md and the references it loads"
+    },
+    {
+      "path": "src/_builtin_marketplace/plugins/artifact-publisher/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "artifacts"
+      ],
+      "note": "SKILL.md and the references it loads"
+    },
+    {
+      "path": "src/_builtin_marketplace/plugins/data-app-builder/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "artifacts"
+      ],
+      "note": "SKILL.md and the references it loads"
+    },
+    {
+      "path": "src/_builtin_marketplace/plugins/workflow-designer/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "monitoring",
+        "agent_run"
+      ],
+      "note": "SKILL.md and the references it loads"
+    },
+    {
+      "path": "src/_builtin_marketplace/plugins/artifact-publisher/agents/*.md",
+      "kind": "agent_template",
+      "flows": [
+        "artifacts"
+      ]
+    },
+    {
+      "path": "src/_bundled_seed/workspace/.claude/skills/**/*.md",
+      "kind": "skill",
+      "flows": [
+        "onboarding",
+        "tool_calling"
+      ]
+    },
+    {
+      "path": "app/chat/agent_profile.py",
+      "kind": "rails",
+      "flows": [
+        "chat_answer",
+        "data_query",
+        "agent_run",
+        "tool_calling"
+      ],
+      "symbols": [
+        "*_RAILS"
+      ]
+    },
+    {
+      "path": "app/chat/channel_turns.py",
+      "kind": "rails",
+      "flows": [
+        "chat_answer"
+      ],
+      "symbols": [
+        "*_RAILS"
+      ]
+    },
+    {
+      "path": "app/chat/views_rails.md",
+      "kind": "rails",
+      "flows": [
+        "artifacts",
+        "chat_answer"
+      ]
+    },
+    {
+      "path": "src/agent_craft/craft.md",
+      "kind": "agent_template",
+      "flows": [
+        "agent_run"
+      ],
+      "note": "How to make a good agent, read by the model that creates one"
+    },
+    {
+      "path": "src/chief_of_staff/instructions.md",
+      "kind": "agent_template",
+      "flows": [
+        "agent_run",
+        "memory"
+      ]
+    },
+    {
+      "path": "src/chief_of_staff/setup_guide.md",
+      "kind": "agent_template",
+      "flows": [
+        "onboarding",
+        "agent_run"
+      ]
+    },
+    {
+      "path": "app/agent_templates/*.md",
+      "kind": "agent_template",
+      "flows": [
+        "agent_run",
+        "data_query"
+      ]
+    },
+    {
+      "path": "src/_bundled_seed/install-prompt/template.md.tmpl",
+      "kind": "admin_prompt_default",
+      "flows": [
+        "onboarding"
+      ],
+      "note": "served by app/api/prompts.py"
+    },
+    {
+      "path": "connectors/sharepoint/facts_prompt.py",
+      "kind": "admin_prompt_default",
+      "flows": [
+        "documents",
+        "memory"
+      ],
+      "symbols": [
+        "DEFAULT_EXTRACTION_PROMPT"
+      ],
+      "note": "served by app/api/prompts.py"
+    },
+    {
+      "path": "app/api/mcp/foundation_tools.py",
+      "kind": "mcp_tool_description",
+      "flows": [
+        "tool_calling",
+        "data_query"
+      ],
+      "symbols": [
+        "SERVER_INSTRUCTIONS"
+      ],
+      "note": "tool docstrings and SERVER_INSTRUCTIONS"
+    },
+    {
+      "path": "app/api/mcp/monitoring_tools.py",
+      "kind": "mcp_tool_description",
+      "flows": [
+        "tool_calling",
+        "monitoring"
+      ],
+      "symbols": [
+        "register_monitoring_tools"
+      ],
+      "note": "tool docstrings in register_monitoring_tools"
+    },
+    {
+      "path": "app/agent_avatar_ai.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run"
+      ],
+      "symbols": [
+        "_SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "app/chat/auto_title.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "chat_answer"
+      ],
+      "symbols": [
+        "_SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "app/chat/run_shadow.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run",
+        "governance"
+      ],
+      "symbols": [
+        "AGREE_PROMPT",
+        "PREFER_PROMPT"
+      ]
+    },
+    {
+      "path": "app/chat/run_review.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run",
+        "governance"
+      ],
+      "symbols": [
+        "REVIEW_PROMPT"
+      ]
+    },
+    {
+      "path": "app/chat/copilot_runtime.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "chat_answer",
+        "tool_calling"
+      ],
+      "symbols": [
+        "_ROUTING_PROMPT"
+      ]
+    },
+    {
+      "path": "app/chat/runner.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "chat_answer",
+        "governance"
+      ],
+      "symbols": [
+        "_DENIAL_PROMPT"
+      ]
+    },
+    {
+      "path": "app/api/home_brief.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "chat_answer"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/usage_ask.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "data_query"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/anonymization_ner.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "governance"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/editor_assistant.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/editor_assistant_summary.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/editor_assistant_slides.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/editor_assistant_diagram.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/editor_assistant_message.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/code_review.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts",
+        "governance"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/summaries.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/artifacts/decision_suggestions.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "artifacts"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/store_guardrails/prompts.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "governance"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT",
+        "GATES_SYSTEM_PROMPT",
+        "CRAFT_REVIEW_PROMPT"
+      ]
+    },
+    {
+      "path": "src/ingest/vision.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "documents"
+      ],
+      "symbols": [
+        "_PROMPT"
+      ]
+    },
+    {
+      "path": "src/ingest/scan_ocr.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "documents"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT",
+        "TRIAGE_SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/chief_of_staff/setup.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run",
+        "onboarding"
+      ],
+      "symbols": [
+        "BRIEF_PROMPT"
+      ]
+    },
+    {
+      "path": "src/workflows/watcher.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "monitoring",
+        "agent_run"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/agent_tasks/commands.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run"
+      ],
+      "symbols": [
+        "WAIT_PROMPT",
+        "QUESTION_PROMPT"
+      ]
+    },
+    {
+      "path": "src/chat_channels/guard_rail_suggestions.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "governance",
+        "chat_answer"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/chat_channels/guard_rail_classifier.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "governance",
+        "chat_answer"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/chat_channels/guard_rail_drafts.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "governance",
+        "chat_answer"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/personal_agent/provisioning.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run",
+        "memory"
+      ],
+      "symbols": [
+        "AGENT_INSTRUCTIONS",
+        "PREVIOUS_AGENT_INSTRUCTIONS"
+      ]
+    },
+    {
+      "path": "src/monitoring/runtime.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "monitoring"
+      ],
+      "symbols": [
+        "INSTRUCTIONS"
+      ]
+    },
+    {
+      "path": "src/monitoring/authority.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "monitoring"
+      ],
+      "symbols": [
+        "DEFAULT_PROMPT"
+      ]
+    },
+    {
+      "path": "src/session_sensitivity/builtin.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "governance",
+        "memory"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/session_analysis/correct_refusal.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory",
+        "chat_answer"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/signal_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "system_prompt",
+        "repair_instruction"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/personal_signal_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "personal_system_prompt"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/promotion_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "promotion_system"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/improvement_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "system_prompt",
+        "build_decision_prompt"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/check_drafting.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "system_prompt"
+      ]
+    },
+    {
+      "path": "app/chat/copilot_background_tools.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run",
+        "tool_calling",
+        "chat_answer"
+      ],
+      "symbols": [
+        "PROMPT"
+      ]
+    },
+    {
+      "path": "src/voice/prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "chat_answer"
+      ],
+      "symbols": [
+        "compose_voice_instruction",
+        "opening_turn",
+        "warning_turn",
+        "goodbye_turn"
+      ]
+    },
+    {
+      "path": "src/voice/outbound_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run"
+      ],
+      "symbols": [
+        "compose_instruction",
+        "opening_turn",
+        "opening_facts_turn",
+        "silence_repeat_turn",
+        "silence_goodbye_turn"
+      ]
+    },
+    {
+      "path": "src/session_analysis/prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "app/chat/run_shadow.py",
+      "kind": "model",
+      "flows": [
+        "agent_run",
+        "governance"
+      ],
+      "symbols": [
+        "DEFAULT_JUDGE_MODEL"
+      ]
+    },
+    {
+      "path": "app/chat/run_review.py",
+      "kind": "model",
+      "flows": [
+        "agent_run",
+        "governance"
+      ],
+      "symbols": [
+        "DEFAULT_REVIEWER_MODEL"
+      ]
+    },
+    {
+      "path": "app/chat/tool_runtime_turn.py",
+      "kind": "model",
+      "flows": [
+        "chat_answer",
+        "tool_calling"
+      ],
+      "symbols": [
+        "DEFAULT_MODEL"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/llm_client.py",
+      "kind": "model",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "MEMORY_DEFAULT_MODEL"
+      ]
+    },
+    {
+      "path": "src/standing_instructions/settings.py",
+      "kind": "model",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "DEFAULT_MODEL"
+      ]
+    },
+    {
+      "path": "connectors/llm/factory.py",
+      "kind": "model",
+      "flows": [
+        "chat_answer",
+        "memory",
+        "documents"
+      ],
+      "symbols": [
+        "DEFAULT_MODEL"
+      ]
+    }
+  ]
+}

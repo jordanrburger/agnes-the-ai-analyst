@@ -21,6 +21,7 @@ from typing import Any
 
 from app.chat import session_file_delivery
 from app.chat.chart_image import chart_png
+from app.chat.answer_views import shows_figures
 from app.chat.reply_cards import (
     Chart,
     ReplyCard,
@@ -245,6 +246,7 @@ class SlackSinkBridge:
                 build_reply_card(raw, with_prompts=bool(self._chat_id)),
                 sources,
                 web_base=self._web_base,
+                with_metric=not shows_figures(raw),
             )
             if card.empty:
                 return True

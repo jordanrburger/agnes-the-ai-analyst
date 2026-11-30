@@ -67,12 +67,18 @@ class SessionRenamedFrame(_Stamped):
     title: str
 
 
+class FrameSenderAgent(BaseModel):
+    id: str
+    name: str
+
+
 class HistoryMessageFrame(_Stamped):
     """A persisted user message replayed to a sink that attached with history."""
 
     type: Literal["user_msg"]
     content: str
     sender_email: str | None = None
+    sender_agent: FrameSenderAgent | None = None
     client_msg_id: str | None = None
     message_id: str | None = None
 
@@ -132,9 +138,10 @@ class ActivityFrame(_Stamped):
     """What the engine is doing before any answer text exists."""
 
     type: Literal["activity"]
-    kind: Literal["starting", "thinking", "compacting", "tool_input"]
+    kind: Literal["starting", "thinking", "compacting", "tool_input", "reaction"]
     tool: str | None = None
     tool_use_id: str | None = None
+    emoji: str | None = None
 
 
 class AttachmentProgressFrame(_Stamped):
@@ -259,6 +266,7 @@ class AssistantMessageFrame(_TurnStamped):
     tokens_out: int | None = None
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    cache_creation_1h_tokens: int | None = None
     model: str | None = None
     llm_calls: int | None = None
     llm_duration_ms: int | None = None
@@ -317,6 +325,7 @@ class ApprovalRequestFrame(_TurnStamped):
     tool_use_id: str | None = None
     attended: bool | None = None
     allow_session: bool | None = None
+    always_asks: bool | None = None
     preview: dict[str, JsonValue] | None = None
 
 
@@ -409,6 +418,44 @@ class ContextClearedFrame(_Stamped):
     created_at: str | None = None
     sender_email: str | None = None
     client_msg_id: str | None = None
+    reason: Literal["length_limit"] | None = None
+
+
+class AdminChangeRequestFrame(_TurnStamped):
+    """An admin change from this chat waits for the person's decision on a server-rendered card."""
+
+    type: Literal["admin_change_request"]
+    request_id: str
+    digest: str | None = None
+    expires_at: str | None = None
+    preview: dict[str, JsonValue] | None = None
+
+
+class AdminChangeResolvedFrame(_TurnStamped):
+    type: Literal["admin_change_resolved"]
+    request_id: str
+    state: str
+    result_status: int | None = None
+    state_reason: str | None = None
+
+
+class AdminChangeDoneFrame(_TurnStamped):
+    """A change made at once under the person's admin rights, shown as one compact row."""
+
+    type: Literal["admin_change_done"]
+    request_id: str
+    summary: str | None = None
+    category: str | None = None
+    status: int | None = None
+    failed: bool = False
+
+
+class OutsideContentFrame(_Stamped):
+    """Whether this conversation has read content from outside Agnes that the person has not cleared."""
+
+    type: Literal["outside_content"]
+    tainted: bool
+    sources: list[dict[str, JsonValue]] = Field(default_factory=list)
 
 
 ServerFrame = Annotated[
@@ -443,7 +490,11 @@ ServerFrame = Annotated[
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame,
+    | ContextClearedFrame
+    | AdminChangeRequestFrame
+    | AdminChangeResolvedFrame
+    | AdminChangeDoneFrame
+    | OutsideContentFrame,
     Field(discriminator="type"),
 ]
 
@@ -452,11 +503,19 @@ class ArtifactAttachment(_Frame):
     ref: str
 
 
+class WorkingCopyPage(_Frame):
+    tab: Literal["diagram", "readiness", "runs", "approvals", "definition", "settings"]
+    run_id: str | SkipJsonSchema[None] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    version: int | SkipJsonSchema[None] = Field(default=None, ge=1)
+    summary: str | SkipJsonSchema[None] = Field(default=None, max_length=8000)
+
+
 class WorkingCopy(_Frame):
     artifact_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1)
     yaml: str = Field(min_length=1, max_length=262144)
     selected_step: str | SkipJsonSchema[None] = Field(default=None, pattern=NAME_PATTERN)
+    page: WorkingCopyPage | SkipJsonSchema[None] = None
 
 
 class UserMsgFrame(_Frame):

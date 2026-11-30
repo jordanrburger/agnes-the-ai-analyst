@@ -1,5 +1,6 @@
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
+import { clockScheduleWords, zoneLabel } from './schedule'
 import type { Fact } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
@@ -81,8 +82,8 @@ function inRange(value: string, low: number, high: number): number | null {
   return number >= low && number <= high ? number : null
 }
 
-function clock(hour: number, minute: number): string {
-  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} UTC`
+function clock(hour: number, minute: number, zone: string): string {
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${zone}`
 }
 
 const INTERVAL = /^every (\d+)([mh])$/
@@ -92,7 +93,17 @@ const MIN_INTERVAL_MINUTES = 15
 const MAX_INTERVAL_MINUTES = 366 * 24 * 60
 const COUNTED = ' (counted from activation)'
 
-function cronText(expression: string): string | null {
+function everyMinutes(field: string): string | null {
+  if (!/^\d{1,2}(,\d{1,2})+$/.test(field)) return null
+  const minutes = field.split(',').map(Number)
+  const every = (minutes[1] ?? 0) - (minutes[0] ?? 0)
+  const first = minutes[0] ?? 0
+  const even = minutes.every((minute, index) => minute === first + index * every)
+  if (every <= 0 || !even || first >= every || minutes.length * every !== 60) return null
+  return first === 0 ? `every ${every} minutes` : `every ${every} minutes from minute ${first}`
+}
+
+function cronText(expression: string, zone: string): string | null {
   const fields = expression.trim().split(/\s+/)
   if (fields.length !== 5) return null
   const [minuteField, hourField, dayField, monthField, weekdayField] = fields as [
@@ -103,6 +114,15 @@ function cronText(expression: string): string | null {
     string,
   ]
   if (monthField !== '*') return null
+  const spread = everyMinutes(minuteField)
+  if (spread && hourField === '*' && dayField === '*' && weekdayField === '*') return spread
+  const hours = /^\*\/(\d{1,2})$/.exec(hourField)
+  const atMinute = inRange(minuteField, 0, 59)
+  if (hours && atMinute !== null && dayField === '*' && weekdayField === '*') {
+    const every = Number(hours[1])
+    if (every <= 1 || every > 23 || 24 % every !== 0) return null
+    return atMinute === 0 ? `every ${every} hours` : `every ${every} hours at minute ${atMinute}`
+  }
   const step = /^\*\/(\d{1,2})$/.exec(minuteField)
   if (step && hourField === '*' && dayField === '*' && weekdayField === '*') {
     const every = Number(step[1])
@@ -116,7 +136,7 @@ function cronText(expression: string): string | null {
     return `every hour at minute ${minute}`
   const hour = inRange(hourField, 0, 23)
   if (hour === null) return null
-  const at = clock(hour, minute)
+  const at = clock(hour, minute, zone)
   if (dayField === '*' && weekdayField === '*') return `every day at ${at}`
   if (dayField === '*' && weekdayField === '1-5') return `every weekday (Mon-Fri) at ${at}`
   if (dayField === '*') {
@@ -130,8 +150,10 @@ function cronText(expression: string): string | null {
   return null
 }
 
-export function scheduleText(schedule: string): string {
+export function scheduleText(schedule: string, timezone = ''): string {
   const text = schedule.trim()
+  const words = clockScheduleWords(text, timezone)
+  if (words) return words
   const every = INTERVAL.exec(text)
   if (every) {
     const minutes = Number(every[1]) * (every[2] === 'h' ? 60 : 1)
@@ -151,7 +173,10 @@ export function scheduleText(schedule: string): string {
   const cron = CRON.exec(text)
   if (cron) {
     const expression = cron[1]!
-    return cronText(expression) ?? `on the schedule ${expression} (UTC)`
+    return (
+      cronText(expression, zoneLabel(timezone)) ??
+      `on the schedule ${expression} (${zoneLabel(timezone)})`
+    )
   }
   return text
 }
@@ -160,7 +185,8 @@ export function triggerText(definition: Definition | null | undefined): string {
   const trigger = definition?.trigger
   if (!isObj(trigger)) return 'Starts when someone runs it'
   if (typeof trigger.schedule === 'string') {
-    return `Runs ${scheduleText(trigger.schedule)}`
+    const zone = typeof trigger.timezone === 'string' ? trigger.timezone : ''
+    return `Runs ${scheduleText(trigger.schedule, zone)}`
   }
   if (trigger.webhook === true) return 'Starts when its webhook is called'
   if (isObj(trigger.form)) return 'Starts when someone fills in its form'
@@ -183,6 +209,20 @@ function bindingValue(definition: Definition, ref: string): string {
 export function resolve(definition: Definition, value: unknown): string {
   const text = str(value)
   return text.startsWith('$bindings.') ? bindingValue(definition, text) : text
+}
+
+export const RUN_STARTER = '$run.starter'
+
+export function answeredBy(definition: Definition, body: Obj): string {
+  return str(body.human) === RUN_STARTER
+    ? 'whoever started the run'
+    : resolve(definition, body.human)
+}
+
+function whoAnswers(definition: Definition, body: Obj): string {
+  if (str(body.human) !== RUN_STARTER) return `${resolve(definition, body.human)}, as an Agnes user`
+  const fallback = body.fallback === undefined ? 'the owner' : resolve(definition, body.fallback)
+  return `Whoever started the run, as an Agnes user; a run nobody started goes to ${fallback}`
 }
 
 export function clip(text: string, max: number): string {
@@ -303,7 +343,7 @@ function describe(
       return `${titled ?? `Calls ${call}`}, ${approvalText(body.approval)}`
     }
     case 'human':
-      return `Asks ${resolve(definition, body.human)} a question and waits for the answer`
+      return `Asks ${answeredBy(definition, body)} a question and waits for the answer`
     case 'workflow':
       return `Runs the workflow ${str(body.workflow)}`
     case 'dedupe':
@@ -346,6 +386,19 @@ export function stepTitles(definition: Definition | null | undefined): StepTitle
   }
   visit(items(definition.do))
   return out
+}
+
+export function allStepNames(definition: Definition | null | undefined): string[] {
+  const out = new Set<string>()
+  if (!definition) return []
+  const visit = (entries: [string, Obj][]) => {
+    for (const [name, body] of entries) {
+      out.add(name)
+      for (const [, nested] of children(body)) visit(nested)
+    }
+  }
+  visit(items(definition.do))
+  return [...out]
 }
 
 const TITLE_CACHE = new WeakMap<object, StepTitles>()
@@ -444,10 +497,7 @@ function details(
   if (kind === 'human') {
     const task = describeReferences(str(body.task), loops, titlesOf(definition)).trim()
     if (task) out.push({ label: 'Asks', text: task })
-    out.push({
-      label: 'Who answers',
-      text: `${resolve(definition, body.human)}, as an Agnes user`,
-    })
+    out.push({ label: 'Who answers', text: whoAnswers(definition, body) })
     out.push({
       label: 'Where',
       text: 'In their Agnes Inbox under Needs you, not by email',
@@ -666,8 +716,8 @@ export function isLive(consent: WorkflowConsent): boolean {
 }
 
 export function consentStatus(consent: WorkflowConsent): { tone: StatusTone; label: string } {
-  if (consent.revoked_at) return { tone: 'stopped', label: 'Withdrawn' }
-  if (consent.live === false) return { tone: 'stopped', label: 'Expired' }
+  if (consent.revoked_at) return { tone: 'unavailable', label: 'Withdrawn' }
+  if (consent.live === false) return { tone: 'unavailable', label: 'Expired' }
   if (consent.reactivation_required) return { tone: 'needs-you', label: 'Needs activation again' }
   return { tone: 'ready', label: 'Given' }
 }

@@ -4,11 +4,26 @@ import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
-import type { WorkflowApproval } from './types'
+import { ALL_OF } from './keys'
+import type { ApprovalAnswer, WorkflowApproval } from './types'
 
-export type Choice = { approval: WorkflowApproval; decision: 'approve' | 'reject' }
+export type ApprovalRef = Pick<WorkflowApproval, 'id' | 'payload_hash' | 'reason_required'> &
+  Partial<Pick<WorkflowApproval, 'artifact_id'>>
 
-export function useApprovalDecision(api: ApiClient, refresh: readonly (readonly unknown[])[]) {
+export type Choice = { approval: ApprovalRef; decision: ApprovalAnswer }
+
+const DONE: Record<ApprovalAnswer, string> = {
+  approve: 'Approved',
+  reject: 'Rejected',
+  retry: 'Asking the approving agent again',
+  hand_to_person: 'Handed to a person',
+}
+
+export function useApprovalDecision(
+  api: ApiClient,
+  refresh: readonly (readonly unknown[])[],
+  onDone?: (choice: Choice) => void,
+) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice | null>(null)
@@ -19,8 +34,11 @@ export function useApprovalDecision(api: ApiClient, refresh: readonly (readonly 
     setProblem(undefined)
     setReason('')
   }, [])
-  const refetch = () =>
-    Promise.all(refresh.map((key) => queryClient.invalidateQueries({ queryKey: key })))
+  const refetch = (artifactId?: string | null) =>
+    Promise.all([
+      ...(artifactId ? [queryClient.invalidateQueries({ queryKey: ALL_OF(artifactId) })] : []),
+      ...refresh.map((key) => queryClient.invalidateQueries({ queryKey: key })),
+    ])
   const mutation = useMutation({
     mutationFn: (picked: Choice) =>
       client.decideApproval(
@@ -33,14 +51,15 @@ export function useApprovalDecision(api: ApiClient, refresh: readonly (readonly 
       setChoice(null)
       setProblem(undefined)
       setReason('')
-      toast.success(picked.decision === 'approve' ? 'Approved' : 'Rejected')
-      await refetch()
+      toast.success(DONE[picked.decision])
+      onDone?.(picked)
+      await refetch(picked.approval.artifact_id)
     },
-    onError: async (error: unknown) => {
+    onError: async (error: unknown, picked) => {
       const message = workflowError(error)
       setProblem(message)
       toast.error(message)
-      await refetch()
+      await refetch(picked.approval.artifact_id)
     },
   })
   return {

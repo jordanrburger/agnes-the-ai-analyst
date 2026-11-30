@@ -50,7 +50,7 @@ try:
     HAS_DUCKDB = True
 except ImportError:
     HAS_DUCKDB = False
-    logging.warning("DuckDB not available, Parquet validation will be skipped")
+    logging.getLogger(__name__).warning("DuckDB not available, Parquet validation will be skipped")
 
 from app.logging_config import setup_logging
 from connectors.jira import config as jira_config

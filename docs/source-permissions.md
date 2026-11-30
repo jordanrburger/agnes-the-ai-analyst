@@ -143,16 +143,49 @@ Prerequisites:
 1. **Postgres app-state.** Personal source credentials and the chat-session
    origin live in Postgres only. On the DuckDB app-state backend the
    `/api/source-credentials` routes answer the typed `501
-   requires_postgres_backend`.
-2. **Google sign-in is configured** (`GOOGLE_CLIENT_ID` /
-   `GOOGLE_CLIENT_SECRET`). Passthrough reuses that OAuth client; there is no
-   second client and no new secret. On the client, add the redirect URI
+   requires_postgres_backend`. The stored Google grants are encrypted with
+   `AGNES_VAULT_KEY`; without it (outside local development mode, where an
+   ephemeral key loses the grants at restart) the connect step stops before Google's
+   consent with `vault_key_not_configured`, which `/settings/connections`
+   shows for a connect started by hand; the offer right after sign-in silently
+   returns the person to their page. The Terraform
+   module sets the key; a self-provisioned host sets it as in
+   [`DEPLOYMENT.md`](DEPLOYMENT.md).
+2. **A Google OAuth client is configured** (`GOOGLE_CLIENT_ID` /
+   `GOOGLE_CLIENT_SECRET`), even when nobody signs in to Agnes with Google.
+   Passthrough reuses that client for the connect step; there is no second
+   client and no new secret. On the client, add the redirect URI
    `https://<your-host>/api/source-credentials/callback` (built from the
    instance's public URL, which must be set) and, on a Google
-   Workspace domain, mark the app **Trusted** so session control does not
-   revoke the refresh tokens. Details:
+   Workspace domain, mark the app **Trusted** and, where Google Cloud
+   session control requires reauthentication, exempt trusted apps from it,
+   so reauthentication does not end the refresh tokens. An instance whose people sign in through Entra or another single
+   sign-on can keep Google off the login page with an explicit provider
+   list that leaves `google` out (`auth.providers`, or
+   `AGNES_AUTH_PROVIDERS`, which wins when set); an unset or empty list
+   offers Google sign-in as soon as the client is configured. The connect step does
+   not depend on the list. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
-3. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
+3. **Every person who will query a passthrough table has a Google identity
+   with the same email address as their Agnes account.** The connect step accepts only a Google
+   account whose verified email matches the Agnes account's email (an ASCII
+   part before the `@` is compared without case, any other exactly), and
+   refuses any other with `identity_mismatch`. **Connect** on the
+   instance's `/settings/connections` shows that refusal; the connect
+   offered right after sign-in records it in the audit log and continues to
+   the page the person was going to, still unconnected (within the ten
+   minutes the connect request stays valid). This holds however
+   the person signs in to Agnes: signing in through Entra or Microsoft 365
+   does not replace the Google identity, because BigQuery checks permissions
+   against Google identities. With an **Internal** consent screen the
+   identity must be a Google Workspace or Cloud Identity user in the
+   organization that owns the OAuth client's Cloud project; an **External**
+   client also accepts other Google accounts, such as one created for the
+   work address. A company on Microsoft 365 usually uses Cloud Identity
+   federated with Entra, so its people pass Google's sign-in through
+   Microsoft, usually reusing their Microsoft session. BigQuery access itself is the IAM in
+   the next item, granted wherever the data and billing projects are.
+4. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
    and `roles/serviceusage.serviceUsageConsumer` on the billing project Agnes
    uses (`data_source.bigquery.billing_project`, or `project` when unset), which
    is also their quota project, and read access to the data itself. If either
@@ -160,7 +193,7 @@ Prerequisites:
    billing project and the missing role. Results download through the BigQuery REST API,
    never the Storage Read API, which refuses a `cloud-platform.read-only`
    token; `roles/bigquery.readSessionUser` is therefore not needed.
-4. **No `materialized` table would become passthrough.** A materialized table
+5. **No `materialized` table would become passthrough.** A materialized table
    is a server-side copy, which passthrough forbids. A change that would make
    one passthrough (a connection's mode, a table's override, a table moved to
    another connection) is refused with `409 passthrough_blocked_by_materialized`
@@ -172,7 +205,7 @@ Prerequisites:
    every read of it (`/api/query`, scan, estimate, sample, download, the
    per-table MCP lookup) is refused `passthrough_path_unsupported`, and the
    manifest withholds its parquet.
-5. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
+6. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
    topology shares one DuckDB connection between the reader and the writer,
    and the writer holds the service identity. Making a connection or a table
    passthrough is refused with `409 passthrough_blocked_by_ducklake_file_catalog`;
@@ -893,32 +926,29 @@ again when BigQuery returns, before the rows are released. When two first
 reads race, exactly one marks the session and writes the
 `source_access.session_private` audit row.
 
-Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
-`@delegate` tool) follows the same rule in both directions:
+A conversation one agent opens in another agent (a child session, recorded
+in `delegated_from`) follows the same rule in both directions:
 
-- A private session may delegate only to the starter's own agent. Delegating
-  to someone else's agent is refused before the child is created, with
-  `status: "denied"` and `reason: "session_private"` in the result body, so
-  no message written from the private transcript reaches a session that
-  agent's owner or its PAT can read.
+- A private session may open a child only in the starter's own agent. Opening
+  one in someone else's agent is refused before the child is created, so no
+  message written from the private transcript reaches a session that agent's
+  owner or its PAT can read.
 - The child of a private session is created private, in the same insert,
   before any message is written to it.
-- The delegated answer is handed back only while the relation still holds:
-  a child that is private returns its answer only to a parent private to the
-  same starter; otherwise the result is `denied` with
-  `reason: "session_not_private"` and no answer.
+- A child's answer is handed back only while the relation still holds: a
+  child that is private returns its answer only to a parent private to the
+  same starter.
 
 | Entry point | Private session | Answer |
 |---|---|---|
 | `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
 | `GET /api/chat/sessions/{id}/messages` and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
-| `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
 | Admin session viewer (`GET /api/admin/sessions/{user}/{file}/transcript`, `/download`, `/api/admin/sessions/search`, `/api/admin/users/{id}/sessions/…`) | an admin | readable, as any other chat transcript; each read is audited (`session.transcript_view`, `session_download`, `admin.sessions_search`, `session_bulk_download`) |
 
 The mark is one conditional update that leaves a private session alone: a
-drive that races the first delegated read either marks the session first (and
+drive that races the first read either marks the session first (and
 the read is refused `session_not_private`) or finds it private and is refused
 `403 session_private` (the WebSocket closes `4403 session_private`) before its
 turn is delivered.
@@ -947,14 +977,10 @@ repository's boundary from moving when the passthrough rules move:
   `cos_thread`, `cos_helper` and `agent_exchange`, and any later origin whose
   output another person reads) never reads the repository, and neither does a
   session delegated from one, even when it has one starter and no other
-  participant. `agent_exchange` is the origin of a run that prepares an answer
-  for another person's agent (an agent task whose subject is an Agent Channel
-  thread); a session it consults inherits it. It reads passthrough sources like
-  `schedule`, and such a read makes the session private: `channel_reply_send`
-  then answers `409 approval_required`, so the answer reaches the other person
-  only after the owner approves it. A conversation that already read the
-  repository cannot ask another person's agent
-  (`409 exchange_from_repository_session`).
+  participant. `agent_exchange` is the origin of a run that answers another
+  person's agent; a session it consults inherits it. It reads passthrough
+  sources like `schedule`, and such a read makes the session private, so its
+  answer reaches the other person only after the owner approves it.
 
 A read of notes another person shares with the reader
 (`shared_with_me`, `shared_knowledge_search`, `shared_knowledge_read`, and

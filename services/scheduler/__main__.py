@@ -276,20 +276,13 @@ _DEFAULTS = {
     # registry, short enough that operator-edited tables show real numbers
     # within an analyst's working day.
     "SCHEDULER_BQ_METADATA_REFRESH_INTERVAL": 4 * 60 * 60,
-    # Semantic-sources refresh (issue #1707 Block 3): the ONE scheduled sweep
-    # over every registered `semantic_sources` row (git/upload/connection
-    # kinds), honoring each row's `enabled` flag. Default 6 h — semantic
-    # models change less often than BQ metadata cache entries (4 h default),
-    # and each run does far fewer HTTP calls (a handful of upstream list
-    # requests vs one BQ metadata fetch per registered table).
-    #
     # It REPLACED the two per-connector jobs that used to run beside it
     # (SCHEDULER_KEBOOLA_SEMANTIC_LAYER_REFRESH_INTERVAL /
     # SCHEDULER_DATABRICKS_SEMANTIC_LAYER_REFRESH_INTERVAL, removed in
     # step 4): their sources are auto-registered on this sweep under the same
     # provenance they already carried, so nothing an operator has to do —
     # see src/semantic/legacy_migration.py.
-    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 6 * 60 * 60,
+    "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL": 60 * 60,
     # Pause between scheduler startup and the first tick. Keeps the
     # scheduler from synchronising its "Table never synced, marking as
     # due" burst with the app's own startup cache_warmup. Set to 0 to
@@ -346,8 +339,8 @@ def _read_positive_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a positive integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)") from exc
     if value <= 0:
         raise ValueError(f"{name}={value} must be > 0 (seconds)")
     return value
@@ -369,8 +362,8 @@ def _read_non_negative_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a non-negative integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)") from exc
     if value < 0:
         raise ValueError(f"{name}={value} must be >= 0 (seconds)")
     return value
@@ -665,6 +658,28 @@ def _corporate_memory_improve_schedule() -> "str | None":
         logger.exception("scheduler: could not read corporate memory config; no corporate-memory-improve row")
         return None
     return _seconds_to_schedule(3600)
+
+
+def _brain_pages_schedule(row: str, schedule: str) -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None or not switch_value("brain_pages"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the brain pages settings; no %s row", row)
+        return None
+    return schedule
+
+
+def _brain_pages_sync_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-sync", _seconds_to_schedule(300))
+
+
+def _brain_pages_settle_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-settle", _seconds_to_schedule(120))
 
 
 def _session_sensitivity_schedule() -> "str | None":
@@ -1252,6 +1267,18 @@ def _corpus_chunks_embed_schedule() -> "str | None":
     return "every 15m" if installed else None
 
 
+def _collections_search_mirror_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no collections-search-mirror row")
+        return None
+    return "every 15m"
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -1397,6 +1424,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "extraction-runs-prune": {"kind": "extraction-runs-prune", "idempotency_key": "extraction-runs-prune"},
     "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
@@ -1442,6 +1470,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
     },
+    "brain-pages-sync": {
+        "kind": "brain-pages-sync",
+        "idempotency_key": "brain-pages-sync",
+    },
+    "brain-pages-settle": {
+        "kind": "brain-pages-settle",
+        "idempotency_key": "brain-pages-settle",
+    },
     "corporate-memory-check": {
         "kind": "corporate-memory-check",
         "idempotency_key": "corporate-memory-check",
@@ -1479,6 +1515,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "corpus-chunks-embed": {
         "kind": "corpus-chunks-embed",
         "idempotency_key": "corpus-chunks-embed",
+    },
+    "collections-search-mirror": {
+        "kind": "collections-search-mirror",
+        "idempotency_key": "collections-search-mirror",
     },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
@@ -1808,6 +1848,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jobs-prune"],
         ),
+        (
+            "extraction-runs-prune",
+            "every 1h",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["extraction-runs-prune"],
+        ),
         # 2026-08-31 plan, Task 2: SharePoint ACL mirroring's sync
         # (connectors/sharepoint/acl_sync.py::run_acl_sync), now hours-scale
         # rather than a fixed daily row — the source-side revocation window
@@ -2130,6 +2178,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    brain_sched = _brain_pages_sync_schedule()
+    if brain_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-sync",
+                brain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-sync"],
+            )
+        )
+
+    settle_sched = _brain_pages_settle_schedule()
+    if settle_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-settle",
+                settle_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-settle"],
+            )
+        )
+
     check_sched = _corporate_memory_check_schedule()
     if check_sched is not None:
         jobs.append(
@@ -2171,6 +2245,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["corpus-chunks-embed"],
+            )
+        )
+
+    mirror_sched = _collections_search_mirror_schedule()
+    if mirror_sched is not None:
+        jobs.append(
+            (
+                "collections-search-mirror",
+                mirror_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["collections-search-mirror"],
             )
         )
 

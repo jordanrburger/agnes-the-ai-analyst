@@ -181,6 +181,23 @@ describe('IndexSection', () => {
     expect(screen.queryByText('Nothing')).toBeNull()
   })
 
+  it('keeps a failed server search editable', () => {
+    render(
+      <IndexSection<Row>
+        title="Data Packages"
+        query={{ data: undefined, isPending: false, isError: true, error: new Error('down') }}
+        search={{ label: 'Search data packages', value: 'zzz', onChange: () => {}, server: true }}
+        body={{
+          columns: [{ id: 'name', header: 'Package', cell: (r) => r.name }],
+          rowKey: (r) => r.id,
+          messages: { loading: '', empty: '', failed: 'Failed to load' },
+        }}
+      />,
+    )
+    expect(screen.getByRole('searchbox')).toHaveValue('zzz')
+    expect(screen.getByText('Failed to load')).toBeTruthy()
+  })
+
   it('shows nothing-found when facets leave no rows', () => {
     render(<Harness data={[rows[0]!]} />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })

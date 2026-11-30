@@ -243,7 +243,7 @@ with `agnes admin config apply` is still read.
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
 | `quiet_minutes` | `5` | Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
-| `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
+| `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls per tick, for both drivers: the **chat** driver's page and the **analyst** driver's uploaded files are each extracted through a bounded thread pool of this size, inside the same per-tick time budget. The analyst pass runs in the API process, so its workers are capped at a third of that process's database connection pool (5 workers with the default pool of 5 + 10; no cap when overflow is unlimited). A worker can hold two connections at once while it stores a result, so the pass uses at most two thirds of the pool. Two files with the same name never run at once. On the DuckDB backend the analyst files are still walked one at a time. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
 place these are resolved. It returns `None` — not a dict with
@@ -581,8 +581,8 @@ to the rule that produced it rather than being a black box:
    override: Agnes's error signal is a fact, not a heuristic guess.
 4. **`run_end`** — the conversation's latest agent run ended in a way the platform recorded as a
    stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
-   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
-   the kai engine report even when they finish well, is not evidence and
+   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs recorded by the former Kai engine report even
+   when they finish well, is not evidence and
    leaves the verdict to the rules below. Stored rows keep their verdict until
    the conversation is extracted again.
 5. **`abrupt_termination`** — the conversation ended after a tool call with no
@@ -791,7 +791,7 @@ when requested from the conversation's latest agent run, and the conversation
 panel shows it as **How the run ended**: end reason, run status, trigger,
 compactions, the model's stop reason, cause, error code and provider status. It
 is a read-only fact behind Transcript access, needs no switch, and covers rows
-extracted long ago as long as the run row exists. The kai engine mostly records
+extracted long ago as long as the run row exists. Runs recorded by the former Kai engine mostly carry
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
@@ -896,8 +896,7 @@ extracted.
 The table is `FAILURE_SIGNATURES` in `src/session_analysis/deterministic.py`;
 its order is the priority order and its second column says whether the code
 files a report. `claimed_no_tool` marks a claim made without looking: a turn
-that searched for tools (`ToolSearch`, which is also how the Copilot runtime
-records `agnes_tools_search`) or hit another code, such as an egress block,
+that searched for tools (`ToolSearch`) or hit another code, such as an egress block,
 has a reason for the claim and is not counted. The turn is the `turn_id` the
 chat export puts on each message and tool call. It is counted only: on the 35
 conversations it was calibrated on, 2 of its 3 hits claimed a tool was missing
@@ -940,8 +939,7 @@ as received, token included, for their 7 days; no route reads them.
 ## Workspace export policy and live telemetry
 
 `session_content_export: false` in a workspace's
-`.claude/agnes/content-export.json` always governed `agnes push`. With
-`features.telemetry_honours_content_export` on it also reaches telemetry, with no
+`.claude/agnes/content-export.json` always governed `agnes push`. It also reaches telemetry, with no
 server pipeline of its own: the workspace's session-start hook runs the existing
 `agnes mark-private`, and the session is then treated as any private session.
 
@@ -971,9 +969,9 @@ and telemetry alike:
   /api/admin/sessions/{username}/{session_file}/transcript` and its `download`
   answer `403 transcript_private`. The sessions search shows no snippet of a
   marked file, and embeddings (`iter_text_facets`) leave the row out.
-- **How the CLI learns it:** the switch is advertised as the
+- **How the CLI learns it:** the server advertises the
   `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
-  `agnes update`. Without the token (switch off, or an older server) no Claude Code
+  `agnes update`. Without the token (an older server) no Claude Code
   hook is written, the Codex hook does nothing, and `agnes telemetry status` says
   nothing about it. The hook itself reads only the cache and never calls the server
   in the foreground.
@@ -1124,6 +1122,10 @@ or statement, never a `user_stated_self` reference, and only the kind on a
 `quote_not_in_user_turn`, `personal_audience`). A drop is deterministic for
 that result, so it is logged and recorded, not retried.
 
+With `features.brain_autopilot` on, a `user_corrected` or `user_taught` signal
+is kept rather than dropped for its quote or an empty statement (see
+`docs/corporate-memory-v2.md` → *Capture under Brain autopilot*).
+
 One dispatcher (`src/corporate_memory/signal_routing.py`, `route_signal`)
 decides where each draft goes: organisation, organisation plus the named
 agent's lesson, an open question, the person's notebook, or nowhere. A personal
@@ -1211,9 +1213,7 @@ leaves `SIGNALS_PROMPT_VERSION` alone, such as a `PERSONAL_SIGNALS_PROMPT_VERSIO
 bump or turning personal capture on or off, re-extracts every conversation and
 captures it again at the same end and version, which replaces the stored signals
 without settling the evidence they backed, so proposals keep evidence whose
-wording no stored signal holds and used lessons come back unused. With
-`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
-on, a capture of a chat conversation that is not an explicit recapture keeps the
+wording no stored signal holds and used lessons come back unused. A capture of a chat conversation that is not an explicit recapture keeps the
 stored signals of a
 completed capture at the same end and version: nothing is replaced, and the
 signal pass is not called unless personal capture applies to the conversation,
@@ -1532,8 +1532,8 @@ attached by link.
   differently in every conversation and would split every cluster. Only tool
   names Agnes itself knows reach a report: the chat runtime's built-in tools,
   the foundation MCP tools and the tools in the tool registry, matched exactly
-  under the `agnes`, `agnes-foundation` and kai `host` MCP servers
-  (`mcp__agnes-foundation__<tool>`, `mcp__host__<tool>`,
+  under the `agnes` and `agnes-foundation` MCP servers
+  (`mcp__agnes-foundation__<tool>`,
   `mcp__agnes__<exposed_name>`, `mcp__agnes__<source>.<exposed_name>` or
   `mcp__agnes__<source>_<exposed_name>`). Any other name, such as one an
   uploaded analyst session recorded, a malformed one included, is replaced by
@@ -1607,8 +1607,11 @@ attached by link.
   classified on its title, body and context, so a responder group gets the
   codes it takes and the support tracker the rest; with triage off, the
   support mirror sends it and its comments wherever `support:` sends a
-  person's report. While super admin mode is on it still never reaches the
-  tracker. Each filing and each comment is audited as
+  person's report. Whether it may reach the tracker at all is
+  `support.session_analysis_reports`, set from whether the support team can
+  read this instance's conversations: `auto` (the default) withholds it while
+  super admin mode is on, `send` always lets it go, `withhold` never does
+  ([issue reporting](issue-reporting.md)). Each filing and each comment is audited as
   `session_analysis.failure_issue.filed` /
   `session_analysis.failure_issue.evidence_appended` with
   `client_kind = system`.

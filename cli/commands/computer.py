@@ -35,18 +35,10 @@ def _fail(resp: Any) -> None:
         typer.echo("Computers are not turned on for this server.", err=True)
     elif status == 404 and "computer_browser_disabled" in error_detail(resp):
         typer.echo("The computer browser is not turned on for this server.", err=True)
-    elif status == 404 and "computer_logins_disabled" in error_detail(resp):
-        typer.echo("Saved logins are not turned on for this server.", err=True)
-    elif status == 404 and "computer_teach_disabled" in error_detail(resp):
-        typer.echo("Teach a task is not turned on for this server.", err=True)
-    elif status == 404 and "computer_snapshots_disabled" in error_detail(resp):
-        typer.echo("Computer snapshots are not turned on for this server.", err=True)
     elif status == 404 and "snapshot_not_found" in error_detail(resp):
         typer.echo("That snapshot does not exist; `agnes computer snapshot list <computer>` shows them.", err=True)
     elif status == 409 and "computer_busy" in error_detail(resp):
         typer.echo("The computer has running sessions; stop them first.", err=True)
-    elif status == 404 and "computer_screens_disabled" in error_detail(resp):
-        typer.echo("Screens for each agent are not turned on for this server.", err=True)
     elif status == 501:
         typer.echo("This server keeps no computers (they need the Postgres app-state backend).", err=True)
     else:
@@ -367,10 +359,11 @@ def _hand_line(row: dict) -> str:
 @computer_app.command("take-control", rich_help_panel=_BROWSER)
 def computer_take_control(
     computer_id: str = typer.Argument(..., help="The computer's id"),
+    display: str = typer.Option("", "--display", help="The agent's screen to take, by its display (e.g. :100)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Take control of a computer's screen so its agents' browser waits."""
-    resp = api_post(f"{_base(computer_id)}/take-control")
+    resp = api_post(f"{_base(computer_id)}/take-control", json={"display": display} if display else None)
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()

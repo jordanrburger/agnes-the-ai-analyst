@@ -346,31 +346,6 @@ def test_document_mode_hides_sharepoint_on_every_read_surface(world, reader):
             assert marker in observed[name].text, (name, observed[name].text[:400])
 
 
-@pytest.mark.parametrize("reader", READERS)
-def test_document_mode_type_first_edges_reads_the_same_edges(world, reader, monkeypatch):
-    import app.switches
-
-    _set_read_model(world.tmp_path, "document")
-    reads = {
-        "sp": {"edge_type": "spcanary_edge", "include_claims": 3},
-        "up": {"edge_type": "upcanary_edge", "include_claims": 3},
-        "up_by_client": {"edge_type": "upcanary_edge", "src_type": "client", "limit": 1},
-        "up_extended": {"edge_type": "upcanary_edge", "extend_edge_type": "spcanary_edge", "extend_from": "dst"},
-    }
-    before = {name: _call(world, reader, "POST", "/api/graph/edges", body) for name, body in reads.items()}
-    switch_value = app.switches.switch_value
-    monkeypatch.setattr(
-        app.switches,
-        "switch_value",
-        lambda name, *a, **k: True if name == "graph_type_first_edges" else switch_value(name, *a, **k),
-    )
-
-    after = {name: _call(world, reader, "POST", "/api/graph/edges", body) for name, body in reads.items()}
-
-    assert after == before
-    assert "upcanary_edge" in json.dumps(after["up"][1])
-
-
 def _collection_summary(w, reader):
     status, payload = _call(w, reader, "GET", f"/api/collections/{w.col_sp}")
     assert status == 200, payload

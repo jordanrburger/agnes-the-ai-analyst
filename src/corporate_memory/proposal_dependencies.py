@@ -10,6 +10,7 @@ from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK, EVIDENCE_KIND_WITHDRAWAL
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
 from src.repositories.memory_signals_pg import (
+    ARTIFACT_COMMENT_SOURCE,
     ITEM_REPORT_SOURCE,
     KAI_MEMORY_SOURCE,
     NOTE_THREAD_PREFIX,
@@ -22,7 +23,7 @@ from src.sharepoint_access.scope import ReadScope, sp_enforced_now
 LEGACY_ITEM_EVIDENCE = "legacy_item"
 CHAT_SOURCE = "chat"
 CONTENTLESS_EVIDENCE = frozenset({"reviewer", EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK})
-NON_SHAREPOINT_SOURCES = frozenset({KAI_MEMORY_SOURCE, ORIGIN_OPEN_QUESTION})
+NON_SHAREPOINT_SOURCES = frozenset({KAI_MEMORY_SOURCE, ORIGIN_OPEN_QUESTION, ARTIFACT_COMMENT_SOURCE})
 LEGACY_DELIVERED_SOURCES = frozenset({ANALYST_SOURCE})
 TARGET_ACTIONS = frozenset({"update", "resolve_conflict"})
 

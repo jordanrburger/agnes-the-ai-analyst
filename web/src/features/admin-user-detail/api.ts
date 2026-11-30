@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type { AdminUser } from '../admin-users/types'
 import { listAllAdminTokens } from '../tokens/api'
 import type {
+  DailyBudget,
   EffectiveAccess,
   LibraryPreview,
   Membership,
@@ -69,6 +70,26 @@ export function adminUserDetailApi(api: ApiClient) {
       unwrap(
         api.GET('/api/admin/users/{user_id}/sessions', {
           params: { path: { user_id }, query: { limit: LOG_PAGE_SIZE, offset } },
+        }),
+      ),
+    dailyBudget: (user_id: string): Promise<DailyBudget> =>
+      unwrap(api.GET('/api/admin/users/{user_id}/daily-budget', path(user_id))),
+    setTopup: (
+      user_id: string,
+      day: string | undefined,
+      amount_usd: number,
+      reason: string | null,
+    ): Promise<DailyBudget> =>
+      unwrap(
+        api.PUT('/api/admin/users/{user_id}/daily-budget', {
+          ...path(user_id),
+          body: { amount_usd, reason, day },
+        }),
+      ),
+    clearTopup: (user_id: string, day: string | undefined): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/admin/users/{user_id}/daily-budget', {
+          params: { path: { user_id }, query: { day } },
         }),
       ),
     activity: (user_id: string, offset: number): Promise<UserActivity> =>

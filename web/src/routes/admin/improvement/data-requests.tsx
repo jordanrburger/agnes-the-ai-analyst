@@ -4,6 +4,7 @@ import { useDeferredValue, useMemo, useState } from 'react'
 import { IndexPage, IndexSection, RowActions, StateView } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import { ApiError } from '../../../api/errors'
+import { loadFailureReason } from '../../../api/errorMessages'
 import {
   improvementApi,
   type DataRequest,
@@ -15,7 +16,13 @@ import {
   resolvedDataRequestColumns,
 } from '../../../features/improvement/data-request-columns'
 import { DataRequestResolveDialog } from '../../../features/improvement/DataRequestResolveDialog'
-import { listSearch, openHref, type ListSearch } from '../../../patterns/listState'
+import {
+  listSearch,
+  openHref,
+  termParams,
+  useUrlSearchTerm,
+  type ListSearch,
+} from '../../../patterns/listState'
 import { DATA_REQUESTS_PATH, REVIEW_GUIDE_MENU } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
@@ -29,11 +36,12 @@ const RESOLVED_WORDS: Record<DataRequestResolution['resolution'], string> = {
   declined: 'Declined.',
 }
 
-type DataRequestSearch = { open?: string } & ListSearch
+type DataRequestSearch = { open?: string; resolved_q?: string } & ListSearch
 
 function validateSearch(raw: Record<string, unknown>): DataRequestSearch {
   return {
     ...listSearch(raw),
+    ...termParams(raw, ['resolved_q']),
     ...(typeof raw.open === 'string' && raw.open !== '' ? { open: raw.open } : {}),
   }
 }
@@ -58,8 +66,8 @@ function DataRequestsRoute() {
   const search = Route.useSearch()
   const queryClient = useQueryClient()
 
-  const [openFilter, setOpenFilter] = useState('')
-  const [closedFilter, setClosedFilter] = useState('')
+  const { term: openFilter, setTerm: setOpenFilter } = useUrlSearchTerm()
+  const { term: closedFilter, setTerm: setClosedFilter } = useUrlSearchTerm('resolved_q')
   const openTerms = useDeferredValue(openFilter.trim())
   const closedTerms = useDeferredValue(closedFilter.trim())
   const open = useQuery({
@@ -197,7 +205,9 @@ function DataRequestsRoute() {
               messages: {
                 loading: 'Loading resolved data requests',
                 empty: '',
-                failed: closed.error ? 'Failed to load: ' + closed.error.message : undefined,
+                failed: closed.error
+                  ? `Couldn't load the resolved data requests. ${loadFailureReason(closed.error)}`
+                  : undefined,
               },
             }}
           />
@@ -216,6 +226,7 @@ function DataRequestsRoute() {
           markInProgress: (row) => start.mutate(row.id),
           close: () => show(undefined),
         },
+        detail,
       )}
     >
       <DataRequestResolveDialog

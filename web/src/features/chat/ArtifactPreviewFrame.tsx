@@ -1,14 +1,16 @@
-import { Skeleton } from '@keboola/design'
 import { FileText } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import { AppLink } from '../../patterns/AppLink'
+import { LoadFailed } from '../../patterns/LoadFailed'
+import { StateView } from '../../patterns/StateView'
 import type { ArtifactsApi } from './artifactsApi'
 import type { ArtifactResultItem } from './artifactResult'
 
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 720
 
-type Preview = 'waiting' | 'loading' | 'ready' | 'unavailable'
+type Preview = 'waiting' | 'loading' | 'ready' | 'unavailable' | 'failed'
 
 export const ArtifactPreviewFrame = ({
   artifact,
@@ -23,6 +25,8 @@ export const ArtifactPreviewFrame = ({
   const frame = useRef<HTMLIFrameElement | null>(null)
   const [state, setState] = useState<Preview>('waiting')
   const [src, setSrc] = useState<string | null>(null)
+  const [failure, setFailure] = useState<unknown>(null)
+  const [round, setRound] = useState(0)
 
   useEffect(() => {
     const el = box.current
@@ -38,10 +42,15 @@ export const ArtifactPreviewFrame = ({
               `${artifact.url}/v/${artifact.version}/embed?c=${encodeURIComponent(minted.code)}&inert=1`,
             )
           } else if (!minted.ok && minted.status === 404) onGone()
-          else setState('unavailable')
+          else if (!minted.ok && minted.status >= 500) {
+            setFailure(new ApiError(`HTTP ${minted.status}`, minted.status))
+            setState('failed')
+          } else setState('unavailable')
         },
-        () => {
-          if (active) setState('unavailable')
+        (error: unknown) => {
+          if (!active) return
+          setFailure(error)
+          setState('failed')
         },
       )
     }
@@ -64,7 +73,7 @@ export const ArtifactPreviewFrame = ({
       active = false
       observer.disconnect()
     }
-  }, [artifact, artifacts, onGone])
+  }, [artifact, artifacts, onGone, round])
 
   useEffect(() => {
     const el = box.current
@@ -91,8 +100,10 @@ export const ArtifactPreviewFrame = ({
           Preview not available
         </span>
       )}
-      {state !== 'ready' && state !== 'unavailable' && (
-        <Skeleton className="tw:absolute tw:inset-0 tw:h-full tw:w-full" />
+      {(state === 'waiting' || state === 'loading') && (
+        <div className="tw:absolute tw:inset-0">
+          <StateView state="loading" message="Loading the preview…" />
+        </div>
       )}
       {src && (
         <iframe
@@ -110,9 +121,24 @@ export const ArtifactPreviewFrame = ({
           onLoad={() => setState('ready')}
         />
       )}
-      <AppLink href={artifact.url} external className="tw:absolute tw:inset-0">
+      <AppLink href={artifact.url} external externalMark={false} className="tw:absolute tw:inset-0">
         <span className="tw:sr-only">{`Open ${artifact.title}`}</span>
       </AppLink>
+      {state === 'failed' && (
+        <div className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center tw:p-4">
+          <LoadFailed
+            what="the preview"
+            query={{
+              error: failure,
+              refetch: () => {
+                setFailure(null)
+                setState('waiting')
+                setRound((n) => n + 1)
+              },
+            }}
+          />
+        </div>
+      )}
     </div>
   )
 }

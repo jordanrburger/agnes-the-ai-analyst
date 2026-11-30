@@ -681,14 +681,13 @@ Two details worth knowing:
   and the rows are refused rather than handed over.
 
 `/api/v2/scan` refuses a policied Databricks table
-(`policy_unsupported_on_scan_engine`) unless the `access_policy_remote_surfaces`
-switch is on and the Unity Catalog attach below is enabled. It has no
-caller-authored statement to substitute a policy into — it builds one from
-`table_id` + `select` + `where` — so with the switch off it points you at
-`agnes query --remote`, which does enforce, or at a materialized row whose scan
-reads a local parquet; with it on, the built statement runs through the same
-policied warehouse execution `--from-query` uses, and the estimate counts the
-policied rows the same way.
+(`policy_unsupported_on_scan_engine`) unless the Unity Catalog attach below is
+enabled. It has no caller-authored statement to substitute a policy into — it
+builds one from `table_id` + `select` + `where` — so with the attach the built
+statement runs through the same policied warehouse execution `--from-query`
+uses, and the estimate counts the policied rows the same way. Without the
+attach it points you at `agnes query --remote`, which does enforce, or at a
+materialized row whose scan reads a local parquet.
 
 ### Unity Catalog ATTACH (experimental, off by default)
 
@@ -739,8 +738,8 @@ through the `databricks_metric_views` adapter
 (`connectors/databricks/semantic_ossie.py`), the same
 git/upload/connection pipeline every other semantic source uses — not a
 direct `metric_definitions` writer. The scheduled semantic
-refresh (`POST /api/admin/run-semantic-sources-refresh`, scheduler default:
-every 6 h, `SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL`) registers a
+refresh (`POST /api/admin/run-semantic-sources-refresh`, hourly, each source
+synced on its own `sync_interval_hours`, default 6 h) registers a
 configured workspace as a `connection`-kind semantic source the first time it
 runs (fixed id `databricks_default`) and syncs it on every sweep after that:
 

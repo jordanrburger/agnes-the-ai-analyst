@@ -37,6 +37,7 @@ function AdminChatRoute() {
   }, [sessions.error])
 
   const kill = useMutation({
+    meta: { success: 'Session killed.' },
     mutationFn: (id: string) => client.kill(id),
     onSuccess: (_result, id) => {
       setKilling((current) => (current?.id === id ? null : current))

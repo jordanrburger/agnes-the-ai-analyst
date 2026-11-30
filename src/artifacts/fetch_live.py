@@ -75,7 +75,9 @@ def _tool_row(tools_repo: Any, source: dict | None, tool_name: str) -> dict | No
 
     if not isinstance(source, dict):
         return None
-    rows = [t for t in tools_repo.list_for_source(source["id"]) or [] if t.get("original_name") == tool_name]
+    from src import refresh_auth_cache
+
+    rows = refresh_auth_cache.tools_named(tools_repo, source["id"], tool_name) or []
     return next((t for t in rows if t.get("mode") == PASSTHROUGH), rows[0] if rows else None)
 
 
@@ -100,7 +102,9 @@ def credential_identity(source: dict | None, user_id: str) -> str | None:
 
 
 def call_revision(fetch: Any, sources: Any, tools: Any, user_id: str | None) -> dict[str, Any]:
-    source = sources.get_by_name(fetch.source)
+    from src import refresh_auth_cache
+
+    source = refresh_auth_cache.mcp_source_by_name(sources, fetch.source)
     tool = _tool_row(tools, source, fetch.tool)
     return {
         "name": fetch.name,
@@ -230,6 +234,13 @@ def _without_memo(fn: Callable[[], Any]) -> Any:
 
     with without_request_memo():
         return fn()
+
+
+def fresh(fn: Callable[[], Any]) -> Any:
+    from src.refresh_auth_cache import without_refresh_cache
+
+    with without_refresh_cache():
+        return _without_memo(fn)
 
 
 def _json_cell(value: Any) -> Any:
@@ -504,6 +515,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,
+                honour_retry_after=True,
             )
         )
     )
@@ -609,7 +621,7 @@ class Batch:
                 )
             return None
 
-        failure = _without_memo(recheck)
+        failure = fresh(recheck)
         if failure is not None:
             return ctx.failed(failure)
         if _clock() >= ctx.deadline:
@@ -664,9 +676,14 @@ def _busy(ctx: Context) -> Batch:
 
 def _wait_for(cache: Any, lease: str, owner: str, deadline: float) -> None:
     done = threading.Event()
+
+    def finished(message: str) -> None:
+        if message == owner:
+            done.set()
+
     unsubscribe = None
     try:
-        unsubscribe = cache.subscribe(_done_channel(lease), lambda _message: done.set())
+        unsubscribe = cache.subscribe(_done_channel(lease), finished)
     except Exception:
         log.warning("artifacts: no completion channel for a fetch run; re-reading the lease", exc_info=True)
     try:

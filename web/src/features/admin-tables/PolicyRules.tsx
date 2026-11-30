@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   EditableRows,
   FactList,
+  LoadFailed,
   Note,
   ResultTable,
   SidePanelSection,
@@ -251,13 +252,7 @@ export function PolicyRules({
       query.state.data?.profiling && query.state.dataUpdateCount < MAX_PROFILE_POLLS ? 3000 : false,
   })
   if (columns.isPending) return <StateView state="loading" message="Loading columns…" />
-  if (columns.isError)
-    return (
-      <StateView
-        state="failed"
-        message="Could not load this table's columns. Close the panel and open it again, or write the policy on the Policy tab."
-      />
-    )
+  if (columns.isError) return <LoadFailed what="this table's columns" query={columns} />
   if (!columns.data.schema_available)
     return (
       <StateView
@@ -353,7 +348,14 @@ export function PolicyRules({
         title="Column masks"
         description="Mask a column for callers who shouldn't see it as-is. Unmasked columns pass through unchanged."
       >
-        {groups.isError ? <Note tone="neutral">{GROUPS_FAILED}</Note> : null}
+        {groups.isError ? (
+          <Note
+            tone="neutral"
+            action={{ label: 'Try again', onClick: () => void groups.refetch() }}
+          >
+            {GROUPS_FAILED}
+          </Note>
+        ) : null}
         <EditableRows<Keyed<MaskCells>>
           label="Column masks"
           rows={maskRows}

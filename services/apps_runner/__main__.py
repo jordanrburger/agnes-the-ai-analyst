@@ -5,14 +5,12 @@ not configure the root logger: its default dictConfig attaches handlers to its
 own `uvicorn*` loggers only. Without this the sidecar ran with a bare root
 logger, so every `logging.getLogger(__name__)` line it emits below WARNING was
 dropped on the floor and `docker logs agnes-apps-runner-1` showed the access
-log and nothing else — the kai-sandbox gateway's create/pause/reap trail
-(`services/apps_runner/kai_sandbox_gateway.py`) included, which is exactly the
-trail an operator needs when a chat sandbox misbehaves.
+log and nothing else.
 
 This is the one place the sidecar reaches into `app.`: `setup_logging` is the
 fleet's single logging entrypoint, so the sidecar's lines arrive in the same
 JSON shape, at the same `LOG_LEVEL`, as every other Agnes process. The
-request-serving modules (`api.py`, `sandbox_api.py`, `kai_sandbox_gateway.py`)
+request-serving modules (`api.py`, `sandbox_api.py`)
 still import nothing from `src.`/`app.` — the isolation that matters is that
 this process holds no database handle and no policy, not which formatter it
 prints with.

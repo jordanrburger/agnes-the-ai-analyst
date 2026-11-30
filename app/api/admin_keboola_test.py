@@ -148,7 +148,7 @@ def test_connection(_user: dict = Depends(require_admin)):
                 "scope": _SCOPE,
                 "hint": redact_storage_token(str(exc), token, 300),
             },
-        )
+        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=502,
@@ -157,7 +157,7 @@ def test_connection(_user: dict = Depends(require_admin)):
                 "scope": _SCOPE,
                 "hint": redact_storage_token(str(exc), token, 300),
             },
-        )
+        ) from exc
 
     started = time.monotonic()
     try:
@@ -179,7 +179,7 @@ def test_connection(_user: dict = Depends(require_admin)):
                     "scope": _SCOPE,
                     "hint": "Storage API token is invalid or expired. Check the token in your .env file.",
                 },
-            )
+            ) from exc
         raise HTTPException(
             status_code=502,
             detail={
@@ -187,7 +187,7 @@ def test_connection(_user: dict = Depends(require_admin)):
                 "scope": _SCOPE,
                 "hint": redact_storage_token(str(exc), token, 300),
             },
-        )
+        ) from exc
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
     return {

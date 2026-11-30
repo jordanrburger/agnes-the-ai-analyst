@@ -6,8 +6,10 @@ import {
   type StripFact,
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
-import { humanize, type StepTitles } from './present'
+import { humanize, stepTitles, type StepTitles } from './present'
 import type {
+  Definition,
+  JobRunRef,
   NextSchedule,
   RunActivity,
   RunCost,
@@ -16,9 +18,11 @@ import type {
   RunsSummary,
   RunStep,
   WorkflowRun,
+  WorkflowRunDetail,
 } from './types'
 import { pluralize } from '../../patterns/pluralize'
 import { formatUsd } from '../../patterns/numberFormat'
+import { BUDGET_STOP_CODE } from '../budget/raiseBudget'
 
 const OPEN = new Set(['queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown'])
 const SETTLED = new Set(['rejected', 'failed', 'cancelled', 'succeeded'])
@@ -57,7 +61,10 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
   }
 }
 
-type StepLike = Pick<RunStep, 'state'> & { decision?: RunStep['decision'] }
+type StepLike = Pick<RunStep, 'state'> & {
+  decision?: RunStep['decision']
+  waits_for?: RunStep['waits_for']
+}
 
 export function stepState(step: StepLike): string {
   return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
@@ -90,22 +97,77 @@ export function inReworkRound(step: Pick<RunStep, 'branch'>): boolean {
   return step.branch.includes('~')
 }
 
-export function runProblem(run: Pick<WorkflowRun, 'state' | 'error'>): {
+export function runProblem(run: Pick<WorkflowRun, 'state' | 'error' | 'error_code'>): {
   heading: string
   text: string
+  code: string | null
 } | null {
+  const code = run.error_code ?? null
   if (run.state === 'cancelled')
     return run.error && run.error !== 'cancelled'
-      ? { heading: 'This run was stopped', text: run.error }
+      ? { heading: 'This run was stopped', text: run.error, code }
       : null
   if (!run.error) return null
   return {
     heading: isOpen(run) ? 'This run needs attention' : 'This run did not finish',
     text: run.error,
+    code,
   }
 }
 
+export function stepErrorCode(step: Pick<RunStep, 'decision'>): string | null {
+  const code = step.decision?.error_code
+  return typeof code === 'string' && code ? code : null
+}
+
+const JOB_RUN_ENDINGS: Record<string, string> = {
+  running: 'is running',
+  succeeded: 'succeeded',
+  failed: 'failed',
+  timed_out: 'stopped at its time limit',
+  lost: 'stopped: its container was gone',
+}
+
+export function jobRunLine(ref: JobRunRef): string {
+  const subject = `Job ${ref.job_name} of ${ref.app_name}`
+  if (!ref.status) return `${subject} ran; the app no longer keeps that run.`
+  const ending = JOB_RUN_ENDINGS[ref.status] ?? ref.status
+  const exit =
+    ref.status === 'failed' && ref.exit_code != null ? ` (exit code ${ref.exit_code})` : ''
+  const summary = ref.summary?.trim()
+  return `${subject} ${ending}${exit}${summary && ref.status !== 'running' ? `: ${summary}` : ''}`
+}
+
+const ENDED_BADLY = new Set(['failed', 'blocked'])
+const LIVE = new Set(['queued', 'running', 'waiting_for_approval'])
+
+function statesKey(
+  runs: readonly Pick<WorkflowRun, 'id' | 'state'>[],
+  states: ReadonlySet<string>,
+): string {
+  return runs
+    .filter((run) => states.has(run.state))
+    .map((run) => `${run.id}:${run.state}`)
+    .sort()
+    .join(',')
+}
+
+export function endedBadlyKey(runs: readonly Pick<WorkflowRun, 'id' | 'state'>[]): string {
+  return statesKey(runs, ENDED_BADLY)
+}
+
+export function liveRunsKey(runs: readonly Pick<WorkflowRun, 'id' | 'state'>[]): string {
+  return statesKey(runs, LIVE)
+}
+
+export function endedBadly(state: string | undefined): boolean {
+  return state !== undefined && ENDED_BADLY.has(state)
+}
+
 export function stepMark(step: StepLike): Mark {
+  if (step.waits_for && stepState(step) === 'running') {
+    return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
+  }
   switch (stepState(step)) {
     case 'pending':
     case 'skipped':
@@ -133,9 +195,128 @@ export function runNote(run: Pick<WorkflowRun, 'state'>): string | null {
   }
 }
 
-export function runRowNote(run: Pick<WorkflowRun, 'state'>): string | null {
-  if (run.state === 'failed') return 'Open the run to see why.'
+export function versionOf(run: Pick<WorkflowRun, 'definition_version'>): string | null {
+  return run.definition_version != null ? `Version ${run.definition_version}` : null
+}
+
+export function runRowNote(
+  run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null },
+): string | null {
+  if (run.state === 'failed') return run.failure_reason || 'Open the run to see why.'
   return runNote(run)
+}
+
+type FoldableRun = Pick<WorkflowRun, 'id' | 'mode' | 'state'> & {
+  failure_reason?: string | null
+}
+
+export type RunEntry<T extends FoldableRun> =
+  | { kind: 'run'; run: T }
+  | { kind: 'fold'; runs: T[]; reason: string }
+
+export function foldRuns<T extends FoldableRun>(runs: readonly T[]): RunEntry<T>[] {
+  const entries: RunEntry<T>[] = []
+  for (const run of runs) {
+    const reason = run.mode === 'live' && run.state === 'failed' ? run.failure_reason : null
+    const last = entries[entries.length - 1]
+    if (reason && last?.kind === 'fold' && last.reason === reason) {
+      last.runs.push(run)
+      continue
+    }
+    if (
+      reason &&
+      last?.kind === 'run' &&
+      last.run.failure_reason === reason &&
+      isLiveFailure(last.run)
+    ) {
+      entries[entries.length - 1] = { kind: 'fold', runs: [last.run, run], reason }
+      continue
+    }
+    entries.push({ kind: 'run', run })
+  }
+  return entries
+}
+
+function isLiveFailure(run: FoldableRun): boolean {
+  return run.mode === 'live' && run.state === 'failed'
+}
+
+export interface StepApproval {
+  outcome: 'denied' | 'expired' | 'unavailable' | 'approved'
+  decided_via: string | null
+  decided_by_name: string | null
+  agent_slug: string | null
+  reason: string | null
+  decided_at: string | null
+}
+
+export function approvalOf(step: RunStep): StepApproval | null {
+  return (step as RunStep & { approval?: StepApproval | null }).approval ?? null
+}
+
+export function approvalCause(approval: StepApproval, title: string): string {
+  if (approval.outcome === 'expired')
+    return `The approval of '${title}' ran out before anyone answered.`
+  const who =
+    approval.decided_via === 'agent'
+      ? `Agent ${approval.agent_slug ?? 'approver'}`
+      : (approval.decided_by_name ?? 'The approver')
+  if (approval.outcome === 'unavailable')
+    return `${who} could not answer the approval of '${title}', so nothing was sent.`
+  const reason = approval.reason?.trim()
+  return `${who} refused the approval of '${title}'${reason ? `: ${reason}` : '.'}`
+}
+
+export function plainRunError(error: string, titles?: StepTitles): string {
+  return error.replace(/\bstep ([A-Za-z0-9_.[\]~/-]+)/g, (_match, path: string) => {
+    const bare = path.replace(/[.:]+$/, '')
+    return `'${titles?.get(bare) ?? humanize(bare)}'`
+  })
+}
+
+export interface RunFailure {
+  step: string | null
+  code: string | null
+  reason: string | null
+}
+
+export function runFailure(detail: WorkflowRunDetail): RunFailure {
+  const run = detail.run
+  const titles = stepTitles(detail.console?.definition as Definition | null | undefined)
+  const steps = detail.steps as unknown as RunStep[]
+  const sentBack = sentBackSteps(steps)
+  const refused = steps.find((step) => {
+    const approval = approvalOf(step)
+    return approval !== null && approval.outcome !== 'approved'
+  })
+  const refusal = refused ? approvalOf(refused) : null
+  const ended = run.state === 'failed' || run.state === 'rejected'
+  const failed =
+    (refusal && ended ? refused : undefined) ??
+    steps.find((step) => stepState(step) === 'failed' && !sentBack.has(step.id))
+  const issue = runProblem(run)
+  const budgetStep =
+    run.state === 'failed'
+      ? steps.find((step) => stepErrorCode(step) === BUDGET_STOP_CODE)
+      : undefined
+  const reason =
+    refusal && refused && ended
+      ? approvalCause(refusal, stepName(refused, titles))
+      : budgetStep
+        ? `${stepName(budgetStep, titles)} stopped at its budget: the next answer would have cost more than what was left.`
+        : issue
+          ? plainRunError(issue.text, titles)
+          : null
+  return {
+    step: failed ? stepName(failed, titles) : null,
+    code: (failed ? stepErrorCode(failed) : null) ?? run.error_code ?? null,
+    reason,
+  }
+}
+
+export function finishedCost(cost: RunCost | null | undefined, open: boolean): string | null {
+  if (!cost || !(Number(cost.usd) > 0)) return null
+  return open ? costFact(cost) : money(cost.usd)
 }
 
 export function modeLabel(run: Pick<WorkflowRun, 'mode'>): string {
@@ -254,6 +435,7 @@ const ATTEMPT_WORDS: Record<string, string> = {
   accepted: 'Accepted',
   rejected: 'Rejected',
   unknown: 'Not sure it was sent',
+  not_sent: 'Not sent',
 }
 
 const RECEIPT_WORDS: Record<string, string> = {
@@ -318,20 +500,21 @@ function costValue(usd: string, final: boolean): string {
   return final ? money(usd) : `${money(usd)} ${NOT_FINAL}`
 }
 
-export function summaryFacts(summary: RunsSummary): StripFact[] {
+export function summaryFacts(summary: RunsSummary, going = true): StripFact[] {
+  const final = summary.cost_final || !going
   return [
     { label: 'Runs', value: String(summary.runs) },
     { label: 'Steps run', value: String(summary.steps_executed) },
     {
       label: 'Total cost',
-      value: costValue(summary.total_usd, summary.cost_final),
-      hint: summary.cost_final
+      value: costValue(summary.total_usd, final),
+      hint: final
         ? 'What the runs started in this period cost.'
         : 'What the runs started in this period have cost so far. A step that is still running, or whose cost is not known yet, is added once its cost is known.',
     },
     {
       label: 'Average per run',
-      value: summary.average_usd == null ? '—' : costValue(summary.average_usd, summary.cost_final),
+      value: summary.average_usd == null ? '—' : costValue(summary.average_usd, final),
     },
   ]
 }

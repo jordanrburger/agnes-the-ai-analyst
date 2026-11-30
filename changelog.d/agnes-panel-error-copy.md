@@ -1,0 +1,41 @@
+### Changed
+- **Publish sits at the end of the artifact header.** While there are unpublished changes, the status, Discard and Publish come last in the header, after Share, instead of between the page tools.
+- **The Agnes panel on an artifact uses the same composer as Chat.**
+- **Each change in the Agnes panel says what changed.** The row under an answer reads, for example, "Changed “31%” to “34%” · Undo" instead of just "Changed".
+- **Reading an artifact you can edit is calm again.** The edit outline no longer follows the mouse over every paragraph. Hold Option (Alt on Windows) to outline everything you can edit, and click text to edit it as before. Pointing at the margin or a sidebar no longer outlines or opens the nearest text.
+- **A tip in the corner explains editing until you've used it.** "You can edit this page… Select text to comment or ask Agnes." shows in the bottom corner once per visit (not on phones or while presenting) until you edit in place, hold Option, or click Got it, instead of a one-time tooltip over the text.
+- **Comment, Ask Agnes and Copy link work however you select.** Double-click, triple-click, or selecting inside text you just clicked into now shows the toolbar instead of trapping you in editing. Comment also stays available while the page has unpublished changes; Comment is left out only on the words you changed, which readers don't have yet, not on the rest of a paragraph that has a change in it. While changes are hidden it can't tell which words are new, so the selection offers Comment again once you show changes. Text someone commented on and values you already changed can still be edited from the selection, and a double-click on a Markdown page shows the toolbar instead of jumping into the editor.
+- **Escape cancels an edit and says so.** "Edit cancelled. Nothing changed." shows instead of silently throwing the text away. Typing, Backspace or Enter on selected text replaces it, so double-click a word and type, and Backspace right after clicking into text edits it.
+- **Enter finishes and Escape cancels on Markdown pages too.** After clicking into a Markdown page's text, Enter saves and closes the editor instead of splitting the line, except at the end of a list item, where it adds the next item; Shift+Enter starts a new line or bullet, and Escape puts back what was there and says "Edit cancelled", the same as on HTML pages.
+- **The Markdown editor's selection bar offers Ask Agnes and Comment.** Ask Agnes opens the Agnes panel on the selected passage; Comment opens the comment box on it while you keep editing. The Comments panel in the editor now has a comment box too, instead of only listing comments, and commenting on text readers don't have yet says to publish first instead of showing a raw error.
+- **Stop works while Agnes is running in the artifact panel.**
+- **Clicking Comment always moves the cursor into the comment box**, also when the Comments panel was already open, and the page selection is dropped, so a comment can no longer be typed into the page by mistake.
+- **Long paragraphs can be edited by hand.** Text up to 4,000 characters opens for editing; before, anything over 300 characters only offered Ask Agnes.
+- **Tab to the next table cell selects the whole cell**, so typing replaces it, like a spreadsheet.
+- **Commenting on Markdown text that isn't published yet says so before you write**, instead of after you post.
+- **Leaving a Markdown page right after typing keeps the edit.** The editor saves before the page changes, and the browser asks before closing a tab with unsaved typing.
+- **Keyboard access to page editing.** F2 starts editing the first visible text, Shift+arrows then select, and Tab moves into the selection toolbar, which is now a labelled toolbar.
+- **The selection toolbar sits on a solid backing** so page text doesn't show between its buttons, and its buttons are larger on touch screens.
+- **Change markers no longer widen narrow cards on a phone.**
+- **The selection toolbar, tips and notes on a page are readable in dark mode**, light on the dark page instead of dark on dark.
+- **The selection button reads "Ask Agnes"**, since the panel answers questions as well as making changes.
+- **Publish and Discard say what really happens.** On a page only you can open, Publish no longer promises that readers will see the new version, and Discard lists the changes it throws away, like Publish does.
+
+### Fixed
+- **The Agnes panel on an artifact no longer shows raw runtime errors.** When a turn fails, the panel now uses the same plain-language wording as the main chat instead of echoing the runtime's message (for example a model provider retry log). A model that does not answer at all now reads as "The AI model didn't respond…" in both the panel and chat.
+- **Asking Agnes about selected text no longer hangs.** When the server refuses a message, the panel says so instead of waiting forever, and a selection it can't attach is sent again with the passage quoted in the message.
+- **A selection no longer picks up the heading before it.** Selecting a paragraph quotes only that paragraph, even when the page has no space between the heading and the text.
+- **Reloading while Agnes is working keeps the request.** The panel shows it as still in progress, then shows the answer and the change on the page when it's done.
+- **Edits inside cards and tiles count as changes.** Text in a box with no paragraphs inside it (a KPI card, a tile) is now compared, so an edit there is highlighted, counted and listed before publishing instead of going out unnoticed.
+- **Typing into a Markdown page shows one clean highlight** instead of repeated struck-through and green copies of the same text.
+- **After publishing, earlier changes say what happened to them**, "Published in v3" or "Undone · not published", instead of "Already published or discarded".
+- **"Edit text" on a selection keeps the words selected**, so typing replaces them, on HTML and Markdown pages.
+- **Saving a change no longer blanks the page.** The page you're reading stays until the updated one has loaded behind it, keeps keyboard focus so ⌘Z still undoes, and waits while you have text selected instead of dropping your selection.
+- **Selecting text with the Comments panel open no longer steals the keyboard.** The comment box picks up the passage but only takes focus when you click Comment, so typing over a selected word edits it. A double-click on commented text selects the word instead of opening its comment, and changed text no longer opens a comment box that can't be posted.
+- **Leaving an artifact while typing in it saves the edit first** instead of dropping it.
+- **"Describe a change…" in the Markdown editor keeps the selected text** as the passage Agnes works on.
+- **The end of the page can be scrolled clear of the change pill**, and of the publish bar on a phone. The change marker sits in the margin with a gap instead of touching or covering the first letter, struck-out text can wrap in narrow cards, and the pill's count stays on one line.
+- **The newest Undo stays in view.** The Agnes panel keeps following the conversation until the change row with its Undo has appeared, instead of stopping just above it.
+- **Readable change lists before publishing.** Each listed change shortens the old and the new text separately, at a word break, so both sides stay readable.
+- **No "Saved" before you type.** Clicking into a Markdown page with unpublished changes no longer shows "Saved" until you actually edit.
+- **The "Hide changes" button is named just that for screen readers**, instead of also announcing which version readers see.

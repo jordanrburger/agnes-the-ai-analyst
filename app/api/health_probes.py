@@ -70,6 +70,10 @@ class ReadinessState:
         with self._lock:
             return self._ready
 
+    def last_canary_ok(self) -> bool:
+        with self._lock:
+            return self._consec_ok > 0
+
     def snapshot(self) -> dict:
         with self._lock:
             return {
@@ -306,10 +310,14 @@ def healthz() -> dict:
     return {"status": "alive"}
 
 
+def readiness_state() -> tuple[bool, list[str]]:
+    failed = [name for name, fn in _extra_checks.items() if not _safe(fn)]
+    return readiness.is_ready() and not failed, failed
+
+
 @router.get("/readyz")
 def readyz():
-    failed = [name for name, fn in _extra_checks.items() if not _safe(fn)]
-    ok = readiness.is_ready() and not failed
+    ok, failed = readiness_state()
     body = {"status": "ready" if ok else "not_ready", "failed_checks": failed, **readiness.snapshot()}
     return JSONResponse(status_code=200 if ok else 503, content=body)
 

@@ -136,7 +136,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import is_older_revision, item_modified_at, item_source_url, sync_source_url
+from connectors.sharepoint.source_link import item_modified_at, item_source_fields, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -3471,17 +3471,6 @@ def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class _Ingestor:
-    """Writes a converted document into a collection through the SAME
-    internal path a wizard upload takes.
-
-    ``app.api.collections._upsert_corpus_file`` is the whole point: it
-    matches on ``(collection, source_stable_id)`` FIRST and ``(collection,
-    path)`` second, preserves the row id on any match, purges derived data
-    only when content actually changed, and leaves an unchanged, already
-    indexed row alone. That is what makes a re-crawl (and a resume) idempotent
-    without this module knowing anything about chunks, claims, or blobs.
-    """
-
     def __init__(self) -> None:
         # Resolved ONCE, up front: the mapping table is Postgres-only, so a
         # DuckDB-backed instance fails before a single file is downloaded
@@ -3490,6 +3479,16 @@ class _Ingestor:
         from src.repositories import corpus_file_sources_repo
 
         self._sources_repo = corpus_file_sources_repo()
+
+    @functools.cached_property
+    def _sink(self) -> Any:
+        from src.ingest.source_sync import CollectionSink
+
+        return CollectionSink(
+            sources=self._sources_repo,
+            origin="sharepoint",
+            connection_owned=True,
+        )
 
     @_within_item_db_bound
     def ingest(
@@ -3502,82 +3501,24 @@ class _Ingestor:
         markdown: str,
         source_sha256: str,
         image_count: int = 0,
-        source_url: str | None = None,
-        modified_at: datetime | None = None,
+        **source: Any,
     ) -> Tuple[str, bool]:
-        """Store + upsert + (re)ingest one converted document.
+        from src.ingest.source_sync import IncomingDocument, IngestRejected
 
-        Returns ``(file_id, was_new)``.
-
-        Raises when ``ingest_file`` itself marks the row ``rejected`` (a
-        chunking/storage-layer failure on already-converted text — e.g. a
-        PostgreSQL ``text`` column refusing a stray control character, live
-        finding 2026-09: 261 documents). ``ingest_file`` catches its own
-        failures and never raises, which is correct for the ``corpus_files``
-        row (an admin reading Collections must see WHY it is rejected), but
-        this method staying equally silent would strand the document: the
-        CALLER (``_process_item``) persists this item's cTag unconditionally
-        right after ``ingest()`` returns, and Graph's delta feed only
-        re-offers an item once it CHANGES upstream — so a rejected document
-        would never come back around on a normal re-crawl, forever, with
-        nothing wrong with the SOURCE file at all. Raising here instead
-        routes it through ``_process_item``'s existing ``ingest_failed``
-        handling: :func:`_note_retry` queues it for every future run
-        regardless of what delta reports, exactly like a download or convert
-        failure, until it either succeeds or exhausts
-        :data:`_MAX_ITEM_RETRY_ATTEMPTS`.
-
-        ``image_count`` mirrors ``src.ingest.convert.ConvertResult.
-        image_count`` (via :class:`_PreparedDocument`) — passed on to
-        ``ingest_file(..., image_count=...)`` so the picture-loss count this
-        crawl already disclosed IN the markdown also lands in the indexed
-        row's ``processing_detail.image_count`` (live finding 2026-09-09:
-        without this, the preloaded-text ingest path had no count of its
-        own to record and always wrote ``0``).
-        """
-        from app.api.collections import _upsert_corpus_file
-        from src.file_storage import store_corpus_bytes
-
-        with self._sources_repo.document_write_lock(collection_id, stable_id) as stored_modified_at:
-            current_id = self._sources_repo.resolve(collection_id, stable_id)
-            if current_id is not None and is_older_revision(modified_at, stored_modified_at):
-                logger.info("sharepoint ingest: a revision older than the stored one was not written")
-                return current_id, False
-            existed = current_id is not None
-            stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
-            file_id, needs_processing, _claims_purged = _upsert_corpus_file(
-                collection_id,
-                path=path,
-                stable_id=stable_id,
-                source_doc_id=source_sha256[:16],
-                source_sha256_meta=source_sha256,
-                filename=filename,
-                sha256=stored.sha256,
-                file_type=stored.ext.lstrip(".") or None,
-                size_bytes=stored.size_bytes,
-                storage_path=stored.storage_path,
-                sources_repo=self._sources_repo,
-                sp_origin="sharepoint",
-            )
-            sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
-        if needs_processing:
-            from src.ingest.runner import ingest_file
-
-            # Inline, not a background task: this runs inside the worker's
-            # own EXTRACTION lane slot, which is exactly where chunking is
-            # supposed to happen, and finishing each document before fetching
-            # the next keeps the crawl's memory flat. `preloaded_text=markdown`
-            # skips `ingest_file`'s own disk re-read of the SAME content
-            # `store_corpus_bytes` just wrote — a redundant full-size copy of
-            # the converted markdown, on a parent thread, that this crawl's
-            # own memory-pressure finding named as a contributor.
-            status = ingest_file(file_id, preloaded_text=markdown, image_count=image_count)
-            if status == "rejected":
-                from src.repositories import corpus_files_repo
-
-                row = corpus_files_repo().get(file_id)
-                raise failure_class.IngestRejected(filename, (row or {}).get("processing_detail"))
-        return file_id, not existed
+        document = IncomingDocument(
+            stable_id=stable_id,
+            path=path,
+            filename=filename,
+            markdown=markdown,
+            **source,
+            image_count=image_count,
+            source_sha256=source_sha256,
+        )
+        try:
+            outcome = self._sink.ingest(collection_id, document)
+        except IngestRejected as exc:
+            raise failure_class.IngestRejected(exc.filename, exc.detail) from exc
+        return outcome.file_id, outcome.outcome == "added"
 
     @_within_item_db_bound
     def has_file(self, collection_id: str, stable_id: str) -> bool:
@@ -3594,13 +3535,12 @@ class _Ingestor:
         stable_id: str,
         path: str,
         filename: str,
-        source_url: str | None = None,
-        modified_at: datetime | None = None,
+        **source: Any,
     ) -> bool:
         file_id = self._sources_repo.resolve(collection_id, stable_id)
         if not file_id:
             return False
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, **source)
         from src.repositories import corpus_files_repo
 
         repo = corpus_files_repo()
@@ -3632,18 +3572,7 @@ class _Ingestor:
         so a document deleted at the source leaves nothing behind that a
         hand delete would have cleaned up.
         """
-        from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete
-        from src.repositories import corpus_files_repo
-
-        file_id = self._sources_repo.resolve(collection_id, stable_id)
-        if not file_id:
-            return False
-        row = corpus_files_repo().get(file_id)
-        if row is None:
-            return False
-        _purge_file_row_with_event(collection_id, row, source_stable_id=stable_id)
-        _sweep_facts_orphans_after_delete(trigger="sharepoint_crawl_delete")
-        return True
+        return self._sink.delete(collection_id, stable_id)
 
 
 #: Ingest-step transient-DB retry policy (TCRD-296 C.11 — live finding,
@@ -5491,8 +5420,7 @@ async def _process_item(
                     stable_id=stable_id,
                     path=rename_path,
                     filename=rename_filename,
-                    source_url=item_source_url(item, anonymize=ctx.anonymize),
-                    modified_at=item_modified_at(item),
+                    **item_source_fields(item, anonymize=ctx.anonymize),
                 )
                 if rename_path is not None
                 else False
@@ -5727,8 +5655,7 @@ async def _process_item(
                 markdown=prepared.markdown,
                 source_sha256=prepared.source_sha256,
                 image_count=prepared.image_count,
-                source_url=item_source_url(item, anonymize=ctx.anonymize),
-                modified_at=item_modified_at(item),
+                **item_source_fields(item, anonymize=ctx.anonymize),
             )
         except Exception as exc:  # noqa: BLE001 — one file's ingest, not the run
             status_code = getattr(exc, "status_code", None)
@@ -8575,7 +8502,7 @@ async def _plan_or_run_inline(
         # superseded planner must NOT be treated as "a Graph error mid-plan"
         # and answered with a whole INLINE crawl of the connection.
         recorder.finish_planning_as_stopped(reason=str(planning_abort[0]))
-        raise planning_abort[0]
+        raise planning_abort[0]  # noqa: B904
     except (CrawlError, SharePointGraphError) as exc:
         recorder.finish_planning_as_inline_fallback(reason=f"Graph error while planning: {exc}")
         return await _inline()

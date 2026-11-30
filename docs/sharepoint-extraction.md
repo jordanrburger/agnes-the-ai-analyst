@@ -747,17 +747,16 @@ works while the connection's crawl is running, queued or hung.
   retried. A request deduplicated onto a running job does not add its
   caller: the notice goes to whoever started the job.
 
-## 6. Optional LLM stages (each a cost switch, default off)
+## 6. Optional LLM stages (cost switches; scan OCR is on where a model credential exists)
 
 | Stage | Switch | What it buys | Cost order |
 |---|---|---|---|
 | LLM name detection | `extraction.anonymization.detector: "llm"` | recall on names regex can't pattern-match | ~$5 / 1 000 docs (Haiku) |
-| Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
+| Scan OCR | `extraction.scan_ocr.enabled` (default on with a model credential) | text from image-only PDFs | about $0.001 / page at Haiku 5.5 list price (about 2.2k image tokens in, 1.5k out; triaged — see below) |
 | Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
 
-Scan OCR also reads an image-only PDF uploaded to a collection when the
-rollout switch `library_upload_scan_ocr` is on as well, with the same
-settings, triage and cost. For an upload the path patterns below match the
+Scan OCR also reads an image-only PDF uploaded to a collection, with the
+same settings, triage and cost. For an upload the path patterns below match the
 file name, as an upload has no folder path.
 
 **Scan OCR triages a document before paying to transcribe all of it**
@@ -1154,8 +1153,7 @@ one that means an operator should intervene.
 One call per document caps a document's facts at what fits in one reply
 (16,000 output tokens). A price list of a few hundred rows needs more than
 that, so the reply is cut off or the model stops early, and most rows
-produce no facts. The `extraction_facts_table_parts` switch (off by
-default) reads such a table in parts:
+produce no facts. Extraction reads such a table in parts:
 
 - A markdown table with more than `extraction.facts.table_part_rows` rows
   (default 50), or more than `extraction.facts.table_part_chars` characters
@@ -1276,7 +1274,7 @@ Off, the prompt and its fingerprint are byte-identical to before.
 A table part whose reply was not empty but covered 1 of its 50 rows was never
 asked again, and a table too short to split had no check at all. The
 `extraction_facts_table_reask` switch (off by default,
-`extraction.facts.table_reask_enabled`, needs `extraction_facts_table_parts`)
+`extraction.facts.table_reask_enabled`)
 widens the empty-part retry:
 
 - A table can state a fact when its header names, by the ontology's own type
@@ -1501,8 +1499,7 @@ The model sometimes answers a long, dense document with the `NODES` and
 the document done with no facts, is cached for every later pass at the same
 version, and, because ingest replaces a document's claims, deletes the facts
 an earlier pass found on every copy of the document. The
-`extraction_facts_empty_reply_guard` switch (off by default) treats it as a
-failure instead:
+extraction treats it as a failure instead:
 
 - A reply whose facts name nothing beyond the document's own node, on a
   document of at least `extraction.facts.empty_reply_min_chars` characters
@@ -1969,16 +1966,13 @@ type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
 in the pass report. The extraction prompt already asks for this; the check
 makes it hold when the model ignores it.
 
-With the `extraction_facts_canonical_id_prefix` rollout switch on
-(`extraction.facts.canonical_id_prefix_enabled`), a node whose id prefix
+A node whose id prefix
 spells its own type with other separators or case
 (`product-category:rain-shell` on a `product_category` node) is kept: its
 id is rewritten to `product_category:rain-shell` before the check, the
 reply's edges to the old id follow it, and the pass report counts the
 rewritten ids as `facts_ids_canonicalised`. A node whose type is not an
 ontology type, or whose prefix is a different word, is still dropped.
-With the switch off the report has no `facts_ids_canonicalised` key and
-such a node is dropped as before.
 
 ## Parent folder suggestion
 

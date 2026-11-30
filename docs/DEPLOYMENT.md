@@ -170,7 +170,7 @@ hard ceiling.
 ### Pinning the proxy and Postgres images
 
 The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
-app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
+app-state `postgres`, plus `dispatcher-pg` where enabled)
 runs `postgres:16-alpine`. To pin them by digest instead, typically to images
 in a registry you control, set the module variables `caddy_image` and
 `postgres_image`:
@@ -193,8 +193,8 @@ Postgres check finds the side-cars by that image name.
 The `postgres_image` digest must be of the Alpine variant of the official
 `postgres` image, or of an image with the same `postgres` user (uid 70) and
 the same entrypoint, at the major version the instance already runs. The
-module creates and owns the data directories of the `postgres`,
-`dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image whose
+module creates and owns the data directories of the `postgres` and
+`dispatcher-pg` side-cars as uid 70, so an image whose
 `postgres` user has another uid (the Debian variants use 999) cannot open
 them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
@@ -938,41 +938,14 @@ path-scoped rule to drop or truncate the query string for
 `/api/mcp/oauth-client/callback` the same way you would for any other
 credential-bearing URL.
 
-#### Reverse-proxy access logs — MCP SSE `?token=`
+#### MCP SSE takes the token in the header only
 
-The MCP SSE transport can accept the bearer token as a `?token=` query
-parameter, a fallback for a client that cannot set an `Authorization` header
-on a GET. **Off by default since the #1656 audit follow-up** — a request that
-carries only `?token=` is refused exactly like an unauthenticated request
-(`401`) unless an operator opts back in. Most instances need no action: an
-upgrade from an older release that never wrote this setting picks up the new,
-safe default automatically. If you (or an earlier config export) ever
-explicitly saved `true` here, that value persists across upgrades and the
-fallback stays on until you flip it — check its `effective` value on
-`/admin/server-config`.
-
-Every connection snippet Agnes hands out on the MCP connect page is
-header-based already — the `?token=` snippet was removed in the 2026-07-24
-audit follow-up — so nothing in a typical fleet needs the parameter.
-
-Turn it on (`mcp.allow_query_param_token: true` in `/admin/server-config`, or
-`AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN=true`) only for a documented client that
-genuinely cannot set the header. When enabled and a client actually uses it,
-the token — a long-lived PAT, not a single-use code — lands in the access log
-of every intermediary that records request URIs (CWE-598); Agnes logs a
-one-time warning naming this the first time the fallback fires, so check your
-logs for it. Prefer containing the exposure over carrying it indefinitely:
-
-- Add a proxy rule that drops or masks the `token` query parameter for
-  `/api/mcp/*`, as above for the OAuth callback. This only covers *your*
-  proxy — the token still travels in the URL and can be captured anywhere else
-  on the path, so treat any PAT used this way as exposed and rotate it if the
-  log retention worries you.
-- **Write `true`/`false` (or `on`/`off`, `yes`/`no`, `1`/`0`) — Agnes's flag
-  parser treats every unrecognized string as truthy**, so a typo like
-  `disabled` or `n` when turning it back off leaves it **enabled** with no
-  error. Confirm any change took by reading the flag's `effective` value back
-  from `/admin/server-config` rather than trusting the save.
+The MCP SSE transport accepts the bearer token only in the `Authorization`
+header. A request that carries the token as a `?token=` query parameter is
+refused like an unauthenticated one (`401 no_token`): a token in a URL lands
+in the access log of every intermediary that records request URIs (CWE-598).
+Every connection snippet Agnes hands out on the MCP connect page sends the
+header.
 
 #### VPN/intranet-only instances — MCP connector reachability
 
@@ -1213,6 +1186,25 @@ chunk added behind it in the meantime is not missed. The follow-up run has a low
 priority than other queued jobs, so the backfill runs back to back until
 it is done and other LIGHT-lane jobs still go first. Each run holds one of
 the two LIGHT-lane slots for at most about a minute.
+
+Document search chunks indexed before chunks carried page numbers have no
+page. An admin can fill them in with `POST /api/jobs` and
+`{"kind": "corpus-chunks-pages"}`. The job only sets the page: it never
+deletes, re-chunks or re-embeds anything, so search works unchanged while it
+runs. It runs in one-minute slices on the extraction lane until it has visited
+every file, and a file whose stored text no longer matches its chunks keeps no
+page. It is not scheduled. A worker restart does not stop it: the queued or
+interrupted slice is picked up again, so check the job list before starting
+another run. Files that already have pages are never touched twice. PDFs synced from SharePoint are held back unless the
+admin starts it with `{"kind": "corpus-chunks-pages", "payload":
+{"scan_ocr_never_used": true}}`: a scan transcribed by scan OCR before page
+numbers shipped can hold a rule line that reads as a page break, and nothing
+on file says which PDFs were scans. Send that only if scan OCR has never been
+switched on for this instance; a run without it reports how many PDFs it held
+back. Even with it, PDFs marked as triaged transcripts, and every SharePoint
+PDF while scan OCR is switched on, keep no page. The same caution applies to
+re-indexing: a re-indexed SharePoint PDF keeps no page until the sync converts
+it again or a confirmed run of this job fills it.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
@@ -1569,8 +1561,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   reach a replica chosen by Docker DNS for each new connection, and `app` on
   `agnes-dataapps-internal` when hosted data apps are on (see above). The
   process that answers `app` on the default network (the gateway, in a split
-  that retires `app`) keeps that alias, because the kai engine callbacks and
-  the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
+  that retires `app`) keeps that alias, because the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
   `API_URL` points at `api` reaches the replicas, and its semantic auto-draft
   sweep then finds no chat manager and drafts nothing; point it at the
   gateway if that job matters. Services that waited for `api` wait for
@@ -2235,33 +2226,28 @@ unit/contract tests:
 ## Cloud-chat host requirements
 
 Agnes can serve a zero-install web chat and Slack DM bot at `/chat`.
-Sessions run on one of two providers: the embedded **kai-agent** turn
-engine (the default — the engine owns the agent loop and its own
-execution sandbox, so Agnes spawns nothing per session) or **docker**
-(a self-hosted container per session on the host's own Docker daemon).
+Sessions run on the **docker** provider: a self-hosted container per session on
+the host's own Docker daemon. The former embedded **kai-agent** turn engine
+provider is removed; see
+[`cloud-chat.md`](cloud-chat.md#removed-the-kai-agent-provider). The
+`customer-instance` Terraform module no longer runs the engine: set
+`chat_provider = "docker"`, and delete the `kai_agent_*` and `kai_sandbox_*`
+inputs from the root module (the module-level ones are ignored for one release,
+then removed). A root whose VM ran the engine keeps `kai_agent_jwt_secret` until
+the apply that recreates that VM with `-replace`: the VM's old startup script
+reads that secret at every boot.
 
-**Full operator guide** — provider setup, prerequisites, and how to
-choose between them: [`cloud-chat.md`](cloud-chat.md)
+**Full operator guide** — provider setup and prerequisites: [`cloud-chat.md`](cloud-chat.md)
 
 ### Agnes server floor
 
-Under the default kai-agent provider the Agnes server itself needs only:
+The Agnes server itself needs only:
 
 - 2 GB RAM (FastAPI + ChatManager + chat_repo + WS connections)
 - 1 vCPU for small teams; bump if you regularly host 50+ concurrent WS
   clients
 
-The engine's chat model is also the deployment's to set: the engine reads
-`LLM_MODEL_NAME` from its own environment at boot and falls back to an older
-default of its own when it is unset. Agnes ships `claude-opus-5-5`; the
-Terraform module writes it from `kai_agent_model`, and a compose deployment
-puts the line in the engine's env file. The `/admin/server-config` overview
-shows the model the last chat turn ran on and warns when it is not current.
-See [`on-prem-deployment.md`](on-prem-deployment.md) → *Pin the chat model*.
-
-The engine sidecar (and whatever sandbox infrastructure it manages) is
-sized by the deployment, not by the Agnes app. Under the docker provider,
-sandboxes run on the Agnes host itself — budget the per-sandbox bounds
+Sandboxes run on the Agnes host itself — budget the per-sandbox bounds
 (`chat.docker_mem_limit` × `chat.docker_max_total_sandboxes`) on top of
 the floor above; see [`cloud-chat.md`](cloud-chat.md) → *Docker provider
 (self-hosted)*.
@@ -2366,19 +2352,17 @@ the chat surfaces to gateway-role upstreams:
 - the agent session API — `/api/v1/agents/*/sessions` (create, what
   `agnes chat` opens) and everything under `/api/v1/sessions/*` (messages,
   approvals, questions, cancel, delete);
-- the one-shot and delegated agent calls — `/api/v1/agents/*/responses`,
-  `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
+- the one-shot agent call — `/api/v1/agents/*/responses` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
 - `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the
   artifact viewer's "Reading now" roster and its Show/Hide cursor choice: both
   read or update the live-cursor rooms, which live in memory in the gateway
   process that also serves the reader host's `/p/*/presence/*`;
-- the LLM broker the chat sandboxes and the kai-agent engine call through
+- the LLM broker the chat sandboxes call through
   the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
   (it resolves the ticket's session through the `ChatManager`); the other
   broker surfaces, OTLP among them, stay on the api replicas;
-- the kai-agent engine's callbacks, `/api/kai/*`;
 - `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
   session, and the `/admin/chat` pages;
 - the older MCP SSE transport, `/api/mcp/sse` and `/api/mcp/messages/*`,
@@ -2506,7 +2490,8 @@ Google credential instead of the service identity. What it changes and every ref
 - **Redirect URI on the existing Google sign-in client.** Passthrough reuses
   `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`; there is no second client or
   secret. Add `https://<your-host>/api/source-credentials/callback` to the
-  client's authorized redirect URIs, next to `/auth/google/callback`. Unlike
+  client's authorized redirect URIs, next to `/auth/google/callback` when the
+  client also serves Google sign-in. Unlike
   sign-in, this URI is not taken from the incoming request: it is built from
   the instance's public URL (`PUBLIC_URL`, then `server.public_url`, then
   `AGNES_BASE_URL` / `SERVER_URL`), and with none of them set the connect flow
@@ -2515,6 +2500,48 @@ Google credential instead of the service identity. What it changes and every ref
   the alias host loses the session cookie at the callback and has to start
   again from the canonical host. A domain migration adds the new host's
   callback before the cutover, like the sign-in one.
+- **A Google identity for every person who queries a passthrough table.**
+  The connect step
+  accepts only a Google account whose verified email equals the person's
+  Agnes email and refuses any other as `identity_mismatch`: **Connect** on
+  `/settings/connections` shows it, the connect offered right after sign-in
+  audits it and continues to the original page unconnected (within the
+  ten minutes the connect request stays valid; after that it lands on
+  `/settings/connections`). This is true on
+  an instance where people sign in through Entra, Okta or another single
+  sign-on too: Agnes sign-in and the Google identity BigQuery checks are
+  separate. Use Google Workspace or Cloud Identity users in the organization
+  that owns the OAuth client's Cloud project, so the consent screen can stay
+  **Internal**; a company on Microsoft 365 typically federates Cloud Identity
+  with Entra, so the Google step can reuse the Microsoft sign-in. Google
+  accounts outside that organization (for example a personal Google account
+  created for the work address) need an **External** consent screen. In
+  production that needs Google's verification for `cloud-platform.read-only`;
+  in the *Testing* publishing status only the named test users (at most 100)
+  can consent, and their refresh tokens expire after seven days, so they
+  reconnect every week.
+- **Sign-in through single sign-on, Google only for BigQuery.** The connect
+  step reads `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` directly and does not
+  check `auth.providers`. To keep the Google button off the login page, set
+  the effective provider list explicitly (unset or empty offers
+  Google sign-in once the client is configured) and leave `google` out of it, keeping whichever
+  provider the instance already signs in with and adding none it does not
+  offer yet: `providers: [sso, password]` under `auth:` in `instance.yaml`
+  on an instance that already offers both, or `AGNES_AUTH_PROVIDERS=sso,password`
+  where that override is set, since it wins (`microsoft` instead of `sso` in
+  either form for the native Microsoft provider); the
+  Google sign-in routes then answer `404`, and only
+  `/api/source-credentials/callback` is needed on the client, not
+  `/auth/google/callback`. With `google` in the effective list (or no list
+  set at all), the client also exposes Google sign-in; once
+  `/auth/google/callback` is registered too, that is a second door whose
+  own policies
+  (the consent screen's audience, `auth.allowed_domain`, any group
+  restriction) decide who self-provisions, independent of who the single
+  sign-on admits. A single sign-on continues into Google's consent screen
+  while any BigQuery connection or table is passthrough and the person has
+  no active connection; a declined offer comes back at a later sign-in, at most
+  once every ten minutes in one browser session.
 - **Consent screen scopes.** The connect flow asks for `openid`, `email` and
   `https://www.googleapis.com/auth/cloud-platform.read-only` with offline
   access. While any BigQuery connection or table is passthrough, Google sign-in (`/auth/google/login`) asks for the

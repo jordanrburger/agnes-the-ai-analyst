@@ -231,7 +231,7 @@ class _FakeRunner:
         self.thread_checks.append(("resume", _on_event_loop()))
         return {"container": "running", "ready": True}
 
-    def status(self, slug):
+    def status(self, slug, serving=False):
         self.thread_checks.append(("status", _on_event_loop()))
         return self._status
 
@@ -1567,6 +1567,27 @@ class TestReadiness:
         assert body["state"] == "created"
         assert body["ready"] is False
 
+    def test_readiness_says_when_the_runner_could_not_be_asked(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["checked"] is True
+
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _DeadRunner())
+        body = client_as_user.get("/api/data-apps/sapp/readiness").json()
+        assert body == {"state": "running", "ready": False, "checked": False}
+
+    def test_serving_readiness_flags_an_open_port_that_never_answers(
+        self, client_as_user, fake_runner, seeded_repo_with_commit
+    ):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        fake_runner._status = {"container": "running", "ready": True, "serving": False}
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["ready"] is True
+        body = client_as_user.get("/api/data-apps/sapp/readiness?serving=true").json()
+        assert body == {"state": "running", "ready": False, "checked": True}
+
 
 class TestReap:
     def test_reap_idle_skips_app_with_op_lease_held_elsewhere(self, admin_client, fake_runner, running_idle_app):
@@ -1669,6 +1690,60 @@ class TestReap:
         finally:
             conn.close()
         assert row["state"] == "running"
+
+    def test_reap_idle_counts_idle_time_from_the_newer_of_request_and_deploy(self, admin_client, fake_runner, api_env):
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            for slug, request_sql, deploy_sql in (
+                ("unopened", "NULL", "now() - INTERVAL 2 HOUR"),
+                ("redeployed", "now() - INTERVAL 2 HOUR", "now()"),
+            ):
+                app_id = repo.create(slug=slug, name=slug, owner_user_id="owner1", idle_timeout_s=300)
+                repo.set_state(app_id, "running")
+                conn.execute(
+                    f"UPDATE data_apps SET last_request_at = {request_sql}, last_deploy_at = {deploy_sql} WHERE id = ?",
+                    [app_id],
+                )
+        finally:
+            conn.close()
+
+        r = admin_client.post("/api/data-apps/reap-idle")
+        assert r.status_code == 200
+        assert r.json()["reaped"] == ["unopened"]
+
+    def test_reap_idle_frees_an_app_paused_longer_than_the_instance_allows(self, admin_client, fake_runner, api_env):
+        from app.api.data_apps import PAUSE_RELEASED_DETAIL
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            for slug, mode, hours in (("old", "pause", 5), ("recent", "pause", 1), ("recreated", "recreate", 5)):
+                app_id = repo.create(slug=slug, name=slug, owner_user_id="owner1", sleep_mode=mode)
+                repo.set_state(app_id, "sleeping")
+                conn.execute(
+                    f"UPDATE data_apps SET updated_at = now() - INTERVAL {hours} HOUR WHERE id = ?",
+                    [app_id],
+                )
+        finally:
+            conn.close()
+        fake_runner._status = {"container": "paused", "ready": False}
+
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert (body["released"], fake_runner.stop_calls) == (["old"], [("old", "recreate")])
+        assert admin_client.post("/api/data-apps/reap-idle").json()["released"] == []
+
+        conn = get_system_db()
+        try:
+            row = DataAppsRepository(conn).get_by_slug("old")
+        finally:
+            conn.close()
+        assert (row["state"], row["state_detail"]) == ("sleeping", PAUSE_RELEASED_DETAIL)
 
     def test_reap_idle_recovers_stale_deploying_app_when_runner_ready(
         self, admin_client, fake_runner, stale_deploying_app
@@ -1788,7 +1863,7 @@ class TestReap:
         note, because the runner folds Docker's `restarting` into "stopped" and a
         healthy app inside its restart backoff would otherwise be latched to
         `error` the ingress proxy never re-checks."""
-        fake_runner._status = {"container": "stopped", "ready": False}
+        fake_runner._status = {"container": "stopped", "ready": False, "stopped_cleanly": False}
 
         r = admin_client.post("/api/data-apps/reap-idle")
         assert r.status_code == 200
@@ -1818,27 +1893,44 @@ class TestReap:
         assert row["state"] == "error"
         assert "running" in row["state_detail"]
 
-    def test_reap_idle_puts_an_app_whose_container_is_gone_to_sleep(
-        self, admin_client, fake_runner, running_dead_container_app
+    @pytest.mark.parametrize(
+        ("status", "detail"),
+        [
+            ({"container": "absent", "ready": False}, "CONTAINER_GONE_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, "CONTAINER_STOPPED_DETAIL"),
+        ],
+    )
+    def test_reap_idle_puts_an_app_whose_container_is_down_to_sleep(
+        self, admin_client, fake_runner, running_dead_container_app, status, detail
     ):
-        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        import app.api.data_apps as data_apps_api
         from src.repositories import data_apps_repo
 
-        fake_runner._status = {"container": "absent", "ready": False}
+        detail = getattr(data_apps_api, detail)
+        fake_runner._status = status
         assert admin_client.post("/api/data-apps/reap-idle").json()["gone"] == []
         self._age_out("crash1")
         body = admin_client.post("/api/data-apps/reap-idle").json()
         assert body["gone"] == ["crash1"]
         assert body["reconciled"] == []
         row = data_apps_repo().get_by_slug("crash1")
-        assert (row["state"], row["state_detail"]) == ("sleeping", CONTAINER_GONE_DETAIL)
+        assert (row["state"], row["state_detail"]) == ("sleeping", detail)
 
-    def test_reap_idle_wakes_apps_left_in_error_by_a_gone_container(
-        self, admin_client, fake_runner, running_dead_container_app
+    @pytest.mark.parametrize(
+        ("status", "detail"),
+        [
+            ({"container": "absent", "ready": False}, "CONTAINER_GONE_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": True}, "CONTAINER_STOPPED_DETAIL"),
+            ({"container": "stopped", "ready": False, "stopped_cleanly": False}, None),
+        ],
+    )
+    def test_reap_idle_wakes_apps_left_in_error_by_a_down_container(
+        self, admin_client, fake_runner, running_dead_container_app, status, detail
     ):
-        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        import app.api.data_apps as data_apps_api
         from src.repositories import data_apps_repo
 
+        detail = getattr(data_apps_api, detail) if detail else None
         repo = data_apps_repo()
         crashed = repo.get_by_slug("crash1")["id"]
         repo.record_deploy(crashed, "abc")
@@ -1846,19 +1938,41 @@ class TestReap:
         paused = repo.create(slug="paused1", name="Paused1", owner_user_id="owner1", sleep_mode="pause")
         repo.record_deploy(paused, "")
         repo.set_state(paused, "error", "absent")
+        stopped = repo.create(slug="stopped1", name="Stopped1", owner_user_id="owner1")
+        repo.record_deploy(stopped, "abc")
+        repo.set_state(stopped, "error", "container stopped while state=running")
+        refused = repo.create(slug="refused1", name="Refused1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(refused, "")
+        docker_api = "docker_error: {} for http+docker://localhost/v1.51/containers/c1/{}"
+        unpause_refused = docker_api.format(
+            "500 Server Error", 'unpause: Internal Server Error ("Container c1 is not paused")'
+        )
+        pause_refused = docker_api.format("409 Client Error", 'pause: Conflict ("container c1 is not running")')
+        repo.set_state(refused, "error", unpause_refused)
+        idle = repo.create(slug="idle1", name="Idle1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(idle, "")
+        repo.set_state(idle, "error", f"reap-idle stop failed: {pause_refused}")
+        recreated = repo.create(slug="recreated1", name="Recreated1", owner_user_id="owner1")
+        repo.record_deploy(recreated, "abc")
+        repo.set_state(recreated, "error", unpause_refused)
+        failed = repo.create(slug="failed1", name="Failed1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(failed, "")
+        repo.set_state(failed, "error", "docker_error: 500 Server Error for .../networks/create: pool exhausted")
         broken = repo.create(slug="broke1", name="Broke1", owner_user_id="owner1")
         repo.record_deploy(broken, "abc")
         repo.set_state(broken, "error", "deploy failed")
         never = repo.create(slug="never1", name="Never1", owner_user_id="owner1")
         repo.set_state(never, "error", "container absent")
 
-        fake_runner._status = {"container": "absent", "ready": False}
-        assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == ["crash1", "paused1"]
-        for slug in ("crash1", "paused1"):
+        woken = ["crash1", "idle1", "paused1", "refused1", "stopped1"] if detail else []
+        fake_runner._status = status
+        assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == woken
+        for slug in woken:
             row = repo.get_by_slug(slug)
-            assert (row["state"], row["state_detail"]) == ("sleeping", CONTAINER_GONE_DETAIL)
-        assert repo.get_by_slug("broke1")["state"] == "error"
-        assert repo.get_by_slug("never1")["state"] == "error"
+            assert (row["state"], row["state_detail"]) == ("sleeping", detail)
+        kept = {"crash1", "idle1", "paused1", "refused1", "stopped1", "recreated1", "failed1", "broke1", "never1"}
+        for slug in kept - set(woken):
+            assert repo.get_by_slug(slug)["state"] == "error"
 
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(
         self, admin_client, fake_runner, running_dead_container_app
@@ -2291,6 +2405,10 @@ class TestDrafts:
         r = admin_client.post("/api/data-apps/sapp/drafts", json={"branch": "orphan"})
         assert r.status_code == 500, r.text
         assert r.json()["detail"] == "owner_not_found"
+
+    def test_get_names_the_owner(self, client_as_user, seeded_repo_with_commit):
+        detail = client_as_user.get("/api/data-apps/sapp").json()
+        assert detail["owner_name"] == "Owner"
 
     def test_get_inlines_drafts(self, client_as_user, seeded_repo_with_commit):
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
@@ -2981,7 +3099,7 @@ class TestDeployWaitsForReadiness:
         assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
         fake_runner._status = {"container": "running", "ready": True}
         r = client_as_user.get("/api/data-apps/sapp/readiness")
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
 
     @pytest.mark.parametrize("container", ["stopped", "absent"])
     def test_dead_container_is_502_and_error_state(
@@ -3146,6 +3264,13 @@ CHAT_CLAIMS = [pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="nati
 
 
 class TestChatSessionGetsRelayUrlNotCredential:
+    @pytest.fixture(autouse=True)
+    def _chat_session(self, api_env):
+        from app.chat.types import Surface
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().create_session(user_email="owner@test.local", surface=Surface.WEB, session_id="s1")
+
     @pytest.mark.parametrize("claims", CHAT_CLAIMS)
     def test_create_draft_mints_nothing_and_returns_relay_url(
         self, api_env, seeded_repo_with_commit, monkeypatch, claims
@@ -3271,7 +3396,6 @@ class TestIsChatSessionCredential:
 
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
-
 
     def test_agent_session_token(self, e2e_env):
         from app.auth.access import mint_agent_session_jwt

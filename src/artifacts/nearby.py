@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import sqlalchemy as sa
 
-from src.artifacts import nearby_common_terms
+from src.artifacts import nearby_common_terms, search_mirror
 from src.artifacts.nearby_explanation import explanation
 from src.artifacts.search_models import deadline_ms, embeddings_config, nearby_min_score
 from src.artifacts.search_sections import HEADING_SEPARATOR, WINDOW_CHARS, section_body
@@ -327,6 +327,7 @@ class _Request:
     fingerprint: str = ""
     dimensions: int = 0
     partial: bool = False
+    source_state: dict[str, Any] | None = None
 
     def bounded(self) -> Any:
         return bounded_statements(_remaining_ms(self.deadline))
@@ -379,7 +380,8 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
     if not 0 < req.dimensions <= HNSW_MAX_DIMENSIONS:
         raise _Stop(UNAVAILABLE, "The embedding dimensions exceed what the vector index supports.")
     with req.bounded():
-        ready = req.repo.nearby_index_ready(req.dimensions)
+        index_model = search_mirror.serving_model(req.fingerprint, req.dimensions)
+        ready = bool(index_model) or req.repo.nearby_index_ready(req.dimensions)
     if not ready:
         raise _Stop(PENDING, "The vector index is not ready yet; try again later.")
     literals = {s.index: vector_literal(s.vector) for s in sources}
@@ -393,6 +395,7 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
                 dimensions=req.dimensions,
                 queries=[(i, literals[i]) for i in indexes],
                 ann=ann,
+                index_model=index_model,
                 **req.common(),
             )
 
@@ -410,6 +413,7 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
             pool=pool,
             page_level=page_level,
             threshold=NEARBY_MIN_SIMILARITY,
+            index_model=index_model,
             **req.common(),
         )
     matches: dict[tuple[str, str], list[Match]] = defaultdict(list)
@@ -752,14 +756,16 @@ def _run(req: _Request) -> list[dict[str, Any]]:
     config = embeddings_config()
     req.fingerprint = config.fingerprint if config is not None else ""
     req.dimensions = int(config.dimensions) if config is not None else 0
-    with req.bounded():
-        state = req.repo.nearby_source(
-            req.artifact["id"],
-            fingerprint=req.fingerprint,
-            dimensions=req.dimensions,
-            pages=req.pages_on,
-            page_id=req.page_id,
-        )
+    state = req.source_state
+    if state is None:
+        with req.bounded():
+            state = req.repo.nearby_source(
+                req.artifact["id"],
+                fingerprint=req.fingerprint,
+                dimensions=req.dimensions,
+                pages=req.pages_on,
+                page_id=req.page_id,
+            )
     if not state.get("page_known", True):
         raise NearbyError("page_not_found", 404, "The artifact has no live Page with that id")
     if config is None:
@@ -812,6 +818,7 @@ def find(
     limit: int,
     pages_on: bool,
     tuning: Tuning | None = None,
+    source_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if page_id is not None and not page_id.strip():
         raise NearbyError("invalid_page_id", 422, "Omit page_id to compare the home document")
@@ -834,6 +841,7 @@ def find(
         level=level,
         deadline=time.monotonic() + deadline_ms() / 1000,
         tuning=tuning or Tuning(),
+        source_state=source_state,
     )
     body: dict[str, Any] = {
         "level": level,

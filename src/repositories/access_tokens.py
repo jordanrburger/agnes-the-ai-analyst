@@ -1,6 +1,7 @@
 """Repository for personal access tokens (#12)."""
 
 import threading
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -49,11 +50,16 @@ class AccessTokenRepository:
         return self._row_to_dict(result)
 
     def list_for_user(self, user_id: str, include_revoked: bool = True) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM personal_access_tokens WHERE user_id = ?"
+        return self.list_for_users([user_id], include_revoked)
+
+    def list_for_users(self, user_ids: Sequence[str], include_revoked: bool = True) -> list[dict[str, Any]]:
+        if not user_ids:
+            return []
+        sql = "SELECT * FROM personal_access_tokens WHERE list_contains(?, user_id)"
         if not include_revoked:
             sql += " AND revoked_at IS NULL"
         sql += " ORDER BY created_at DESC"
-        rows = self.conn.execute(sql, [user_id]).fetchall()
+        rows = self.conn.execute(sql, [list(user_ids)]).fetchall()
         if not rows:
             return []
         columns = [desc[0] for desc in self.conn.description]
@@ -102,11 +108,12 @@ class AccessTokenRepository:
         columns = [desc[0] for desc in self.conn.description]
         return [dict(zip(columns, r)) for r in rows]
 
-    def revoke(self, token_id: str) -> None:
-        self.conn.execute(
-            "UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ?",
+    def revoke(self, token_id: str) -> bool:
+        row = self.conn.execute(
+            "UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING id",
             [datetime.now(UTC), token_id],
-        )
+        ).fetchone()
+        return row is not None
 
     def revoke_for_agent(self, agent_id: str) -> None:
         self.conn.execute(

@@ -696,6 +696,13 @@ def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash
     assert len(job_runs()) == 1
     [step] = [s for s in workflow_engine_repo().steps_for_root(root) if s["step_path"] == "sync"]
     assert (step["output"]["job_run_id"], step["output"]["status"]) == (job["id"], "succeeded")
+    shown = client.get(f"/api/workflow-runs/{root}", headers=admin).json()["console"]["job_runs"][step["id"]]
+    assert (shown["job_name"], shown["status"], shown["summary"]) == ("sync", "succeeded", "pushed 3 rules")
+    assert shown["href"] == f"/apps/detail/sync?job=sync&job_run={job['id']}#jobs"
+    [as_admin] = client.get("/api/data-apps/sync/jobs/sync/runs", headers=admin).json()["data"]
+    assert (as_admin["started_by"], as_admin["started_by_workflow"]["run_id"]) == ("Workflow sync-rules", root)
+    [as_owner] = client.get("/api/data-apps/sync/jobs/sync/runs", headers=env["owner"]).json()["data"]
+    assert (as_owner["started_by"], as_owner["started_by_workflow"]) == ("A workflow", None)
 
     def crash_before_commit(conn, **kwargs):
         raise _Crash()
@@ -708,6 +715,30 @@ def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash
     monkeypatch.setattr(workflow_job_links_pg, "insert_link_in", real_insert)
     assert tick(second).state == "failed"
     assert len(job_runs()) == 1
+
+
+def test_a_new_job_grant_lands_with_the_version_that_starts_it(env, monkeypatch):
+    from src.workflows.job_grants import job_grant
+
+    wf = _instance_job(env, monkeypatch)
+    client, admin = env["client"], env["admin"]
+    report = _RUN_JOB.replace("        job: sync\n", "        job: report\n")
+    saved = client.post(f"/api/workflows/{wf}/versions", json={"yaml": report, "base_version": 1}, headers=admin)
+    assert saved.status_code == 201, saved.text
+    active = client.get(f"/api/workflows/{wf}", headers=admin).json()["active_activation_id"]
+
+    def activate(job: str, headers: dict) -> object:
+        body = {"version": 2, "job_grant": {"app": "sync", "job": job}, "expected_active_activation_id": active}
+        return client.post(f"/api/workflows/{wf}/activation", json=body, headers=headers)
+
+    assert activate("report", env["owner"]).status_code in (403, 404)
+    unready = activate("sync", admin)
+    assert unready.status_code == 422 and "job_not_granted" in unready.text, unready.text
+    assert job_grant(wf)["job_name"] == "sync"
+    switched = activate("report", admin)
+    assert switched.status_code == 200, switched.text
+    assert (switched.json()["version_number"], job_grant(wf)["job_name"]) == (2, "report")
+    assert switched.json()["id"] in [params.get("with_activation") for _, params in _audit("workflow.job_grant")]
 
 
 def test_an_instance_job_has_one_outage_then_escalates_without_hiding_other_problems(env, monkeypatch):

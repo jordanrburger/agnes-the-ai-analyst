@@ -19,19 +19,23 @@ import {
 } from '../../../features/admin-access/model'
 import { ACCESS_HEADER } from '../../../features/admin-access/header'
 import { ResourceHolders, ShareButton } from '../../../features/admin-access/ResourceHolders'
+import { clearWhenChanged } from '../../../patterns/listState'
 
 const FACET_KEYS = ['kind', 'reach', 'tier', 'origin'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
 
-type ResourcesSearch = { q?: string; resource?: string; share?: string } & Partial<
-  Record<FacetKey, string>
->
+type ResourcesSearch = {
+  q?: string
+  resource?: string
+  share?: string
+  holders_q?: string
+} & Partial<Record<FacetKey, string>>
 
 const nonEmpty = (raw: unknown) => (typeof raw === 'string' && raw !== '' ? raw : undefined)
 
 function validateSearch(raw: Record<string, unknown>): ResourcesSearch {
   const out: ResourcesSearch = {}
-  for (const key of ['q', 'resource', 'share', ...FACET_KEYS] as const) {
+  for (const key of ['q', 'resource', 'share', 'holders_q', ...FACET_KEYS] as const) {
     const value = nonEmpty(raw[key])
     if (value !== undefined) out[key] = value
   }
@@ -49,6 +53,7 @@ function selectionOf(search: ResourcesSearch): FacetSelection {
 
 export const Route = createFileRoute('/admin/access/resources')({
   validateSearch,
+  search: { middlewares: [clearWhenChanged('resource', ['holders_q'])] },
   component: AccessResourcesRoute,
 })
 

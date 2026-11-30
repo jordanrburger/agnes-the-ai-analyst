@@ -19,7 +19,7 @@ import { SplitPaneContext } from './PaneHost'
 import { SPLIT_QUERY, useNarrow } from './useNarrow'
 import './SplitView.css'
 
-const MIN_HEIGHT = 384
+const MIN_HEIGHT = 240
 const ASIDE_DEFAULT = 440
 const ASIDE_MIN = 320
 const ASIDE_WIDE = '65%'
@@ -53,16 +53,17 @@ function bottomInsets(el: HTMLElement): number {
   return total
 }
 
-function useViewportRest(ref: React.RefObject<HTMLElement | null>, framed: boolean): number {
-  const [height, setHeight] = useState(0)
+function useViewportRest(
+  ref: React.RefObject<HTMLElement | null>,
+  framed: boolean,
+): string | undefined {
+  const [offset, setOffset] = useState<number | undefined>(undefined)
   useLayoutEffect(() => {
     const measure = () => {
       const el = ref.current
       if (!el) return
-      const box = el.getBoundingClientRect()
-      const top = box.top + window.scrollY
-      const below = framed ? bottomInsets(el) : 0
-      setHeight(Math.max(MIN_HEIGHT, window.innerHeight - top - below))
+      const top = el.getBoundingClientRect().top + window.scrollY
+      setOffset(top + (framed ? bottomInsets(el) : 0))
     }
     measure()
     const parent = ref.current?.parentElement
@@ -75,7 +76,7 @@ function useViewportRest(ref: React.RefObject<HTMLElement | null>, framed: boole
       window.removeEventListener('resize', measure)
     }
   }, [ref, framed])
-  return height
+  return offset === undefined ? undefined : `max(${MIN_HEIGHT}px, calc(100dvh - ${offset}px))`
 }
 
 export function SplitView({
@@ -120,7 +121,7 @@ export function SplitView({
     [wide, collapse],
   )
   const size = {
-    '--split-view-height': height ? `${height}px` : undefined,
+    '--split-view-height': height,
   } as CSSProperties
   return (
     <div

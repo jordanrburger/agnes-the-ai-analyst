@@ -82,7 +82,6 @@ _VERBS = frozenset(
 _VERB_PATH_ALLOWLIST = frozenset(
     {
         "/api/admin/product-events/export",
-        "/api/v1/agent-exchanges/send",
         "/api/v1/computers/{computer_id}/reset",
         "/api/artifacts/{artifact_id}/sheet/import",
         "/api/artifacts/{artifact_id}/sheet/reset",
@@ -319,6 +318,8 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
         "/api/chat/{chat_id}/question-offer",
+        "/api/data-apps/{slug}/ui-commands",
+        "/api/chat/{chat_id}/decision-offer",
         "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",

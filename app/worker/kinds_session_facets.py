@@ -60,6 +60,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
+from src.corporate_memory.autopilot import improve_at_once
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import TASK_YIELD, UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
@@ -379,6 +380,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
             role=str(m.get("role") or ""),
             content=str(m.get("content") or ""),
             by_other_person=bool(m.get("by_other_person")),
+            by_agent=bool(m.get("by_agent")),
             author_user_id=m.get("author_user_id") or None,
             turn_id=str(m.get("turn_id") or ""),
         )
@@ -803,13 +805,14 @@ def run_session_facets(payload: dict) -> dict:
             )
         else:
             try:
-                capture_memory_signals(
+                captured = capture_memory_signals(
                     result,
                     memory_extractor,
                     model=extractor_model(memory_extractor) or model,
                     arrived_at=record.conversation_end,
                     deadline=deadline,
                 )
+                improve_at_once(record.source, record.thread_id, captured)
             except Exception:
                 logger.exception("memory-signals: capture failed for chat/%s; the sweep retries it", record.thread_id)
         return True
@@ -1031,6 +1034,59 @@ def _chat_records(thread_ids: list[str]) -> list[dict]:
 
 def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]:
     return {str(conv.get("thread_id") or ""): record_from_conversation(conv) for conv in _chat_records(thread_ids)}
+
+
+def chat_record_now(thread_id: str) -> tuple[ConversationRecord, datetime | None] | None:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(thread_id)
+    if session is None or getattr(session, "profile", None):
+        return None
+    for conv in _chat_records([thread_id]):
+        record = record_from_conversation(conv)
+        if record.thread_id == thread_id and record.has_conversation:
+            ready = with_public_host(with_run_ends(with_unattended([record])))[0]
+            return ready, _feedback_seen_at(conv.get("feedback_json"))
+    return None
+
+
+def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | None, *, deadline: float) -> str:
+    cfg = get_session_analysis_config()
+    if cfg is None or "chat" not in cfg["corpora"]:
+        return "corpus_off"
+    if get_memory_config() is None:
+        return "memory_off"
+    readiness = _chat_readiness([record.thread_id]).get(record.thread_id)
+    if readiness == "never":
+        return "held"
+    if readiness != "ready" or record.delivery_readiness == "wait":
+        return "not_ready"
+    extractor = session_analysis_extractor(cfg["model"], "session_facets")
+    memory_extractor = build_memory_extractor()
+    model = extractor_model(extractor) or cfg["model"] or "unknown"
+    brain = definitions_for([record])
+    result = extract_facets(
+        record,
+        extractor,
+        model=model,
+        timeout_s=max(MIN_CALL_BUDGET_S, deadline - time.monotonic()),
+        knowledge_signals=True,
+        personal_signals=_personal_capture_on(),
+        **({} if brain is None else {"brain_definitions": brain.get(record.thread_id, ())}),
+    )
+    row = result.to_row()
+    row["feedback_seen_at"] = feedback_seen_at
+    if not session_facets_repo().upsert(row):
+        return "newer_stored"
+    captured = capture_memory_signals(
+        result,
+        memory_extractor,
+        model=extractor_model(memory_extractor) or model,
+        arrived_at=record.conversation_end,
+        deadline=deadline,
+    )
+    improve_at_once(record.source, record.thread_id, captured)
+    return "analysed"
 
 
 def _model_failure_fields(row: dict) -> tuple[str, str]:

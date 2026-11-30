@@ -884,3 +884,23 @@ def data_app_table_rebuilds(monkeypatch, isolated_data_app_debounce):
 @pytest.fixture
 def corporate_memory_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("app.api.memory_review.delivery_enabled", lambda: True)
+
+
+@pytest.fixture
+def search_index_mirror_on(tmp_path, monkeypatch) -> Iterator[None]:
+    import yaml
+
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    current = _state_dir() / "instance.yaml"
+    config = (yaml.safe_load(current.read_text()) if current.exists() else None) or {}
+    config.setdefault("features", {})["search_index_mirror"] = True
+    state = tmp_path / "mirror-state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setenv("STATE_DIR", str(state))
+    reset_cache()
+    yield
+    monkeypatch.undo()
+    reset_cache()

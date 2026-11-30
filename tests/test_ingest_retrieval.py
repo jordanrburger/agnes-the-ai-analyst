@@ -580,7 +580,7 @@ def _seed_with_paths(slug: str, files: list[tuple[str, str, list[str]]]) -> str:
             corpus_id=cid,
             filename=filename,
             sha256=f"s-{filename}",
-            file_type="md",
+            file_type=filename.rsplit(".", 1)[-1].lower() if "." in filename else None,
             size_bytes=1,
             storage_path="/x",
             path=path,
@@ -737,6 +737,35 @@ def test_search_path_prefix_narrows_to_one_folder(e2e_env):
     assert [r["filename"] for r in res] == ["riveron-sow.md"]
 
 
+def test_search_formats_narrow_body_and_filename_paths(e2e_env):
+    """``formats`` filters candidate SELECTION on both the body and the
+    filename path, case-insensitively, and composes with ``path_prefix``."""
+    from src.ingest.retrieval import search
+
+    cid = _seed_with_paths(
+        "rs-formats",
+        [
+            ("brief-sow.pdf", "a/brief-sow.pdf", ["statement of work and fees"]),
+            ("brief-sow.docx", "a/brief-sow.docx", ["statement of work and fees"]),
+            ("brief-sow.PDF.md", "b/brief-sow.PDF.md", ["statement of work and fees"]),
+        ],
+    )
+    scope = collection_scope([cid])
+
+    assert {r["filename"] for r in search(scope, "statement of work", formats=["PDF"])} == {"brief-sow.pdf"}
+    assert {r["filename"] for r in search(scope, "statement of work", formats=["pdf", "md"])} == {
+        "brief-sow.pdf",
+        "brief-sow.PDF.md",
+    }
+    assert {r["filename"] for r in search(scope, "statement of work", formats=["pdf", "docx"], path_prefix="a/")} == {
+        "brief-sow.pdf",
+        "brief-sow.docx",
+    }
+    assert len(search(scope, "statement of work", formats=[])) == 3
+    by_name = search(scope, "brief sow", formats=["docx"])
+    assert by_name and all(r["filename"] == "brief-sow.docx" for r in by_name)
+
+
 def test_search_path_prefix_also_scopes_the_filename_fallback(e2e_env):
     """A scoped search that let a NAME from outside the scope answer would
     not be scoped at all."""
@@ -792,7 +821,7 @@ def test_search_with_meta_tokenizes_each_chunk_text_once(e2e_env, monkeypatch):
 
     monkeypatch.setattr(retrieval, "_tokenize", _counting)
 
-    meta = retrieval.search_with_meta(collection_scope([cid]), "network latency budget")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "network routing packet loss")
 
     assert meta["results"]
     assert {t: calls[t] for t in texts} == {t: 1 for t in texts}
@@ -832,7 +861,7 @@ def test_the_default_cosine_floor_follows_the_embedding_model(monkeypatch, model
     assert bool(top) is kept
 
 
-def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatch):
+def test_relevance_floor_drops_weak_chunks():
     from src.ingest import retrieval
 
     q_vec = [1.0] + [0.0] * 383
@@ -840,16 +869,12 @@ def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatc
     chunks = [
         {"id": "match", "file_id": "f1", "text": "sourdough starter feeding schedule", "embedding": weak},
         {"id": "weak", "file_id": "f2", "text": "what is the plan for the quarter", "embedding": weak},
+        {"id": "unembedded", "file_id": "f3", "text": "starter motor wiring diagram for the plan", "embedding": None},
     ]
     query = "what is the sourdough starter"
 
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: False)
-    off, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert {ch["id"] for _s, ch in off} == {"match", "weak"}
-
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert [ch["id"] for _s, ch in on] == ["match"]
+    assert [ch["id"] for _s, ch in on] == ["match", "unembedded"]
 
 
 def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(embedding_endpoint):
@@ -869,3 +894,29 @@ def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(
     served["mode"] = "ok"
     meaning, _ = retrieval.rank_chunks(chunks, "network signal")
     assert [chunk["id"] for _, chunk in meaning] == ["b", "a"]
+
+
+def test_a_hit_carries_its_page_and_null_source_change_for_an_upload(e2e_env):
+    """`page` is passed through when the index knows it; an uploaded file has
+    no source system, so who changed it and when are null, never guessed
+    from the upload time."""
+    from src.ingest.retrieval import search
+
+    cid = _seed(
+        "rs-page",
+        [
+            {"ordinal": 0, "text": "renewal term is twenty four months", "page": 3},
+            {"ordinal": 1, "text": "renewal fee schedule appendix"},
+        ],
+    )
+    hits = {h["ordinal"]: h for h in search(collection_scope([cid]), "renewal")}
+    assert hits[0]["page"] == 3
+    assert hits[1]["page"] is None
+    assert all(h["modified_at"] is None and h["modified_by"] is None for h in hits.values())
+
+
+def test_page_of_keeps_only_real_page_numbers():
+    from src.ingest.retrieval import _page_of
+
+    assert _page_of(2) == 2
+    assert [_page_of(v) for v in (None, 0, -1, True, "2", 2.0)] == [None] * 6

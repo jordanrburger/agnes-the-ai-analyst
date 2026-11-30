@@ -14,6 +14,7 @@ from src.workflows import rights, shared_agents
 logger = logging.getLogger(__name__)
 
 NUMERIC_LIMITS = ("max_turns", "tool_timeout_s", "run_budget_usd")
+CURRENT_LIMITS = ("run_budget_usd",)
 
 
 @dataclass(frozen=True)
@@ -74,14 +75,15 @@ def authorize_operation(op: Operation, *, now: datetime | None = None) -> Author
 
 
 def intersect_profiles(
-    pinned: dict[str, Any] | None, current: dict[str, Any] | None
+    pinned: dict[str, Any] | None, current: dict[str, Any] | None, *, follow: tuple[str, ...] = ()
 ) -> tuple[dict[str, Any], list[str]]:
     pinned = pinned or {}
     current = current or {}
     problems: list[str] = []
     out: dict[str, Any] = {}
     for name in NUMERIC_LIMITS:
-        values = [v for v in (pinned.get(name), current.get(name)) if v is not None]
+        sources = (current,) if name in follow else (pinned, current)
+        values = [v for v in (source.get(name) for source in sources) if v is not None]
         if values:
             out[name] = min(values)
     a, b = pinned.get("egress_allow"), current.get("egress_allow")
@@ -356,8 +358,14 @@ def _check_agent(
             f"agent {op.agent_slug} or its instructions were edited since the workflow was activated; reactivate it",
         )
         return {}
-    current = compose_step_profile(load_effective_profile(agent["id"]), step.profile)
-    limits, problems = intersect_profiles(snapshot.get("profile"), current)
+    try:
+        fresh = load_effective_profile(agent["id"], strict=True)
+        follow = () if snapshot.get("borrowed") else CURRENT_LIMITS
+    except Exception:
+        logger.warning("the execution profile of agent %s could not be read", agent["id"], exc_info=True)
+        fresh, follow = None, ()
+    current = compose_step_profile(fresh, step.profile)
+    limits, problems = intersect_profiles(snapshot.get("profile"), current, follow=follow)
     for problem in problems:
         gate.refuse("profile_changed", problem)
     template = limits.get("sandbox_template")
@@ -625,7 +633,7 @@ def claim_check(conn: Any, inv: Any) -> None:
                 or str(agent["status"] or "draft") != "ready"
                 or paused is not None
                 or agent["owner_user_id"] != head["owner_user_id"]
-                or agent["slug"] != (snap.get("exec_slug") or snap.get("slug"))
+                or (snap.get("exec_slug") or snap.get("slug")) not in (agent["slug"], agent["id"])
                 or rights.agent_digest(dict(agent)) != snap["agent_digest"]
             ):
                 raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")

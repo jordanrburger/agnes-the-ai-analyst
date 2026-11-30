@@ -64,7 +64,8 @@ def _service_account(user_id: str) -> bool:
     from src.service_accounts import is_service_account
 
     key = str(user_id)
-    return is_service_account(memoized_read(("user_row", key), lambda: users_repo().get_by_id(key)))
+    repo = users_repo()
+    return is_service_account(memoized_read(("user_row", key), lambda: repo.get_by_id(key), tables=("users",), on=repo))
 
 
 def audience_decision(user_id: str) -> tuple[bool, str | None]:

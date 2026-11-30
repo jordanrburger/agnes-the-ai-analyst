@@ -27,14 +27,15 @@ card shows the agent's description of it; without one, a plain summary of a simp
 "Run a shell script in your workspace" for anything more complex. Long values are cut short on
 the card, and arguments named like passwords, tokens or keys are not quoted.
 
-The exact command or call the agent wants to make is folded under **Details** on the card. Credential headers are
+The exact command or call the agent wants to make is folded under **Details** on the card. A long or multi-line text in a call, such as a report body, shows under **Show details** as readable formatted text with its own label, and **Show the exact call** beside it shows the call exactly as sent. Credential headers are
 hidden there; other values are shown as the agent sent them, and a very long call is shortened.
 A command is shown on the card itself, without opening anything, when it deletes something, when
 it holds more than one command, or when the card's title is the agent's own description of it:
 read the command, not only the title, before you allow it.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
-answer.
+answer. Where your admin lets people choose how much agents may do without asking, a card can also
+offer **Allow and switch to Everything except critical**; see [How much agents may do without asking](/documentation/agent-approvals).
 
 A command or call longer than 2,000 characters does not fit on the card. The card then shows only
 its beginning, on the card itself, with a warning that says so. Such a command is never titled
@@ -43,3 +44,7 @@ with the agent's own description of it: the card reads "Run a shell script in yo
 for the rest of the chat. Allowing it runs all of it, including the part you cannot see. When you
 cannot tell what the rest does, choose **Deny** and ask the agent to do the work in shorter
 steps.
+
+## When your chat wants to change something as an admin
+
+If you are an admin and your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. A card for an admin change expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).

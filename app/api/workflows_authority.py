@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, Literal
 
@@ -18,6 +19,8 @@ from src.workflows import handover as handover_rules
 from src.workflows import job_grants
 from src.workflows import operators
 from src.workflows.operators import Operator
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
 _require_manage = require_artifact_level("manage")
@@ -88,6 +91,14 @@ class WorkflowReadinessOut(BaseModel):
     changes: WorkflowChangesOut | None = None
     checks: list[WorkflowCheckOut]
     disclosure: dict[str, Any]
+    reusable_acknowledgements: list[str] = Field(
+        default_factory=list,
+        description=(
+            "acknowledgement_id of each destination whose sources, destination and text are exactly those the "
+            "active activation recorded, so a client may tick them for the owner. Anything not listed needs a "
+            "fresh acknowledgement."
+        ),
+    )
     duration_ms: int
     probed_connections: int
     blocking_count: int = Field(description="Checks that block activation, not counting disclosures to confirm.")
@@ -118,12 +129,21 @@ class WorkflowAskLendersOut(BaseModel):
     )
 
 
+class WorkflowActivationJobGrant(BaseModel):
+    app: str = Field(min_length=1, max_length=200, description="The service app's slug.")
+    job: str = Field(min_length=1, max_length=200, description="The job's name in the app's jobs.json.")
+
+
 class WorkflowActivateBody(BaseModel):
     version: int | None = Field(default=None, ge=1, description="The version to activate; the latest when omitted.")
     acknowledged: list[str] = Field(
         default_factory=list,
         max_length=50,
-        description="pair_id of every disclosure the owner acknowledges, as listed by the readiness check.",
+        description=(
+            "acknowledgement_id (ack_...) of every destination the owner acknowledges, as listed in the readiness "
+            "check's disclosure.acknowledgements; one covers every source listed for that destination. A pair_id "
+            "(pair_...) of disclosure.acknowledgements_required still acknowledges that one pair."
+        ),
     )
     note: str | None = Field(
         default=None,
@@ -134,6 +154,14 @@ class WorkflowActivateBody(BaseModel):
         description=(
             "The activation id the readiness check showed as active (null: nothing was active). "
             "Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed."
+        ),
+    )
+    job_grant: WorkflowActivationJobGrant | None = Field(
+        default=None,
+        description=(
+            "Service workflows only (admins): grant this job in the same step. Readiness checks the version "
+            "against it, and the grant is written in the activation's transaction, so the version that was active "
+            "never runs with a grant it does not start."
         ),
     )
 
@@ -330,33 +358,72 @@ def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
 TITLE_CAP = 80
 
 
+def visible_title(user: Any, artifact: dict[str, Any] | None) -> str | None:
+    if artifact is None or effective_level(user, artifact) is None:
+        return None
+    return " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP] or None
+
+
+def _artifact_destination(repo: Any, artifact_id: str, user: Any) -> tuple[str | None, dict[str, Any] | None]:
+    from app.artifacts.access import at_least
+    from app.instance_config import artifacts_config
+    from app.web.artifact_page_state import artifact_sharing
+
+    artifact = repo.get(artifact_id)
+    level = effective_level(user, artifact) if artifact is not None else None
+    if artifact is None or level is None:
+        return None, None
+    title = visible_title(user, artifact)
+    try:
+        sharing = artifact_sharing(
+            artifact,
+            repo,
+            manage=at_least(level, "manage"),
+            public_links=artifacts_config().get("external_access") != "deny",
+        )
+    except Exception:
+        logger.warning("workflow readiness: sharing of artifact %s could not be read", artifact_id, exc_info=True)
+        sharing = None
+    return title, sharing
+
+
 def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     from copy import deepcopy
 
     from src.repositories import artifacts_repo
-    from src.workflows.readiness import _describe_pair, disclosure_message
+    from src.workflows.readiness import _describe_pair, describe_acknowledgement, disclosure_message
 
     disclosure = deepcopy(public.get("disclosure") or {})
-    pairs = [
-        pair
-        for key in ("acknowledgements_required", "blocked")
-        for pair in disclosure.get(key, [])
-        if pair.get("destination", {}).get("kind") == "artifact" and pair.get("destination", {}).get("value")
+    entries = [
+        (key, entry)
+        for key in ("acknowledgements_required", "blocked", "acknowledgements")
+        for entry in disclosure.get(key, [])
+        if entry.get("destination", {}).get("kind") == "artifact" and entry.get("destination", {}).get("value")
     ]
-    if not pairs:
+    if not entries:
         return public
     repo = artifacts_repo()
+    seen: dict[str, tuple[str | None, dict[str, Any] | None]] = {}
     retitled: dict[str, str] = {}
-    for pair in pairs:
-        artifact = repo.get(str(pair["destination"]["value"]))
-        if artifact is None or effective_level(user, artifact) is None:
-            continue
-        title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP]
+    shared = False
+    for key, entry in entries:
+        artifact_id = str(entry["destination"]["value"])
+        if artifact_id not in seen:
+            seen[artifact_id] = _artifact_destination(repo, artifact_id, user)
+        title, sharing = seen[artifact_id]
+        if key == "acknowledgements" and sharing is not None:
+            entry["destination_sharing"] = sharing
+            shared = True
         if not title:
             continue
-        pair["text"] = _describe_pair(pair, title)
-        retitled[pair["pair_id"]] = pair["text"]
-    if not retitled:
+        if key == "acknowledgements":
+            entry["destination_title"] = title
+            entry["text"] = describe_acknowledgement(entry, title)
+            retitled[entry["acknowledgement_id"]] = entry["text"]
+        else:
+            entry["text"] = _describe_pair(entry, title)
+            retitled[entry["pair_id"]] = entry["text"]
+    if not retitled and not shared:
         return public
     checks = [
         {**check, "message": disclosure_message(check["code"], retitled[check["subject"]])}
@@ -450,7 +517,7 @@ def _reduced_readiness(report: dict) -> dict:
             }
             for c in report["checks"]
         ],
-        "disclosure": {"acknowledgements_required": [], "blocked": []},
+        "disclosure": {"acknowledgements_required": [], "blocked": [], "acknowledgements": []},
         "duration_ms": report["duration_ms"],
         "probed_connections": report["probed_connections"],
         "blocking_count": report["blocking_count"],
@@ -482,7 +549,10 @@ def get_readiness(
         probe=probe and not reduced and _is_person_credential(request, user),
     )
     report = checked.public(**_viewer(user, artifact_id))
-    return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
+    if reduced:
+        return _reduced_readiness(report)
+    report["reusable_acknowledgements"] = activation_rules.reusable_acknowledgements(checked)
+    return _with_artifact_titles(report, user)
 
 
 @router.post("/{artifact_id}/activation", response_model=WorkflowActivationOut)
@@ -502,9 +572,23 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
                 else activation_rules.NO_PRECONDITION
             ),
             principal=user,
+            job_grant=(body.job_grant.app, body.job_grant.job) if body.job_grant is not None else None,
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
+    if body.job_grant is not None:
+        grant = job_grants.job_grant(artifact_id) or {}
+        log_safe(
+            user_id=owner,
+            action="workflow.job_grant",
+            resource=artifact_id,
+            params={
+                "app_id": grant.get("app_id"),
+                "job": grant.get("job_name"),
+                "service_account_id": grant.get("service_account_id"),
+                "with_activation": activation["id"],
+            },
+        )
     log_safe(
         user_id=owner,
         action="workflow.activate",

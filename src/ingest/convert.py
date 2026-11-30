@@ -73,12 +73,10 @@ Pages are separated by ``\\n\\n---\\n\\n``.
 
 A PDF with no text layer at all (a scan) is **not** an error: it returns
 ``engine="empty"`` with empty markdown. Transcribing such a scan is a separate
-feature with its own cost surface — :mod:`src.ingest.scan_ocr`,
-**off by default** behind ``extraction.scan_ocr.enabled``. While it is off
-this module never calls a model and the empty result above is byte-identical
-to what it always was; with it on, a scan comes back as ``engine="ocr"`` and a
-transcription that could not be produced at all is a :class:`ConversionError`,
-never a silently empty document.
+feature with its own cost surface — :mod:`src.ingest.scan_ocr`. With it, a
+scan comes back as ``engine="ocr"`` and a transcription that could not be
+produced at all is a :class:`ConversionError`, never a silently empty
+document.
 
 Rescue chain (live finding 2026-09, wave 2)
 --------------------------------------------
@@ -1753,14 +1751,6 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
         return structured, ENGINE_PYPDFIUM2
     logger.info("PDF %s has no usable text layer (%d text chars)", filename, text_chars)
 
-    # Near-empty means no usable text layer — a scan, or pure vector art.
-    # OFF by default (`extraction.scan_ocr.enabled`, a COST switch: ~$0.2-0.5
-    # per document at vision rates), and while it is off this returns empty
-    # exactly as it always did, so convert_to_markdown reports engine="empty".
-    # Enabled, the pages are rendered and transcribed by the vision model and
-    # the document comes back as engine="ocr" — and a transcription that could
-    # not be produced at all raises, because a caller who turned OCR on must
-    # never receive a silently empty document.
     from src.ingest import scan_ocr
 
     if not scan_ocr.scan_ocr_enabled():

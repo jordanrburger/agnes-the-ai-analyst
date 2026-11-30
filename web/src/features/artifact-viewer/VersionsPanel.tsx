@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import {
   ArtifactFrame,
   CodeBlock,
@@ -18,6 +19,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { accessRequestHref, embedSrc } from './embed'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
@@ -76,6 +78,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
       )
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ctx.id] })
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(ctx.id) })
     },
   })
   const sorted = [...ctx.versions].sort((a, b) => b.number - a.number)
@@ -221,6 +224,7 @@ export function CompareView({
 }) {
   const fromId = useId()
   const toId = useId()
+  const scheme = useMotionEnv().dark ? 'dark' : 'light'
   const [from, setFrom] = useState(pair.from)
   const [to, setTo] = useState(pair.to)
   const [tab, setTab] = useState<'side' | 'source'>('side')
@@ -460,6 +464,7 @@ export function CompareView({
                       { id: ctx.id, url: ctx.url },
                       n,
                       i === 0 ? b : a,
+                      { scheme },
                     )
                     return src ? `${src}&pill=0` : src
                   }}

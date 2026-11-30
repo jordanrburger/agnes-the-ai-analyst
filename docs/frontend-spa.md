@@ -570,8 +570,8 @@ goes there so every page gets it at once. What the patterns already guarantee:
 | You write | You get |
 |---|---|
 | `IndexBody` as a `SectionCard` / `DetailSection` body (`data-table` or `ds-table`) | The table bleeds to the card's edges: no border, no radius, no inset; cell padding lines up with the card header. Do not wrap it in a `div`, or the bleed does not apply. |
-| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with a coloured left edge. |
-| An `Alert` (from `@keboola/design`) in a card body | No frame of its own: a tinted line with a coloured left edge in the alert's tone, like a `blocked` / `failed` `StateView`. |
+| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with the tone's icon and no border. |
+| An `Alert` (from `@keboola/design`) in a card body | No frame of its own: a tinted line in the alert's tone with its icon and no border, like a `blocked` / `failed` `StateView`. |
 | Several `<p>` / lists in a card body | 8 px between them. |
 | A plain `<a href>` without a class | The primary colour, underlined. |
 

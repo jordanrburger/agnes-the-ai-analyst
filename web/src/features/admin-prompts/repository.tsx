@@ -10,6 +10,7 @@ import {
   IndexSection,
   ResultDialog,
   RowActions,
+  LoadFailed,
   StateView,
   Timestamp,
   type Column,
@@ -27,6 +28,7 @@ import {
 import { DialogShell } from '../../patterns/DialogShell'
 import { SectionCard } from '../../patterns/SectionCard'
 import { RepositoryDialog } from './RepositoryDialog'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const REPO_KEY = ['admin-prompts', 'repository'] as const
 const AGENTS_KEY = ['admin-prompts', 'agent-bindings'] as const
@@ -80,7 +82,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
   const [bindPath, setBindPath] = useState<string | null>(null)
   const [synced, setSynced] = useState<RepositorySync | null>(null)
   const [busy, setBusy] = useState(false)
-  const [search, setSearch] = useState('')
+  const { term: search, setTerm: setSearch } = useUrlSearchTerm()
 
   const refresh = async () => {
     await Promise.all([
@@ -237,9 +239,9 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
         }
       >
         {repository.isPending ? (
-          <StateView state="loading" message="Loading the template repository" />
+          <StateView state="loading" message="Loading the template repository…" />
         ) : repository.isError ? (
-          <StateView state="failed" message={failureMessage(repository.error)} />
+          <LoadFailed what="the template repository" query={repository} />
         ) : configured ? (
           <FactList facts={repoFacts} />
         ) : (

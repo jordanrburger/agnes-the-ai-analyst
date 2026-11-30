@@ -263,7 +263,7 @@ def test_deferred_run_records_app_control_reason(monkeypatch, tmp_path):
     its only channel to the human — the reason it writes must name the block."""
     import json
 
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, timeout_s, started: "")
     monkeypatch.setattr(
         h,
         "_uv_install",

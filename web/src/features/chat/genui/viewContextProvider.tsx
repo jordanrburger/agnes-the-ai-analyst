@@ -6,6 +6,7 @@ export interface ViewHost {
   onAsk?: (text: string) => void
   onFocusComposer?: () => void
   askBlockedReason?: string
+  replied?: string
 }
 
 const ViewHostContext = createContext<ViewHost | null>(null)

@@ -8,6 +8,7 @@ import type {
 } from '../../patterns/flowLayout'
 import {
   APP_JOB,
+  answeredBy,
   appJobSentence,
   clip,
   humanize,
@@ -93,24 +94,24 @@ interface Place {
 }
 
 export const WORKFLOW_LANES: readonly FlowLane[] = [
-  { id: 'people', label: 'People', color: 'violet' },
-  { id: 'agents', label: 'Agents', color: 'navy' },
-  { id: 'checks', label: 'Checks', color: 'amber' },
-  { id: 'actions', label: 'Actions', color: 'teal' },
+  { id: 'people', label: 'People', color: 'violet', glyph: 'person' },
+  { id: 'agents', label: 'Agents', color: 'navy', glyph: 'agent' },
+  { id: 'checks', label: 'Checks', color: 'amber', glyph: 'decision' },
+  { id: 'data', label: 'Agnes data', color: 'aqua', glyph: 'database' },
+  { id: 'artifacts', label: 'Artifacts', color: 'sky', glyph: 'artifact' },
+  { id: 'actions', label: 'Actions', color: 'slate', glyph: 'action' },
 ]
 
-export function approvalLane(value: unknown): 'people' | 'checks' {
-  const parts = (Array.isArray(value) ? value : value === undefined ? [] : [value])
-    .filter((part): part is string => typeof part === 'string')
-    .flatMap((part) => part.split(/\s+or\s+/i))
-    .map((part) => part.trim())
-    .filter((part) => part && part !== 'none')
-  return parts.length > 0 && parts.every((part) => !/^agent\b/i.test(part)) ? 'people' : 'checks'
+const ACTION_LANES: Readonly<Record<string, string>> = {
+  data: 'data',
+  artifact: 'artifacts',
 }
 
 const TITLE_MAX = 56
 const DETAIL_MAX = 88
 const WHEN_MAX = 64
+const BRANCH_MAX = 36
+export const AFTER_DECISION = 'After the decision'
 
 function serviceOf(call: string): string {
   const head = call.split('.')[0] ?? ''
@@ -152,6 +153,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
   const info = new Map<string, DiagramInfo>()
   const slots: Slot[] = []
   const taken = new Set<string>()
+  let branch: string | undefined
   let loops: ReadonlySet<string> = new Set()
 
   const unique = (base: string): string => {
@@ -175,12 +177,21 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
     afterTitle: string,
     prevs: Link[],
     parent: string | undefined,
+    scope?: FlowNodeSpec['scope'],
+    decision = false,
   ): Link[] => {
     const id = unique(`slot:${place.list.owner ?? ''}:${place.list.part}:${after ?? '^'}`)
-    const label = after === null ? place.start : `Add a step after “${afterTitle}”`
+    const label =
+      after === null
+        ? place.start
+        : decision
+          ? `Add a step after the decision “${afterTitle}”`
+          : scope === 'branch'
+            ? `Add a step to “${branch}”, after “${afterTitle}”`
+            : `Add a step after “${afterTitle}”`
     slots.push({ id, list: place.list, after, label })
     if (!edit) return prevs
-    nodes.push({ id, shape: 'slot', tone: 'flow', glyph: 'add', title: label, parent })
+    nodes.push({ id, shape: 'slot', tone: 'flow', glyph: 'add', title: label, parent, scope })
     join(prevs, id)
     return [{ id }]
   }
@@ -192,10 +203,19 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
     parentPath: string,
     place: Place,
   ): Link[] => {
-    let current = slot(place, null, '', prevs, parent)
+    let current = slot(place, null, '', prevs, parent, branch !== undefined ? 'branch' : undefined)
     for (const [name, body, index] of entries) {
       current = step(name, body, current, parent, parentPath, `${place.at}[${index}].${name}`)
-      current = slot(place, name, stepLabel(name, body), current, parent)
+      const decision = stepKind(body) === 'switch'
+      current = slot(
+        place,
+        name,
+        stepLabel(name, body),
+        current,
+        parent,
+        decision ? 'decision' : branch !== undefined ? 'branch' : undefined,
+        decision,
+      )
     }
     return current
   }
@@ -235,8 +255,37 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
         { path, stepKey: name, validatorPath: at },
       )
       join(prevs, decision)
+      const pill = nodes.find((node) => node.id === decision)
+      if (pill) pill.unit = decision
       const exits: Link[] = []
       let endsHere = false
+      const framed = (
+        steps: [string, Obj, number][],
+        entry: Link,
+        caption: string,
+        place: Place,
+      ) => {
+        if (!edit && steps.length === 0) return [entry]
+        const frame = add(
+          {
+            shape: 'group',
+            tone: 'flow',
+            glyph: 'decision',
+            title: caption,
+            scope: 'branch',
+            unit: decision,
+            parent,
+          },
+          `${name}~${place.list.part}`,
+          { path },
+        )
+        join([entry], frame)
+        const outerBranch = branch
+        branch = caption
+        walk(steps, [], frame, path, place)
+        branch = outerBranch
+        return [{ id: frame }]
+      }
       const cases = list(body.switch)
       for (const [index, entry] of cases.entries()) {
         if (!isObj(entry)) continue
@@ -249,11 +298,10 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
                 : { text: `Option ${index + 1}`, exact: '' }
           const when = clip(said.text, WHEN_MAX)
           exits.push(
-            ...walk(
+            ...framed(
               indexed(entry.do),
-              [{ id: decision, label: when, title: said.exact }],
-              parent,
-              path,
+              { id: decision, label: when, title: said.exact },
+              clip(when, BRANCH_MAX),
               {
                 list: { owner: name, part: `case:${index}` },
                 at: `${at}.switch[${index}].do`,
@@ -265,31 +313,52 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
         if ('default' in entry) {
           if (Array.isArray(entry.default))
             exits.push(
-              ...walk(
-                indexed(entry.default),
-                [{ id: decision, label: 'otherwise' }],
-                parent,
-                path,
-                {
-                  list: { owner: name, part: 'default' },
-                  at: `${at}.switch[${index}].default`,
-                  start: `Add a step at the start of “otherwise” in “${title}”`,
-                },
-              ),
+              ...framed(indexed(entry.default), { id: decision, label: 'otherwise' }, 'otherwise', {
+                list: { owner: name, part: 'default' },
+                at: `${at}.switch[${index}].default`,
+                start: `Add a step at the start of “otherwise” in “${title}”`,
+              }),
             )
           else endsHere = true
         }
       }
       const hasDefault = cases.some((entry) => isObj(entry) && 'default' in entry)
       if (endsHere || !hasDefault) {
-        const end = add(
-          { shape: 'end', tone: 'flow', glyph: 'end', title: 'End', parent },
+        const frame = add(
+          {
+            shape: 'group',
+            tone: 'flow',
+            glyph: 'decision',
+            title: 'otherwise',
+            scope: 'branch',
+            unit: decision,
+            parent,
+          },
+          `${name}~otherwise`,
+          { path },
+        )
+        edges.push({ from: decision, to: frame, label: 'otherwise' })
+        add(
+          { shape: 'end', tone: 'flow', glyph: 'end', title: 'End', parent: frame },
           `${name}~end`,
           { path },
         )
-        edges.push({ from: decision, to: end, label: 'otherwise' })
       }
-      return exits
+      if (exits.length === 0) return exits
+      const after = add(
+        {
+          shape: 'pill',
+          tone: 'flow',
+          glyph: 'decision',
+          title: AFTER_DECISION,
+          unit: decision,
+          parent,
+        },
+        `${name}~after`,
+        { path },
+      )
+      join(exits, after)
+      return [{ id: after }]
     }
     if (kind === 'fork') {
       const group = add(
@@ -390,27 +459,9 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
       const callName = str(body.call) || str(body.action)
       const service = serviceOf(callName)
       const approval = describeApproval(body.approval)
-      let from = prevs
       meta.gated = approval !== null
-      if (approval) {
-        const gate = add(
-          {
-            shape: 'gate',
-            tone: 'person',
-            glyph: 'approval',
-            kindLabel: 'Approval',
-            lane: approvalLane(body.approval),
-            title: approval.title,
-            detail: `before ${clip(title, 32)}`,
-            parent,
-            openable: true,
-          },
-          `${name}~gate`,
-          { path, stepKey: name, gate: true, validatorPath: at },
-        )
-        join(prevs, gate)
-        from = [{ id: gate }]
-      }
+      const approvalId = approval ? unique(`n:${name}~approval`) : undefined
+      if (approvalId) info.set(approvalId, { path, stepKey: name, gate: true })
       const job = callName === APP_JOB ? appJobSentence(body.input, options.appNames) : null
       const titled = typeof body.title === 'string' && body.title.trim() !== ''
       const action = options.actions?.get(callName)
@@ -423,16 +474,18 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           kindLabel: job
             ? 'App job'
             : (action?.service ?? CALL_LABELS[callName] ?? (service || 'Action')),
-          lane: 'actions',
+          lane: (!job && ACTION_LANES[action?.icon ?? '']) || 'actions',
           title: job && !titled ? clip(job, TITLE_MAX) : title,
           detail: (what !== title && clip(what, DETAIL_MAX)) || undefined,
+          note: approval ? clip(`Approved by: ${approval.who}`, DETAIL_MAX) : undefined,
+          noteTarget: approvalId,
           parent,
           openable: true,
         },
         name,
         meta,
       )
-      join(from, id)
+      join(prevs, id)
     } else if (kind === 'human') {
       id = add(
         {
@@ -442,7 +495,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           kindLabel: 'Person step',
           lane: 'people',
           title,
-          detail: `Waits for ${clip(resolve(definition, body.human), 48)}`,
+          detail: `Waits for ${clip(answeredBy(definition, body), 48)}`,
           parent,
           openable: true,
         },
@@ -555,7 +608,6 @@ function insertsOnEdges(
 const RANK: Record<string, number> = { failed: 4, 'needs-you': 3, running: 2 }
 const WAITING_FOR_PERSON = new Set(['waiting_for_approval'])
 const NOT_SENT = new Set(['waiting_for_approval', 'rejected'])
-const DECIDED = new Set(['running', 'succeeded', 'failed', 'outcome_unknown'])
 
 function worst(states: readonly string[]): FlowStatus | undefined {
   let top: { tone: StatusTone; label: string } | undefined
@@ -583,10 +635,29 @@ function worst(states: readonly string[]): FlowStatus | undefined {
 export type OverlayStep = Pick<RunStep, 'step_path' | 'state'> & {
   decision?: RunStep['decision']
   approved?: boolean
+  waits_for?: RunStep['waits_for']
 }
+
+const overlayState = (step: OverlayStep): string =>
+  step.waits_for && stepState(step) === 'running' ? 'waiting_for_approval' : stepState(step)
 
 const refused = (step: OverlayStep): boolean =>
   step.state === 'rejected' || step.decision?.rejected === true
+
+const rank = (status: Pick<FlowStatus, 'tone'>): number => RANK[status.tone] ?? 0
+
+function approvalMark(mine: readonly OverlayStep[]): FlowStatus | undefined {
+  const state = mine.some((s) => WAITING_FOR_PERSON.has(s.state))
+    ? 'waiting_for_approval'
+    : mine.some(refused)
+      ? 'rejected'
+      : mine.some((s) => stepState(s) === 'cancelled' && !s.approved)
+        ? 'cancelled'
+        : null
+  if (state === null) return undefined
+  const mark = stepMark({ state })
+  return { tone: mark.tone, label: mark.label }
+}
 
 export function overlayFor(
   model: DiagramModel,
@@ -598,19 +669,14 @@ export function overlayFor(
     if (!meta?.stepKey) continue
     const mine = steps.filter((s) => s.step_path === meta.stepKey)
     if (mine.length === 0) continue
-    let status: FlowStatus | undefined
-    if (meta.gate) {
-      if (mine.some((s) => WAITING_FOR_PERSON.has(s.state)))
-        status = { ...stepMark({ state: 'waiting_for_approval' }) }
-      else if (mine.some(refused)) status = { ...stepMark({ state: 'rejected' }) }
-      else if (mine.some((s) => stepState(s) === 'cancelled' && !s.approved))
-        status = { ...stepMark({ state: 'cancelled' }) }
-      else if (mine.some((s) => DECIDED.has(stepState(s)) || s.approved))
-        status = { tone: 'stopped', label: FINISHED_WORD, finished: true }
-    } else {
-      const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine
-      status = worst(sent.map(stepState))
-    }
+    const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine
+    let status = worst(sent.map(overlayState))
+    const asked = meta.gated ? approvalMark(mine) : undefined
+    if (
+      asked &&
+      (!status?.tone || status.finished || status.skipped || rank(asked) >= rank(status))
+    )
+      status = asked
     if (status) out[node.id] = status
   }
   if (Object.keys(out).length > 0) {
@@ -629,8 +695,6 @@ export function nodeForIssue(model: DiagramModel, issuePath: string): string | n
     const at = meta.validatorPath
     if (at === undefined || !inside(issuePath, at)) continue
     if (found && at.length < found.at.length) continue
-    const approval = /^\.approval(?:$|[.[])/.test(issuePath.slice(at.length))
-    if (found && at.length === found.at.length && (meta.gate === true) !== approval) continue
     found = { id, at }
   }
   return found?.id ?? null

@@ -3,13 +3,22 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.services.passthrough_call import FORBIDDEN, NEEDS_CONNECTION, UPSTREAM_ERROR, PassthroughOutcome
-from src.artifacts import certified_input_live
+from app.services.passthrough_call import (
+    FORBIDDEN,
+    NEEDS_CONNECTION,
+    OK,
+    UPSTREAM_ERROR,
+    PassthroughOutcome,
+)
+from src.artifacts import certified_entries, certified_input_live
 from src.artifacts.errors import ArtifactError
+from src.artifacts.mcp_fetch import _default_call as real_default_call
 from src.semantic import certified_query_inputs as query_inputs
 from tests.artifacts.test_certified_entries import (  # noqa: F401
     ENTRY,
@@ -27,7 +36,7 @@ from tests.artifacts.test_certified_entries import (  # noqa: F401
     svc,
     sync_states,
 )
-from tests.artifacts.test_fetch_live import BUNDLE, OTHER, cache, registry, upstream  # noqa: F401
+from tests.artifacts.test_fetch_live import BUNDLE, OTHER, _throttled_once, cache, registry, upstream  # noqa: F401
 from tests.artifacts.test_verified_numbers import _metric_governance_on  # noqa: F401
 
 SQL = "SELECT s.amount, i.id FROM subs s JOIN issues i ON i.id > $n"
@@ -35,8 +44,9 @@ PLAIN_SQL = "SELECT SUM(amount) AS total FROM subs WHERE amount > $n"
 BAD = PassthroughOutcome(UPSTREAM_ERROR, "upstream_failed", "down", source_id="src-gh")
 
 
-def _input(tool: str = "search_issues") -> dict:
+def _input(tool: str = "search_issues", **extra) -> dict:
     return {
+        **extra,
         "name": "issues",
         "source": "github",
         "tool": tool,
@@ -144,6 +154,136 @@ def test_rows_are_dropped_when_access_changes_between_the_run_and_the_serve(live
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
 
 
+def _answer(*items: dict) -> PassthroughOutcome:
+    return replace(BAD, kind=OK, reason="ok", text=json.dumps({"items": items}), data={"items": list(items)})
+
+
+NO_ID = _answer({"title": "a"}, {"title": "b"})
+
+
+def _standing(verification: dict) -> tuple:
+    return verification["status"], verification["reason"], verification["missing_columns"]
+
+
+MISSING = ("unverified", "input_column_missing", {"issues": ["id"]})
+
+
+def test_a_column_missing_in_every_row_is_unverified_and_named_for_that_reader_only(
+    live, pub, upstream, runner, cache, monkeypatch
+):
+    from app.api.artifacts_models import ArtifactQueryResult
+    from src.artifacts import agent_access
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    monkeypatch.setattr(live, "_interval", lambda _artifact: 60)
+    _refresh(live, pub, OTHER)
+    upstream.answer = NO_ID
+    refreshed = _refresh(live, pub)
+    throttled = live.refresh_viewer(pub, viewer=VIEWER)
+    snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    assert throttled["refreshed"] is False
+    for shown in (refreshed, throttled["results"]["big"], snapshot):
+        assert (shown["rows"], _standing(shown["verification"])) == ([[1]], MISSING)
+        assert "evidence" not in shown
+    read = agent_access.read_query(pub, "big", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    assert ArtifactQueryResult(**read).verification.missing_columns == {"issues": ["id"]}
+    (entry,) = live.manifest_for(pub, viewer=VIEWER)["queries"]
+    assert entry["missing_columns"] == {"issues": ["id"]} and entry["complete"] is True
+    assert "missing_columns" not in live.manifest_for(pub, viewer=OTHER)["queries"][0]
+    assert _standing(live.snapshot(pub, "big", viewer=OTHER)["verification"]) == ("verified", None, None)
+
+    _age(live, pub, cache, "big")
+    upstream.answer = upstream.ok()
+    assert _standing(_refresh(live, pub)["verification"]) == ("verified", None, None)
+    assert _standing(live.snapshot(pub, "big", viewer=VIEWER)["verification"]) == ("verified", None, None)
+    assert "missing_columns" not in live.manifest_for(pub, viewer=VIEWER)["queries"][0]
+
+
+@pytest.mark.parametrize(
+    ("answer", "rows", "expected"),
+    [
+        (_answer(), [[1]], ("verified", None, None)),
+        (_answer({"id": None}), [[1]], ("verified", None, None)),
+        (NO_ID, [], MISSING),
+    ],
+    ids=["no_input_rows", "explicit_null", "no_result_rows"],
+)
+def test_only_a_column_absent_from_every_input_row_counts_as_missing(
+    live, pub, upstream, runner, answer, rows, expected
+):
+    upstream.answer, runner.default.rows = answer, rows
+    assert _standing(_refresh(live, pub)["verification"]) == expected
+    assert _standing(live.snapshot(pub, "big", viewer=VIEWER)["verification"]) == expected
+
+
+def test_the_same_column_missing_from_two_inputs_is_named_for_each(live, pub, joined, upstream):
+    inputs = [_input(), {**_input("search_prs"), "name": "prs"}]
+    joined["check"](joined["recertify"](SQL + " JOIN prs p ON p.id = i.id", inputs=inputs))
+    upstream.answer = NO_ID
+    assert _refresh(live, pub)["verification"]["missing_columns"] == {"issues": ["id"], "prs": ["id"]}
+
+
+def test_too_old_data_keeps_its_reason_and_the_missing_columns(live, pub, upstream):
+    upstream.answer = NO_ID
+    _refresh(live, pub)
+    entry = certified_input_live.cached(live, pub, live.manifest(pub), VIEWER)["big"]
+    query = live.manifest(pub).get("big")
+
+    def shown(**changed) -> tuple:
+        row = {**entry, "evidence": {**entry["evidence"], **changed}}
+        return _standing(
+            certified_entries.evaluate(query, row=row, has_object=True, now=datetime.now(UTC), mode="viewer")
+        )
+
+    past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    assert shown(expires_at=past) == ("lapsed", "data_too_old", {"issues": ["id"]})
+    assert shown(unverified="provenance_unknown") == ("unverified", "provenance_unknown", {"issues": ["id"]})
+    assert shown(execution_scope=None) == MISSING
+
+
+def test_a_result_cached_before_the_check_existed_is_not_shown(live, pub, monkeypatch):
+    current = certified_input_live.RESULT_FORMAT
+    monkeypatch.setattr(certified_input_live, "RESULT_FORMAT", current - 1)
+    _refresh(live, pub)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is not None
+    monkeypatch.setattr(certified_input_live, "RESULT_FORMAT", current)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
+@pytest.mark.parametrize("change", ["switch_off", "switch_off_mid_run", "grant_revoked", "certification_changed"])
+def test_withheld_rows_name_no_missing_columns(live, pub, joined, upstream, switch, change):
+    upstream.answer = NO_ID
+    if change == "switch_off_mid_run":
+        upstream.on_call = lambda: switch.update(on=False)
+    first = _refresh(live, pub)
+    if change == "switch_off_mid_run":
+        assert first["rows"] == [] and first["verification"]["missing_columns"] is None
+    elif change == "switch_off":
+        switch["on"] = False
+    elif change == "grant_revoked":
+        upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+    else:
+        joined["change"](SQL + " AND s.amount > 0", inputs=[_input()])
+    for shown in (live.snapshot(pub, "big", viewer=VIEWER), _refresh(live, pub)):
+        assert shown["rows"] == [] and shown["verification"]["missing_columns"] is None
+    assert "missing_columns" not in live.manifest_for(pub, viewer=VIEWER)["queries"][0]
+
+
+def test_the_numbers_page_names_missing_columns_as_text():
+    from app.artifacts import pages
+
+    verification = {
+        "status": "unverified",
+        "reason": "input_column_missing",
+        "kind": "certified_query",
+        "missing_columns": {"sales": ["<b>amount"]},
+    }
+    item = {"name": "big", "columns": [], "rows": [], "total_rows": 0, "verification": verification}
+    page = pages.numbers_page("sharE1", "Report", [item])
+    assert "Input column sales.&lt;b&gt;amount is missing in every row. Ask" in page
+    assert "<b>amount" not in page
+
+
 def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
     _refresh(live, pub)
     _age(live, pub, cache, "big")
@@ -152,6 +292,32 @@ def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
     failed = _refresh(live, pub)
     assert failed["rows"] == [] and failed["error"] and failed["refreshed_at"] is None
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def test_a_refresh_repeats_a_throttled_input_after_a_wait_that_ends_before_the_deadline(
+    live, pub, upstream, monkeypatch
+):
+    _throttled_once(upstream, monkeypatch, 0.01)
+    assert _refresh(live, pub)["rows"] == [[1]]
+    assert len(upstream.calls) == 2
+
+
+@pytest.mark.parametrize("retry_after", [None, 3600.0])
+def test_a_throttled_input_fails_the_refresh_at_once_when_no_wait_fits(live, pub, upstream, monkeypatch, retry_after):
+    _throttled_once(upstream, monkeypatch, retry_after)
+    assert _refresh(live, pub)["error"]
+    assert len(upstream.calls) == 1
+
+
+def test_the_switch_off_stops_the_next_call_of_a_running_fetch(switch):
+    from src.artifacts.mcp_fetch import AdmissionRefused
+
+    declared = query_inputs.normalize_inputs([_input()])
+    admit = query_inputs._run_admission({spec.name: spec for spec in declared}, [], VIEWER)
+    switch["on"] = False
+    with pytest.raises(AdmissionRefused) as refused:
+        admit(declared[0].as_dict())
+    assert refused.value.reason == "feature_disabled"
 
 
 def test_the_switch_off_withholds_rows_and_refuses_publishing(live, pub, svc, repos, switch, upstream):
@@ -261,10 +427,10 @@ def test_a_view_as_session_and_an_agent_never_fetch(live, pub, upstream, monkeyp
     assert upstream.calls == []
 
 
-def _second_query(joined) -> None:
+def _second_query(joined, tool: str = "search_prs", **extra) -> None:
     from src.semantic import certified_query as binder
 
-    stored = query_inputs.stored(query_inputs.normalize_inputs([_input("search_prs")]))
+    stored = query_inputs.stored(query_inputs.normalize_inputs([_input(tool, **extra)]))
     specs = binder.normalize_parameters([{"name": "n", "type": "int"}])
     snapshot = binder.definition_snapshot(binder.parse_template(SQL).canonical_sql(), specs, None, stored)
     second = joined["repo"].create(
@@ -353,6 +519,29 @@ def test_one_request_checks_admission_once_per_entry(live, pub, upstream, monkey
         live.manifest_for(pub, viewer=VIEWER)
         live.snapshot(pub, "big", viewer=VIEWER)
     assert len(calls) == 1
+
+
+def test_reading_one_entry_binds_only_that_entrys_inputs(svc, repos, live, joined, upstream, registry, monkeypatch):
+    from src.artifacts import certified_entries, fetch_live
+    from src.request_memo import request_memo
+
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    live.refresh_viewer(pub, viewer=VIEWER)
+    real, tools = fetch_live.call_revision, []
+    monkeypatch.setattr(fetch_live, "call_revision", lambda spec, *a: tools.append(spec.tool) or real(spec, *a))
+    resolve, resolved = certified_entries._resolve, []
+    monkeypatch.setattr(certified_entries, "_resolve", lambda q, *a: resolved.append(q.name) or resolve(q, *a))
+    with request_memo():
+        snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    assert (snapshot["rows"], snapshot["complete"]) == ([[1]], True)
+    assert tools == ["search_issues"]
+    assert resolved == ["big"]
+
+    registry.tokens.delete("src-gh", "u2")
+    registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    with request_memo():
+        assert live.snapshot(pub, "big", viewer=VIEWER) is None
 
 
 def test_an_input_named_like_a_remote_table_publishes(svc, repos, joined, catalog):
@@ -543,3 +732,214 @@ def test_freshness_never_loads_the_rows_and_rows_belong_to_their_run(live, pub, 
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
     assert live.refresh_viewer(pub, viewer=VIEWER)["refreshed"] is True
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [["new"]]
+
+
+def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
+    svc, repos, live, joined, upstream, monkeypatch
+):
+    from src.artifacts import mcp_fetch, run_dispatch
+
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    seen: list = []
+
+    async def call(*args, **kwargs):
+        seen.append(run_dispatch.active())
+        return await upstream.call(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_fetch, "_default_call", call)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    live.refresh_viewer(pub, viewer=OTHER)
+    assert len(seen) == 4 and None not in seen
+    assert seen[0] is seen[1] and seen[2] is seen[3] and seen[0] is not seen[2]
+    assert run_dispatch.active() is None
+
+
+CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"}, "max_pages": 3}
+
+
+@pytest.mark.parametrize(
+    ("paging", "run_bytes", "pages", "upstream_calls"),
+    [({}, None, 1, 1), (CURSOR, None, 3, 3), ({}, 60, 1, 2)],
+    ids=["shared", "cursor_paged_shared", "past_the_byte_budget_unshared"],
+)
+def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
+    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, pages, upstream_calls
+):
+    from app import instance_config
+    from app.services import passthrough_call
+    from connectors.mcp.client import ToolCallResult
+    from src.artifacts import mcp_fetch
+
+    if paging:
+        joined["check"](joined["recertify"](SQL, inputs=[_input(**paging)]))
+    _second_query(joined, tool="search_issues", **paging)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    sent: list = []
+    charged: list = []
+    audited: list = []
+
+    async def call_tool_async(source, tool_name, arguments=None, **kwargs):
+        sent.append((tool_name, kwargs["caller_user_id"]))
+        page = int(str((arguments or {}).get("after") or "c1")[1:])
+        more = page < pages
+        answer = json.dumps({"items": [{"id": 900000 + page}], "next": f"c{page + 1}" if more else None, "more": more})
+        return ToolCallResult(text=answer, data=json.loads(answer), is_error=False, response_bytes=len(answer))
+
+    def gate(tool_id, arguments, ctx, *, consume_rate_limit):
+        tool = registry.tools.get(tool_id)
+        return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
+
+    if run_bytes is not None:
+        monkeypatch.setattr(live, "viewer_query_workers", lambda: 1)
+        configured = instance_config.artifacts_limits
+        monkeypatch.setattr(
+            instance_config, "artifacts_limits", lambda: {**configured(), "max_fetch_run_bytes": run_bytes}
+        )
+    monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda key, *_a, **_k: charged.append(key) or True)
+    monkeypatch.setattr(passthrough_call, "_gate", gate)
+    monkeypatch.setattr(passthrough_call, "prepare_guard", lambda *_a, **_k: None)
+    monkeypatch.setattr(passthrough_call, "call_tool_async", call_tool_async)
+    monkeypatch.setattr(passthrough_call, "_audit_call", lambda ctx, tool_id, *_a: audited.append(tool_id))
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert results["big"]["rows"] == results["other"]["rows"] == [[1]]
+    assert sent == [("search_issues", VIEWER["id"])] * upstream_calls
+    assert len(charged) == 2 * pages and audited == ["t-search_issues"] * (2 * pages)
+    rows = tuple((900000 + page,) for page in range(1, pages + 1))
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [rows] * 2
+
+
+def test_plain_sql_entries_run_while_the_certified_entries_fetch(
+    svc, repos, live, joined, upstream, runner, monkeypatch
+):
+    plain = {"name": "amounts", "sql": "SELECT amount FROM subs", "description": None}
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY), plain])
+    overlapped: list[bool] = []
+    released: list[bool] = []
+    real = runner.run
+
+    class Gate(threading.Event):
+        def wait(self, timeout=None):
+            released.append(super().wait(timeout))
+            return released[-1]
+
+    upstream.hold = Gate()
+
+    def run(sql, **kwargs):
+        if kwargs.get("inputs") is None:
+            overlapped.append(upstream.entered.wait(10))
+            upstream.hold.set()
+        return real(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert overlapped == [True]
+    assert released == [True]
+    assert results["big"]["rows"] == [[1]]
+    assert results["amounts"]["rows"] == [[1]]
+
+
+def _paged_refresh(svc, repos, live, joined, registry, monkeypatch, *, fail_first: bool):
+    from app.services import passthrough_call
+    from connectors.mcp.client import ToolCallResult
+    from src.artifacts import mcp_fetch
+
+    joined["check"](joined["recertify"](SQL, inputs=[_input(**CURSOR)]))
+    _second_query(joined, tool="search_prs", **CURSOR)
+    replaying = [{"name": f"a{n}", "certified_query": ENTRY["certified_query"], "params": {"n": n}} for n in (1, 2)]
+    queries = [*replaying, {"name": "b", "certified_query": "other", "params": {"n": 3}}]
+    queries.append({"name": "a3", "certified_query": ENTRY["certified_query"], "params": {"n": 3}})
+    pub = _artifact(svc, repos, mode="viewer", queries=queries)
+    sent: list = []
+    overlapped: list[bool] = []
+    both = threading.Event()
+    lock = threading.Lock()
+
+    async def call_tool_async(source, tool_name, arguments=None, **kwargs):
+        with lock:
+            sent.append(tool_name)
+            first = len(sent) == 1
+            failing = fail_first and tool_name == "search_issues" and sent.count(tool_name) == 1
+            if {"search_issues", "search_prs"} <= set(sent):
+                both.set()
+        if failing:
+            return ToolCallResult(text="down", data=None, is_error=True, response_bytes=4)
+        if first:
+            overlapped.append(both.wait(5))
+        page = int(str((arguments or {}).get("after") or "c1")[1:])
+        more = page < 2
+        answer = json.dumps({"items": [{"id": 900000 + page}], "next": f"c{page + 1}" if more else None, "more": more})
+        return ToolCallResult(text=answer, data=json.loads(answer), is_error=False, response_bytes=len(answer))
+
+    def gate(tool_id, arguments, ctx, *, consume_rate_limit):
+        tool = registry.tools.get(tool_id)
+        return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
+
+    monkeypatch.setattr(live, "viewer_query_workers", lambda: 2)
+    monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda *_a, **_k: True)
+    monkeypatch.setattr(passthrough_call, "_gate", gate)
+    monkeypatch.setattr(passthrough_call, "prepare_guard", lambda *_a, **_k: None)
+    monkeypatch.setattr(passthrough_call, "call_tool_async", call_tool_async)
+    monkeypatch.setattr(passthrough_call, "_audit_call", lambda *_a: None)
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    return results, sent, overlapped
+
+
+def test_entries_that_fetch_new_data_start_before_entries_that_replay_a_shared_walk(
+    svc, repos, live, joined, registry, runner, monkeypatch
+):
+    from collections import OrderedDict
+
+    from src.artifacts import entry_timings
+
+    monkeypatch.setattr(entry_timings, "_estimates", OrderedDict())
+    results, sent, overlapped = _paged_refresh(svc, repos, live, joined, registry, monkeypatch, fail_first=False)
+    learned = list(entry_timings._estimates)
+    assert len(learned) == 2
+    assert all(entry_timings.estimate(timing) >= entry_timings.STEP_S for timing in learned)
+    assert overlapped == [True]
+    assert all(results[name]["rows"] == [[1]] for name in ("a1", "a2", "b", "a3"))
+    assert sorted(sent) == ["search_issues"] * 2 + ["search_prs"] * 2
+    rows = ((900001,), (900002,))
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [rows] * 4
+
+
+def test_entries_waiting_on_a_failed_shared_walk_fetch_it_themselves(
+    svc, repos, live, joined, registry, runner, monkeypatch
+):
+    results, sent, _ = _paged_refresh(svc, repos, live, joined, registry, monkeypatch, fail_first=True)
+    assert results["a1"]["error"]
+    assert all(results[name]["rows"] == [[1]] for name in ("a2", "b", "a3"))
+    assert sent.count("search_issues") >= 3
+
+
+def test_the_longest_learned_entry_starts_first_and_replays_follow_their_leader():
+    from uuid import uuid4
+
+    from src.artifacts import entry_timings
+    from src.artifacts.certified_input_live import Plan, _order
+
+    tag = uuid4().hex
+    entry_timings.record(f"{tag}-long", 10.0)
+    entry_timings.record(f"{tag}-short", 1.0)
+    walk = frozenset({"walk-a"})
+    plans = {
+        "a_short": Plan(walk, True, f"{tag}-short", 6.0),
+        "a_plus_own": Plan(walk, False, f"{tag}-own", 0.2),
+        "cold_one": Plan(frozenset(), False, f"{tag}-one", 0.2),
+        "a_long": Plan(walk, True, f"{tag}-long", 0.2),
+        "cold_paged": Plan(frozenset({"walk-c"}), True, f"{tag}-paged", 4.0),
+        "a_replay": Plan(walk, True, f"{tag}-replay", 0.2),
+    }
+    names = list(plans)
+    order = _order(list(plans.values()))
+    assert [names[index] for index in order] == [
+        "a_long",
+        "cold_paged",
+        "a_plus_own",
+        "cold_one",
+        "a_short",
+        "a_replay",
+    ]

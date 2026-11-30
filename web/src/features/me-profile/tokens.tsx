@@ -20,6 +20,7 @@ import { toast } from '../../patterns/toast'
 import { computeStatus, parseDate, relTime } from '../tokens/status'
 import { profileKeys, type MeProfileApi, type TokenItem } from './api'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const STATUS_LABEL = {
   active: 'Active',
@@ -234,7 +235,7 @@ export function TokensBody({
 }) {
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<string | null>(null)
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({})
   const [ordering, setOrdering] = useState<Ordering>('newest')
   const [pending, setPending] = useState<TokenItem | null>(null)

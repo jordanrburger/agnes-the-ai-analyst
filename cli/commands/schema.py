@@ -23,7 +23,7 @@ def schema(
             )
         else:
             typer.echo(f"Error: schema fetch failed: {e}", err=True)
-        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2)
+        raise typer.Exit(5 if e.status_code >= 500 else 8 if e.status_code == 403 else 2) from e
 
     if json:
         typer.echo(json_lib.dumps(data, indent=2))

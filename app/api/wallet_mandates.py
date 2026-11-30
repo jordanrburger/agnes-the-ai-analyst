@@ -18,7 +18,7 @@ from app.auth.access import (
 )
 from app.auth.dependencies import require_human_credential
 from app.auth.group_sources import group_labels
-from app.instance_config import get_compact_agent_panel_enabled, get_value
+from app.instance_config import get_value
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
@@ -600,7 +600,7 @@ def list_mandates(
     limit: int = Query(50, ge=1, le=500),
     usage: bool = Query(
         False,
-        description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+        description="Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
     ),
     user: dict = Depends(require_human_credential),
 ):
@@ -619,7 +619,7 @@ def list_mandates(
     if mandate_id:
         filters["id"] = mandate_id
     views = with_spenders([mandate_view(r) for r in repo.list_mandates(**filters)[:limit]])
-    if usage and get_compact_agent_panel_enabled():
+    if usage:
         return _with_usage(views, user["id"])
     return JSONResponse([MandateView(**v).model_dump(mode="json", exclude=USAGE_FIELDS) for v in views])
 
@@ -793,6 +793,7 @@ def list_finance_mandates(
     user_id: str | None = None,
     agent_id: str | None = None,
     mandate_id: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
     cursor: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     _actor: dict = Depends(_wallet_reader),
@@ -806,11 +807,15 @@ def list_finance_mandates(
     purchase within it can still be refused by the allowance, a merchant limit, the per-purchase
     cap, the instance ceiling or the wallet's available balance. A malformed instance ceiling
     answers `422 invalid_wallet_setting`.
-    A cursor reused with other filters answers `422 invalid_cursor`.
+    `q` keeps the mandates whose task, agent or Funding User holds every word, ignoring case and accents.
+    A cursor reused with other filters or another `q` answers `422 invalid_cursor`.
     """
     finance = wallet_finance_repo()
     now = datetime.now(UTC)
-    bound = filters_hash({"status": status, "user_id": user_id, "agent_id": agent_id, "mandate_id": mandate_id})
+    search = " ".join((q or "").split()) or None
+    bound = filters_hash(
+        {"status": status, "user_id": user_id, "agent_id": agent_id, "mandate_id": mandate_id, "q": search}
+    )
     after = None
     if cursor:
         try:
@@ -819,7 +824,7 @@ def list_finance_mandates(
             raise HTTPException(status_code=422, detail={"code": "invalid_cursor"}) from None
     try:
         page = finance.mandate_page(
-            MandateFilter(status=status, user_id=user_id, agent_id=agent_id, mandate_id=mandate_id),
+            MandateFilter(status=status, user_id=user_id, agent_id=agent_id, mandate_id=mandate_id, q=search),
             now=now,
             after=after,
             limit=limit,

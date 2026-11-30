@@ -91,13 +91,27 @@ def test_only_a_version_of_your_own_unshared_artifact_skips_the_prompt(artifact)
     assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1"}, OWNER)
 
 
+def test_a_rename_to_the_title_it_already_has_draws_no_card(artifact):
+    artifact["title"] = "Weekly report"
+    same = {"artifact_id": "art-1", "title": "Weekly report"}
+    assert approval_policy.keeps_settings("artifact_settings", same, OWNER)
+    assert not approval_policy.keeps_settings("artifact_settings", {**same, "title": "Monthly report"}, OWNER)
+    assert not approval_policy.keeps_settings("artifact_settings", {**same, "visibility": "public"}, OWNER)
+    assert not approval_policy.keeps_settings("artifact_settings", {**same, "artifact_id": "missing"}, OWNER)
+    assert not approval_policy.keeps_settings("artifact_update", same, OWNER)
+    assert not approval_policy.keeps_settings(
+        "artifact_settings", same, {"id": "u-other", "email": "other@example.com"}
+    )
+    artifact["_shares"]["users"].append("u-colleague")
+    assert not approval_policy.keeps_settings("artifact_settings", same, OWNER)
+
+
 @pytest.fixture
 def manager(tmp_path: Path, monkeypatch) -> ChatManager:
     conn = migrated_system_db()
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     import app.chat.manager as manager_mod
 
     monkeypatch.setattr(manager_mod, "write_audit", lambda **kw: None)

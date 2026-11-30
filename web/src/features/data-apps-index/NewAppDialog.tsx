@@ -11,6 +11,10 @@ type CreateAppBody = components['schemas']['CreateDataAppRequest']
 
 export type NewAppKind = 'hosted' | 'linked'
 
+export const NEW_APP_HINT = 'Agnes hosts it for you. Build it with Agnes, or push your own code.'
+export const LINK_APP_HINT =
+  'Lists an app that already runs elsewhere, such as a BI report, so people find it here.'
+
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/
 
 export function slugFromName(name: string): string {
@@ -71,7 +75,7 @@ export function NewAppDialog({
               }) as unknown as CreateAppBody,
         }),
       ),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: () => onCreated(slug),
   })
 
@@ -102,8 +106,8 @@ export function NewAppDialog({
       title={linked ? 'Link an external app' : 'New app'}
       body={
         linked
-          ? 'An app that runs somewhere else. Agnes lists it and controls who can find it; it hosts nothing for it.'
-          : 'Creates an empty app with its own git repository. Push your code to it, then deploy.'
+          ? 'For something that already runs elsewhere, such as a BI report or an internal tool. Agnes lists it and controls who can find it; it hosts nothing for it.'
+          : 'Agnes hosts this app, from a small tool to a full application. It starts empty with its own git repository: build it with Agnes, or push your own code, then deploy.'
       }
       initialFocusId="new-app-name"
       error={server.rest}

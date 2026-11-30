@@ -125,9 +125,16 @@ def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] =
 
         row = UserGroupsRepository(conn).get_by_name(name)
     else:
+        from src import refresh_auth_cache
         from src.request_memo import memoized
 
-        row = memoized(("group_by_name", name), lambda: user_groups_repo().get_by_name(name))
+        repo = user_groups_repo()
+        row = memoized(
+            ("group_by_name", name),
+            lambda: refresh_auth_cache.group_by_name(repo, name),
+            tables=("user_group",),
+            on=repo,
+        )
     return row["id"] if row else None
 
 
@@ -152,9 +159,16 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
 
         groups = set(UserGroupMembersRepository(conn).list_groups_for_user(user_id))
     else:
+        from src import refresh_auth_cache
         from src.request_memo import memoized
 
-        groups = memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id)))
+        members = user_group_members_repo()
+        groups = memoized(
+            ("group_ids", user_id),
+            lambda: refresh_auth_cache.group_ids(members, user_id),
+            tables=("user_group",),
+            on=members,
+        )
     return groups - _capped_out_groups(user_id, conn)
 
 
@@ -186,9 +200,13 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         # drops the argument. Skip the lookup rather than spend a query on a
         # value nothing reads.
         return True
+    from src import refresh_auth_cache
     from src.request_memo import memoized
 
-    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    repo = users_repo()
+    row = memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
     return reaches_everyone_from_row(row)
 
 
@@ -214,13 +232,17 @@ def everyone_tool_group_id() -> str | None:
 
 
 def everyone_tool_group_for(user_id: str) -> str | None:
+    from src import refresh_auth_cache
     from src.repositories import users_repo
     from src.request_memo import memoized
 
     carrier = everyone_tool_group_id()
     if carrier is None:
         return None
-    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    repo = users_repo()
+    row = memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
     return carrier if row and reaches_everyone_from_row(row) else None
 
 
@@ -250,7 +272,13 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     from app.auth.admin_gate import is_admin_closed_subject
     from app.auth.view_as import is_narrowed_subject
 
-    if is_narrowed_subject(user_id) or is_admin_closed_subject(user_id):
+    if is_narrowed_subject(user_id):
+        return False
+    if is_admin_closed_subject(user_id):
+        from app.auth.admin_gate import note_withheld, run_with_gate_state, withheld_box_open
+
+        if withheld_box_open() and run_with_gate_state(None, is_user_admin, user_id, conn):
+            note_withheld("is_user_admin")
         return False
     admin_id = _get_group_id_by_name(SYSTEM_ADMIN_GROUP, conn=conn)
     if admin_id is None:
@@ -278,7 +306,7 @@ def _is_super_admin_in_mode(user_id: str) -> bool:
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
     from app.auth.elevation import admin_reach
 
-    return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
+    return isinstance(user, dict) and admin_reach(user, conn)
 
 
 def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -426,6 +454,21 @@ def can_access(
         if not elevation_paused(user_id):
             _note_god_mode_hit(user_id, resource_type, resource_id, conn=conn)
             return True
+        from app.auth.admin_gate import (
+            is_admin_closed_subject,
+            note_withheld,
+            run_with_gate_state,
+            withheld_box_open,
+        )
+        from app.auth.view_as import is_narrowed_subject
+
+        if (
+            withheld_box_open()
+            and is_admin_closed_subject(user_id)
+            and not is_narrowed_subject(user_id)
+            and not run_with_gate_state(None, elevation_paused, user_id)
+        ):
+            note_withheld(f"god_mode:{resource_type}")
         # Elevation paused (consent gate): fall through to the explicit
         # group-grant path — the admin sees exactly what their grants say.
 
@@ -449,15 +492,18 @@ def _memoized_has_grant(
     from src.repositories import resource_grants_repo
     from src.request_memo import memoized_read
 
+    repo = resource_grants_repo()
     return memoized_read(
         ("has_grant", frozenset(group_ids), resource_type, resource_id, include_everyone, access_level),
-        lambda: resource_grants_repo().has_grant(
+        lambda: repo.has_grant(
             list(group_ids),
             resource_type,
             resource_id,
             include_everyone=include_everyone,
             access_level=access_level,
         ),
+        tables=("resource_grants", "user_group"),
+        on=repo,
     )
 
 
@@ -530,20 +576,27 @@ def _allowed_ids_for_user(
             include_everyone=include_everyone,
         )
     elif conn is None and use_pg() and request_memo.active():
+        grants = resource_grants_repo()
         all_rows = request_memo.memoized(
             ("grants_for_user", user_id),
-            lambda: resource_grants_repo().list_for_groups(
+            lambda: grants.list_for_groups(
                 list(group_ids),
                 None,
                 include_everyone=include_everyone,
             ),
+            tables=("resource_grants", "user_group", "users"),
+            on=grants,
         )
         rows = [r for r in all_rows if r["resource_type"] == resource_type]
     else:
-        rows = resource_grants_repo().list_for_groups(
-            list(group_ids),
-            resource_type,
-            include_everyone=include_everyone,
+        from src import refresh_auth_cache
+
+        grants = resource_grants_repo()
+        rows = refresh_auth_cache.refresh_cached(
+            ("resource_grants.list_for_groups", frozenset(group_ids), resource_type, include_everyone),
+            lambda: grants.list_for_groups(list(group_ids), resource_type, include_everyone=include_everyone),
+            principal=user_id,
+            on=grants,
         )
     return frozenset(r["resource_id"] for r in rows)
 
@@ -712,6 +765,14 @@ def is_admin_session(user) -> bool:
     return not elevation_paused()
 
 
+def _chat_admin_refusal_detail(user) -> str:
+    from app.auth.admin_gate import CHAT_WITHOUT_ADMIN_RIGHTS, person_is_admin
+
+    if isinstance(user, dict) and user.get("admin_gate_closed") and person_is_admin(user.get("id")):
+        return f"Admin access required. {CHAT_WITHOUT_ADMIN_RIGHTS}"
+    return "Admin access required"
+
+
 def require_admin(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -734,9 +795,14 @@ def require_admin(
     not run on the event loop (Tier 1, PR #188).
     """
     if isinstance(user, PRINCIPAL_TYPES) or (isinstance(user, dict) and user.get("admin_gate_closed")):
+        if isinstance(user, dict) and user.get("admin_gate_closed"):
+            from app.auth.admin_gate import note_withheld, person_is_admin, withheld_box_open
+
+            if withheld_box_open() and person_is_admin(user.get("id")):
+                note_withheld("require_admin")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required",
+            detail=_chat_admin_refusal_detail(user),
         )
     if not is_user_admin(user["id"], conn):
         raise HTTPException(
@@ -805,12 +871,34 @@ def require_admin_all_surface(
     return user
 
 
+def require_full_data_right(
+    user=Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    from app.auth.super_admin import FULL_DATA_ACCESS_REQUIRED, holds_full_data_access
+
+    if not isinstance(user, dict) or not user.get("id") or not holds_full_data_access(user["id"], conn):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FULL_DATA_ACCESS_REQUIRED)
+    return user
+
+
+def require_full_data_access(request: Request, user=Depends(require_full_data_right)):
+    table_id = request.path_params.get("table_id")
+    if table_id:
+        from src.audit_context import note_admin_bypass
+        from src.repositories import table_registry_repo
+
+        if (table_registry_repo().get(str(table_id)) or {}).get("access_policy_sql"):
+            note_admin_bypass(tables=[str(table_id)])
+    return user
+
+
 FULL_SURFACE_ADMIN_MESSAGE = (
     "This endpoint requires an admin credential with the full "
     "('all') data-read surface — a surface='stack' PAT (the "
     "`agnes init` default) is filtered like an analyst here. "
-    "Use a browser session, a regular PAT, or "
-    "`agnes init --as-admin`."
+    "Run `agnes auth elevate` for a short full-surface sign-in, "
+    "or use a browser session or a regular PAT."
 )
 
 
@@ -952,7 +1040,7 @@ def wallet_can_manage_notices(user) -> bool:
 def _any_wallet_exists(repo) -> bool:
     from src.request_memo import memoized_read
 
-    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists)
+    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists, on=repo)
 
 
 def wallet_page_visible(user: dict | None) -> bool:
@@ -1048,8 +1136,16 @@ def access_denied_detail(resource_type: ResourceType, resource_id: str) -> str:
     # whose id differs from its type name still gets it. (Devin Review on
     # #1263.)
     id_format = (getattr(spec, "id_format", "") or "").strip()
-    if id_format and "<" not in id_format and resource_id in {part.strip() for part in id_format.split("|")}:
-        label = getattr(spec, "display_name", None) or resource_type.value
+    whole_feature = bool(id_format) and "<" not in id_format
+    label = getattr(spec, "display_name", None) or resource_type.value
+    if whole_feature and resource_id not in {part.strip() for part in id_format.split("|")}:
+        whole_feature = False
+    from app.auth.admin_gate import CHAT_WITHOUT_ADMIN_RIGHTS, closed_subject, person_is_admin
+
+    if person_is_admin(closed_subject()):
+        target = label if whole_feature else f"{resource_type.value} {resource_id!r}"
+        return f"Access denied to {target}. {CHAT_WITHOUT_ADMIN_RIGHTS}"
+    if whole_feature:
         return f"Access denied to {label} — it is not enabled for your account."
     return f"Access denied to {resource_type.value} {resource_id!r}"
 
@@ -1116,7 +1212,7 @@ def require_resource_access(
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=(f"require_resource_access: path_template {path_template!r} references missing path_param {e}"),
-            )
+            ) from e
         if isinstance(user, PRINCIPAL_TYPES):
             # Restricted principal (co-session or agent-session): the live
             # intersection is the sole authority — no admin short-circuit,
@@ -1176,6 +1272,10 @@ def can_access_collection(
     resource types.
     """
     admin_sees_all = admin_sees_all and _reaches_private_content(user_id)
+    if admin_sees_all:
+        from app.auth.super_admin import admin_blocked_from_collection
+
+        admin_sees_all = not admin_blocked_from_collection({"id": user_id}, collection_id)
     granted = (
         can_access(user_id, ResourceType.COLLECTION.value, collection_id, conn)
         if admin_sees_all
@@ -1249,7 +1349,7 @@ def can_user_edit_collection(
 _OWNED_COLLECTION_SCAN_LIMIT = 100_000
 
 
-def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
+def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True, withhold_private: bool = True):
     """COLLECTION ids the caller may access — group grants (admin => None,
     meaning "all") unioned with the collections they own. ``None`` means
     every collection (admin). The list-surface counterpart to
@@ -1271,7 +1371,14 @@ def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
     if granted is None and not admin_sees_all:
         granted = _allowed_ids_for_user(user["id"], ResourceType.COLLECTION.value, conn)
     if granted is None:
-        return None  # admin — sees everything
+        from app.auth.super_admin import withheld_collection_ids
+
+        withheld = withheld_collection_ids(user) if withhold_private else frozenset()
+        if not withheld:
+            return None
+        from src.repositories import file_corpora_repo
+
+        return frozenset(r["id"] for r in file_corpora_repo().list_all()) - withheld
     if isinstance(user, PRINCIPAL_TYPES):
         return granted
     user_id = user.get("id")
@@ -1399,7 +1506,7 @@ def require_collection_access(path_template: str):
                 detail=(
                     f"require_collection_access: path_template {path_template!r} references missing path_param {e}"
                 ),
-            )
+            ) from e
         if is_anchor_collection(resource_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="collection_not_found")
         if isinstance(user, PRINCIPAL_TYPES):
@@ -1453,7 +1560,7 @@ def require_collection_edit(path_template: str):
     return dep
 
 
-def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) -> str:
+def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600, channel: bool = False) -> str:
     """Mint a short-lived service JWT scoped to one chat session.
 
     Used by ChatManager._spawn_runner to inject AGNES_TOKEN into the
@@ -1489,6 +1596,10 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) 
         "chat_session_id": chat_id,
         "email": user_email,
     }
+    if channel:
+        from src.source_access.channel_reach import CHANNEL_SESSION_CLAIM
+
+        payload[CHANNEL_SESSION_CLAIM] = True
     return jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
 
 

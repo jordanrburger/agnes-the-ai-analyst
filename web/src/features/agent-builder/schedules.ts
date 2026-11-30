@@ -2,7 +2,8 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { StatusTone } from '../../patterns/statusWords'
-import { cadenceProblem, cadenceWords, composeCadence, parseCadence, type Cadence } from './cadence'
+import { cadenceWords, type Cadence } from '../../patterns/cadence'
+import { cadenceProblem, composeCadence, parseCadence } from './cadence'
 
 export type AgentSchedule = components['schemas']['AgentScheduleRowOut']
 export type AgentSchedules = components['schemas']['AgentSchedulesOut']
@@ -140,6 +141,13 @@ export function dispatchBadge(row: Pick<AgentSchedule, 'last_status'>): Dispatch
       tone: 'failed',
       label: 'Could not queue',
       title: 'The last due tick could not queue a run — check the server logs.',
+    }
+  if (status === 'owner_deactivated')
+    return {
+      tone: 'stopped',
+      label: 'Owner deactivated',
+      title:
+        "The schedule is not running because the agent owner's account is deactivated. An admin can reactivate the account or transfer the agent.",
     }
   return {
     tone: status === 'enqueued' ? 'running' : 'draft',

@@ -202,11 +202,11 @@ export class Budget {
   }
 }
 
-export const EDIT_OLD_MAX = 300
-export const EDIT_NEW_MAX = 2000
+export const EDIT_OLD_MAX = 4000
+export const EDIT_NEW_MAX = 4000
 const EDIT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const EDIT_CONTEXT_MAX = 200
-const BEGIN_EXACT_MAX = 200
+const BEGIN_EXACT_MAX = 2000
 
 export interface PubEdit {
   id: string
@@ -224,7 +224,7 @@ export interface PubEditBegin {
   suffix: string
   edge: 'start' | 'end'
   key?: string
-  format?: 'bold' | 'italic'
+  format?: 'bold' | 'italic' | 'select'
 }
 
 function countOf(value: unknown): number | null {
@@ -288,7 +288,10 @@ export function parsePubEditBegin(msg: FrameMessage): PubEditBegin | null {
     typeof msg.key === 'string' && [...msg.key].length === 1 && !hasControl(msg.key)
       ? msg.key
       : undefined
-  const format = msg.format === 'bold' || msg.format === 'italic' ? msg.format : undefined
+  const format =
+    msg.format === 'bold' || msg.format === 'italic' || msg.format === 'select'
+      ? msg.format
+      : undefined
   return {
     exact,
     prefix: contextOf(msg.prefix, 'end'),
@@ -436,4 +439,52 @@ export function languageName(code: string): string {
   } catch {
     return code
   }
+}
+
+export interface BpMark {
+  sid: string
+  top: number
+}
+
+const BP_SID = /^bs_[0-9a-f]{16}$/
+const BP_MAX = 2000
+const BP_EDGE_MAX = 100_000
+
+export function parseBpMarks(msg: FrameMessage): BpMark[] | null {
+  if (msg.type !== 'pub-bp-marks' || !Array.isArray(msg.marks)) return null
+  if (msg.marks.length > BP_MAX) return null
+  const marks: BpMark[] = []
+  for (const raw of msg.marks as unknown[]) {
+    if (!raw || typeof raw !== 'object') return null
+    const { sid, top } = raw as { sid?: unknown; top?: unknown }
+    if (typeof sid !== 'string' || !BP_SID.test(sid)) return null
+    if (typeof top !== 'number' || !Number.isFinite(top) || top < 0) return null
+    marks.push({ sid, top })
+  }
+  return marks
+}
+
+export interface BpSentence {
+  id: string
+  text: string
+}
+
+const BP_TEXT_MAX = 2000
+
+export function bpReport(sentences: readonly BpSentence[] | null | undefined): FrameMessage {
+  if (!sentences) return { type: 'pub-bp-report' }
+  const out: { sid: string; text: string }[] = []
+  for (const { id, text } of sentences) {
+    if (out.length >= BP_MAX) break
+    if (!BP_SID.test(id) || !text) continue
+    out.push({ sid: id, text: text.slice(0, BP_TEXT_MAX) })
+  }
+  return { type: 'pub-bp-report', sentences: out }
+}
+
+export function parseBpEdge(msg: FrameMessage): number | null {
+  const edge = msg.edge
+  return typeof edge === 'number' && Number.isFinite(edge) && edge >= 0 && edge <= BP_EDGE_MAX
+    ? edge
+    : null
 }

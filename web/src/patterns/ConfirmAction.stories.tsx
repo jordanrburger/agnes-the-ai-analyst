@@ -44,6 +44,16 @@ export const Busy: Story = {
   args: { busy: true },
 }
 
+export const LoadingDetails: Story = {
+  args: {
+    tone: 'primary',
+    title: 'Activate version 4?',
+    body: 'This version will run with your rights: 3 steps, when someone fills in its form.',
+    confirmLabel: 'Activate version 4',
+    loading: 'Checking whether this version is ready…',
+  },
+}
+
 export const ConfirmDisabled: Story = {
   args: {
     title: 'Revoke token?',

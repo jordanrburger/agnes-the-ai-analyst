@@ -172,8 +172,6 @@ def settles_unproven(config: dict[str, Any] | None) -> bool:
     return bool(config and config.get("approval_policy") == "auto" and config.get("settle_unproven"))
 
 
-def fair_scoring(config: dict[str, Any] | None) -> bool:
-    return bool(config and config.get("check_fair_scoring"))
 
 
 def redrafts_unproven(proposal: dict[str, Any], config: dict[str, Any] | None) -> bool:

@@ -1435,7 +1435,7 @@ describe('Deciding', () => {
     const panel = await openFinance()
     failWith = 500
     await approve(panel)
-    await toastShown(/Nothing was changed/)
+    expect(await screen.findByText(/Nothing was changed/)).toBeInTheDocument()
     expect(onDecided).not.toHaveBeenCalled()
     expect(screen.getAllByRole('dialog').length).toBeGreaterThan(0)
   })

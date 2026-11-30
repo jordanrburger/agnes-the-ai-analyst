@@ -195,7 +195,8 @@ are typing):
   reporting turned on — see
   [Reporting a problem](/documentation/reporting-a-problem).
 - **How {{ brand }} works** and [Documentation](/documentation) — this
-  getting-started guide and the rest of the user guide.
+  getting-started guide and the rest of the user guide. Type in its search box
+  to find a page; results appear as you type.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
   you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and
@@ -214,8 +215,8 @@ Your account menu (your name or picture) holds your personal pages:
 - [Settings](/settings/profile) — one place for everything personal: your
   profile (details and your display name, the name other people see next to
   your work, also editable from the terminal with `agnes auth set-name "Your
-  Name"`; your email address stays the same, and signing in again does not
-  undo the change), notifications, connections (see
+  Name"`; it is plain text of at most 120 characters, your email address stays
+  the same, and signing in again does not undo the change), notifications, connections (see
   [Connecting your accounts](/documentation/connect-your-accounts)), what
   {{ brand }} remembers,
   the groups you belong to and your effective access, and the access tokens

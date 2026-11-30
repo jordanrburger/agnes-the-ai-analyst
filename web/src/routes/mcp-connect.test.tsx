@@ -171,6 +171,6 @@ describe('/mcp-connect', () => {
 
   it('shows a failure for a server error', async () => {
     mount({ 'GET /api/mcp-connect': () => json({ detail: 'boom' }, 500) })
-    expect(await screen.findByText('Failed to load editor setup.')).toBeTruthy()
+    expect(await screen.findByText(/Couldn't load the editor setup\./)).toBeTruthy()
   })
 })

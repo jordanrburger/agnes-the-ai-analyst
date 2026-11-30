@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from src.workflows import contracts as contract_registry
@@ -87,6 +88,7 @@ def preview_edits(
 ) -> dict[str, Any]:
     from src.repositories import workflows_repo
     from src.workflows.changes import step_changes
+    from src.workflows.engine.jobs import upcoming_slots
 
     if any(edits.too_deep(op) for op in ops):
         raise InputRefused("too_deep", "an operation nests too deeply")
@@ -124,6 +126,7 @@ def preview_edits(
         "changes": step_changes(base["definition"], shown),
         "ops": results,
         "scope": edits.scopes_at(edited, scope_for),
+        "next_runs": upcoming_slots(shown.get("trigger"), datetime.now(UTC)) if isinstance(shown, dict) else [],
     }
 
 
@@ -153,7 +156,8 @@ def _agent_profile_resolver(owner_user_id: str | None):
 
     def resolve(slug: str, owner_email: str | None = None) -> dict[str, Any] | None:
         from app.agent_execution_policy import load_effective_profile
-        from src.repositories import agents_repo, users_repo
+        from src.repositories import users_repo
+        from src.workflows.rights import owned_agent
 
         agent_owner = owner_user_id
         if owner_email:
@@ -161,7 +165,7 @@ def _agent_profile_resolver(owner_user_id: str | None):
             if person is None:
                 return None
             agent_owner = str(person["id"])
-        agent = agents_repo().get_by_slug(agent_owner, slug)
+        agent = owned_agent(agent_owner, slug)
         return load_effective_profile(agent["id"]) if agent else None
 
     return resolve
@@ -227,7 +231,8 @@ def _kind_label(body: dict[str, Any]) -> str:
 def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     trigger = normalized.get("trigger", {})
     if "schedule" in trigger:
-        trigger_line = f"schedule `{trigger['schedule']}`"
+        zone = trigger.get("timezone")
+        trigger_line = f"schedule `{trigger['schedule']}`" + (f" in `{zone}`" if zone else "")
     elif "webhook" in trigger:
         trigger_line = "webhook"
     elif "event" in trigger:
@@ -279,7 +284,13 @@ def dsl_description(*, instance: bool = False, names: list[str] | None = None, b
     if not wanted:
         out["json_schema"] = workflow_json_schema()
     if not wanted and not brief:
-        out["editor"] = editor_catalogue(contracts, _unavailable_actions(instance=instance))
+        from src.workflows.agent_steps import default_step_usd
+
+        out["editor"] = editor_catalogue(
+            contracts,
+            _unavailable_actions(instance=instance),
+            step_budget_default_usd=float(default_step_usd()),
+        )
     return out
 
 
@@ -594,7 +605,7 @@ def list_visible_workflows(
 
     from src.workflows.human_tasks import fold
 
-    from app.artifacts.access import effective_level, human_id
+    from app.artifacts.access import at_least, effective_level, human_id
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
     from src.workflows import exposure
@@ -627,7 +638,9 @@ def list_visible_workflows(
                 continue
             if not wanted(row, artifact.get("title")):
                 continue
-            if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
+            level = effective_level(user, artifact)
+            deputy = row["artifact_id"] in deputy_of
+            if level is None and not deputy:
                 continue
             if len(out) >= cap:
                 return out, True
@@ -640,11 +653,95 @@ def list_visible_workflows(
                     "active_version": row["active_version"],
                     "paused_reason": row["paused_reason"],
                     "updated_at": row["updated_at"],
+                    "runs_visible": deputy or at_least(level, "manage"),
+                    "definition_visible": level is not None,
+                    "viewer_is_deputy": deputy,
+                    "needs_reactivation": row.get("active_authority_epoch") is not None
+                    and row["active_authority_epoch"] != row.get("authority_epoch"),
                 }
             )
         if len(batch) < _ARTIFACT_BATCH:
             return out, False
     return out, True
+
+
+STEP_OUTLINE_CAP = 8
+
+
+def _outline_kind(body: dict[str, Any]) -> str:
+    for key, kind in (
+        ("agent", "agent"),
+        ("call", "call"),
+        ("action", "call"),
+        ("human", "human"),
+        ("workflow", "workflow"),
+        ("by", "dedupe"),
+        ("switch", "switch"),
+        ("fork", "fork"),
+        ("for", "loop"),
+        ("rework", "rework"),
+    ):
+        if key in body:
+            return kind
+    return "group"
+
+
+def _step_outline(steps: Any) -> tuple[list[dict[str, Any]], int]:
+    out: list[dict[str, Any]] = []
+    for item in steps if isinstance(steps, list) else []:
+        if not isinstance(item, dict) or len(item) != 1:
+            continue
+        name, body = next(iter(item.items()))
+        body = body if isinstance(body, dict) else {}
+        title = body.get("title")
+        call = body.get("call")
+        out.append(
+            {
+                "name": str(name),
+                "title": title if isinstance(title, str) and title.strip() else None,
+                "kind": _outline_kind(body),
+                "call": call if isinstance(call, str) else None,
+            }
+        )
+    return out[:STEP_OUTLINE_CAP], len(out)
+
+
+PREVIEW_TEXT_CAP = 160
+
+
+def _clipped(value: Any) -> Any:
+    if isinstance(value, str):
+        return value if len(value) <= PREVIEW_TEXT_CAP else value[:PREVIEW_TEXT_CAP]
+    if isinstance(value, list):
+        return [_clipped(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _clipped(item) for key, item in value.items()}
+    return value
+
+
+def list_outlines(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    from src.repositories import workflows_repo
+
+    pairs = [
+        (row["artifact_id"], int(row["active_version"] or row["latest_version"]))
+        for row in rows
+        if row.get("active_version") or row.get("latest_version")
+    ]
+    found = workflows_repo().version_outlines(pairs)
+    out: dict[str, dict[str, Any]] = {}
+    for artifact_id, shown in found.items():
+        steps, count = _step_outline(shown.get("steps"))
+        trigger = shown.get("trigger") if isinstance(shown.get("trigger"), dict) else {}
+        schedule = trigger.get("schedule")
+        zone = trigger.get("timezone")
+        out[artifact_id] = {
+            "steps": steps,
+            "step_count": count,
+            "schedule": schedule if isinstance(schedule, str) else None,
+            "timezone": zone if isinstance(zone, str) else None,
+            "preview": _clipped({"trigger": trigger, "do": shown.get("steps") or []}),
+        }
+    return out
 
 
 def start_seeded_test_run(

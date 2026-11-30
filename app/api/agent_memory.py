@@ -311,6 +311,15 @@ def write_memory(
 
     if agent is None:
         raise refuse(409, "no_agent", hint="this conversation runs without an agent profile; memories need one")
+    from src.source_access.outside_text import (
+        REFUSAL_CODE,
+        REFUSAL_MESSAGE,
+        session_id_is_outside_text,
+        session_is_outside_text,
+    )
+
+    if session_is_outside_text(session) or (session is None and session_id_is_outside_text(session_id)):
+        raise refuse(403, REFUSAL_CODE, hint=REFUSAL_MESSAGE)
     if is_artifact_bound(session):
         _audit(
             action="agent.memory.write",

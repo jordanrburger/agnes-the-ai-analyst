@@ -1,6 +1,7 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useNow } from './useNow'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -9,25 +10,56 @@ import {
   ConfirmAction,
   FactList,
   Note,
+  ReadMore,
   StateView,
   StatusMark,
   Timestamp,
   type CollapsibleListItem,
   type Fact,
 } from '../../patterns'
+import { ProseInline } from '../../patterns/ProseView'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
+import { RaiseBudgetDialog, type BudgetWorkflowStep } from '../budget/RaiseBudgetDialog'
+import {
+  BUDGET_STOP_CODE,
+  budgetStopOf,
+  raiseLabel,
+  rawAnswerOf,
+  spentLine,
+  spentShare,
+  type BudgetStop,
+} from '../budget/raiseBudget'
 import { DestinationView, SentView } from './ApprovalContent'
+import { ApprovalConfirm } from './ApprovalDecision'
+import { StepDataReads } from './StepDataReads'
+import { StepWaits, useViewerWaits, waitRef } from './StepWaits'
+import { answerRows, type AnswerRow } from './taskAnswer'
+import { useAnswerTask } from './useAnswerTask'
+import { useApprovalDecision } from './useApprovalDecision'
+import { QueryRows } from './QueryRows'
+import { queryResultOf } from './queryResult'
+import { collectionNames } from './dataReads'
+import { ApproverUnavailableNote } from './ApproverUnavailableNote'
 import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
-import { RunConsoleView } from './RunConsole'
+import { RunActivityView, RunProgressView } from './RunConsole'
+import { stepsOf } from './editor/ops'
 import { stepTitles, type StepTitles } from './present'
 import { CheckFix } from './ReadinessFix'
-import { ALL_OF, RUNS_KEY, RUN_KEY } from './keys'
+import { ALL_OF, APPROVALS_KEY, READINESS_ALL, RUNS_KEY, RUN_KEY, SHOW_KEY } from './keys'
+import { workflowPage } from './paths'
+import { readinessHref } from './readiness'
 import {
+  approvalCause,
+  approvalOf,
   attemptWord,
   canCancel,
+  endedBadly,
+  finishedCost,
+  runElapsed,
   invocationsOf,
+  jobRunLine,
   invocationWord,
   isOpen,
   isSettled,
@@ -46,12 +78,15 @@ import {
   stepPathText,
   startedBy,
   inReworkRound,
+  runFailure,
   runProblem,
   SENT_BACK,
   sentBackSteps,
+  stepErrorCode,
 } from './runs'
 import type {
   Definition,
+  JobRunRef,
   RerunState,
   RunInvocation,
   RunPaths,
@@ -96,22 +131,23 @@ export function SettleUnknown({
   )
 }
 
+const WAITING_INVOCATION = new Set(['planned', 'claimed'])
+
 export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
+  const attempts = invocation.attempts
+    .map(
+      (attempt) =>
+        `${attempt.attempt_no}: ${attemptWord(attempt.state)}${attempt.error ? ` (${attempt.error})` : ''}`,
+    )
+    .join('; ')
   const facts: Fact[] = [
     { label: 'Action', value: invocation.contract_name },
     { label: 'Result', value: invocationWord(invocation.state) },
-    {
-      label: 'Attempts',
-      value:
-        invocation.attempts.length > 0
-          ? invocation.attempts
-              .map(
-                (attempt) =>
-                  `${attempt.attempt_no}: ${attemptWord(attempt.state)}${attempt.error ? ` (${attempt.error})` : ''}`,
-              )
-              .join('; ')
-          : 'None yet',
-    },
+    ...(attempts
+      ? [{ label: 'Attempts', value: attempts }]
+      : WAITING_INVOCATION.has(invocation.state)
+        ? [{ label: 'Attempts', value: 'None yet' }]
+        : []),
     {
       label: 'Receipts',
       value:
@@ -164,38 +200,170 @@ function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
   )
 }
 
+function supportCode(code: string | null) {
+  return code ? { summary: 'Code for support', body: <code>{code}</code> } : undefined
+}
+
+function SpendMeter({ stop, step }: { stop: BudgetStop; step: RunStep }) {
+  const line = spentLine(stop)
+  if (!line) return null
+  const took = step.started_at && step.finished_at ? runElapsed(step, new Date()) : null
+  return (
+    <UsageBar
+      value={spentShare(stop)}
+      label={took ? `${line} · ${took}` : line}
+      variant="warning"
+    />
+  )
+}
+
+function RawAnswer({ step }: { step: RunStep }) {
+  const answer = rawAnswerOf(step.decision)
+  if (!answer) return null
+  return (
+    <Collapsible>
+      <Collapsible.Trigger asChild>
+        <ButtonInline>Details</ButtonInline>
+      </Collapsible.Trigger>
+      <Collapsible.Content className="tw:flex tw:flex-col tw:gap-2 tw:pt-2">
+        <span className="tw:text-sm">
+          {answer.truncated
+            ? 'The answer the agent was writing when it stopped, cut to its first 20,000 characters:'
+            : 'The answer the agent was writing when it stopped:'}
+        </span>
+        <CodeBlock code={answer.text} label="The agent's answer" wrap />
+      </Collapsible.Content>
+    </Collapsible>
+  )
+}
+
+function JobRunResult({ jobRun, output }: { jobRun: JobRunRef; output: string | null }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <span className="tw:text-sm tw:wrap-anywhere">
+        {jobRunLine(jobRun)} <AppLink href={jobRun.href}>Open the job run</AppLink>
+      </span>
+      {output !== null && (
+        <Collapsible>
+          <Collapsible.Trigger asChild>
+            <ButtonInline>Show the step output</ButtonInline>
+          </Collapsible.Trigger>
+          <Collapsible.Content className="tw:pt-2">
+            <CodeBlock code={output} label="Step output" />
+          </Collapsible.Content>
+        </Collapsible>
+      )}
+    </div>
+  )
+}
+
+const MARKDOWN_LINES = 16
+
+function agentTextOf(step: RunStep): ReadonlySet<string> | undefined {
+  return step.agent_text_fields ? new Set(step.agent_text_fields) : undefined
+}
+
+function AnswerValue({ row, title }: { row: AnswerRow; title: string }) {
+  if (row.kind === 'markdown') {
+    return (
+      <ReadMore lines={MARKDOWN_LINES}>
+        <ProseInline source={row.value} />
+      </ReadMore>
+    )
+  }
+  if (row.kind === 'json') return <CodeBlock code={row.value} label={`${row.label} of ${title}`} />
+  return row.value
+}
+
+function answerFacts(rows: AnswerRow[], title: string): Fact[] {
+  return rows.map((row) => ({ label: row.label, value: <AnswerValue row={row} title={title} /> }))
+}
+
+function StepAnswer({ rows, title }: { rows: AnswerRow[]; title: string }) {
+  const short = rows.filter((row) => row.kind === 'text')
+  const long = rows.filter((row) => row.kind !== 'text')
+  if (long.length === 0) {
+    return (
+      <FactList
+        facts={answerFacts(short, title)}
+        layout="properties"
+        label={`Output of ${title}`}
+      />
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {short.length > 0 && (
+        <FactList
+          facts={answerFacts(short, title)}
+          layout="properties"
+          label={`Output of ${title}`}
+        />
+      )}
+      <FactList
+        facts={answerFacts(long, title)}
+        layout="stacked"
+        label={short.length > 0 ? `More output of ${title}` : `Output of ${title}`}
+      />
+    </div>
+  )
+}
+
 function StepDetail({
   step,
+  title,
   sentBack,
+  causeShown = false,
   invocations,
+  jobRun,
   rerun,
   owner,
+  dataNames,
+  waits,
   onSettle,
 }: {
   step: RunStep
+  title: string
   sentBack: boolean
+  causeShown?: boolean
   invocations: RunInvocation[]
+  jobRun?: JobRunRef
   owner: string
+  dataNames: ReadonlyMap<string, string>
   rerun?: { busy: boolean; start: () => void }
+  waits?: ReactNode
   onSettle: (invocation: RunInvocation, outcome: WorkflowReconcileOutcome) => void
 }) {
   const simulated = simulatedReceipt(step)
   const planned = simulated ? plannedAction(step) : null
   const preview = previewOf(step.output)
-  const error = typeof step.decision?.error === 'string' ? step.decision.error : null
-  const mine = invocationsOf(invocations, step)
+  const query = simulated ? null : queryResultOf(step.output)
+  const answer = query ? null : answerRows(step.output, agentTextOf(step))
+  const approval = approvalOf(step)
+  const refusal = approval && approval.outcome !== 'approved' ? approval : null
+  const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
+  const error = refusal && raw ? approvalCause(refusal, title) : raw
+  const decidingNow = step.waits_for?.kind === 'approval' && step.waits_for.you
+  const mine = invocationsOf(invocations, step).filter(
+    (invocation) => !decidingNow || !WAITING_INVOCATION.has(invocation.state),
+  )
   const stopped = stepState(step) === 'cancelled'
+  const budget = budgetStopOf(step.decision)
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
+      {waits}
+      {budget && <SpendMeter stop={budget} step={step} />}
+      {budget && <RawAnswer step={step} />}
       {sentBack && (
         <Note tone="neutral" heading="This round was sent back for rework">
           {error ?? 'An approval in this round was refused, so the next round replaced it.'}
         </Note>
       )}
-      {error && !sentBack && (
+      {error && !sentBack && !causeShown && (
         <Note
           tone={stopped ? 'neutral' : 'danger'}
           heading={stopped ? 'This step was stopped' : 'This step failed'}
+          details={supportCode(stepErrorCode(step))}
         >
           {error}
         </Note>
@@ -220,7 +388,16 @@ function StepDetail({
           <InvocationFacts invocation={invocation} />
         </div>
       ))}
-      {preview !== null && <CodeBlock code={preview} label={`Output of ${step.step_path}`} />}
+      <StepDataReads step={step} title={title} names={dataNames} />
+      {jobRun ? (
+        <JobRunResult jobRun={jobRun} output={preview} />
+      ) : query ? (
+        <QueryRows result={query} output={step.output} title={title} />
+      ) : answer ? (
+        <StepAnswer rows={answer} title={title} />
+      ) : (
+        preview !== null && <CodeBlock code={preview} label={`Output of ${step.step_path}`} />
+      )}
       {rerun && (
         <div>
           <Button
@@ -271,16 +448,11 @@ function runFacts(
   onOpen: (id: string) => void,
   rerunRunId: string | null | undefined,
 ): Fact[] {
-  const mark = runMark(run)
   return [
-    { label: 'Result', value: <StatusMark {...mark} /> },
-    ...(runNote(run) ? [{ label: 'What is happening', value: runNote(run) }] : []),
     {
       label: 'Started by',
       value: startedBy({ ...run, initiator_name: initiatorName ?? run.initiator_name }),
     },
-    { label: 'Started', value: <Timestamp value={run.started_at ?? run.created_at} /> },
-    { label: 'Finished', value: run.finished_at ? <Timestamp value={run.finished_at} /> : '—' },
     ...(run.seeded_from_run_id
       ? [
           {
@@ -378,6 +550,42 @@ function RerunBody({
   )
 }
 
+function usdOf(value: unknown): number | null {
+  const amount = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN
+  return Number.isFinite(amount) ? amount : null
+}
+
+export function budgetWorkflowStep(
+  show: WorkflowShow,
+  step: RunStep,
+  stop: BudgetStop,
+  titles: StepTitles,
+  isOwner: boolean,
+  ownerName: string,
+): BudgetWorkflowStep | undefined {
+  const head = show.versions[0] ?? show.version ?? null
+  const headVersion = head?.version_number ?? show.version?.version_number
+  if (headVersion == null) return undefined
+  const definition = (head?.definition ?? show.version?.definition ?? {}) as Definition
+  const body = stepsOf(definition).get(step.step_path)
+  const budget = (definition.budget ?? {}) as Record<string, unknown>
+  const own = body ? ((body.budget ?? {}) as Record<string, unknown>) : {}
+  return {
+    workflowId: show.artifact_id,
+    stepName: step.step_path,
+    stepTitle: titles.get(step.step_path) ?? step.step_path,
+    stepUsd: body ? usdOf(own.usd) : stop.stepUsd,
+    stepDefaultUsd: stop.stepDefaultUsd,
+    workflowUsd: usdOf(budget.usd),
+    headVersion,
+    activates: isOwner && !show.instance && show.active_version === headVersion,
+    newerDraft: show.active_version !== headVersion,
+    canSave: show.can_manage === true && body !== undefined,
+    ownerName,
+    activeActivationId: show.active_activation_id ?? null,
+  }
+}
+
 function eventTime(run: WorkflowRun): string | null {
   const at = run.replay_context?.started_at
   return typeof at === 'string' ? at : null
@@ -404,10 +612,13 @@ export function RunDetail({
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
+  const now = useNow()
   const id = show.artifact_id
   const [cancelling, setCancelling] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [confirmRerun, setConfirmRerun] = useState(false)
+  const waitedForYou = useRef(new Set<string>())
+  const [raising, setRaising] = useState(false)
   const [rerunProblem, setRerunProblem] = useState<string | undefined>()
   const [settleProblem, setSettleProblem] = useState<string | undefined>()
   const [settling, setSettling] = useState<{
@@ -424,6 +635,17 @@ export function RunDetail({
       return data && isOpen(data.run) ? POLL_MS : false
     },
   })
+  const viewerWait = useViewerWaits(
+    api,
+    id,
+    query.data?.run.id,
+    (query.data?.steps ?? []) as unknown as RunStep[],
+  )
+  const answers = useAnswerTask(api, [RUN_KEY(id, runId)])
+  const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set())
+  const decision = useApprovalDecision(api, [RUN_KEY(id, runId)], (choice) =>
+    setDecided((current) => new Set(current).add(choice.approval.id)),
+  )
   const seenState = query.data?.run.state
   const owningWorkflow = query.data?.run.artifact_id
   const foreign = owningWorkflow !== undefined && owningWorkflow !== id
@@ -434,6 +656,10 @@ export function RunDetail({
 
   useEffect(() => {
     if (seenState) void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+    if (endedBadly(seenState)) {
+      void queryClient.invalidateQueries({ queryKey: SHOW_KEY(id) })
+      void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
+    }
   }, [seenState, id, queryClient])
 
   const refresh = () =>
@@ -591,6 +817,7 @@ export function RunDetail({
   }
   const run = detail.run
   const titles = stepTitles(detail.console?.definition as Definition | null | undefined)
+  const dataNames = collectionNames(detail.console?.definition)
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
   const paths = detail.paths as unknown as RunPaths
@@ -619,26 +846,67 @@ export function RunDetail({
   const versionTest = detail.console?.version_test === true
   const notAcknowledged = detail.console?.disclosure_not_acknowledged ?? []
   const runIssue = runProblem(run)
+  const refusedStep = steps.find((step) => {
+    const approval = approvalOf(step)
+    return approval !== null && approval.outcome !== 'approved'
+  })
+  const refusal = refusedStep ? approvalOf(refusedStep) : null
+  const refusedApproval =
+    refusal && refusedStep && (run.state === 'failed' || run.state === 'rejected')
+      ? approvalCause(refusal, stepName(refusedStep, titles))
+      : null
+  const budgetStep =
+    run.state === 'failed'
+      ? steps.find((step) => stepErrorCode(step) === BUDGET_STOP_CODE)
+      : undefined
+  const budgetStop = budgetStep ? budgetStopOf(budgetStep.decision) : null
   const sentBack = sentBackSteps(steps)
   const items: CollapsibleListItem[] = steps.map((step) => {
     const wasSentBack = sentBack.has(step.id)
     const mark = stepMark(wasSentBack ? { state: SENT_BACK } : step)
+    const wait = step.waits_for ?? null
+    const waitId = waitRef(step)
+    if (wait?.you) waitedForYou.current.add(step.id)
+    const waited = waitedForYou.current.has(step.id)
     return {
-      id: step.id,
+      id: waited ? `${step.id}:waited` : step.id,
       summary: (
         <>
           {stepName(step, titles)} <StatusMark {...mark} quiet />
           {wasSentBack && ' · sent back for rework'}
+          {wait?.you && ' · waits for you'}
           {step.attempts > 0 && ` · Attempt ${step.attempts} of ${step.max_attempts}`}
         </>
       ),
       detail: (
         <StepDetail
           step={step}
+          title={stepName(step, titles)}
           sentBack={wasSentBack}
+          causeShown={
+            (refusedApproval !== null && step.id === refusedStep?.id) ||
+            (budgetStop !== null && step.id === budgetStep?.id)
+          }
           invocations={invocations}
+          jobRun={detail.console?.job_runs?.[step.id]}
           owner={ownerName}
+          dataNames={dataNames}
           onSettle={onSettle}
+          waits={
+            wait ? (
+              <StepWaits
+                wait={wait}
+                waitId={waitId}
+                found={viewerWait(step)}
+                sent={waitId !== null && (answers.problems[waitId] === '' || decided.has(waitId))}
+                answering={waitId !== null && answers.busyTaskId === waitId}
+                problem={(waitId && answers.problems[waitId]) || undefined}
+                titles={titles}
+                onAnswer={answers.answer}
+                onDecide={decision.choose}
+              />
+            ) : undefined
+          }
           rerun={
             canRerun && step.run_id === run.id && !wasSentBack && !inReworkRound(step)
               ? {
@@ -649,71 +917,88 @@ export function RunDetail({
           }
         />
       ),
-      defaultOpen: (stepState(step) === 'failed' && !wasSentBack) || step.state === 'blocked',
+      defaultOpen:
+        (stepState(step) === 'failed' && !wasSentBack) || step.state === 'blocked' || waited,
     }
   })
+
+  const cause = runFailure(detail).reason
+  const showNote = cause !== null
+  const raiseAction =
+    budgetStop && (show.can_manage || isOwner)
+      ? [{ label: raiseLabel(budgetStop), onClick: () => setRaising(true) }]
+      : []
+  const rerunAction = canRunAgain
+    ? [
+        {
+          label: 'Run again from the failed step',
+          onClick: () => {
+            setRerunProblem(undefined)
+            setConfirmRerun(true)
+          },
+        },
+      ]
+    : []
+  const replayAction = canReplay
+    ? [
+        {
+          label: replay.isPending ? 'Starting…' : 'Replay as test run',
+          onClick: () => {
+            if (!replay.isPending) replay.mutate()
+          },
+        },
+      ]
+    : []
+  const mark = runMark(run)
+  const going = isOpen(run)
+  const cost = finishedCost(detail.console?.cost, going)
+  const elapsed = runElapsed(run, now)
+  const status = [
+    <StatusMark key="mark" {...mark} />,
+    <Timestamp key="when" value={run.started_at ?? run.created_at} />,
+    elapsed,
+    cost,
+    going ? runNote(run) : null,
+  ].filter((part): part is NonNullable<typeof part> => Boolean(part))
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       {back}
-      {runIssue && (
-        <Note tone={run.state === 'cancelled' ? 'neutral' : 'danger'} heading={runIssue.heading}>
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            <span>{runIssue.text}</span>
-            {blockedChecks.map((check) => (
-              <CheckFix
-                key={`${check.code}:${check.subject ?? ''}`}
-                check={check}
-                withMessage={false}
-              />
-            ))}
-            {isOpen(run) && (
-              <AppLink
-                href={`/workflows/${encodeURIComponent(run.artifact_id)}?tab=readiness${
-                  usedVersion != null ? `&version=${usedVersion}` : ''
-                }`}
-              >
-                {usedVersion != null
-                  ? `Check readiness of version ${usedVersion}`
-                  : 'Check readiness'}
-              </AppLink>
-            )}
-          </div>
-        </Note>
-      )}
+      <ApproverUnavailableNote
+        api={api}
+        steps={steps}
+        refresh={[RUN_KEY(id, runId), RUNS_KEY(id), APPROVALS_KEY(id)]}
+      />
       <SectionCard
         id="workflow-run"
         title={modeLabel(run)}
         actions={
           <>
-            {canRunAgain && (
+            {!showNote && rerunAction.length > 0 && (
               <Button
                 type="button"
                 variant="primary"
                 size="small"
-                onClick={() => {
-                  setRerunProblem(undefined)
-                  setConfirmRerun(true)
-                }}
+                onClick={rerunAction[0]!.onClick}
               >
-                Run again from the failed step
+                {rerunAction[0]!.label}
               </Button>
             )}
-            {canReplay && (
+            {!showNote && replayAction.length > 0 && (
               <Button
                 type="button"
                 variant="secondary"
                 size="small"
                 disabled={replay.isPending}
                 title={replayNote}
-                onClick={() => replay.mutate()}
+                onClick={replayAction[0]!.onClick}
               >
-                {replay.isPending ? 'Starting…' : 'Replay as test run'}
+                {replayAction[0]!.label}
               </Button>
             )}
             {!show.deputy_view && (
               <AppLink
-                href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
+                href={`${workflowPage(id, show.instance)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
               >
                 Show on diagram
               </AppLink>
@@ -731,23 +1016,51 @@ export function RunDetail({
           </>
         }
       >
+        <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-sm">
+          {status.map((part, index) => (
+            <span key={index} className="tw:inline-flex tw:items-center tw:gap-x-2">
+              {index > 0 && <span aria-hidden>·</span>}
+              {part}
+            </span>
+          ))}
+        </p>
+        {cause !== null && (
+          <Note
+            tone={run.state === 'cancelled' ? 'neutral' : 'danger'}
+            heading={
+              budgetStop
+                ? 'A step stopped at its budget'
+                : (runIssue?.heading ?? 'This run did not finish')
+            }
+            details={budgetStop ? undefined : supportCode(runIssue?.code ?? null)}
+            actions={[...raiseAction, ...rerunAction, ...replayAction]}
+          >
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              <span>{cause}</span>
+              {blockedChecks.map((check) => (
+                <CheckFix
+                  key={`${check.code}:${check.subject ?? ''}`}
+                  check={check}
+                  withMessage={false}
+                />
+              ))}
+              {isOpen(run) && (
+                <AppLink href={readinessHref(run.artifact_id, usedVersion ?? null, show.instance)}>
+                  {usedVersion != null
+                    ? `Check readiness of version ${usedVersion}`
+                    : 'Check readiness'}
+                </AppLink>
+              )}
+            </div>
+          </Note>
+        )}
         {rerunState?.problem && rerunState.run_id == null && (
           <Note tone="neutral" heading="Run again from the failed step is not offered">
             {rerunState.problem.message}
           </Note>
         )}
-        <FactList
-          facts={runFacts(
-            run,
-            detail.console?.initiator_name,
-            onOpen,
-            detail.console?.rerun?.run_id,
-          )}
-          layout="properties"
-          label="About this run"
-        />
       </SectionCard>
-      {detail.console && <RunConsoleView data={detail.console} run={run} titles={titles} />}
+      {detail.console && going && <RunProgressView data={detail.console} run={run} />}
       {versionTest && notAcknowledged.length > 0 && (
         <SectionCard
           id="workflow-run-disclosure"
@@ -784,7 +1097,36 @@ export function RunDetail({
           <CollapsibleList label="Steps of this run" items={items} initialCount={50} wrap />
         )}
       </SectionCard>
+      <Collapsible>
+        <Collapsible.Trigger asChild>
+          <ButtonInline>Details</ButtonInline>
+        </Collapsible.Trigger>
+        <Collapsible.Content className="tw:flex tw:flex-col tw:gap-4 tw:pt-3">
+          <FactList
+            facts={runFacts(
+              run,
+              detail.console?.initiator_name,
+              onOpen,
+              detail.console?.rerun?.run_id,
+            )}
+            layout="properties"
+            label="About this run"
+          />
+          {detail.console && <RunActivityView data={detail.console} titles={titles} />}
+        </Collapsible.Content>
+      </Collapsible>
       {settleDialog}
+      <ApprovalConfirm decision={decision} open />
+      {budgetStop && budgetStep && (
+        <RaiseBudgetDialog
+          api={api}
+          open={raising}
+          onClose={() => setRaising(false)}
+          stop={budgetStop}
+          agentId={budgetStop.agentId}
+          step={budgetWorkflowStep(show, budgetStep, budgetStop, titles, isOwner, ownerName)}
+        />
+      )}
       <ConfirmAction
         open={confirmRerun}
         title="Run again from the failed step?"

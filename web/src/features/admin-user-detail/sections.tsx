@@ -2,22 +2,26 @@ import { useState, type ReactNode } from 'react'
 import { Badge, Button, Select } from '@keboola/design'
 import {
   AppLink,
+  FactList,
   IndexBody,
   Note,
   RowActions,
   StatusMark,
   Timestamp,
+  formatUsd,
   type Column,
   type DetailSection,
+  type Fact,
   type StripFact,
 } from '../../patterns'
 import { ApiError } from '../../api/errors'
-import type { ViewState } from '../../patterns/StateView'
+import { StateView, type ViewState } from '../../patterns/StateView'
 import type { StatusTone } from '../../patterns/statusWords'
 
 import type { AdminGroup, AdminUser } from '../admin-users/types'
 import { LOG_PAGE_SIZE } from './api'
 import type {
+  DailyBudget,
   EffectiveAccess,
   EffectiveAccessItem,
   TableAccess,
@@ -489,10 +493,10 @@ function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
   )
 }
 
-function tokenStatus(token: UserToken, now: number): { label: string; tone: StatusTone } {
-  if (token.revoked_at) return { label: 'Revoked', tone: 'stopped' }
+export function tokenStatus(token: UserToken, now: number): { label: string; tone: StatusTone } {
+  if (token.revoked_at) return { label: 'Revoked', tone: 'unavailable' }
   if (token.expires_at && new Date(token.expires_at).getTime() < now)
-    return { label: 'Expired', tone: 'stopped' }
+    return { label: 'Expired', tone: 'unavailable' }
   return { label: 'Active', tone: 'ready' }
 }
 
@@ -529,7 +533,7 @@ function TokensBody({ tokens, now, busy, onRevoke }: TokensProps) {
       id: 'status',
       header: 'Status',
       cell: (t) => {
-        return <StatusMark {...tokenStatus(t, now)} />
+        return <StatusMark {...tokenStatus(t, now)} quiet />
       },
     },
   ]
@@ -722,6 +726,95 @@ function ActivityBody({ page, offset, onOffset }: PagedProps<UserActivity>) {
   )
 }
 
+export interface BudgetProps {
+  budget: Loaded<DailyBudget>
+  busy: boolean
+  onEdit: () => void
+  onRetry: () => void
+}
+
+function budgetSpent(budget: DailyBudget): string {
+  return budget.spent_today_usd == null ? 'Unknown' : formatUsd(budget.spent_today_usd)
+}
+
+function limitReached(budget: DailyBudget): boolean {
+  return (
+    budget.effective_cap_usd > 0 &&
+    budget.spent_today_usd != null &&
+    budget.spent_today_usd >= budget.effective_cap_usd
+  )
+}
+
+export function BudgetBody({ budget, onEdit, onRetry }: BudgetProps) {
+  if (budget.isPending) return <StateView state="loading" message="Loading today's AI budget" />
+  if (budget.isError || !budget.data)
+    return (
+      <StateView
+        state="failed"
+        message="Could not load today's AI budget."
+        action={
+          <Button variant="secondary" size="small" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      />
+    )
+  const data = budget.data
+  if (!data.daily_cap_usd)
+    return (
+      <p>
+        This instance sets no daily AI budget per person, so chat and agent runs have no daily
+        limit. Set one under Costs in{' '}
+        <AppLink href="/admin/server-config">Instance settings</AppLink>.
+      </p>
+    )
+  const topup = data.topup
+  const facts: Fact[] = [
+    { label: 'Spent today', value: `${budgetSpent(data)} of ${formatUsd(data.effective_cap_usd)}` },
+    {
+      label: 'Daily budget',
+      value: (
+        <>
+          {formatUsd(data.daily_cap_usd)} for everyone, set in{' '}
+          <AppLink href="/admin/server-config">Instance settings</AppLink>
+        </>
+      ),
+    },
+    {
+      label: 'Extra budget',
+      value: topup
+        ? `${formatUsd(topup.amount_usd)} from ${topup.granted_by_email ?? 'an admin'}`
+        : 'None',
+    },
+    ...(topup?.reason ? [{ label: 'Reason', value: topup.reason }] : []),
+    { label: 'Resets', value: <Timestamp value={data.resets_at} /> },
+  ]
+  return (
+    <>
+      {limitReached(data) && (
+        <Note
+          tone="warn"
+          heading="They have used today's AI budget"
+          actions={[{ label: topup ? 'Change extra budget' : 'Add extra budget', onClick: onEdit }]}
+        >
+          Their messages and the agent runs they start are refused until midnight UTC.
+        </Note>
+      )}
+      <FactList facts={facts} />
+    </>
+  )
+}
+
+export function budgetActions({ budget, busy, onEdit }: BudgetProps): ReactNode {
+  const data = budget.data
+  if (!data?.daily_cap_usd || limitReached(data)) return undefined
+  return (
+    <Button variant="secondary" size="small" disabled={busy} onClick={onEdit}>
+      {data.topup ? 'Change extra budget' : 'Add extra budget'}
+    </Button>
+  )
+}
+
 export interface SectionInputs {
   user: AdminUser
   brand: string
@@ -729,6 +822,7 @@ export interface SectionInputs {
   shares: Loaded<UserShares>
   access: Loaded<EffectiveAccess>
   tokens: TokensProps
+  budget: BudgetProps
   sessions: PagedProps<UserSessions>
   activity: PagedProps<UserActivity>
 }
@@ -768,6 +862,15 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       title: 'Access tokens',
       meta: tokenCount == null ? undefined : pluralize(tokenCount, 'active token', 'active tokens'),
       body: <TokensBody {...inputs.tokens} />,
+    },
+    {
+      id: 'ai-budget',
+      title: 'AI budget today',
+      meta: inputs.budget.budget.data?.daily_cap_usd
+        ? `${budgetSpent(inputs.budget.budget.data)} of ${formatUsd(inputs.budget.budget.data.effective_cap_usd)} spent`
+        : undefined,
+      actions: budgetActions(inputs.budget),
+      body: <BudgetBody {...inputs.budget} />,
     },
     {
       id: 'sessions',

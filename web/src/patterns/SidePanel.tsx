@@ -246,7 +246,7 @@ function SheetPanel({
   const paneWidth = useElementWidth(host?.element ?? null)
   const narrowPane = contained && paneWidth > 0 && paneWidth < PANE_NARROW
   const openerRef = useRef<HTMLElement | null>(null)
-  const wasOpenRef = useRef(open)
+  const wasOpenRef = useRef(false)
   if (open && !wasOpenRef.current) {
     openerRef.current = dialogOpener()
   }
@@ -334,14 +334,14 @@ function SheetPanel({
             contained
               ? {
                   position: 'absolute',
-                  top: 0,
+                  top: 'var(--pane-top, 0px)',
                   right: 0,
                   bottom: 0,
                   left: 'auto',
                   zIndex: 1,
                   width: narrowPane ? '100%' : CONTAINED_WIDTH[size],
                   maxWidth: 'none',
-                  height: '100%',
+                  height: 'auto',
                   pointerEvents: 'auto',
                 }
               : PANEL_STYLE[size]

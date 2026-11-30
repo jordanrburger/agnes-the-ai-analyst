@@ -289,6 +289,22 @@ final class OfflineLibrary {
 
   func ready(_ origin: String) async { await loads[origin]?.value }
 
+  func ready(_ origin: String, within limit: Duration) async {
+    guard let load = loads[origin] else { return }
+    let (first, done) = AsyncStream<Void>.makeStream()
+    let loading = Task {
+      await load.value
+      done.finish()
+    }
+    let deadline = Task {
+      try? await Task.sleep(for: limit)
+      done.finish()
+    }
+    for await _ in first {}
+    loading.cancel()
+    deadline.cancel()
+  }
+
   func reloadUnavailable() {
     for shelf in shelves.values where !shelf.loaded { load(shelf) }
   }
@@ -429,6 +445,11 @@ final class OfflineLibrary {
     guard let dates = shelves[origin]?.scope.dates else { return [] }
     func opened(_ copy: OfflineCopy) -> Date { dates.opened[copy.manifest.artifactID] ?? copy.manifest.savedAt }
     return copies(origin: origin).filter { $0.manifest.kind == .automatic }.sorted { opened($0) > opened($1) }
+  }
+
+  func openedAt(_ artifactID: String, origin: String) -> Date? {
+    _ = revision
+    return shelves[origin]?.scope.dates?.opened[artifactID]
   }
 
   func offered(_ origin: String) -> Bool? { shelves[origin]?.offered }

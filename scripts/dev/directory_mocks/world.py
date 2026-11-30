@@ -170,7 +170,7 @@ class World:
             unit=unit,
             manager=manager,
             email=email,
-            hire_date=(datetime(2022, 1, 3) + timedelta(days=index * 11)).strftime("%Y-%m-%d"),
+            hire_date=(datetime(2022, 1, 3, tzinfo=timezone.utc) + timedelta(days=index * 11)).strftime("%Y-%m-%d"),
             created=BASE_TIME,
             updated=BASE_TIME,
         )

@@ -258,7 +258,7 @@ def _operator(action: str) -> Rule:
 
 
 _ASKED_BY_OWNER = (
-    "The workflow's owner asks them with Ask lenders on the Readiness tab or agnes workflow consent ask, and Agnes "
+    "The workflow's owner asks them with Ask lenders on the Versions tab or agnes workflow consent ask, and Agnes "
     "sends them one notification that opens {page}, where they lend it without needing access to the workflow"
 )
 _LENDER_CONSENT = (
@@ -299,7 +299,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "not_a_workflow": Rule(REPORT, "none"),
     "version_missing": Rule(REPORT, "none"),
     "readiness_failed": Rule(REPORT, "none"),
-    "workflow_paused": Rule("Resume it from the workflow page", "owner", WORKFLOW_PAGE),
+    "workflow_paused": Rule("Resume it", "owner", WORKFLOW_PAGE),
     "owner_inactive": _admin("reactivate the owner's account or hand the workflow to someone else", "/admin/users"),
     "no_steps": _designer("add the first step"),
     "budget_cap_missing": _designer("set the workflow's dollar budget"),
@@ -320,7 +320,9 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "recipients_over_ceiling": _designer("lower the step's max to the instance limit"),
     "data_table_access": _designer("query only tables the owner may read"),
     "data_tables_unresolved": _designer("name tables that exist"),
+    "data_table_missing": _designer("pick the agent's tables from the catalog"),
     "binding_collection": _designer("point the binding at a collection the owner may read"),
+    "collection_files_are_tables": _designer("list the collection's tables under the agent step's data.tables"),
     "binding_person": _designer("point the binding at an active person"),
     "role_unresolved": _designer("point the binding at a role address that one active person holds"),
     "binding_artifact": _designer("point the binding at an artifact the owner can change"),
@@ -428,7 +430,13 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
         "The operator of this deployment has to run chat sandboxes on the docker provider (chat.provider in the "
         "instance configuration file, or AGNES_CHAT_PROVIDER in the server environment)"
     ),
-    "job_not_granted": _admin("grant the workflow its job with the command agnes workflow grant-job", None, False),
+    "job_not_granted": _admin(
+        "grant the workflow the job this version starts on its Settings tab, under Job grant (agnes workflow "
+        "grant-job); when another version is active, grant it together with activating this version, so the active "
+        "one keeps its job until then",
+        None,
+        False,
+    ),
     "job_not_found": _admin("deploy the app with the granted job, or grant a job the app declares", None, False),
     "app_not_runnable": _admin("start or deploy the app on its page in Admin, Apps", "/admin/apps", False),
     "job_params_invalid": _designer(
@@ -439,7 +447,8 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
         "set the job's schedule to manual in the app's agnes-config/jobs.json and deploy the app", None, False
     ),
     "service_account_changed": _admin(
-        "bind the app to its service account again, or grant the job again with the command agnes workflow grant-job",
+        "bind the app to its service account again, or grant the job again on the workflow's Settings tab, under "
+        "Job grant (agnes workflow grant-job)",
         None,
         False,
     ),

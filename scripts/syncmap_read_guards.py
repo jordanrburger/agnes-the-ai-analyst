@@ -47,6 +47,7 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "set_missing_embeddings",
         "has_missing_embeddings",
         "stored_models",
+        "drop_retired_vectors",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
@@ -91,6 +92,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
+            "src/search/collection_copy.py",
+            "src/search/collection_mirror.py",
             "src/knowledge_packaging.py",
             "connectors/sharepoint/",
             "app/api/admin_extraction.py",
@@ -139,8 +142,16 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "StoredReader.batch",
             ),
             *_pairs("src/sharepoint_access/typed_search.py", "candidate_ids"),
-            *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
-            *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),
+            *_pairs(
+                "src/repositories/file_corpora_pg.py",
+                "FileCorporaPgRepository.keep_folder_if_not_single",
+                "FileCorporaPgRepository.retire_if_empty",
+            ),
+            *_pairs(
+                "src/repositories/file_corpora.py",
+                "FileCorporaRepository.keep_folder_if_not_single",
+                "FileCorporaRepository.retire_if_empty",
+            ),
             *_pairs(
                 "src/repositories/corpus_files_pg.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesPgRepository"),

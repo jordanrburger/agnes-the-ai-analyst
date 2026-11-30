@@ -1,4 +1,4 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import {
   CodeBlock,
   CopyValue,
@@ -15,6 +15,8 @@ import { ProseHtml, type ServerSanitizedHtml } from '../../patterns/ProseView'
 import { compactNumber, videoEmbed } from './model'
 import type { InnerItemSummary, MarketplaceView, Telemetry } from './types'
 import { formatBytes } from '../../patterns/numberFormat'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const VIDEO_FRAME = { width: '100%', aspectRatio: '16 / 9', border: 0 } as const
 
@@ -33,7 +35,11 @@ function Video({ url }: { url: string }) {
     )
   if (embed.kind === 'file')
     return <video controls preload="metadata" src={embed.src} style={VIDEO_FRAME} />
-  return <Link href={embed.href}>Watch on external site</Link>
+  return (
+    <AppLink href={embed.href} external className={TEXT_LINK}>
+      Watch on external site
+    </AppLink>
+  )
 }
 
 function trendText(trend: number): string {

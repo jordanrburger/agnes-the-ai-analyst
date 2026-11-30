@@ -202,11 +202,11 @@ x402Network = softwareSystem "x402 merchants and discovery" "Merchants selling a
     tags "Vendor"
 }
 
-e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can run turns in." {
+clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
     tags "Vendor"
 }
 
-clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
+appleAssociatedDomains = softwareSystem "Apple associated domains CDN" "Fetches /.well-known/apple-app-site-association from the artifacts host without credentials, caches it and gives it to iPhones that have the app, so artifact links open in it." {
     tags "Vendor"
 }
 

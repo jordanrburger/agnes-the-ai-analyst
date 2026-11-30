@@ -371,9 +371,9 @@ async def password_login(
         raise HTTPException(status_code=401, detail="Invalid email or password")
     try:
         user, any_hash = _row_verifying_password(repo, email, body.password)
-    except Exception:
+    except Exception as exc:
         logger.exception("Unexpected error during password verification")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
     if user is None:
         # Same 401 whether the address is unknown, carries no hash at all
         # (external auth), or the password simply did not match — `any_hash`
@@ -1002,16 +1002,16 @@ async def password_change(
     ph = PasswordHasher()
     try:
         ph.verify(row["password_hash"], body.current_password)
-    except VerifyMismatchError:
+    except VerifyMismatchError as exc:
         # `invalid_password` — the same result literal `login_failed` uses
         # for a wrong credential (already classified "denied" in
         # src/audit_helpers.py) — not a new one; the action name
         # ("password_change_failed") already says which door this was.
         _audit(user["id"], "password_change_failed", result="invalid_password")
-        raise HTTPException(status_code=403, detail="Current password is incorrect")
-    except Exception:
+        raise HTTPException(status_code=403, detail="Current password is incorrect") from exc
+    except Exception as exc:
         logger.exception("Unexpected error verifying current password during change")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
     if password_too_short(body.new_password):
         raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)

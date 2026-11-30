@@ -21,8 +21,13 @@ SuperAdminStatus = Literal["off", "on", "misconfigured", "unsupported_backend"]
 SUPER_ADMIN_REQUIRED = "super_admin_required"
 TRANSCRIPT_ACCESS_REQUIRED = "transcript_access_required"
 AUDIT_LOG_ACCESS_REQUIRED = "audit_log_access_required"
+FULL_DATA_ACCESS_REQUIRED = "full_data_access_required"
 
-INTERNAL_DATA_RIGHTS: tuple[ResourceType, ...] = (ResourceType.TRANSCRIPT_ACCESS, ResourceType.AUDIT_LOG_ACCESS)
+INTERNAL_DATA_RIGHTS: tuple[ResourceType, ...] = (
+    ResourceType.TRANSCRIPT_ACCESS,
+    ResourceType.AUDIT_LOG_ACCESS,
+    ResourceType.FULL_DATA_ACCESS,
+)
 EVIDENCE_RIGHTS: tuple[ResourceType, ...] = (ResourceType.MEMORY_DOMAIN_CURATION,)
 
 _PROTECTED_GROUP_NAMES = frozenset(name.casefold() for name in (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP))
@@ -35,6 +40,7 @@ CONTENT_ADMIN_GROUP_DESCRIPTION = (
     "and server configuration is read-only"
 )
 _SUPER_ADMIN_MEMBERSHIP_SOURCES = frozenset({SUPER_ADMIN_MEMBERSHIP_SOURCE, "system_seed", "cli_break_glass"})
+_CHOSEN_MEMBERSHIP_SOURCES = frozenset({"admin", SUPER_ADMIN_MEMBERSHIP_SOURCE, "cli_break_glass"})
 _refusals_logged: set[str] = set()
 
 
@@ -89,10 +95,14 @@ def _is_narrowed(user_id: str) -> bool:
 
 
 def _user_row(user_id: str) -> dict | None:
+    from src import refresh_auth_cache
     from src.repositories import users_repo
     from src.request_memo import memoized
 
-    return memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    repo = users_repo()
+    return memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
 
 
 def _is_scheduler(row: dict) -> bool:
@@ -105,12 +115,16 @@ def _is_scheduler(row: dict) -> bool:
 
 
 def _super_admin_group_id() -> str | None:
+    from src import refresh_auth_cache
     from src.repositories import user_groups_repo
     from src.request_memo import memoized
 
+    repo = user_groups_repo()
     row = memoized(
         ("group_by_name", SYSTEM_SUPER_ADMIN_GROUP),
-        lambda: user_groups_repo().get_by_name(SYSTEM_SUPER_ADMIN_GROUP),
+        lambda: refresh_auth_cache.group_by_name(repo, SYSTEM_SUPER_ADMIN_GROUP),
+        tables=("user_group",),
+        on=repo,
     )
     return row["id"] if row and row.get("is_system") else None
 
@@ -119,12 +133,16 @@ def _is_super_admin_member(user_id: str) -> bool:
     group_id = _super_admin_group_id()
     if group_id is None:
         return False
+    from src import refresh_auth_cache
     from src.repositories import user_group_members_repo
     from src.request_memo import memoized
 
+    members = user_group_members_repo()
     memberships = memoized(
         ("group_meta", user_id),
-        lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id),
+        lambda: refresh_auth_cache.group_meta(members, user_id),
+        tables=("user_group",),
+        on=members,
     )
     return any(row["id"] == group_id and row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES for row in memberships)
 
@@ -170,6 +188,32 @@ def can_read_transcripts(user_id: str, conn: Any = None) -> bool:
 
 def can_read_audit_log(user_id: str, conn: Any = None) -> bool:
     return holds_right(user_id, ResourceType.AUDIT_LOG_ACCESS, conn)
+
+
+def holds_full_data_access(user_id: str, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return True
+    if _is_narrowed(user_id):
+        return False
+    return _holds_full_data_grant(user_id)
+
+
+def _holds_full_data_grant(user_id: str) -> bool:
+    from src.repositories import resource_grants_repo, user_group_members_repo
+    from src.request_memo import memoized
+
+    members = user_group_members_repo()
+    memberships = memoized(
+        ("group_meta", user_id),
+        lambda: members.list_groups_with_meta_for_user(user_id),
+        tables=("user_group",),
+        on=members,
+    )
+    group_ids = [row["id"] for row in memberships if row.get("source") in _CHOSEN_MEMBERSHIP_SOURCES]
+    if not group_ids:
+        return False
+    right = ResourceType.FULL_DATA_ACCESS.value
+    return resource_grants_repo().has_grant(group_ids, right, right, include_everyone=False)
 
 
 def is_protected_account(user_id: str, conn: Any = None) -> bool:
@@ -361,6 +405,25 @@ def refuse_protected_right_on_unit_group(group_id: str, resource_type: str) -> N
         )
 
 
+def refuse_full_data_access_on_unchosen_group(group_id: str, resource_type: str) -> None:
+    if resource_type != ResourceType.FULL_DATA_ACCESS.value:
+        return
+    from app.auth.group_write_policy import sync_managed_reason
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().get(group_id) or {}
+    members = user_group_members_repo().list_members_for_group(group_id)
+    if (
+        group.get("owner_id")
+        or sync_managed_reason(group) is not None
+        or any(row.get("source") not in _CHOSEN_MEMBERSHIP_SOURCES for row in members)
+    ):
+        raise unit_group_protected_right_refusal(
+            f"This group has members that something other than an admin adds, so it can't hold "
+            f"{_right_label(resource_type)}. Grant it to a group whose members you choose."
+        )
+
+
 def refuse_unit_group_holding_protected_right(group_id: str) -> None:
     from src.repositories import resource_grants_repo
 
@@ -424,11 +487,71 @@ def owned_by_another_person(owner_id: str | None, actor_id: str | None) -> bool:
     return row is not None and (row.get("kind") or HUMAN_KIND) == HUMAN_KIND
 
 
+def _admin_actor_id(user: Any) -> str | None:
+    if super_admin_mode() or not isinstance(user, dict) or not user.get("id"):
+        return None
+    from app.auth.elevation import admin_reach
+
+    return str(user["id"]) if admin_reach(user) else None
+
+
+def private_collection_ids_of_others(user: Any, rows: list[dict]) -> frozenset[str]:
+    actor_id = _admin_actor_id(user)
+    if actor_id is None:
+        return frozenset()
+    from app.services.library_sharing import share_group_ids_by_resource
+
+    shared = share_group_ids_by_resource("collection")
+    return frozenset(
+        row["id"] for row in rows if row["id"] not in shared and owned_by_another_person(row.get("created_by"), actor_id)
+    )
+
+
+def withheld_collection_ids(user: Any) -> frozenset[str]:
+    actor_id = _admin_actor_id(user)
+    if actor_id is None:
+        return frozenset()
+    from src.repositories import file_corpora_repo
+    from src.request_memo import memoized
+
+    return memoized(
+        ("withheld_private_collections", actor_id),
+        lambda: private_collection_ids_of_others(user, file_corpora_repo().list_all()),
+    )
+
+
+def admin_blocked_from_collection(user: Any, collection_id: str) -> bool:
+    actor_id = _admin_actor_id(user)
+    if actor_id is None:
+        return False
+    from src.repositories import file_corpora_repo
+
+    row = file_corpora_repo().get(collection_id)
+    if not row or not owned_by_another_person(row.get("created_by"), actor_id):
+        return False
+    from app.services.library_sharing import current_share_group_ids
+
+    return not current_share_group_ids("collection", collection_id)
+
+
 def admin_reaches_item(owner_id: str | None, actor_id: str, conn: Any = None) -> bool:
     return user_reaches_private_content(actor_id, conn) or not owned_by_another_person(owner_id, actor_id)
 
 
+def admin_blocked_from_resource(actor: Any, resource_type: str, resource_id: str) -> bool:
+    if resource_type == ResourceType.COLLECTION.value:
+        return admin_blocked_from_collection(actor, resource_id)
+    if resource_type == ResourceType.CORPUS_FILE.value:
+        from src.repositories import corpus_files_repo
+
+        row = corpus_files_repo().get(resource_id)
+        return bool(row) and admin_blocked_from_collection(actor, row["corpus_id"])
+    return False
+
+
 def guard_grant_on_owned_item(resource_type: str, resource_id: str, actor: Any, conn: Any = None) -> None:
+    if admin_blocked_from_resource(actor, resource_type, resource_id):
+        _refuse(SUPER_ADMIN_REQUIRED)
     if admin_reaches_private_content(actor, conn):
         return
     from app.services.library_sharing import SHAREABLE_TYPES, resolve_owner

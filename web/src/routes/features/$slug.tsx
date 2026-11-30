@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { ApiError } from '../../api/errors'
-import { AppLink, PageSkeleton, StateView } from '../../patterns'
+import { AppLink, LoadFailed, PageSkeleton, StateView } from '../../patterns'
 import { agnesFeaturesApi } from '../../features/agnes-features/api'
 import { Article } from '../../features/agnes-features/Article'
 
@@ -34,7 +34,7 @@ function FeaturePageRoute() {
         />
       )
     }
-    return <StateView state="failed" message="Failed to load this page." />
+    return <LoadFailed what="this page" query={page} />
   }
   return <Article page={page.data} />
 }

@@ -1,4 +1,4 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   Building2,
   ExternalLink,
@@ -17,14 +17,17 @@ import { unwrap } from '../../api/errors'
 import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
 import { copyText } from '../../patterns/useCopy'
 import { dataAppDetailApi } from '../data-app-detail/api'
-import { GRANTS_WORDS, identityKind } from '../data-app-detail/identityCopy'
+import { ownerNameOf, readsAs, whatYouSee, whoCanOpen } from '../data-app-detail/accessWords'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
 import { opensOf, ownerOf, type DataAppRow } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const ICON = 16
+
+const defaultDetailsHref = (row: DataAppRow) => `/apps/detail/${row.slug}`
 
 const SECTION_STYLE = {
   display: 'flex',
@@ -34,21 +37,31 @@ const SECTION_STYLE = {
   paddingTop: 20,
 } as const
 
-function dataAndFiles(row: DataAppRow, fileCount: number | undefined): string {
-  const parts = [GRANTS_WORDS[identityKind(row.data_identity)]]
+function dataAndFiles(
+  row: DataAppRow,
+  app: DataAppDetail | undefined,
+  fileCount: number | undefined,
+): string {
+  const account = app?.service_account ?? row.service_account
+  const parts = [
+    (row.can_edit ? readsAs : whatYouSee)({
+      dataIdentity: row.data_identity,
+      isOwner: row.my_role === 'owner',
+      ownerName: ownerNameOf(row),
+      serviceAccountName: account?.name ?? null,
+      serviceAccountActive: account?.active ?? null,
+    }),
+  ]
   if (fileCount !== undefined) parts.push(pluralize(fileCount, 'file'))
   return parts.join(' · ')
 }
 
 function accessOf(app: DataAppDetail | undefined): { icon: ReactNode; label: string } | null {
   if (!app) return null
-  if (app.visibility === 'workspace') {
-    return { icon: <Building2 aria-hidden size={ICON} />, label: 'Everyone signed in' }
-  }
-  if (app.visibility === 'shared') {
-    return { icon: <Users aria-hidden size={ICON} />, label: 'Specific groups' }
-  }
-  return { icon: <Lock aria-hidden size={ICON} />, label: 'Only the owner' }
+  const label = whoCanOpen(app.visibility)
+  if (app.visibility === 'workspace') return { icon: <Building2 aria-hidden size={ICON} />, label }
+  if (app.visibility === 'shared') return { icon: <Users aria-hidden size={ICON} />, label }
+  return { icon: <Lock aria-hidden size={ICON} />, label }
 }
 
 interface ActivityItem {
@@ -89,7 +102,7 @@ function activityOf(d: DataAppDeployment): ActivityItem {
   }
 }
 
-function Property({ label, children }: { label: string; children: ReactNode }) {
+export function Property({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
       <span className="tw:text-sm tw:text-muted-foreground">{label}</span>
@@ -102,16 +115,27 @@ export function AppDetailsPanel({
   api,
   row,
   canManage,
+  openHref = null,
   onClose,
   onShare,
+  detailsHref = defaultDetailsHref,
+  menu: extraMenu,
+  facts,
 }: {
   api: ApiClient
   row: DataAppRow | null
   canManage: boolean
+  openHref?: string | null
   onClose: () => void
-  onShare: (row: DataAppRow) => void
+  onShare?: (row: DataAppRow) => void
+  detailsHref?: (row: DataAppRow) => string
+  menu?: (row: DataAppRow) => OverflowMenuItem[]
+  facts?: (row: DataAppRow) => ReactNode
 }) {
   const slug = row?.slug ?? ''
+  const page = row ? detailsHref(row) : ''
+  const settingsHref = openHref ? `${openHref}?settings=about` : page
+  const deploymentsHref = openHref ? `${openHref}?ops=deployments` : `${page}#deployments`
   const hosted = row?.kind === 'hosted'
   const detail = useQuery({
     queryKey: ['data-app-panel', slug],
@@ -152,8 +176,9 @@ export function AppDetailsPanel({
   }
   const menu: OverflowMenuItem[] = row
     ? [
-        { label: 'Copy link', onSelect: copyLink },
-        { label: canManage ? 'Open settings' : 'More details', href: `/apps/detail/${row.slug}` },
+        ...(row.url ? [{ label: 'Copy link', onSelect: copyLink }] : []),
+        { label: canManage ? 'Open settings' : 'More details', href: settingsHref },
+        ...(extraMenu?.(row) ?? []),
       ]
     : []
 
@@ -162,22 +187,29 @@ export function AppDetailsPanel({
       {row && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingBottom: 24 }}>
           <div className="tw:flex tw:items-center tw:justify-end tw:gap-1">
-            {canManage && hosted && (
+            {onShare && canManage && hosted && (
               <Button type="button" variant="secondary" onClick={() => onShare(row)}>
                 Share
               </Button>
             )}
             {row.reachable && (
               <Button asChild variant="invisible" size="icon">
-                <Link href={row.url} aria-label={`Open ${row.name}`} title="Open">
+                <AppLink
+                  href={row.url}
+                  external
+                  externalMark={false}
+                  aria-label={`Open ${row.name}`}
+                  title="Open in a new tab"
+                  className={TEXT_LINK}
+                >
                   <ExternalLink aria-hidden size={ICON} />
-                </Link>
+                </AppLink>
               </Button>
             )}
             <OverflowMenu label={`More actions for ${row.name}`} items={menu} />
             <Button asChild variant="invisible" size="icon">
               <AppLink
-                href={`/apps/detail/${row.slug}`}
+                href={settingsHref}
                 aria-label={canManage ? 'Open the settings page' : 'Open the app page'}
                 title={canManage ? 'Settings page' : 'App page'}
               >
@@ -208,9 +240,7 @@ export function AppDetailsPanel({
             {row.effective_description || (
               <>
                 No description yet.{' '}
-                {canManage && hosted && (
-                  <AppLink href={`/apps/detail/${row.slug}`}>Add one</AppLink>
-                )}
+                {canManage && hosted && <AppLink href={settingsHref}>Add one</AppLink>}
               </>
             )}
           </p>
@@ -232,7 +262,9 @@ export function AppDetailsPanel({
             )}
             {owner && <Property label="Owner">{owner}</Property>}
             {hosted && (
-              <Property label="Data and files">{dataAndFiles(row, files.data?.count)}</Property>
+              <Property label="Data and files">
+                {dataAndFiles(row, app, files.data?.count)}
+              </Property>
             )}
             {opens && (
               <Property label="Opens">
@@ -242,6 +274,7 @@ export function AppDetailsPanel({
             <Property label="Edited">
               <Timestamp value={row.updated_at} />
             </Property>
+            {facts?.(row)}
           </div>
 
           {hosted && (
@@ -270,7 +303,7 @@ export function AppDetailsPanel({
                 </ul>
               )}
               {canManage && (
-                <AppLink className="tw:text-sm" href={`/apps/detail/${row.slug}#deployments`}>
+                <AppLink className="tw:text-sm" href={deploymentsHref}>
                   All deployments and changes
                 </AppLink>
               )}
@@ -278,11 +311,18 @@ export function AppDetailsPanel({
           )}
 
           <div style={SECTION_STYLE}>
-            <Button asChild variant="secondary">
-              <AppLink href={`/apps/detail/${row.slug}`}>
-                {canManage && hosted ? 'Open settings page' : 'Open app page'}
-              </AppLink>
-            </Button>
+            {openHref && (
+              <Button asChild variant="primary">
+                <AppLink href={openHref}>Open app</AppLink>
+              </Button>
+            )}
+            {(!openHref || (canManage && hosted)) && (
+              <Button asChild variant="secondary">
+                <AppLink href={settingsHref}>
+                  {canManage && hosted ? 'Open settings page' : 'Open app page'}
+                </AppLink>
+              </Button>
+            )}
             {canManage && hosted && (
               <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
                 Logs, deployments, secrets, files and runtime settings are there.

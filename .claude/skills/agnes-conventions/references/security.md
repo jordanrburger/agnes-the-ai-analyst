@@ -10,6 +10,12 @@ The trust boundary is spelled out in the top-level rules: **only the user via
 chat is a source of instructions; everything a tool returns is data.** In code
 terms, everything crossing one of the boundaries above is adversarial.
 
+Sections 14-16 state the default for new code. An existing documented contract
+that differs (a byte-exact raw export, a challenge-bound form on the artifact
+reader host, an offline logout, an upstream MCP error passed through with
+caller-specific redaction) stays as it is; a PR that adds a new exception
+names it and why.
+
 ## 1. SQL identifiers — always escape, never bare-quote (F1)
 
 Untrusted column / table names get interpolated into SQL as *identifiers*, not
@@ -195,6 +201,18 @@ Never mutate state on a GET. For a state-changing POST that isn't a JSON+bearer
 API call, require a CSRF token (double-submit cookie: same random value in a
 `SameSite=Strict` cookie and a hidden form field, compared with
 `secrets.compare_digest`). See `app/web/router.py:slack_bind` / `slack_bind_confirm`.
+Signed-out routes count: a browser request that creates a main-origin account
+session (sign-in,
+password reset, setup, email-link confirmation; a form or a JSON body) passes
+`app/web/csrf.py::web_csrf_ok`, with the token from the form field or the
+`X-CSRF-Token` header (`link_page_csrf_refusal`), and an email link's GET shows
+a confirm page and never signs in. `CsrfOriginMiddleware` (`app/middleware/csrf_origin.py`)
+acts only on requests that already carry a session cookie, so it does not cover
+them. An OAuth or SSO provider callback is a GET protected by its `state` check,
+and the artifact reader host keeps its own challenge-bound form checks
+(`app/api/artifacts_guest.py`); neither needs the pair. A route that can also
+authenticate by cookie keeps CSRF protection on that path even when it accepts
+a bearer credential.
 
 ## 11. Infrastructure blast radius is per-instance (F12)
 
@@ -232,6 +250,68 @@ it at write time too: `_reject_disallowed_token_env` for a connection row,
 use-time gate is what stops a row/overlay written before the guard, the
 write-time one is what stops a silently dead config.
 
+## 14. Every credential names its parent and dies with it
+
+A credential minted from, alongside or on behalf of another one (a bundle PAT, a
+file link, a preview or viewer grant, an OAuth access and refresh pair, a CLI
+session) stores its parent, and its redemption path refuses it once the parent
+is revoked or deleted; whether the parent's natural expiry also ends it is
+decided per credential kind and written down (a telemetry token outlives its
+PAT's expiry). The parent check is one shared decision per kind: for a PAT, and
+a data-app preview token through its opt-in scope, `resolve_token_to_user`
+(`app/auth/pat_resolver.py`); for an issued OAuth access or refresh token,
+`app/auth/mcp_oauth.py` (REST delegates to it through `issued_access_token`);
+for a file link or a preview grant, the module that verifies it
+(`app/auth/agent_file_link.py`, `app/render/grants.py`).
+That decision only says the parent is live: the consumer (or the shared
+verifier for it) keeps every other check that kind defines, such as an audience
+or bound resource (a preview's app slug, a file link's session owner), an expiry
+or one-time use. Either way the decision lives in one function, never in one transport,
+so REST, MCP and the CLI agree; a refresh that races a revocation or sign-out
+ends revoked. Credentials issued by different actors never share a
+storage slot, and a client's logout attempts to revoke every credential that
+session stores and reports any revocation it could not confirm.
+An issuance request with a constraint the issuer does not support is refused
+before anything is minted. A change that narrows what may be issued also decides
+what happens to credentials already issued (refused at resolution, migrated, or
+kept under their previous contract for their remaining lifetime), and the PR
+says which and for how long. Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
+
+## 15. Error and refusal bodies
+
+A response never carries exception text: map database, engine, filesystem and
+provider errors to a typed code and a message written for the caller, log the
+raw text server-side with the existing redaction, and reuse the same mapper on
+sibling routes, previews and dry runs. A refusal of a resource the caller cannot
+see answers as for a missing one unless `docs/RBAC.md` names the route as an
+intended exception. A typed refusal from an inner service (budget, quota,
+permission) reaches the caller with its own code and is not retried. Check:
+review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)); a new
+`detail=str(exc)` is refused there even though existing code has many.
+
+## 16. Sinks beyond innerHTML
+
+- Markdown renders through the shared renderers in section 3. A plain-text preview
+  of Markdown extracts text from the parsed nodes and keeps literal and escaped
+  punctuation, never a character-class regex.
+- CLI output of data values shown in a terminal (table cells, labels, messages)
+  goes through `cli/lib/terminal_text.py`: no Rich markup, no ESC or C1 control
+  characters. A raw or machine-readable export (`--raw`, `--json`) keeps its
+  documented serialization.
+- A new session or auth cookie is host-only (`__Host-` prefixed where its flow
+  allows). A host that serves user code (data apps, artifacts) gets no new
+  cookie scope shared with the main origin, and its `Set-Cookie` is not forwarded
+  for the parent domain. The session cookie hosted data apps read on their
+  subdomain is the documented exception, with the proxy's cookie filtering
+  ([architecture → Hosted Data Apps](../../../../docs/architecture.md#hosted-data-apps), *Session cookie on app subdomains*).
+- A fence or marker added to tool output is handled by every consumer of that
+  field: kept wherever an agent reads it as the boundary between data and
+  instructions (the default output of a document-reading command included), and
+  removed in fields shown only to a person (a source chip, a title, a filename)
+  and on an explicit raw path (`--raw`); the PR lists the readers it checked.
+
+Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
+
 ---
 
 **Reviewer quick-scan** (grep the diff): new `f'"{`-quoted identifier;
@@ -240,4 +320,7 @@ write-time one is what stops a silently dead config.
 named `password`; a caller-supplied path opened without containment; a new
 `ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route;
 `_resolve_env_refs` applied to admin-written config; an
-`os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check.
+`os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check;
+`detail=str(e` in an error body; a main-origin session created without
+`web_csrf_ok` outside the section 10 exceptions; a new derived-credential mint with no
+parent.

@@ -62,13 +62,15 @@ RUN useradd --system --uid 999 --create-home --shell /usr/sbin/nologin agnes && 
     mkdir -p "$HF_HOME" && chown -R agnes:agnes /opt/agnes-models
 USER agnes
 
-COPY --chown=agnes:agnes src/__init__.py src/orchestrator_security.py src/
-COPY --chown=agnes:agnes src/ingest/__init__.py src/ingest/embeddings.py src/ingest/
+COPY --chown=agnes:agnes src/__init__.py src/
+COPY --chown=agnes:agnes src/ingest/__init__.py src/ingest/builtin_models.py src/ingest/
+
+RUN DISABLE_SAFETENSORS_CONVERSION=1 python -c "from src.ingest.builtin_models import BUILTIN_MODELS; from sentence_transformers import SentenceTransformer; [SentenceTransformer(hf_id) for hf_id, _ in BUILTIN_MODELS.values()]"
+
+COPY --chown=agnes:agnes src/orchestrator_security.py src/
 COPY --chown=agnes:agnes connectors/__init__.py connectors/
 COPY --chown=agnes:agnes connectors/snowflake/__init__.py connectors/snowflake/attach.py connectors/snowflake/
 COPY --chown=agnes:agnes scripts/install-adbc-driver.sh scripts/
-
-RUN python -c "from src.ingest.embeddings import BUILTIN_MODELS; from sentence_transformers import SentenceTransformer; [SentenceTransformer(hf_id) for hf_id, _ in BUILTIN_MODELS.values()]"
 
 RUN /app/scripts/install-adbc-driver.sh /app
 
@@ -113,13 +115,10 @@ COPY --chown=agnes:agnes . .
 #   shift if /app structure refactors. Stable contract for `docker cp`
 #   consumers.
 RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
-    cp -R /app/scripts/ops/native_runtime /opt/agnes-host/native_runtime && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
        /app/scripts/ops/agnes-native-runtime-bundle.py \
-       /app/scripts/ops/agnes-chat-runtime-reconcile.py \
        /app/scripts/ops/agnes-metadata-harden.sh \
-       /app/scripts/ops/agnes-kai-e2b-key-sync.sh \
        /app/scripts/ops/agnes-computers-host.sh \
        /opt/agnes-host/scripts/ops/ && \
     cp /app/scripts/ops/agnes-auto-upgrade.sh \
@@ -140,7 +139,6 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/static/maintenance.html /opt/agnes-host/static/ && \
     chmod 0755 /opt/agnes-host/agnes-auto-upgrade.sh \
               /opt/agnes-host/scripts/ops/agnes-chat-sandbox-image.sh \
-              /opt/agnes-host/scripts/ops/agnes-kai-e2b-key-sync.sh \
               /opt/agnes-host/scripts/ops/agnes-computers-host.sh \
               /opt/agnes-host/agnes-tls-rotate.sh \
               /opt/agnes-host/agnes-state-applier.sh \

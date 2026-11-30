@@ -6,7 +6,7 @@ from src.artifacts.links import run_index_job
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
 
-pytestmark = pytest.mark.pg_only
+pytestmark = [pytest.mark.pg_only, pytest.mark.usefixtures("search_index_mirror_on")]
 
 
 @pytest.fixture(autouse=True)
@@ -298,7 +298,53 @@ def test_a_sweep_that_hits_its_limit_with_progress_chains(state_backend, seeded_
     chained = []
     monkeypatch.setattr("src.artifacts.links.enqueue_index", lambda *a, **k: chained.append(k))
     run_index_job({})
-    assert chained == [{"continuation": True}]
+    assert chained == [{"continuation": True, "rest_seconds": 0.0}]
+
+
+def test_a_sweep_on_the_built_in_model_rests_before_the_next_run_and_a_remote_model_does_not(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories import jobs_repo
+
+    builtin = EmbeddingsConfig(url="", model="m", dimensions=4, timeout_ms=300, batch=8)
+    remote = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    assert links._sweep_rest(builtin, 10.0) > 0
+    assert links._sweep_rest(remote, 10.0) == 0.0
+    assert links._sweep_rest(None, 10.0) == 0.0
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _create(c, me, "Doc", "body")
+    monkeypatch.setattr(links, "semantic_indexing", lambda: builtin)
+    monkeypatch.setattr(links, "_sweep_sections", lambda svc, config: (2, 0))
+    monkeypatch.setattr(links, "_sweep_rest", lambda config, busy: 600.0 if config is builtin else 0.0)
+
+    def pending() -> list[dict]:
+        return jobs_repo().list_by_idempotency_prefix(links.SWEEP_CONTINUATION_KEY + "_", statuses=["queued"])
+
+    jobs_repo().enqueue(
+        "artifacts-index",
+        {"links_backfill": True},
+        run_after=datetime.now(UTC) + timedelta(hours=1),
+        idempotency_key="artifacts-index:unrelated-retry",
+    )
+    before = len(pending())
+    assert run_index_job({})["continued"] is True
+    queued = pending()
+    assert len(queued) == before + 1
+    waits = [
+        j["run_after"]
+        for j in queued
+        if j.get("run_after") and j["run_after"] > datetime.now(UTC) + timedelta(seconds=300)
+    ]
+    assert len(waits) == 1
+
+    assert run_index_job({})["status"] == "resting"
+    assert len(pending()) == len(queued)
 
 
 def test_html_only_and_markdown_only_links_both_become_references(state_backend, seeded_app_both):
@@ -465,6 +511,7 @@ def test_better_search_matches_any_word_only_when_on(state_backend, seeded_app_b
 @pytest.fixture
 def model_server():
     import http.server
+    import json
     import threading
 
     from src.artifacts import search_models
@@ -476,8 +523,14 @@ def model_server():
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                seen.append({"path": self.path, "accept_encoding": self.headers.get("Accept-Encoding")})
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                try:
+                    inputs = json.loads(raw).get("input")
+                except ValueError:
+                    inputs = None
+                seen.append(
+                    {"path": self.path, "accept_encoding": self.headers.get("Accept-Encoding"), "input": inputs}
+                )
                 respond(self)
 
             def log_message(self, *args):
@@ -1646,6 +1699,10 @@ def test_a_failed_or_interrupted_index_run_keeps_the_previous_windows_and_the_ne
 
     working = links.embed
     monkeypatch.setattr(links, "embed", down)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET embedding = NULL WHERE artifact_id = :id"), {"id": aid}
+        )
     assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
     failed = _window_rows(aid)
     assert [(r["section_id"], r["text"]) for r in failed] == [(r["section_id"], r["text"]) for r in before]
@@ -1734,6 +1791,10 @@ def test_an_older_generation_a_lower_format_or_a_switched_off_search_never_repla
         return working(cfg, texts, **kw)
 
     monkeypatch.setattr(links, "embed", switched_off_while_embedding)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET embedding = NULL WHERE artifact_id = :id"), {"id": aid}
+        )
     links.index_artifact(_svc(), aid)
     assert [r["generation"] for r in _window_rows(aid)] == indexed
 
@@ -2056,7 +2117,7 @@ def test_a_failed_first_reindex_drops_windows_of_the_older_format(state_backend,
         conn.execute(
             sa.text(
                 "UPDATE artifact_search_sections SET origin = NULL, section_id = NULL, section_sha256 = NULL, "
-                "parser_version = NULL, page_version = 0, index_stamp = '2:legacy' WHERE artifact_id = :id"
+                "parser_version = NULL, page_version = 0, index_stamp = '2:legacy', embedding = NULL WHERE artifact_id = :id"
             ),
             {"id": aid},
         )
@@ -2073,3 +2134,126 @@ def test_a_failed_first_reindex_drops_windows_of_the_older_format(state_backend,
         ("", 0, "", 0, "2:")
     ]
     assert aid in sections.stale_ids(config.fingerprint, 10)
+
+
+def test_an_edit_embeds_only_the_changed_sections_and_keeps_the_rest_identical(
+    state_backend, seeded_app_both, pg_engine, monkeypatch, model_server
+):
+    _skip_unless_pg(state_backend)
+    import json
+
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+
+    def answer(handler):
+        asked = seen[-1]["input"]
+        body = json.dumps(
+            {
+                "data": [
+                    {"index": i, "embedding": [float(len(t) % 7), 1.0, 0.0, float(len(t) % 5)]}
+                    for i, t in enumerate(asked)
+                ]
+            }
+        ).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    url, seen = model_server(answer)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "127.0.0.1")
+    config = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=5000, batch=8)
+    monkeypatch.setattr(links, "semantic_indexing", lambda: config)
+    monkeypatch.setattr(links, "embeddings_config", lambda: config)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    def body(second: str) -> str:
+        return f"# Plan\n\nIntro.\n\n## Alpha\n\nalpha text\n\n## Beta\n\n{second}\n\n## Gamma\n\ngamma text\n"
+
+    pub = c.post("/api/artifacts", json={"markdown": body("beta text"), "title": "Plan"}, headers=me).json()
+    run_index_job({"artifact_id": pub["id"]})
+    assert len(seen[-1]["input"]) == 4
+    requests_before = len(seen)
+
+    def rows():
+        with pg_engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT ordinal, text, CAST(embedding AS text) FROM artifact_search_sections "
+                    "WHERE artifact_id = :id AND text <> '' ORDER BY ordinal"
+                ),
+                {"id": pub["id"]},
+            ).all()
+
+    before = rows()
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions", json={"markdown": body("beta changed"), "base_version": 1}, headers=me
+    )
+    assert r.status_code == 201, r.text
+    run_index_job({"artifact_id": pub["id"]})
+
+    assert len(seen) == requests_before + 1
+    assert len(seen[-1]["input"]) == 1 and "beta changed" in seen[-1]["input"][0]
+    after = rows()
+    assert [r[0] for r in after] == [r[0] for r in before]
+    assert [r[2] for r in after if "beta" not in r[1]] == [r[2] for r in before if "beta" not in r[1]]
+
+
+def test_stored_vectors_lose_the_endpoint_from_their_label_and_keep_their_model_and_revision(
+    state_backend, seeded_app_both, pg_engine
+):
+    _skip_unless_pg(state_backend)
+    import importlib
+
+    import sqlalchemy as sa
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    legacy = {
+        "BAAI/bge-m3|1024|builtin|": "BAAI/bge-m3|1024|",
+        "BAAI/bge-m3|1024|https://gpu.example:10000/embed/v1/embeddings|r2": "BAAI/bge-m3|1024|r2",
+        "BAAI/bge-m3|1024|r3": "BAAI/bge-m3|1024|r3",
+        "BAAI/bge-m3|1024|builtin|r2|mean": "BAAI/bge-m3|1024|r2|mean",
+        "BAAI/bge-m3|1024|r4|mean": "BAAI/bge-m3|1024|r4|mean",
+    }
+    ids = {}
+    for old in legacy:
+        pub = _create(c, me, f"Wombat {len(ids)}")
+        ids[old] = pub["id"]
+        _home_row(pg_engine, pub["id"], old, "")
+
+    migration = importlib.import_module("migrations.versions.0681_search_fp_no_endpoint")
+    with pg_engine.begin() as conn:
+        conn.execute(migration.DROP_ENDPOINT)
+        stored = {
+            row[0]: row[1]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT artifact_id, model_fingerprint FROM artifact_search_sections WHERE artifact_id = ANY(:ids)"
+                ),
+                {"ids": list(ids.values())},
+            )
+        }
+    assert {old: stored[artifact_id] for old, artifact_id in ids.items()} == legacy
+
+    with pg_engine.begin() as conn:
+        conn.execute(migration.DROP_ENDPOINT)
+        conn.execute(migration.RESTORE_BUILTIN)
+        restored = {
+            row[0]: row[1]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT artifact_id, model_fingerprint FROM artifact_search_sections WHERE artifact_id = ANY(:ids)"
+                ),
+                {"ids": list(ids.values())},
+            )
+        }
+    assert {restored[artifact_id] for artifact_id in ids.values()} == {
+        "BAAI/bge-m3|1024|builtin|",
+        "BAAI/bge-m3|1024|builtin|r2",
+        "BAAI/bge-m3|1024|builtin|r3",
+        "BAAI/bge-m3|1024|builtin|r2|mean",
+        "BAAI/bge-m3|1024|builtin|r4|mean",
+    }

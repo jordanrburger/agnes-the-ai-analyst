@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Any
 
 
@@ -107,7 +106,6 @@ def _manifest_domains(world: MemoryWorld, user_id: str) -> list[dict]:
 
 
 def consumer_texts(world: MemoryWorld, user_id: str) -> dict[str, str]:
-    from app.api.kai import _session_memory_members
     from app.chat.memory_rules import render_memory_rule_files
 
     email = f"{user_id}@example.com"
@@ -118,11 +116,7 @@ def consumer_texts(world: MemoryWorld, user_id: str) -> dict[str, str]:
         f"{i.get('title')}\n{i.get('content')}" for i in [*payload["mandatory"], *payload["approved"]]
     )
     sandbox = render_memory_rule_files(email) or {}
-    owner = world.add_user(user_id)
-    session = SimpleNamespace(
-        id=f"chat-{user_id}", user_email=email, agent_id=None, started_at=None
-    )
-    engine = _session_memory_members(session, None, owner)
+    world.add_user(user_id)
     bodies = []
     for entry in _manifest_domains(world, user_id):
         body = world.client.get("/api/memory/bundle", params={"domain": entry["slug"]}, headers=world.headers(user_id))
@@ -131,7 +125,6 @@ def consumer_texts(world: MemoryWorld, user_id: str) -> dict[str, str]:
     return {
         "bundle": bundle_text,
         "sandbox": "\n".join(sandbox.values()),
-        "engine": "\n".join(v.decode("utf-8") for v in engine.values()),
         "domains": "\n".join(bodies),
     }
 

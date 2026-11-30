@@ -19,7 +19,7 @@ export function TransferDialog({
   const [confirmed, setConfirmed] = useState(false)
   const needsConfirmation = app.data_identity === 'owner'
   const run = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: () => transfer(email.trim(), confirmed),
     onSuccess: onDone,
   })

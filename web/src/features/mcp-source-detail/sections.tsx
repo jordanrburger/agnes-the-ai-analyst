@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Badge, Button, Switch } from '@keboola/design'
 import { SettingRow } from '../../patterns/SettingRow'
 import {
+  CopyValue,
   EditableRows,
   FactList,
   IndexBody,
@@ -173,7 +174,12 @@ export interface SourceSectionsContext {
   oauth: {
     registering: boolean
     onRegister: () => void
-    manual: { open: boolean; generation: number; values: FormValues }
+    manual: {
+      open: boolean
+      generation: number
+      values: FormValues
+      agentRedirectUri: string | null
+    }
     onOpenManual: () => void
     onSaveManual: (values: FormValues) => Promise<unknown>
   }
@@ -323,10 +329,26 @@ function coverageSection(source: MCPSourceDetail): DetailSection {
 const OAUTH_DESCRIPTION =
   'Register an OAuth client for this source’s authorization server before any analyst can connect their own account. Auto-discovery (RFC 9728 + RFC 8414 + dynamic client registration) works for most servers; use manual entry for one that doesn’t support DCR.'
 
+function agentClientIntro(redirectUri: string): ReactNode {
+  return (
+    <>
+      <Muted>
+        Google’s MCP servers accept only a client marked “Use this client for an AI-powered agent”.
+        In Google Cloud, create a Web application client with that option on, separate from the
+        client people sign in to this instance with, give it the redirect URL below and enable the
+        service’s MCP API in the same project.
+      </Muted>
+      <CopyValue label="Redirect URL to give the app" value={redirectUri} />
+    </>
+  )
+}
+
 function manualOAuthSection(ctx: SourceSectionsContext): FormSection {
+  const { agentRedirectUri } = ctx.oauth.manual
   return {
     id: `oauth-manual-${ctx.oauth.manual.generation}`,
     title: 'Manual OAuth client',
+    ...(agentRedirectUri !== null ? { intro: agentClientIntro(agentRedirectUri) } : {}),
     fields: [
       {
         kind: 'text',
@@ -400,21 +422,26 @@ function oauthSection(source: MCPSourceDetail, ctx: SourceSectionsContext): Deta
     body: (
       <>
         <Muted>{OAUTH_DESCRIPTION}</Muted>
+        {client?.google_sign_in_client && (
+          <Note
+            tone="warn"
+            heading="Google refuses this sign-in client"
+            actions={
+              ctx.oauth.manual.open
+                ? undefined
+                : [{ label: 'Enter manually instead', onClick: ctx.oauth.onOpenManual }]
+            }
+          >
+            This source uses the instance’s Google sign-in app, and Google’s MCP servers accept only
+            a client marked “Use this client for an AI-powered agent”. Enter a separate client with
+            that option on; people then connect again.
+          </Note>
+        )}
         {client && (
           <FactList
             facts={[
               { label: 'Issuer', value: <code>{client.issuer || '—'}</code> },
-              {
-                label: 'Client ID',
-                value: client.google_sign_in_client ? (
-                  <>
-                    <code>{client.client_id}</code> (this instance’s Google sign-in app: add the
-                    redirect URL to it in Google Cloud)
-                  </>
-                ) : (
-                  <code>{client.client_id}</code>
-                ),
-              },
+              { label: 'Client ID', value: <code>{client.client_id}</code> },
               { label: 'Client secret', value: oauthClientSecretText(client.has_client_secret) },
               { label: 'Redirect URL', value: <code>{client.redirect_uri || '—'}</code> },
             ]}
@@ -606,7 +633,7 @@ const TOOL_COLUMNS: Column<MCPToolSummary>[] = [
         {!t.enabled && (
           <span title={DISABLED_TITLE}>
             {' '}
-            <StatusMark tone="stopped" label="Disabled" />
+            <StatusMark tone="unavailable" label="Disabled" quiet />
           </span>
         )}
       </>

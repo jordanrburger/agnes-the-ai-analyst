@@ -6,9 +6,17 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { FactList, PersonAvatar, Timestamp, ViewerPage, type Fact } from '../../patterns'
+import {
+  FactList,
+  LoadFailed,
+  PersonAvatar,
+  Timestamp,
+  ViewerPage,
+  type Fact,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { artifactAccessApi, KEYS } from './api'
+import { CUT_LINK_HINT } from './cutLink'
 
 type AccessContext = components['schemas']['AccessRequestContext']
 type Mine = components['schemas']['AccessRequestMine']
@@ -284,21 +292,26 @@ export function AccessRequestPage({ client, share, email, brand }: AccessRequest
         size="page"
         titleAs="h1"
         title="Request access"
-        message="This page could not be found."
+        message={
+          share === ''
+            ? 'This page could not be found.'
+            : `This page could not be found. ${CUT_LINK_HINT}`
+        }
       />
     )
   }
   if (query.isPending || (readerUrl && !looped)) {
     return <StateView state="loading" message="Loading…" />
   }
-  if (query.isError || query.data.state === 'has_access') {
+  if (query.isError) return <LoadFailed what="this page" query={query} size="page" />
+  if (query.data.state === 'has_access') {
     return (
       <StateView
-        state="failed"
+        state="blocked"
         size="page"
         titleAs="h1"
         title="Request access"
-        message="Could not load this page. Try again."
+        message="You already have access, but opening the artifact brought you back here. Open it again from its link in a minute."
       />
     )
   }

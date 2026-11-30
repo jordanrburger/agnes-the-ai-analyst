@@ -546,17 +546,22 @@ def test_background_job_completed_via_worker_handler(env, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_worker_handler_concurrency_cap_hit_raises_with_recognizable_prefix(env, monkeypatch):
+@pytest.mark.parametrize("after_persist", [False, True], ids=["at_create", "after_persist"])
+def test_worker_handler_concurrency_cap_hit_raises_with_recognizable_prefix(env, monkeypatch, after_persist):
     """`_run_agent_response` must not let a `ConcurrencyCapHit` from
     `run_one_shot`'s `create_session()` call fail the job with a raw
     traceback — it re-raises with `CONCURRENCY_CAP_ERROR_PREFIX` so
     `app/api/agent_runtime.py::_serialize_job` can surface a structured
-    `{"code": "concurrency_cap", ...}` for `GET /api/v1/jobs/{id}`."""
+    `{"code": "concurrency_cap", ...}` for `GET /api/v1/jobs/{id}`. The
+    same holds when the cap is hit after the prompt row was persisted."""
     from app.chat import headless
-    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.manager import ConcurrencyCapHit, UserMessagePersistedButUndelivered
 
     async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
-        raise ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
+        cap = ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
+        if not after_persist:
+            raise cap
+        raise UserMessagePersistedButUndelivered("msg-1", None) from cap
 
     monkeypatch.setattr(headless, "run_one_shot", _boom)
 

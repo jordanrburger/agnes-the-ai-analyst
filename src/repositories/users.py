@@ -1,9 +1,11 @@
 """Repository for user management."""
 
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
+from src.request_memo import ends_memoized_reads
 
 # The report projects these columns and no others. `users` also carries
 # `password_hash`, `setup_token` and `reset_token`: a `SELECT *` here would put
@@ -24,6 +26,7 @@ DUPLICATE_REPORT_COLUMNS = (
     "last_pull_at",
 )
 
+_DELETE_LOCK = threading.Lock()
 _DUPLICATE_SELECT = ", ".join(DUPLICATE_REPORT_COLUMNS) + ", (password_hash IS NOT NULL) AS has_password"
 
 # The fold that decides what counts as "the same address" is done in Python, not
@@ -274,6 +277,7 @@ class UserRepository:
         rows = self.conn.execute("SELECT * FROM users WHERE slack_user_id = ? LIMIT 2", [slack_user_id]).fetchall()
         return self._row_to_dict(rows[0]) if len(rows) == 1 else None
 
+    @ends_memoized_reads
     def rebind_slack_user_id(self, id: str, slack_user_id: str) -> None:
         now = datetime.now(UTC)
         self.conn.execute(
@@ -420,6 +424,7 @@ class UserRepository:
         sql += " LIMIT 1"
         return self.conn.execute(sql, params).fetchone() is not None
 
+    @ends_memoized_reads
     def create(
         self,
         id: str,
@@ -448,6 +453,7 @@ class UserRepository:
             [id, email, name, password_hash, must_change_password, now, now],
         )
 
+    @ends_memoized_reads
     def update(self, id: str, **kwargs) -> None:
         # Group membership is materialized in `user_group_members`; writers
         # there go through `UserGroupMembersRepository` instead of `update`.
@@ -484,6 +490,7 @@ class UserRepository:
         values = list(updates.values()) + [id]
         self.conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", values)
 
+    @ends_memoized_reads
     def consume_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
         """Atomically consume a password-reset token: stamp it with ``consume_id``
         iff it is the valid, unexpired token for an active ``email`` (matched
@@ -528,12 +535,15 @@ class UserRepository:
         ).fetchone()
         return row[0] if row else None
 
+    @ends_memoized_reads
     def issue_admin_reset_token(self, user_id: str, token: str, created: datetime) -> None:
         self.update(user_id, reset_token=token, reset_token_created=created)
 
+    @ends_memoized_reads
     def consume_password_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
         return self.consume_reset_token(email=email, token=token, cutoff=cutoff, consume_id=consume_id) or None
 
+    @ends_memoized_reads
     def consume_setup_token(
         self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
     ) -> str | None:
@@ -568,6 +578,7 @@ class UserRepository:
         result = self.conn.execute(sql).fetchone()
         return int(result[0]) if result else 0
 
+    @ends_memoized_reads
     def update_display_name(self, user_id: str, name: str) -> None:
         """Persist a user-supplied display name for *user_id*.
 
@@ -586,6 +597,7 @@ class UserRepository:
             [name, now, user_id],
         )
 
+    @ends_memoized_reads
     def revoke_sessions(self, user_id: str) -> None:
         """Documented no-op on DuckDB (A3 ratchet — see
         ``migrations/versions/0082_session_revoked_before.py``).
@@ -599,6 +611,7 @@ class UserRepository:
         ``LlmUsageRepository.insert_batch``'s ``caller_user_id`` no-op."""
         return None
 
+    @ends_memoized_reads
     def mark_system_identity(self, user_id: str) -> None:
         """No-op sibling of ``UsersPgRepository.mark_system_identity``.
 
@@ -611,17 +624,33 @@ class UserRepository:
         """
         return None
 
+    @ends_memoized_reads
     def delete(self, user_id: str) -> None:
         """Delete user + cascade their group memberships."""
-        self.conn.execute(
-            "DELETE FROM user_group_members WHERE user_id = ?",
-            [user_id],
-        )
-        self.conn.execute(
-            "UPDATE personal_access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
-            [datetime.now(UTC), user_id],
-        )
-        self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
+        now = datetime.now(UTC)
+        with _DELETE_LOCK:
+            self.conn.execute("BEGIN TRANSACTION")
+            try:
+                self.conn.execute("DELETE FROM user_group_members WHERE user_id = ?", [user_id])
+                self.conn.execute(
+                    "UPDATE personal_access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                    [now, user_id],
+                )
+                self.conn.execute(
+                    "UPDATE oauth_access_tokens SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL",
+                    [now, user_id],
+                )
+                self.conn.execute(
+                    "UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL",
+                    [now, user_id],
+                )
+                self.conn.execute("DELETE FROM mcp_user_oauth_tokens WHERE user_id = ?", [user_id])
+                self.conn.execute("DELETE FROM mcp_user_secrets WHERE user_id = ?", [user_id])
+                self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+            self.conn.execute("COMMIT")
 
     # -----------------------------------------------------------------
     # Service accounts (issue #1534) — PG-only (A3 ratchet). DuckDB's
@@ -633,6 +662,7 @@ class UserRepository:
     # unhandled crash.
     # -----------------------------------------------------------------
 
+    @ends_memoized_reads
     def create_service_account(
         self,
         id: str,
@@ -647,11 +677,13 @@ class UserRepository:
 
         raise RequiresPostgresBackend("service_accounts")
 
+    @ends_memoized_reads
     def set_service_account_profile(self, user_id: str, owner_group_id: str | None, purpose: str | None) -> None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")
 
+    @ends_memoized_reads
     def set_service_account_job_scopes(self, user_id: str, job_scopes: list[str]) -> None:
         from src.repositories import RequiresPostgresBackend
 
@@ -672,6 +704,7 @@ class UserRepository:
     # Postgres schema (migration 0154_artifacts_live_data), and a service
     # account cannot exist on this backend in the first place.
 
+    @ends_memoized_reads
     def set_artifact_audience(self, user_id: str, group_ids: list[str] | None) -> None:
         from src.repositories import RequiresPostgresBackend
 

@@ -5,10 +5,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.api.access import _reject_reserved_name
+from app.api.access import _reject_reserved_name, _reject_taken_name
 from app.api.directory import require_directory
 from app.api.people_gate import require_people
 from app.auth.access import require_admin
+from app.auth.group_names import GROUP_NAME_MAX_LENGTH
 from app.auth.super_admin import guard_membership_change, refuse_unit_group_holding_protected_right
 from src.audit_helpers import log_safe
 from src.directory import unit_groups
@@ -57,7 +58,7 @@ class UnitGroupPreview(BaseModel):
 
 
 class CreateUnitGroupRequest(UnitGroupPreviewRequest):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=GROUP_NAME_MAX_LENGTH)
     description: str | None = None
 
 
@@ -184,8 +185,7 @@ def create_unit_group(body: CreateUnitGroupRequest, user: dict = Depends(require
     if not name:
         raise HTTPException(status_code=400, detail="Group name is required")
     _reject_reserved_name(name)
-    if user_groups_repo().get_by_name(name):
-        raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
+    _reject_taken_name(name)
     unit_path = list(body.unit_path)
     preview = _preview(unit_path, body.include_below)
     _require_known_unit(preview)

@@ -88,11 +88,11 @@ def _validate_type(value: str) -> ResourceType:
     (design D1 — they keep their own resolver)."""
     try:
         rt = ResourceType(value)
-    except ValueError:
+    except ValueError as exc:
         raise HTTPException(
             status_code=400,
             detail=f"unknown_resource_type:{value}",
-        )
+        ) from exc
     if rt not in (ResourceType.DATA_PACKAGE, ResourceType.MEMORY_DOMAIN):
         raise HTTPException(
             status_code=400,
@@ -367,6 +367,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
         collection_visibility,
         owner_label_for,
     )
+    from src.collection_kinds import collection_is_file
     from src.repositories import corpus_files_repo, file_corpora_repo, user_stack_subscriptions_repo
 
     uid = user["id"]
@@ -392,7 +393,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
         files = []
     file_count = len(files)
     first_file = None
-    if file_count == 1:
+    if collection_is_file(col, file_count):
         f0 = files[0]
         turn_marks.note_files([f0.get("id")])
         first_file = {

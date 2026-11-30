@@ -74,6 +74,8 @@ MAX_CONCAT_CHARS = 2000
 MAX_DAYS_AGO = 36_500
 MAX_PAGE_START = 1_000_000
 FETCH_COLUMN_TYPES = ("VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON")
+MAX_DECIMAL_PRECISION = 38
+DECIMAL_TYPE_RE = re.compile(r"^DECIMAL\(([1-9]\d?),(0|[1-9]\d?)\)$")
 RELATIVE_DATE = "$relative_date"
 CONCAT = "$concat"
 SOURCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
@@ -911,6 +913,20 @@ def _key_column_error(key_column: Any, names: set[str]) -> str | None:
     return None
 
 
+def decimal_type(column_type: Any) -> tuple[int, int] | None:
+    match = DECIMAL_TYPE_RE.fullmatch(column_type) if isinstance(column_type, str) else None
+    if match is None:
+        return None
+    precision, scale = int(match[1]), int(match[2])
+    if precision > MAX_DECIMAL_PRECISION or scale > precision:
+        return None
+    return precision, scale
+
+
+def is_fetch_column_type(column_type: Any) -> bool:
+    return (isinstance(column_type, str) and column_type in FETCH_COLUMN_TYPES) or decimal_type(column_type) is not None
+
+
 def _column_error(column: Any) -> str | None:
     if not isinstance(column, dict):
         return "each column must be an object with name, path and type"
@@ -923,8 +939,11 @@ def _column_error(column: Any) -> str | None:
     path = column.get("path")
     if not isinstance(path, str) or not PATH_RE.fullmatch(path):
         return f"column {name} needs a path: the dotted path to its value inside a row, such as user.login"
-    if column.get("type") not in FETCH_COLUMN_TYPES:
-        return f"column {name} type must be one of {', '.join(FETCH_COLUMN_TYPES)}"
+    if not is_fetch_column_type(column.get("type")):
+        return (
+            f"column {name} type must be one of {', '.join(FETCH_COLUMN_TYPES)}, or DECIMAL(p,s) "
+            f"with 1 <= p <= {MAX_DECIMAL_PRECISION} and 0 <= s <= p, written without spaces"
+        )
     if "required" in column and not isinstance(column["required"], bool):
         return f"column {name} required must be true or false"
     return None

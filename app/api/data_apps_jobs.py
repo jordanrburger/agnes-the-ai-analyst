@@ -32,6 +32,15 @@ _RUN_ID = re.compile(r"[0-9a-f]{32}")
 RunStatus = Literal["running", "succeeded", "failed", "timed_out", "lost"]
 
 
+class DataAppJobRunWorkflowOut(BaseModel):
+    """The workflow run that started a job run."""
+
+    artifact_id: str
+    title: str
+    run_id: str
+    url: str = Field(description="The workflow's page, opened on that run.")
+
+
 class DataAppJobRunOut(BaseModel):
     """One run of an App job: a one-off container started from the app's deployed code."""
 
@@ -51,6 +60,14 @@ class DataAppJobRunOut(BaseModel):
         "or `workflow:instance:<owner_id>:<run_id>` for a live service workflow."
     )
     triggered_by_email: str | None = Field(default=None, description="The email of the person who started it.")
+    started_by: str = Field(
+        default="",
+        description="Who started it, in words: `The schedule`, the person's email, `Workflow <name>` when you may "
+        "open that workflow's run, otherwise `A workflow`.",
+    )
+    started_by_workflow: DataAppJobRunWorkflowOut | None = Field(
+        default=None, description="The workflow run that started it, only when you may open it."
+    )
     deployment_id: str | None = Field(default=None, description="The deployment whose code and jobs file it ran.")
     timeout_s: int = Field(description="How long the run may take before it is stopped, in seconds.")
     params: dict[str, Any] = Field(
@@ -166,7 +183,7 @@ async def list_data_app_jobs(slug: str, user: dict = Depends(get_current_user)):
     schedule is marked `applies_after_publish` and the draft's jobs are never scheduled.
     """
     row = _editable_row(slug, user)
-    return await run_in_threadpool(jobs_service.jobs_payload, row)
+    return await run_in_threadpool(jobs_service.jobs_payload, row, user)
 
 
 @router.post(
@@ -282,7 +299,9 @@ async def list_data_app_job_runs(
     await run_in_threadpool(_job_or_404, row, name)
     if cursor is not None and not _RUN_ID.fullmatch(cursor):
         raise HTTPException(status_code=422, detail="invalid_cursor")
-    return await run_in_threadpool(lambda: jobs_service.runs_payload(row, name, limit=limit, cursor=cursor))
+    return await run_in_threadpool(
+        lambda: jobs_service.runs_payload(row, name, limit=limit, cursor=cursor, viewer=user)
+    )
 
 
 @router.get("/{slug}/jobs/{name}/runs/{run_id}", response_model=DataAppJobRunDetailOut)
@@ -292,7 +311,7 @@ async def get_data_app_job_run(slug: str, name: str, run_id: str, user: dict = D
     The app's owner, its Collaborators and admins.
     """
     row = _editable_row(slug, user)
-    run = await run_in_threadpool(jobs_service.run_detail, row, name, run_id)
+    run = await run_in_threadpool(jobs_service.run_detail, row, name, run_id, user)
     if run is None:
         raise HTTPException(status_code=404, detail="data_app_job_run_not_found")
     return run

@@ -275,6 +275,14 @@ def test_a_paused_workflow_records_the_delivery_as_ignored_and_nothing_runs_afte
     assert _webhook_runs(aid) == []
     assert _admit(aid, "sha256:q")["outcome"] == "accepted"
 
+    from src.repositories import users_repo
+
+    users_repo().update(id=OWNER, active=False)
+    assert _admit(aid, "sha256:r")["outcome"] == "ignored"
+    assert len(_webhook_runs(aid)) == 1
+    users_repo().update(id=OWNER, active=True)
+    assert _admit(aid, "sha256:s")["outcome"] == "accepted"
+
 
 def test_a_handover_removes_the_trigger_and_the_old_owner_can_no_longer_arm(svc, switch, pg_engine):
     from src.workflows import lifecycle

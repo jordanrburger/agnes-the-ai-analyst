@@ -235,12 +235,25 @@ def artifact_rights(user_id: str, artifact_id: str, required: str = "manage") ->
     return _OK
 
 
+def owned_agent(owner_user_id: str, ref: str, *, include_managed: bool = False) -> dict[str, Any] | None:
+    from src.repositories import agents_repo
+
+    repo = agents_repo()
+    agent = repo.get_by_slug(owner_user_id, ref, include_managed=include_managed)
+    if agent is not None:
+        return agent
+    found = repo.get_by_id(ref, include_managed=include_managed)
+    if found is None or found.get("deleted_at") is not None or str(found.get("owner_user_id")) != str(owner_user_id):
+        return None
+    return found
+
+
 def agent_rights(
     owner_user_id: str, slug: str, *, allow_managed: bool = False
 ) -> tuple[RightsResult, dict[str, Any] | None]:
-    from src.repositories import agent_pauses_repo, agents_repo
+    from src.repositories import agent_pauses_repo
 
-    agent = agents_repo().get_by_slug(owner_user_id, slug, include_managed=allow_managed)
+    agent = owned_agent(owner_user_id, slug, include_managed=allow_managed)
     if agent is None:
         return RightsResult(False, "agent_missing", f"no agent {slug!r} exists for this owner"), None
     if str(agent.get("status") or "draft") != "ready":
@@ -252,9 +265,8 @@ def agent_rights(
 
 def agent_tool_gap(owner_user_id: str, slug: str, tool_id: str) -> str | None:
     from app.api.mcp_policy import agent_tool_policy
-    from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_slug(owner_user_id, slug)
+    agent = owned_agent(owner_user_id, slug)
     if agent is None:
         return None
     if agent.get("is_default"):

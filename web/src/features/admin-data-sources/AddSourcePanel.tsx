@@ -7,6 +7,7 @@ import {
   ChoiceList,
   FactList,
   LogoOrMonogram,
+  LoadFailed,
   Note,
   PanelSteps,
   StateView,
@@ -180,11 +181,9 @@ export interface AddSourcePanelProps {
   sources: readonly DataSource[]
   initial: Choice
   brand: string
-  uploadsShared: boolean
   fromPackageBuilder: boolean
   onSharePoint: () => void
   onClaudeEnterprise: () => void
-  claudeEnterprise: boolean
 }
 
 interface RegisterItem {
@@ -244,7 +243,7 @@ function tablesCount(source: DataSource | undefined): string {
   return pluralize(n, 'table')
 }
 
-function GuideCsv({ brand, uploadsShared }: { brand: string; uploadsShared: boolean }) {
+function GuideCsv({ brand }: { brand: string }) {
   return (
     <>
       <p>
@@ -252,9 +251,8 @@ function GuideCsv({ brand, uploadsShared }: { brand: string; uploadsShared: bool
         query. PDFs and other documents become searchable for your agents.
       </p>
       <p>
-        {uploadsShared
-          ? 'This instance shares admin uploads with Everyone as soon as they land. You can also add the table to a data package.'
-          : 'It starts private to you. When the upload finishes, the Library highlights it: open it to share it, or add the table to a data package to reach everyone the package is shared with.'}
+        It starts private to you. When the upload finishes, the Library highlights it: open it to
+        share it, or add the table to a data package to reach everyone the package is shared with.
       </p>
       <p>
         If the file is an export from a system you can connect, connect that system instead, so the
@@ -376,11 +374,9 @@ export function AddSourcePanel({
   sources,
   initial,
   brand,
-  uploadsShared,
   fromPackageBuilder,
   onSharePoint,
   onClaudeEnterprise,
-  claudeEnterprise,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -1129,29 +1125,24 @@ export function AddSourcePanel({
         </p>
       ),
     },
-    ...(claudeEnterprise
-      ? [
-          {
-            value: 'claude_enterprise' as Choice,
-            title: 'Claude Enterprise',
-            description: 'Token usage and activity per person',
-            leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
-            detail: (
-              <p>
-                Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue
-                to connect the key and create a data package where each person sees only their own
-                rows.
-              </p>
-            ),
-          },
-        ]
-      : []),
+    {
+      value: 'claude_enterprise' as Choice,
+      title: 'Claude Enterprise',
+      description: 'Token usage and activity per person',
+      leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
+      detail: (
+        <p>
+          Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue to
+          connect the key and create a data package where each person sees only their own rows.
+        </p>
+      ),
+    },
     {
       value: 'csv' as Choice,
       title: 'CSV / files',
       description: 'Upload a file, nothing to connect',
       leading: <LogoOrMonogram name="Files" seed="local" size={24} />,
-      detail: <GuideCsv brand={brand} uploadsShared={uploadsShared} />,
+      detail: <GuideCsv brand={brand} />,
     },
     {
       value: 'jira' as Choice,
@@ -1180,11 +1171,7 @@ export function AddSourcePanel({
         {projects.isPending && (
           <StateView state="loading" message="Loading your Keboola projects…" />
         )}
-        {projects.isError && (
-          <Note tone="warn">
-            Could not load your Keboola projects, so adding tables to one is not offered right now.
-          </Note>
-        )}
+        {projects.isError && <LoadFailed what="your Keboola projects" query={projects} />}
         {tokenless > 0 && (
           <Note tone="neutral">
             {browsable.length === 0
@@ -1304,7 +1291,7 @@ export function AddSourcePanel({
               rowExtra={rowExtra}
             />
           ) : (
-            <StateView state="failed" message="Connect a project first." />
+            <StateView state="empty" message="Go back and connect a project first." />
           )}
         </>
       ),
@@ -1380,7 +1367,7 @@ export function AddSourcePanel({
         }}
       />
     ) : (
-      <StateView state="failed" message="Register tables first." />
+      <StateView state="empty" message="Go back and register tables first." />
     ),
     submitLabel: bundleLabel(plan),
     busyLabel: 'Creating packages…',

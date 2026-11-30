@@ -4,6 +4,7 @@ import { ApiError } from '../../api/errors'
 import {
   ActivityList,
   CodeBlock,
+  LoadFailed,
   momentText,
   Note,
   StateView,
@@ -51,12 +52,7 @@ export function PolicyHistory({
   if (history.isError) {
     const postgresOnly = history.error instanceof ApiError && history.error.status === 501
     if (postgresOnly) return <AuditFallback tableId={tableId} client={client} />
-    return (
-      <StateView
-        state="failed"
-        message="Could not load the policy history. Close the panel and open it again."
-      />
-    )
+    return <LoadFailed what="the policy history" query={history} />
   }
   const { revisions, count } = history.data
   if (revisions.length === 0)
@@ -131,7 +127,8 @@ function AuditFallback({ tableId, client }: { tableId: string; client: PolicyCli
     },
   })
   if (audit.isPending) return <StateView state="loading" message="Loading policy changes…" />
-  if (audit.isError || audit.data.length === 0)
+  if (audit.isError) return <LoadFailed what="the recent policy changes" query={audit} />
+  if (audit.data.length === 0)
     return (
       <StateView
         state="empty"

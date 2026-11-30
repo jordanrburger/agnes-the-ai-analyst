@@ -1,9 +1,7 @@
-import { handoffsApi } from '../../features/agent-handoffs/api'
-import { handoffPermissionsApi } from '../../features/agent-handoffs/permissionsApi'
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { agentReachKey } from '../../features/agents-list/agentQueries'
 import { agentsListApi, type AgentTemplate } from '../../features/agents-list/api'
@@ -36,23 +34,27 @@ import {
 } from '../../features/agents-list/templateModel'
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { DefaultRunDrawer } from '../../features/agents-list/DefaultRunDrawer'
-import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane, preloadAgentChat } from '../../features/agents-list/ConversationPane'
 import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
+import {
+  ConversationSkeleton,
+  headerMetaFor,
+  PanelSkeleton,
+} from '../../features/agents-list/skeletons'
 import { usePaintGate } from '../../features/agents-list/usePaintGate'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
-import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
-import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
+import { useAgentPanel, useHistoryStep } from '../../features/agent-conversation/useAgentPanel'
 import { compactPanelApi } from '../../features/agent-panel-compact/api'
 import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAgentPanel'
 import { canAddConnection } from '../../features/chat-connections/access'
 import { refreshAbout } from '../../features/agent-panel-compact/useSettingsSave'
 import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
 import { AgentsList } from '../../features/agents-list/AgentsList'
+import { SharedAgentsDialog } from '../../features/agents-list/SharedAgentsDialog'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
 import {
@@ -67,6 +69,9 @@ import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
+import { prefetchMainHistory } from '../../features/chat/historyCache'
+import type { RailConversation } from '../../features/chat/api'
+import { useIdleAgentHistories } from '../../features/agents-list/useIdleAgentHistories'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/startTopic'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
@@ -111,7 +116,6 @@ import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
 import { dialogOpener } from '../../patterns/DialogShell'
 import { SplitView } from '../../patterns/SplitView'
-import { AgentsToday, RECENT_RUNS_KEY, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
 import { PickAgent, PickTemplate } from '../../features/agents-list/paneStates'
 import {
@@ -125,6 +129,8 @@ import {
 import { applyFacets } from '../../patterns/facets'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
+import { clearWhenChanged } from '../../patterns/listState'
+import { defaultAgentChatPath } from '../../features/chat-connections/returnParams'
 
 type AgentsSearch = {
   q?: string
@@ -147,6 +153,8 @@ type AgentsSearch = {
   drawer?: string
   tpl?: string
   category?: string
+  topics_q?: string
+  runs_q?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): AgentsSearch {
@@ -174,6 +182,8 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'drawer',
     'tpl',
     'category',
+    'topics_q',
+    'runs_q',
   ] as const) {
     const value = pick(key)
     if (value) out[key] = value
@@ -182,6 +192,7 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
 }
 
 export const Route = createFileRoute('/agents/')({
+  search: { middlewares: [clearWhenChanged('open', ['topics_q', 'runs_q'])] },
   validateSearch,
   component: AgentsRoute,
 })
@@ -250,13 +261,6 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
-  const handoffsOn = bootstrap.flags?.guards.agent_handoff_chains === true
-  const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
-  const handoffPermissionsOn = bootstrap.flags?.guards.agent_handoffs === true
-  const handoffPermissions = useMemo(
-    () => (handoffPermissionsOn ? handoffPermissionsApi(api) : undefined),
-    [api, handoffPermissionsOn],
-  )
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
@@ -267,14 +271,10 @@ function AgentsRoute() {
   useEffect(() => {
     if (paintGate) preloadAgentChat()
   }, [paintGate])
-  const simpleListPolling =
-    bootstrap.switches?.simple_agents_list || bootstrap.switches?.compact_agent_panel
-      ? 30_000
-      : false
   const index = useQuery({
     queryKey: QUERY_KEY,
     queryFn: client.index,
-    refetchInterval: simpleListPolling,
+    refetchInterval: 30_000,
   })
   const { refetch: refetchIndex } = index
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
@@ -282,7 +282,7 @@ function AgentsRoute() {
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
     enabled: paintGate,
-    refetchInterval: simpleListPolling,
+    refetchInterval: 30_000,
   })
   const templateQuery = useQuery({
     queryKey: ['agent-templates'],
@@ -363,6 +363,8 @@ function AgentsRoute() {
   const { openLook, lookDialog } = useAgentLook(client, brand)
   const [sharingTemplate, setSharingTemplate] = useState<{ id: string; name: string } | null>(null)
   const [deleting, setDeleting] = useState<AgentIndexRow | null>(null)
+  const [sharedOpen, setSharedOpen] = useState(false)
+  const [listingError, setListingError] = useState<string | undefined>()
   const [picking, setPicking] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
   const [editingTemplate, setEditingTemplate] = useState<AgentTemplateDetail | null>(null)
@@ -416,9 +418,41 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } = useAgentActivity(
+  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } =
+    useAgentActivity(api)
+  const railRows = useQuery<RailConversation[]>({ queryKey: ['chat', 'rail'], enabled: false }).data
+  const mainSessionOf = (ref: string): string | undefined =>
+    mainSessions.get(ref) ??
+    railRows?.find((row) => row.agent_id === ref || row.agent_slug === ref)?.session_id
+  const prefetchSession =
+    search.open &&
+    !search.session &&
+    !search.ask &&
+    !search.schedule &&
+    !search.drawer &&
+    search.view !== 'templates'
+      ? mainSessionOf(search.open)
+      : undefined
+  useEffect(() => {
+    if (prefetchSession) void prefetchMainHistory(queryClient, api, prefetchSession)
+  }, [prefetchSession, queryClient, api])
+  const [historyPainted, setHistoryPainted] = useState(false)
+  const onHistoryPainted = useCallback(() => {
+    setHistoryPainted(true)
+    releasePaint()
+  }, [releasePaint])
+  const agentSessions = useMemo(
+    () =>
+      mainSessions.size > 0
+        ? [...mainSessions.values()]
+        : (railRows ?? []).map((row) => row.session_id),
+    [mainSessions, railRows],
+  )
+  useIdleAgentHistories(
     api,
-    simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
+    agentSessions,
+    search.open ? mainSessionOf(search.open) : undefined,
+    historyPainted && bootstrap.user.can_chat === true,
   )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
@@ -434,9 +468,19 @@ function AgentsRoute() {
   const simpleRows = useMemo(
     () =>
       simpleList
-        ? simpleListOrder(defaultAgent, agents ?? [], latestActivity(activity, runActivity), brand)
+        ? simpleListOrder(
+            defaultAgent,
+            (agents ?? []).filter((a) => a.listed !== false),
+            latestActivity(activity, runActivity),
+            brand,
+          )
         : [],
     [simpleList, defaultAgent, agents, activity, runActivity, brand],
+  )
+  const listable = simpleList && Boolean(index.data?.listing_available)
+  const sharedAgents = useMemo(
+    () => (listable ? (agents ?? []).filter(isRecipient) : []),
+    [listable, agents],
   )
   const openable = useMemo(
     () => (agnesHere && defaultAgent && agents ? [defaultAgent, ...agents] : agents),
@@ -459,7 +503,7 @@ function AgentsRoute() {
       defaultAgent &&
       (search.open === defaultAgent.id || search.open === defaultAgent.slug)
     ) {
-      if (!search.run) window.location.replace('/chat')
+      if (!search.run) window.location.replace(defaultAgentChatPath(window.location.search))
       return
     }
     const target =
@@ -610,6 +654,47 @@ function AgentsRoute() {
     onError: (e: Error) => toast('Could not delete the agent: ' + humanError(e), 'error'),
   })
 
+  const setListedIn = (agentId: string, listed: boolean) =>
+    queryClient.setQueryData(QUERY_KEY, (old: typeof index.data) =>
+      old
+        ? { ...old, agents: old.agents.map((a) => (a.id === agentId ? { ...a, listed } : a)) }
+        : old,
+    )
+  const listing = useMutation({
+    mutationFn: ({ agent, listed }: { agent: AgentIndexRow; listed: boolean }) =>
+      client.setListed(agent.id, listed),
+    onMutate: ({ agent, listed }) => {
+      setListingError(undefined)
+      setListedIn(agent.id, listed)
+    },
+    onSuccess: (_, { agent, listed }) => {
+      const name = agentDisplayName(agent, brand)
+      toast(
+        listed ? `Added “${name}” to your list.` : `Removed “${name}” from your list.`,
+        'success',
+        {
+          action: { label: 'Undo', onClick: () => toggleListed(agent, !listed) },
+        },
+      )
+    },
+    onError: (e: Error, { agent, listed }) => {
+      setListedIn(agent.id, !listed)
+      const message = 'Could not change your list: ' + humanError(e)
+      if (sharedOpen) setListingError(message)
+      else toast(message, 'error')
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+  })
+  const toggleListed = (agent: AgentIndexRow, listed: boolean) => listing.mutate({ agent, listed })
+  const listingItems = (agent: AgentIndexRow): OverflowMenuItem[] =>
+    listable && isRecipient(agent)
+      ? [
+          agent.listed === false
+            ? { label: 'Add to your list', onSelect: () => toggleListed(agent, true) }
+            : { label: 'Remove from your list', onSelect: () => toggleListed(agent, false) },
+        ]
+      : []
+
   const duplicate = useMutation({
     mutationFn: (agent: AgentIndexRow) => client.duplicate(agent.id),
     onSuccess: async (copy) => {
@@ -714,6 +799,7 @@ function AgentsRoute() {
       ...(own && agent.deletable
         ? [{ label: 'Delete…', danger: true, onSelect: () => openDelete(agent) }]
         : []),
+      ...listingItems(agent),
     ]
   }
 
@@ -769,7 +855,7 @@ function AgentsRoute() {
     if (agent.deletable && agent.ownership.kind === 'mine') {
       items.push({ label: 'Delete', danger: true, onSelect: () => openDelete(agent) })
     }
-    return items
+    return [...items, ...listingItems(agent)]
   }
 
   const scheduled = useMemo(() => new Set(schedulesByAgent.keys()), [schedulesByAgent])
@@ -859,12 +945,7 @@ function AgentsRoute() {
     }, 0)
   }
 
-  const inlineOutput = bootstrap.switches?.inline_agent_output ?? false
-  const compactPanel = bootstrap.switches?.compact_agent_panel ?? false
-  const agentPanel = useAgentPanel(
-    compactPanel || !inlineOutput,
-    compactPanel ? COMPACT_DOCK_QUERY : undefined,
-  )
+  const agentPanel = useAgentPanel(true, COMPACT_DOCK_QUERY)
   const panelApi = useMemo(() => compactPanelApi(api), [api])
   const [reported, setReported] = useState<{ agentId: string; sessionId: string | null } | null>(
     null,
@@ -877,7 +958,7 @@ function AgentsRoute() {
   >(null)
   const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
   const [connectionPick, setConnectionPick] = useState(0)
-  const [connectableAgent, setConnectableAgent] = useState<string | null>(null)
+  const [connectable, setConnectable] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const panelConversation =
     openAgent &&
     shownConversation?.agentId === openAgent.id &&
@@ -890,39 +971,28 @@ function AgentsRoute() {
       : undefined
   const [shownRun, setShownRun] = useState<{ id: string; n: number } | null>(null)
   const [detail, setDetail] = useState<{ agentId: string; runId: string } | null>(null)
+  const closeDetail = useCallback(() => setDetail(null), [])
+  const reopenDetail = useCallback(
+    (value: { agentId: string; runId: string }) => setDetail(value),
+    [],
+  )
+  useHistoryStep(
+    '__agentRunDetail',
+    !agentPanel.docked && agentPanel.open && detail !== null,
+    closeDetail,
+    reopenDetail,
+    detail ?? undefined,
+  )
   useEffect(() => {
     setShownRun((current) =>
       !search.run ? null : current?.id === search.run ? current : { id: search.run, n: 0 },
     )
   }, [search.run])
-  const selectRun = (run: { id: string }) => {
-    if (!canChat && openAgent) {
-      setDetail({ agentId: openAgent.id, runId: run.id })
-      return
-    }
-    setShownRun((current) => ({ id: run.id, n: (current?.n ?? 0) + 1 }))
-    setSearch({ run: run.id })
-    if (!agentPanel.docked) agentPanel.set(false)
-  }
-  const openRunDetails = (runId: string, inChat = false) => {
+  const openRunDetails = (runId: string) => {
     if (!openAgent) return
-    const panelRuns = compactPanel || !inlineOutput || isRecipient(openAgent)
-    if (!inChat && !panelRuns) {
-      toast(
-        "This run isn't in the chat. Its report is under History on the agent's schedules.",
-        'info',
-      )
-      return
-    }
-    if (inChat && !compactPanel && (!panelRuns || (runReadingOn() && !isRecipient(openAgent)))) {
-      setDetail(null)
-      setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
-      setSearch({ run: runId })
-    } else {
-      if (search.run === runId) setSearch({ run: undefined })
-      setDetail({ agentId: openAgent.id, runId })
-    }
-    if (panelRuns) agentPanel.set(true)
+    if (search.run === runId) setSearch({ run: undefined })
+    setDetail({ agentId: openAgent.id, runId })
+    agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
@@ -933,7 +1003,7 @@ function AgentsRoute() {
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
     enabled: topicsOn && openAgent !== null && paintGate,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   useEffect(() => {
     if (!topicsOn) return
@@ -1072,8 +1142,12 @@ function AgentsRoute() {
       : view === 'scheduled'
         ? schedulesState !== 'ready' || nextRuns.active.length + nextRuns.paused.length === 0
         : arranged.length === 0)
+  const listHeld =
+    listState === 'loading' ||
+    (listState === 'ready' && simpleList && (agnesPending || ownerSchedules.isPending))
   const landingOn =
     !narrow &&
+    !listHeld &&
     view !== 'templates' &&
     !badLink &&
     !listEmpty &&
@@ -1100,22 +1174,9 @@ function AgentsRoute() {
       : null
   const adminHint =
     !simpleList && Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
-  const agentsNext = bootstrap.switches?.agents_inbox_next ?? false
-  const recentRuns = useRecentRuns(api, agentsNext && paintGate && view !== 'templates')
-  const today =
-    agentsNext && view !== 'templates' && (recentRuns.data?.data.length ?? 0) > 0 ? (
-      <AgentsToday
-        api={api}
-        agents={index.data?.agents}
-        schedules={ownerSchedules.data?.data}
-        defaultOpensHere={agnesHere}
-        link={(href, children) => <AppLink href={href}>{children}</AppLink>}
-      />
-    ) : null
   const notices =
-    adminHint || chatNotice || today ? (
+    adminHint || chatNotice ? (
       <>
-        {today}
         {adminHint ? (
           <Note
             tone="neutral"
@@ -1284,7 +1345,7 @@ function AgentsRoute() {
       agnes={defaultAgent}
       agents={simpleRows.filter((a) => !a.is_default)}
       openId={openAgent?.id ?? openId}
-      state={listState}
+      state={listHeld ? 'loading' : listState}
       notices={notices}
       term={search.q ?? ''}
       onTerm={(q) => setSearch({ q: q || undefined })}
@@ -1302,6 +1363,11 @@ function AgentsRoute() {
       onRename={(agent, name) => rename.mutate({ agent, name })}
       renamingId={renamingId}
       onRenameDone={() => setRenamingId(null)}
+      shared={{
+        total: sharedAgents.length,
+        listed: sharedAgents.filter((a) => a.listed !== false).length,
+      }}
+      onShared={() => setSharedOpen(true)}
     />
   ) : (
     <AgentsList
@@ -1470,8 +1536,10 @@ function AgentsRoute() {
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? NO_SCHEDULES,
           topicsVersion,
+          schedulesReady: !ownerSchedules.isPending,
         }}
-        onHistoryPainted={releasePaint}
+        coldStart={!historyPainted}
+        onHistoryPainted={onHistoryPainted}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -1485,8 +1553,10 @@ function AgentsRoute() {
         fileAction={fileAction}
         connectionPick={connectionPick}
         onConnectionAvailable={(available) =>
-          setConnectableAgent((current) =>
-            available ? openAgent.id : current === openAgent.id ? null : current,
+          setConnectable((current) =>
+            current.get(openAgent.id) === available
+              ? current
+              : new Map(current).set(openAgent.id, available),
           )
         }
         onConnectionsChanged={() =>
@@ -1514,13 +1584,23 @@ function AgentsRoute() {
             ? () => openDelete(openAgent)
             : undefined
         }
+        onListing={
+          listable && isRecipient(openAgent)
+            ? () => toggleListed(openAgent, openAgent.listed === false)
+            : undefined
+        }
         onSchedulesChanged={() => {
           void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
           void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
           void refreshAbout(queryClient, openAgent.id)
         }}
+        onMarkHandled={acks.mark}
       />
     )
+  ) : !search.open && !narrow && !templatesView && (listHeld || landingOn) ? (
+    <div className="agent-detail agents-conversation" data-pane="conversation">
+      <ConversationSkeleton meta={headerMetaFor(null)} />
+    </div>
   ) : search.open &&
     index.isPending &&
     bootstrap.user.can_chat === true &&
@@ -1532,7 +1612,8 @@ function AgentsRoute() {
       bootstrap={bootstrap}
       agentId={search.open}
       agentName=""
-      onHistoryPainted={releasePaint}
+      onHistoryPainted={onHistoryPainted}
+      coldStart={!historyPainted}
       sessionId={search.session}
       question={search.ask}
       fullScreen={narrow}
@@ -1542,13 +1623,6 @@ function AgentsRoute() {
     />
   ) : null
 
-  const runStopping = useMemo(
-    () => ({
-      enabled: index.isError || index.data?.run_cancel_enabled === true,
-      offText: stopOffText(index.data?.is_admin ?? false),
-    }),
-    [index.isError, index.data?.run_cancel_enabled, index.data?.is_admin],
-  )
   const conversationOpen =
     openAgent !== null &&
     !search.schedule &&
@@ -1557,7 +1631,8 @@ function AgentsRoute() {
     agentStatus(openAgent).key !== 'paused'
   const addConnection =
     conversationOpen &&
-    connectableAgent === openAgent.id &&
+    bootstrap.user.can_chat === true &&
+    (connectable.get(openAgent.id) ?? true) &&
     connectionMarks &&
     canAddConnection(openAgent)
       ? () => {
@@ -1566,16 +1641,21 @@ function AgentsRoute() {
         }
       : undefined
   const panel = (placement: 'docked' | 'overlay') =>
-    openAgent && paintGate && compactPanel ? (
+    openAgent && paintGate ? (
       <CompactAgentPanel
         key={openAgent.id}
         agent={openAgent}
         brand={brand}
         schedules={schedulesByAgent.get(openAgent.id) ?? []}
+        schedulesRunsAvailable={ownerSchedules.data?.runs_available ?? false}
+        schedulesReady={!ownerSchedules.isPending}
+        scheduleClient={scheduleClient}
+        onSchedulesChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
         client={client}
         panelApi={panelApi}
-        handoffs={handoffs}
-        handoffPermissions={handoffPermissions}
         sessionId={panelSession}
         conversation={panelConversation}
         open={agentPanel.open}
@@ -1586,55 +1666,22 @@ function AgentsRoute() {
         onAddConnection={addConnection}
         connectionMarks={connectionMarks}
       />
-    ) : openAgent && paintGate ? (
-      <AgentPanel
-        key={openAgent.id}
-        agent={openAgent}
-        brand={brand}
-        schedules={schedulesByAgent.get(openAgent.id) ?? []}
-        schedulesLoading={ownerSchedules.isPending}
-        client={client}
-        runStopping={runStopping}
-        scheduleClient={scheduleClient}
-        handoffs={handoffs}
-        handoffPermissions={handoffPermissions}
-        connectionMarks={connectionMarks}
-        onSchedulesChanged={() => {
-          badgeTouched.current = true
-          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
-          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
-          void queryClient.invalidateQueries({ queryKey: ['agent-runs', openAgent.slug ?? ''] })
-        }}
-        sessionId={panelSession}
-        conversation={panelConversation}
-        onClose={() => agentPanel.set(false)}
-        open={agentPanel.open}
-        placement={placement}
-        selectedRunId={search.run ?? null}
-        onSelectRun={selectRun}
-        detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
-        onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
-        onClearRun={() => setSearch({ run: undefined })}
-        onDuplicate={() => duplicate.mutate(openAgent)}
-        duplicating={duplicate.isPending}
-        runsTab={!inlineOutput || isRecipient(openAgent)}
-        onManageSchedules={() =>
-          void navigate({
-            to: '/agents/build',
-            search: { open: openAgent.id, section: 'schedules' },
-          })
-        }
-      />
     ) : null
 
+  const asideClass = 'agents-pane__aside agents-pane__aside--compact'
+  const panelPending =
+    agentPanel.docked &&
+    !templatesView &&
+    !search.schedule &&
+    !search.drawer &&
+    (openAgent === null || !paintGate) &&
+    (listHeld || landingOn || (Boolean(search.open) && index.isPending))
   const dockedPanel =
     conversationOpen && agentPanel.docked ? (
-      <div
-        className={
-          compactPanel ? 'agents-pane__aside agents-pane__aside--compact' : 'agents-pane__aside'
-        }
-      >
-        {panel('docked')}
+      <div className={asideClass}>{panel('docked') ?? <PanelSkeleton />}</div>
+    ) : panelPending ? (
+      <div className={asideClass}>
+        <PanelSkeleton />
       </div>
     ) : undefined
 
@@ -1647,7 +1694,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
-          resizableAside={agentsNext && !compactPanel}
+          resizableAside={false}
           listWidth={simpleList ? 'narrow' : undefined}
           list={list}
           pane={
@@ -1687,7 +1734,6 @@ function AgentsRoute() {
           isAdmin={Boolean(index.data?.is_admin)}
           onChanged={() => {
             void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
-            void queryClient.invalidateQueries({ queryKey: [RECENT_RUNS_KEY] })
           }}
           onClose={close}
         />
@@ -1786,6 +1832,23 @@ function AgentsRoute() {
           restoreFocus()
         }}
         onConfirm={() => deleting && remove.mutate(deleting)}
+      />
+      <SharedAgentsDialog
+        key={sharedOpen ? 'open' : 'closed'}
+        open={sharedOpen}
+        brand={brand}
+        agents={sharedAgents}
+        error={listingError}
+        onToggle={toggleListed}
+        onOpen={(agent) => {
+          setSharedOpen(false)
+          setListingError(undefined)
+          openAgentById(agent.id)
+        }}
+        onDismiss={() => {
+          setSharedOpen(false)
+          setListingError(undefined)
+        }}
       />
       <NewAgentDialog
         open={naming}

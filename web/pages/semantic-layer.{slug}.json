@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Semantic model — Definitions",
+    "title": "Semantic model — Semantic layer",
     "chrome": "app",
     "admin": false,
     "entity": "semantic_model",

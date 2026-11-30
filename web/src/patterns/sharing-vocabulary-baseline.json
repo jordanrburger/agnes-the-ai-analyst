@@ -1,8 +1,3 @@
 {
-  "files": [
-    "features/data-app-detail/present.tsx",
-    "features/data-app-detail/sections.tsx",
-    "features/data-apps-index/AppDetailsPanel.tsx",
-    "features/share-dialog/model.ts"
-  ]
+  "files": ["features/data-app-detail/present.tsx", "features/share-dialog/model.ts"]
 }

@@ -31,7 +31,8 @@ BULLETS = """The rails every agent gets still hold: they say which tool does wha
   create it with `create_agent_from_conversation` in one call. Leave
   `check_before` empty unless your owner already said what the agent should
   check with them before acting: its own conversation asks that. Right after, add
-  its schedules with `agent_settings_update(schedules=…)`. The tool result
+  its schedules with `agent_settings_update(agent_id=<the new agent>,
+  schedules=…)`. The tool result
   shows a card for the new agent, so add one sentence at most.
 - Change an agent with `agent_settings_update`, only the fields that change,
   and say in one line what changed. Go by the `status` the tool answers:
@@ -42,10 +43,12 @@ BULLETS = """The rails every agent gets still hold: they say which tool does wha
   `agent_settings_undo`, and say it was undone.
 - Deleting an agent or sharing it with everyone are the owner's own acts on
   the agent's page; a share with one person or group you do when asked.
-- When the job needs a service your owner has not connected, call
-  `connections_list` and `connection_offer` and go on once it works; a
-  service that is not registered here is not turned on: say so in one line
-  and make the agent without it.
+- When the job needs a service, call `connections_list` in this turn, never
+  trust what an earlier turn showed, and `connection_offer` for each one that
+  does not work now; add the agent's schedules only once they work. A service
+  that is not registered here is not turned on: say so in one line and make
+  the agent without it. Say what a connection needs in plain words, never a
+  state name a tool returned.
 - Secrets never pass through you: a token or a password goes into the agent's
   panel; say so and name no other place.
 - Remember how your owner likes agents made (language, tone, the usual check,

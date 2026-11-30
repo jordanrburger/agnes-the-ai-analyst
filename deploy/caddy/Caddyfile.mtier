@@ -3,6 +3,7 @@
 		output stderr
 		format filter {
 			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/)|/preview\?(?:[^#]*&)?find=)[^/?&#]+` ${1}REDACTED
 			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}
@@ -17,7 +18,7 @@
 		output stdout
 		format filter {
 			wrap json
-			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/)|/preview\?(?:[^#]*&)?find=)[^/?&#]+` ${1}REDACTED
 			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}
@@ -32,7 +33,7 @@
 	# producer path is the fallback — not the other way around. This
 	# matcher-scoped reverse_proxy is evaluated BEFORE the api catch-all
 	# below (Caddy preserves the order of same-name directives).
-	@gateway path /api/chat/* /api/notifications/ws /api/slack/* /api/teams/messages /api/v1/chat-channel-threads/*/messages /api/v1/agents/*/sessions /api/v1/sessions/* /api/v1/agents/*/responses /api/v1/agents/*/delegate /api/v1/agents/*/conversation /api/artifacts/*/action-runs/*/approval /api/artifacts/*/presence /api/me/artifact-live-cursors /api/broker/anthropic /api/broker/anthropic/* /api/kai/* /api/admin/semantic-auto-draft-sweep /admin/chat /admin/chat/* /api/mcp/sse /api/mcp/messages/*
+	@gateway path /api/chat/* /api/notifications/ws /api/slack/* /api/teams/messages /api/v1/chat-channel-threads/*/messages /api/v1/agents/*/sessions /api/v1/sessions/* /api/v1/agents/*/responses /api/v1/agents/*/conversation /api/artifacts/*/action-runs/*/approval /api/artifacts/*/presence /api/me/artifact-live-cursors /api/broker/anthropic /api/broker/anthropic/* /api/admin/semantic-auto-draft-sweep /admin/chat /admin/chat/* /api/mcp/sse /api/mcp/messages/*
 	reverse_proxy @gateway gateway:8000 {
 		health_uri /readyz
 		health_interval 5s
@@ -108,6 +109,7 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 		output stdout
 		format filter {
 			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/)|/preview\?(?:[^#]*&)?find=)[^/?&#]+` ${1}REDACTED
 			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}

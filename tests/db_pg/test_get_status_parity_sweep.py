@@ -59,6 +59,9 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/v1/me/agent-exchange-policy": (
+        "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
     "GET /api/admin/data-requests": (
         "cant_answer_reports_repo() is Postgres-only (0425_cant_answer_reports, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),
@@ -573,6 +576,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/v1/wallet/overview": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "GET /api/me/admin-changes": (
+        "chat_admin_changes_repo() is PG-only (0663_chat_admin_changes, A3 ratchet); admin changes "
+        "from a chat require Postgres, so DuckDB answers the typed 501; see "
+        "src/repositories/chat_admin_changes_pg.py"
+    ),
     "GET /api/v1/help-records": (
         "help_records_repo() is PG-only (0587_people_section, A3 ratchet); the require_people gate answers "
         "the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is off; see "
@@ -641,7 +649,10 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     for backend in ("duck", "pg"):
         state = tmp_path / backend / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text("features:\n  monitored_indicators: true\n")
+        (state / "instance.yaml").write_text(
+            "features:\n  monitored_indicators: true\n  chat_user_memory: false\n"
+            "  telemetry_health: false\n  quiet_telemetry: false\n"
+        )
     reset_cache()
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)

@@ -134,6 +134,7 @@ describe('Workflow tasks', () => {
     expect(await screen.findByText('Answer needs an answer.')).toBeInTheDocument()
     expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(0)
     fireEvent.change(screen.getByLabelText('Answer'), { target: { value: 'Yes, it agrees' } })
+    expect(screen.queryByText('Answer needs an answer.')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
     await waitFor(() =>
       expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(1),
@@ -141,5 +142,42 @@ describe('Workflow tasks', () => {
     expect(await bodyOf('POST', '/api/workflow-tasks/wht-1/answer')).toEqual({
       answer: { answer: 'Yes, it agrees' },
     })
+  })
+  it('marks a required choice left empty and moves to it instead of sending nothing', async () => {
+    renderAt(TAB, { 'GET /api/workflow-tasks': () => json({ data: [TASK] }) })
+    expect(await screen.findByText('Does the branch agree with the plan?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(await screen.findByText('Verdict needs an answer.')).toBeInTheDocument()
+    const verdict = screen.getByLabelText('Verdict')
+    expect(verdict).toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(verdict).toHaveFocus())
+    expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(0)
+  })
+  it('shows the task as Markdown, not raw text, and refreshes the workflow after an answer', async () => {
+    const marked = {
+      ...TASK,
+      task: 'Please **check** the brief',
+      answer_schema: {
+        type: 'object',
+        properties: { answer: { type: 'string' } },
+        required: ['answer'],
+      },
+    }
+    renderAt(TAB, {
+      'GET /api/workflow-tasks': () => json({ data: [marked] }),
+      'POST /api/workflow-tasks/wht-1/answer': () =>
+        json({ id: 'wht-1', state: 'answered', answered_at: null }),
+    })
+    const bold = await screen.findByText('check')
+    expect(bold.tagName).toBe('STRONG')
+    expect(screen.queryByText(/\*\*check\*\*/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Answer'), { target: { value: 'Looks right' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(1),
+    )
+    await waitFor(() =>
+      expect(requestsTo('GET', `/api/workflows/${WF_ID}`).length).toBeGreaterThan(1),
+    )
   })
 })

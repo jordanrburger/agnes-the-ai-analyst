@@ -473,7 +473,7 @@ def test_undo_refuses_while_a_message_is_landing_on_the_agent(creation_world, mo
 
 
 def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creation_world):
-    from src.repositories import agents_repo, chat_message_repo
+    from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
 
     world = creation_world
     greeting = "I know my job: checking invoices."
@@ -492,6 +492,9 @@ def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creati
         greeting=greeting,
     )
     assert settled["greeting"] == greeting and greeted == [greeting]
+    main = agent_conversation_repo().get_main(OWNER, settled["id"])
+    assert main.thread_agent_post_seq > main.thread_read_seq
+    assert agent_conversation_repo().main_summaries_for_user(OWNER)[main.id].last_inbound_at is not None
 
     _agent, asked = opened(key="check-open", name="Check Open", greeting=greeting)
     assert len(asked) == 1 and asked[0].startswith(greeting) and "check with you before acting" in asked[0]

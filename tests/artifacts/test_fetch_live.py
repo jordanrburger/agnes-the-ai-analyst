@@ -12,16 +12,20 @@ from datetime import date
 import pytest
 
 from app.api.mcp_policy import CallerAuthority
+from app.coordination.base import CoordinationUnavailable
 from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
     OK,
+    THROTTLED,
+    UNAVAILABLE,
     UPSTREAM_ERROR,
     PassthroughContext,
     PassthroughOutcome,
 )
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import binding as real_binding
+from src.artifacts.live_data import VIEWER_RUN_LEASE_PREFIX
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.source_access import session_origin
 from tests._wait import wait_until
@@ -333,6 +337,31 @@ def test_a_transient_failure_carries_the_last_rows_forward_with_their_original_t
     assert snapshot["run_date"] == first["run_date"]
 
 
+def _throttled_once(upstream, monkeypatch, retry_after):
+    from src.artifacts import mcp_fetch
+
+    monkeypatch.setattr(mcp_fetch, "MIN_RETRY_WAIT_S", 0.01)
+    ok = upstream.answer
+    upstream.answer = PassthroughOutcome(
+        THROTTLED, "upstream_rate_limited", "slow down", retry_after=retry_after, source_id="src-gh"
+    )
+    upstream.on_call = lambda: setattr(upstream, "answer", ok) if len(upstream.calls) == 2 else None
+
+
+def test_a_throttled_fetch_is_repeated_after_a_wait_that_ends_before_the_deadline(live, pub, upstream, monkeypatch):
+    _throttled_once(upstream, monkeypatch, 0.01)
+    fetched = _refresh(live, pub)["open_issues"]
+    assert fetched["completeness"]["fetches"]["issues"] == {"complete": True, "pages": 1, "rows": 2, "reason": None}
+    assert len(upstream.calls) == 2
+
+
+@pytest.mark.parametrize("retry_after", [None, 3600.0])
+def test_a_throttled_fetch_fails_the_refresh_at_once_when_no_wait_fits(live, pub, upstream, monkeypatch, retry_after):
+    _throttled_once(upstream, monkeypatch, retry_after)
+    assert _refresh(live, pub)["open_issues"]["error"]
+    assert len(upstream.calls) == 1
+
+
 def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monkeypatch):
     _refresh(live, pub)
     _due_now(live, monkeypatch)
@@ -345,13 +374,14 @@ def test_an_exhausted_budget_is_transient_and_says_so(live, pub, upstream, monke
     assert snapshot["rows"] == [[2, 1800003]]
 
 
-def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch):
+@pytest.mark.parametrize(("kind", "connection"), [(NEEDS_CONNECTION, "github"), (UNAVAILABLE, None)])
+def test_an_authorization_failure_on_refresh_drops_the_last_rows(live, pub, upstream, monkeypatch, kind, connection):
     _refresh(live, pub)
     _due_now(live, monkeypatch)
-    upstream.answer = PassthroughOutcome(NEEDS_CONNECTION, "upstream_auth_rejected", "sign in again")
+    upstream.answer = PassthroughOutcome(kind, "upstream_auth_rejected", "sign in again")
 
     again = _refresh(live, pub)["open_issues"]
-    assert again["rows"] == [] and again["error_connection"] == "github"
+    assert again["rows"] == [] and again.get("error_connection") == connection
 
 
 def test_a_run_before_midnight_is_kept_under_its_own_day(live, pub, upstream, monkeypatch):
@@ -397,6 +427,34 @@ def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream, cache, mo
 
     assert len(upstream.calls) == 1
     assert out["a"]["rows"] == out["b"]["rows"] == [[2, 1800003]]
+
+
+def test_a_refresh_after_a_reconnect_runs_its_own_fetch_instead_of_joining(live, pub, upstream):
+    upstream.hold = threading.Event()
+    out: dict[str, dict] = {}
+    first_running: list[bool] = []
+    upstream.on_call = lambda: first_running.append("old" not in out)
+
+    def refresh(tag: str) -> None:
+        out[tag] = _refresh(live, pub)["open_issues"]
+
+    first = threading.Thread(target=refresh, args=("old",), daemon=True)
+    second = threading.Thread(target=refresh, args=("new",), daemon=True)
+    try:
+        first.start()
+        assert upstream.entered.wait(10)
+        upstream.binding = "b2"
+        second.start()
+        wait_until(lambda: len(first_running) == 2, timeout=30)
+    finally:
+        upstream.hold.set()
+        first.join(30)
+        if second.ident is not None:
+            second.join(30)
+    assert not first.is_alive() and not second.is_alive()
+    assert first_running == [True, True]
+    assert out["new"]["rows"] == [[2, 1800003]]
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
 
 
 def test_nothing_is_kept_after_the_deadline(live, pub, upstream, cache, monkeypatch):
@@ -601,6 +659,8 @@ def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_a
     lost = {"once": False}
 
     def contended(name, holder, *, ttl_s):
+        if name.startswith(VIEWER_RUN_LEASE_PREFIX):
+            raise CoordinationUnavailable("only the fetch lease is contended here")
         if threading.current_thread().name == "second" and not lost["once"]:
             lost["once"] = True
             at_acquire.set()

@@ -40,6 +40,16 @@ SIGNAL_SCHEMA: dict = {
 }
 
 
+REPAIR_INSTRUCTION = """You returned an empty statement, but this excerpt is a {kind} signal: the user {action} the assistant here. What a user corrects or teaches about their organization's data, terms, rules or systems is knowledge, even when it is short, informal or said in passing. State it now as one fact, in the user's terms, and quote the user's own words as the evidence. When the user only says that something the assistant did or assumed is wrong, that is the fact: state what is not true or not comparable, and what is true when the excerpt says it.
+Return an empty statement again only when what the user said is a one-off detail of this task or deal, a formatting preference, or about which tables are available or what the user may access."""
+
+REPAIR_ACTIONS = {"user_corrected": "corrected", "user_taught": "taught"}
+
+
+def repair_instruction(kind: str) -> str:
+    return REPAIR_INSTRUCTION.format(kind=kind, action=REPAIR_ACTIONS.get(kind, "taught"))
+
+
 def system_prompt(policy: str | None = None) -> str:
     body = (policy or "").strip() or DEFAULT_POLICY
     return f"{TRUST_PREAMBLE}\n\n{body}\n\n{OUTPUT_CONTRACT}"

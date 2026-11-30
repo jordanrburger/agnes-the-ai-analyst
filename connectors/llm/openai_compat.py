@@ -327,7 +327,7 @@ class OpenAICompatExtractor:
                     if deadline is not None:
                         remaining_for_sleep = deadline - time.monotonic()
                         if delay >= remaining_for_sleep:
-                            raise last_exception
+                            raise last_exception  # noqa: B904
                     logger.warning(
                         "Transient error on attempt %d/%d for %s model %s, retrying in %ds: %s",
                         attempt,

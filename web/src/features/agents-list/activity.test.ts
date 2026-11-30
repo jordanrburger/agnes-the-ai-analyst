@@ -14,6 +14,7 @@ import type { AgentIndexRow } from './model'
 const agent = (id: string, over: Partial<AgentIndexRow> = {}): AgentIndexRow => ({
   id,
   name: id,
+  listed: true,
   status: 'ready',
   asking: 0,
   attention: 0,

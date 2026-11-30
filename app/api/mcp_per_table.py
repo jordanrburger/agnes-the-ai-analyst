@@ -188,9 +188,9 @@ def query_table(
     try:
         relation = policied_relation(table_id, user)
     except PolicyIdentityUnresolvable as identity_exc:
-        raise HTTPException(status_code=403, detail=identity_exc.detail())
+        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
     except PolicyError as exc:
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
 
     # #2147: an empty/never-synced `policy_mapping` dependency (§15.1) must
     # fail closed here too, before any SQL runs — the same guard
@@ -221,7 +221,7 @@ def query_table(
             try:
                 assert_unique_output_columns(columns, relation.table_id)
             except PolicyError as exc:
-                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+                raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
         else:
             from_sql = quote_ident(view_name)
             columns = _column_names(analytics_conn, view_name)

@@ -13,12 +13,14 @@ import {
   knowledgeMapColor,
   ListRow,
   ListSearch,
+  LoadFailed,
   matchesAllTerms,
   pluralize,
   QUICK_FILTER_THRESHOLD,
   readableFileName,
   SidePanelSection,
   StateView,
+  type FailedQuery,
   type KnowledgeMapGroup,
   type KnowledgeMapLink,
   type KnowledgeMapNode,
@@ -56,6 +58,7 @@ import {
   type SourceRecord,
 } from './knowledge'
 import type { FacetParam } from './state'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const FACET_OF_TYPE: Record<string, FacetParam> = {
   client: 'client',
@@ -215,8 +218,6 @@ interface ExplorerArgs {
   onViewChange: (view: KnowledgeMapView) => void
 }
 
-const SEARCH_DELAY_MS = 220
-
 interface TrailStep {
   id: string
   name: string
@@ -267,15 +268,6 @@ function useTrail(entityId: string | undefined, name: string | undefined) {
   }
 }
 
-function useDebounced(value: string, delay: number) {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(value), delay)
-    return () => window.clearTimeout(timer)
-  }, [value, delay])
-  return settled
-}
-
 function copyLink(href: string, name: string) {
   return copyText(href, {
     copied: `Link to ${name} copied`,
@@ -320,8 +312,8 @@ export function KnowledgeExplorer({
     onBack(steps)
   }
 
-  const [query, setQuery] = useState('')
-  const term = useDebounced(query.trim(), SEARCH_DELAY_MS)
+  const { term: query, setTerm: setQuery, committed } = useUrlSearchTerm('map_q')
+  const term = committed.trim()
   const found = useQuery({
     queryKey: KNOWLEDGE_KEYS.search(term),
     queryFn: () => knowledge.client.search(term),
@@ -409,11 +401,13 @@ export function KnowledgeExplorer({
           neighbourhood={neighbourhood}
           neighbourhoodPending={knowledge.neighbourhood.isPending}
           neighbourhoodFailed={knowledge.neighbourhood.isError}
+          neighbourhoodQuery={knowledge.neighbourhood}
           neighbourhoodBlocked={refusedByViewAs(knowledge.neighbourhood.error)}
           claims={knowledge.claims.data?.items}
           claimsMore={knowledge.claims.data?.more ?? false}
           claimsPending={knowledge.claims.isPending}
           claimsFailed={knowledge.claims.isError}
+          claimsQuery={knowledge.claims}
           openClaimId={claimId ?? null}
           groups={overview?.groups ?? []}
           folderOf={folderOf}
@@ -469,11 +463,13 @@ function EntityBody({
   neighbourhood,
   neighbourhoodPending,
   neighbourhoodFailed,
+  neighbourhoodQuery,
   neighbourhoodBlocked,
   claims,
   claimsMore,
   claimsPending,
   claimsFailed,
+  claimsQuery,
   openClaimId,
   groups: mapGroups,
   folderOf,
@@ -485,11 +481,13 @@ function EntityBody({
   neighbourhood: KnowledgeNeighbourhood | undefined
   neighbourhoodPending: boolean
   neighbourhoodFailed: boolean
+  neighbourhoodQuery: FailedQuery
   neighbourhoodBlocked: boolean
   claims: GraphClaim[] | undefined
   claimsMore: boolean
   claimsPending: boolean
   claimsFailed: boolean
+  claimsQuery: FailedQuery
   openClaimId: string | null
   groups: readonly KnowledgeMapGroup[]
   folderOf: (corpusId: string) => KnowledgeFolder | undefined
@@ -557,10 +555,7 @@ function EntityBody({
       ) : neighbourhoodBlocked ? (
         <StateView state="blocked" message={VIEW_AS_CONNECTIONS} />
       ) : neighbourhoodFailed ? (
-        <StateView
-          state="failed"
-          message="Its connections could not be loaded. Close and reopen to try again."
-        />
+        <LoadFailed what="its connections" query={neighbourhoodQuery} />
       ) : groups.length === 0 ? (
         <SidePanelSection title="Connections">
           <StateView
@@ -604,10 +599,7 @@ function EntityBody({
         {claimsPending ? (
           <StateView state="loading" message="Loading sources" />
         ) : claimsFailed || !claims ? (
-          <StateView
-            state="failed"
-            message="The sources could not be loaded. Close and reopen to try again."
-          />
+          <LoadFailed what="the sources" query={claimsQuery} />
         ) : sources.length === 0 ? (
           <StateView state="empty" message="No source you can read mentions it." />
         ) : (
@@ -765,10 +757,7 @@ function DocumentBody({
       {preview.isPending ? (
         <StateView state="loading" message="Loading the document" />
       ) : preview.isError ? (
-        <StateView
-          state="failed"
-          message="The document could not be loaded. Open it to try again."
-        />
+        <LoadFailed what="the document" query={preview} />
       ) : (
         <KnowledgeMapExcerpt
           text={

@@ -4,6 +4,7 @@ import { CopyValue, KindTile, ListSearch, matchesAllTerms, StateView } from '../
 import { AppLink } from '../../patterns/AppLink'
 import type { HomeAgent } from './api'
 import { ConnectGuide } from './ConnectGuide'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export interface McpConnectProps {
   brand: string
@@ -18,7 +19,7 @@ export function McpConnect({ brand, brandShort, agents, initialTool, onPick }: M
   const guided = agents.filter((agent) => agent.connect_guide)
   const guidedTool = (id: string | null) => guided.find((agent) => agent.id === id)?.id
   const [toolId, setToolId] = useState(() => guidedTool(initialTool) ?? guided[0]?.id)
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm('tools_q')
   const shown = guided.filter((agent) => matchesAllTerms(agent.label, filter))
   const tool = guided.find((agent) => agent.id === toolId)
 

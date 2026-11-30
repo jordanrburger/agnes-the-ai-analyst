@@ -40,6 +40,7 @@ class PurgeReport:
     memory_usage: int = 0
     decision_usage: int = 0
     schedule_proposals: int = 0
+    agent_schedules: int = 0
     proposal_evidence: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
@@ -51,6 +52,7 @@ class PurgeReport:
     client_sessions: int = 0
     knowledge_repositories: int = 0
     data_request_reports: int = 0
+    fast_path_decisions: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -110,6 +112,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         agent_run_shadows_repo,
         agent_runs_repo,
         agent_schedule_proposals_repo,
+        agent_schedules_repo,
         agents_repo,
         chat_card_facts_repo,
         company_decision_usage_repo,
@@ -134,6 +137,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(thread_keys)
     )
+    report.fast_path_decisions += _attempt(report, "fast_path_decisions", lambda: _delete_fast_path(thread_keys))
     report.memory_usage += _attempt(
         report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(thread_keys)
     )
@@ -150,6 +154,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     )
     report.data_request_reports += _delete_found_reports(report, thread_keys)
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().scrub_sessions(ids))
+    report.agent_schedules += _attempt(
+        report, "agent_schedules", lambda: agent_schedules_repo().clear_home_sessions(ids)
+    )
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_sessions(ids)
@@ -212,6 +219,9 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
     report.memory_signals += _attempt(report, "memory_signals", lambda: _erase_promotions_of(user_id))
+    report.fast_path_decisions += _attempt(
+        report, "fast_path_decisions", lambda: _fast_path_repo().delete_for_user(user_id)
+    )
     report.memory_notes += _attempt(
         report, "memory_items", lambda: memory_notes_repo().erase_user(user_id, forget_setting=True)["notes"]
     )
@@ -225,6 +235,16 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         report, "knowledge_repositories", lambda: int(_erase_knowledge_repository(user_id))
     )
     return report
+
+
+def _fast_path_repo():
+    from src.repositories import fast_path_decisions_repo
+
+    return fast_path_decisions_repo()
+
+
+def _delete_fast_path(keys: Sequence[tuple[str, str]]) -> int:
+    return _fast_path_repo().delete_threads(keys)
 
 
 def _erase_promotions_of(user_id: str) -> int:
@@ -258,6 +278,7 @@ def purge_session_analysis(thread_ids: Sequence[str], source: str = ANALYST_SOUR
         return report
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(keys))
     report.memory_signals += _attempt(report, "memory_signals", lambda: memory_signals_repo().delete_threads(keys))
+    report.fast_path_decisions += _attempt(report, "fast_path_decisions", lambda: _delete_fast_path(keys))
     report.proposal_evidence += _attempt(
         report,
         "improvement_proposal_evidence",
@@ -275,6 +296,7 @@ def withdraw_held_signals(thread_ids: Sequence[str], source: str = ANALYST_SOURC
     if not keys:
         return report
     report.memory_signals += _attempt(report, "memory_signals", lambda: memory_signals_repo().delete_threads(keys))
+    report.fast_path_decisions += _attempt(report, "fast_path_decisions", lambda: _delete_fast_path(keys))
     report.proposal_evidence += _attempt(
         report,
         "improvement_proposal_evidence",
@@ -446,6 +468,7 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(facet_keys)
     )
+    report.fast_path_decisions += _attempt(report, "fast_path_decisions", lambda: _delete_fast_path(facet_keys))
     owners = _owner_user_ids(keys)
     report.memory_usage += _attempt(
         report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(facet_keys, user_ids=owners)

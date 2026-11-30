@@ -213,28 +213,6 @@ def test_the_docker_session_view_is_filtered_per_chat_with_each_chats_bytes(clie
         assert (sdir / "uploads" / "data.csv").read_bytes() == expected
 
 
-def test_the_engine_archive_and_turn_channels_ship_each_chats_own_bytes(client):
-    from app.chat.sandbox_uploads import (
-        archive_arcname,
-        pending_turn_uploads,
-        selected_archive_uploads,
-        visible_upload_paths,
-    )
-    from app.chat.workdir import user_uploads_dir
-
-    _upload(client, "chat-A", X)
-    _upload(client, "chat-B", Y)
-    uploads = user_uploads_dir(USER["email"])
-
-    for chat_id, expected in (("chat-A", X), ("chat-B", Y)):
-        visible = visible_upload_paths(USER["email"], chat_id)
-        [entry] = selected_archive_uploads(uploads, visible_names=visible)
-        assert archive_arcname(entry) == "uploads/data.csv"
-        assert entry.path.read_bytes() == expected
-        ship, _ = pending_turn_uploads(uploads, {}, visible_names=visible)
-        assert [e.path.read_bytes() for e in ship] == [expected]
-
-
 def test_a_failed_visibility_record_leaves_the_previous_file_and_no_orphan(client, repo, monkeypatch):
     from app.chat.workdir import user_uploads_dir
 
