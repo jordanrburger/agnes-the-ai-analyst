@@ -1,6 +1,8 @@
 import { retryWhileServerIsAway } from '../../api/queryClient'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ACTIVITY_KEY } from '../../features/agents-list/activityQuery'
+import { ACTIVITY_KEY, type ActivityRead } from '../../features/agents-list/activityQuery'
+import { mainSessionByAgent } from '../../features/agents-list/activity'
+import { seedComposerDraft } from '../../features/chat/useComposerDraft'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -782,6 +784,25 @@ function AgentsRoute() {
         queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: ACTIVITY_KEY }),
       ])
+      const brief = search.brief
+      const rows = queryClient.getQueryData<ActivityRead>(ACTIVITY_KEY)?.rows ?? []
+      const main = brief ? mainSessionByAgent(rows).get(created.id) : undefined
+      if (brief && main) {
+        seedComposerDraft(bootstrap.user.email ?? '', main, brief)
+        landingHeld.current = false
+        void navigate({
+          search: (s) => ({
+            ...s,
+            brief: undefined,
+            open: created.id,
+            session: main,
+            run: undefined,
+            schedule: undefined,
+            drawer: undefined,
+          }),
+        })
+        return
+      }
       openAgentById(created.id)
     },
   })
@@ -1606,7 +1627,6 @@ function AgentsRoute() {
         coldStart={!historyPainted}
         onHistoryPainted={onHistoryPainted}
         question={search.ask ?? search.brief}
-        seedsMain={!search.ask && Boolean(search.brief)}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
         onPanel={agentPanel.set}
@@ -1686,7 +1706,6 @@ function AgentsRoute() {
       coldStart={!historyPainted}
       sessionId={search.session}
       question={search.ask ?? search.brief}
-      seedsMain={!search.ask && Boolean(search.brief)}
       fullScreen={narrow}
       panelOpen={agentPanel.open}
       onPanel={agentPanel.set}
