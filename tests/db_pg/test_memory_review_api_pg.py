@@ -45,7 +45,9 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
         assert decided.status_code == 200, decided.text
         return decided.json()["item"]["id"]
 
-    def propose(domains=("md_finance",), action="create", target_id=None, conflicts=(), hint=None, title=None):
+    def propose(
+        domains=("md_finance",), action="create", target_id=None, conflicts=(), hint=None, title=None, extra=None
+    ):
         return proposals.create(
             action=action,
             subject="definition of bench",
@@ -58,6 +60,7 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
                 "domain_ids": list(domains),
                 "conflict_item_ids": list(conflicts),
                 **({"audience_hint": hint} if hint else {}),
+                **(extra or {}),
             },
             evidence=[
                 {
@@ -1599,14 +1602,22 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     item_id = api["approve"](("md_finance",))
     retire = api["propose"](action="retire", target_id=item_id)
     conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=(item_id,))
+    recheck = api["propose"](action="update", target_id=item_id, extra={"needs_person": "recheck_failed"})
     listed = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["open_proposals"]
-    assert {(p["id"], p["role"]) for p in listed} == {(retire["id"], "target"), (conflict["id"], "target")}
+    assert {(p["id"], p["role"]) for p in listed} == {
+        (retire["id"], "target"),
+        (conflict["id"], "target"),
+        (recheck["id"], "target"),
+    }
     assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 200
     assert _proposal_row(retire["id"])["status"] == "applied"
+    assert _proposal_row(recheck["id"])["status"] == "rejected"
     assert _proposal_row(conflict["id"])["status"] == "drafted"
     left_open = api["propose"](action="retire", target_id=item_id)
+    late_recheck = api["propose"](action="update", target_id=item_id, extra={"needs_person": "recheck_failed"})
     assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 409
     assert _proposal_row(left_open["id"])["status"] == "applied"
+    assert _proposal_row(late_recheck["id"])["status"] == "rejected"
     refused = c.patch(f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve"}, headers=api["admin"])
     assert refused.json()["detail"]["error"] == "target_not_active"
     added = c.patch(

@@ -2607,8 +2607,10 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     """Retire a memory item so it is no longer delivered. Its history is kept.
 
     A curator retires only an item whose domains are all domains they curate. Open retire proposals for the item
-    close as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that
-    is already retired answers `409 target_not_active` and still closes any retire proposal left open.
+    close as applied, since what they propose is done, and a proposal opened because the item's re-check failed
+    closes as rejected, since retiring is one of the two answers it asks for; other open proposals stay in Review.
+    Retiring an item that is already retired answers `409 target_not_active` and still closes any of those proposals
+    left open.
     """
     try:
         retired = retire_item(item_id, curated=reviewer.curated, actor_id=reviewer.id, note=body.note)

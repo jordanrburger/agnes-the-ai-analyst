@@ -15,6 +15,7 @@ from src.corporate_memory.check_adoption import adopt_checks
 from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CheckBudget, budget_usd
+from src.corporate_memory.check_recovery import NEEDS_RECHECK
 from src.corporate_memory.check_summary import stopped_early
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
@@ -37,6 +38,7 @@ from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
     MERGED_FROM_KEY,
+    NEEDS_PERSON_KEY,
     PASSED_TO_OWNERS_KEY,
     OPEN_STATUSES,
     STATUS_APPLIED,
@@ -1025,18 +1027,28 @@ def retire_item(
     return retired
 
 
+def _settled_by_retiring(proposal: dict[str, Any], item_id: str) -> str | None:
+    if proposal.get("target_id") != item_id:
+        return None
+    if proposal["action"] == "retire":
+        return "approve"
+    if (proposal.get("payload") or {}).get(NEEDS_PERSON_KEY) == NEEDS_RECHECK:
+        return "reject"
+    return None
+
+
 def close_retire_proposals(item_id: str, *, actor_id: str | None, curated: set[str] | None = None) -> list[str]:
-    open_retires = [
-        proposal["id"]
+    settled = [
+        (proposal["id"], decision)
         for proposal in improvement_proposals_repo().open_for_item(item_id, reader=MemoryReader.organisation())
-        if proposal["action"] == "retire" and proposal.get("target_id") == item_id
+        if (decision := _settled_by_retiring(proposal, item_id)) is not None
     ]
     closed: list[str] = []
-    for proposal_id in open_retires:
+    for proposal_id, decision in settled:
         try:
-            decide(proposal_id, decision="approve", actor_id=actor_id, note=RETIRED_DIRECTLY_NOTE, curated=curated)
+            decide(proposal_id, decision=decision, actor_id=actor_id, note=RETIRED_DIRECTLY_NOTE, curated=curated)
         except ReviewError as exc:
-            logger.info("retire proposal %s left open after retiring %s: %s", proposal_id, item_id, exc.code)
+            logger.info("proposal %s left open after retiring %s: %s", proposal_id, item_id, exc.code)
             continue
         closed.append(proposal_id)
     return closed
