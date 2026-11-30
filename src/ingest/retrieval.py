@@ -821,7 +821,7 @@ def _rerank_top(
     chunks = [head[i][1] for i in order] + [chunk for _score, chunk in tail]
     ranked: list[tuple[float, dict[str, Any]]] = []
     for (score, _chunk), chunk in zip(top, chunks, strict=True):
-        ranked.append((min(score, ranked[-1][0] - _RERANK_SCORE_STEP) if ranked else score, chunk))
+        ranked.append((max(0.0, min(score, ranked[-1][0] - _RERANK_SCORE_STEP)) if ranked else score, chunk))
     return ranked
 
 

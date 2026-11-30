@@ -1033,3 +1033,15 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
     scores = [h["score"] for h in rows]
     assert len(rows) == 3
     assert scores == sorted(set(scores), reverse=True)
+
+
+def test_rerank_never_pushes_a_score_below_zero(rerank_endpoint):
+    from src.artifacts.search_models import reranker_config
+    from src.ingest.retrieval import _rerank_top
+
+    rerank_endpoint["settings"][("reranker", "top_n")] = 2
+    rerank_endpoint.update(favour="b")
+    top = [(0.5, {"text": "a"}), (0.0, {"text": "b"}), (0.0, {"text": "c"}), (0.0, {"text": "d"})]
+    ranked = _rerank_top(top, "q", reranker_config())
+    assert [chunk["text"] for _score, chunk in ranked][:2] == ["b", "a"]
+    assert all(score >= 0 for score, _chunk in ranked)
