@@ -1,41 +1,12 @@
-import { useSyncExternalStore } from 'react'
+const OPEN = 'agnes:computer-dock-open'
 
-const KEY = 'agnes.computer-dock'
-const CHANGED = 'agnes:computer-dock'
+export const openDock = (computerId: string) =>
+  document.dispatchEvent(new CustomEvent<string>(OPEN, { detail: computerId }))
 
-function read(): string | null {
-  try {
-    return window.sessionStorage.getItem(KEY)
-  } catch {
-    return memory
-  }
-}
-
-let memory: string | null = null
-
-function set(next: string | null) {
-  memory = next
-  try {
-    if (next) window.sessionStorage.setItem(KEY, next)
-    else window.sessionStorage.removeItem(KEY)
-  } catch {
-    void 0
-  }
-  document.dispatchEvent(new CustomEvent(CHANGED))
-}
-
-export const openDock = (computerId: string) => set(computerId)
-export const closeDock = () => set(null)
-
-export function useDockedComputer(): string | null {
-  return useSyncExternalStore(
-    (listener) => {
-      document.addEventListener(CHANGED, listener)
-      return () => document.removeEventListener(CHANGED, listener)
-    },
-    read,
-    () => null,
-  )
+export function onDockOpen(listener: (computerId: string) => void): () => void {
+  const handle = (event: Event) => listener((event as CustomEvent<string>).detail)
+  document.addEventListener(OPEN, handle)
+  return () => document.removeEventListener(OPEN, handle)
 }
 
 export function computerPageHref(computerId: string, from: string | null): string {

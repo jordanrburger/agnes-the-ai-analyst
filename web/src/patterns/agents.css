@@ -1199,18 +1199,6 @@
   font-size: var(--fs-13, 13px);
   line-height: var(--lhr-13);
 }
-.agent-panel-runs__copy {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-.agent-panel-runs,
-.agent-panel-about {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
 .agent-panel .agent-detail__section-label {
   color: var(--ds-text-primary);
 }
@@ -1219,24 +1207,6 @@
 }
 .agent-panel .activity-feed .status-mark[data-tone='found'] .status-mark__dot {
   visibility: hidden;
-}
-.agent-panel-about__lead {
-  margin: 0;
-  color: var(--ds-text-primary);
-  font-size: var(--fs-14, 14px);
-  line-height: var(--lhr-14, 1.55);
-}
-.agent-panel-about .read-more {
-  color: var(--ds-text-secondary);
-  font-size: var(--fs-13, 13px);
-  line-height: var(--lh-13, 20px);
-}
-.agent-panel-about .read-more__toggle {
-  font-size: var(--fs-13, 13px);
-  line-height: var(--lhr-13);
-}
-.agent-panel-about .agent-reach__list {
-  gap: 4px;
 }
 .agent-panel-about__stack {
   display: flex;
@@ -1260,24 +1230,6 @@
 .agent-panel-about__state,
 .agent-panel-about__trouble {
   color: var(--ds-text-muted);
-}
-.agent-panel-about__declined {
-  display: grid;
-  gap: 2px;
-}
-.agent-panel-about__reason {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  color: var(--ds-text-muted);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.agent-panel-about__end {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
 }
 .agent-panel .activity-list[data-layout='compact'] .activity-row__main {
   flex-wrap: wrap;
@@ -1356,9 +1308,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.agent-panel-about__instructions {
-  white-space: pre-wrap;
 }
 
 .agent-panel-run__back {
@@ -1958,13 +1907,6 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   margin-left: auto;
   align-self: center;
 }
-.agent-panel-about__schedules {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 
 .agents-template-request {
   display: grid;
@@ -2355,6 +2297,9 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
+  overflow: hidden;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
 }
 
 .agents-skeleton__head {

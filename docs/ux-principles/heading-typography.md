@@ -1,6 +1,6 @@
 # heading-typography
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A heading sits clearly apart from the text under it, with a gap of at least 0.4 × the heading's font size between its last line and the first line below, never 0; it takes its size, weight and tracking from the shared type scale, and it is written in sentence case like every label and button.
 

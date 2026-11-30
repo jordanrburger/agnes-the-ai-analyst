@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { documentLinks, documentsOf, searchTerms } from './foundDocuments'
+import {
+  compactFolders,
+  documentLinks,
+  documentsOf,
+  matchedParts,
+  searchTerms,
+} from './foundDocuments'
 import type { ToolPart } from './model'
 
 const search = (results: unknown[]): ToolPart =>
@@ -48,7 +54,7 @@ describe('found documents', () => {
       args: { query: 'what is the renewal fee' },
     })
     expect(document?.collectionId).toBe('col_1')
-    expect(document?.snippet.startsWith('…The renewal fee is 40 000 EUR')).toBe(true)
+    expect(document?.snippet.startsWith('The renewal fee is 40 000 EUR')).toBe(true)
     expect(document?.passage).toContain('The renewal fee is 40 000 EUR per year.')
     expect(document?.passage).not.toContain('Section 38')
   })
@@ -162,5 +168,145 @@ describe('found documents', () => {
   it('ignores other tools and failed searches', () => {
     expect(documentsOf({ ...search([{ filename: 'a' }]), tool: 'mcp__agnes__query' })).toEqual([])
     expect(documentsOf({ ...search([{ filename: 'a' }]), state: 'output-error' })).toEqual([])
+  })
+
+  it('keeps when and by whom the source changed the file, and the page of the quoted passage', () => {
+    const [changed, upload, byName] = documentsOf(
+      search([
+        {
+          file_id: 'f1',
+          filename: 'MSA.pdf.md',
+          text: 'sow renewal',
+          modified_at: '2026-10-06T14:32:00+00:00',
+          modified_by: 'Anna Fields',
+          page: 4,
+        },
+        { file_id: 'f2', filename: 'Notes.md', text: 'sow', modified_at: null, page: 0 },
+        { file_id: 'f3', filename: 'sow.xlsx', matched_on: 'filename', page: 2 },
+      ]),
+    )
+    expect([changed?.modifiedAt, changed?.modifiedBy, changed?.page]).toEqual([
+      '2026-10-06T14:32:00+00:00',
+      'Anna Fields',
+      4,
+    ])
+    expect([upload?.modifiedAt, upload?.modifiedBy, upload?.page]).toEqual([null, null, null])
+    expect(byName?.page).toBeNull()
+  })
+
+  it('names a converted copy by its source file and keeps the folder clean', () => {
+    const [synced, older, upload, versioned, versionedUpload] = documentsOf(
+      search([
+        { file_id: 'a', filename: 'Offer.md', path: 'Sales/Acme/Offer.pdf', text: 'sow' },
+        { file_id: 'b', filename: 'Deck.pptx.md', path: 'Sales/Deck.pptx.md', text: 'sow' },
+        { file_id: 'c', filename: 'notes.md', path: 'Team/notes.md', text: 'sow' },
+        { file_id: 'd', filename: 'Offer.v2.md', path: 'Sales/Offer.v2.pdf', text: 'sow' },
+        { file_id: 'e', filename: 'Notes.v2.md', path: 'Team/Notes.v2.md', text: 'sow' },
+      ]),
+    )
+    expect([synced?.title, synced?.name, synced?.folder]).toEqual([
+      'Offer.pdf',
+      'Offer.md',
+      'Sales › Acme',
+    ])
+    expect([older?.title, older?.folder]).toEqual(['Deck.pptx', 'Sales'])
+    expect([upload?.title, upload?.folder]).toEqual(['notes.md', 'Team'])
+    expect([versioned?.title, versioned?.folder]).toEqual(['Offer.v2.pdf', 'Sales'])
+    expect([versionedUpload?.title, versionedUpload?.folder]).toEqual(['Notes.v2.md', 'Team'])
+  })
+
+  it('drops the page when a page break sits between the chunk start and the quote', () => {
+    const [first, later] = documentsOf(
+      search([
+        { file_id: 'a', filename: 'A.md', text: 'The sow is signed. More text.', page: 3 },
+        {
+          file_id: 'b',
+          filename: 'B.md',
+          text: 'Intro text here.\n\n---\n\nThe sow is signed.',
+          page: 3,
+        },
+      ]),
+    )
+    expect(first?.page).toBe(3)
+    expect(later?.page).toBeNull()
+  })
+
+  it('marks the searched words, whole words and their endings, never inside another word', () => {
+    const marked = (text: string, query: string) =>
+      matchedParts(text, searchTerms(query))
+        .filter((part) => part.match)
+        .map((part) => part.text)
+    expect(marked('Renewals renew. The renewal fee', 'renewal fee')).toEqual([
+      'Renewals',
+      'renewal',
+      'fee',
+    ])
+    expect(marked('prerenewal (renewal)', 'renewal')).toEqual(['renewal'])
+    expect(marked('a+b (c)', 'a+b')).toEqual([])
+    expect(matchedParts('plain', [])).toEqual([{ text: 'plain', match: false }])
+  })
+
+  it('drops the folder levels every result in a collection shares, keeping two', () => {
+    const [acme, north, alone] = documentsOf(
+      search([
+        {
+          file_id: 'a',
+          corpus_id: 'c1',
+          filename: 'a.md',
+          path: 'Customers/Acme/Sales/a.md',
+          text: 'sow',
+        },
+        {
+          file_id: 'b',
+          corpus_id: 'c1',
+          filename: 'b.md',
+          path: 'Customers/North/Legal/b.md',
+          text: 'sow',
+        },
+        { file_id: 'c', corpus_id: 'c2', filename: 'c.md', path: 'Team/Notes/c.md', text: 'sow' },
+      ]),
+    )
+    const folders = compactFolders([acme, north, alone].filter((d) => d !== undefined))
+    expect(folders.get('a')).toBe('Acme › Sales')
+    expect(folders.get('b')).toBe('North › Legal')
+    expect(folders.get('c')).toBe('Team › Notes')
+  })
+
+  it('marks the plural of a searched word but not a longer different word', () => {
+    const marked = (text: string, query: string) =>
+      matchedParts(text, searchTerms(query))
+        .filter((part) => part.match)
+        .map((part) => part.text)
+    expect(marked('art articles artificial arts', 'art')).toEqual(['art', 'arts'])
+    const [decomposed] = documentsOf({
+      ...search([{ file_id: 'a', filename: 'A.md', text: 'Zpráva za c\u030ctvrtletí.' }]),
+      args: { query: 'čtvrtletí' },
+    })
+    expect(marked(decomposed?.snippet ?? '', 'čtvrtletí')).toEqual(['čtvrtletí'])
+  })
+
+  it('opens the quote with … unless it starts a real sentence, and moves to a late match', () => {
+    const [mid, real, late, far] = documentsOf({
+      ...search([
+        { file_id: 'a', filename: 'A.md', text: 'Revenue grew 3.5 million after the renewal.' },
+        { file_id: 'b', filename: 'B.md', text: 'Intro line. The renewal is due.' },
+        {
+          file_id: 'c',
+          filename: 'C.md',
+          text: `${'Long preamble words '.repeat(6)}and then the renewal clause applies.`,
+        },
+        {
+          file_id: 'd',
+          filename: 'D.md',
+          text: `${'Long preamble words '.repeat(20)}and then the renewal clause applies.`,
+        },
+      ]),
+      args: { query: 'renewal' },
+    })
+    expect(far?.passage).toContain('renewal clause applies.')
+    expect(mid?.snippet.startsWith('…')).toBe(true)
+    expect(real?.snippet).toBe('The renewal is due.')
+    expect(late?.snippet.startsWith('…')).toBe(true)
+    expect(late?.snippet.indexOf('renewal')).toBeLessThan(60)
   })
 })

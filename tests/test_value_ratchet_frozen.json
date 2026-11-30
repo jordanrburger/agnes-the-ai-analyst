@@ -28,7 +28,7 @@
     "tests/db_pg/test_conversation_export_pg.py": 1,
     "tests/db_pg/test_db_pg_resolve.py": 1,
     "tests/db_pg/test_endpoints_behavioral.py": 1,
-    "tests/db_pg/test_endpoints_smoke.py": 46,
+    "tests/db_pg/test_endpoints_smoke.py": 45,
     "tests/db_pg/test_graph_read_pg.py": 1,
     "tests/db_pg/test_mcp_oauth_contract.py": 1,
     "tests/db_pg/test_mcp_sources_contract.py": 1,

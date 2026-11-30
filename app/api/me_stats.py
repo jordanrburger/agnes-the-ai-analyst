@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.api.session_sensitivity_models import CategoryScore, rating_out
@@ -45,6 +45,8 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
 from app.services import usage_stats
 from app.switches import switch_value
+from src.access_policy import PolicyError
+from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -198,12 +200,20 @@ class ActivityPrompts(BaseModel):
     per_session: float | None = None
 
 
+class ActivityClaudeAccounts(BaseModel):
+    enterprise_org: int
+    other_account: int
+    no_account: int
+    unknown: int
+
+
 class ActivityStrip(BaseModel):
     days: int
     range_label: str
     active_days: int
     sessions: int
     pending_sessions: int
+    claude_accounts: ActivityClaudeAccounts | None = None
     daily: list[ActivityDay]
     daily_available: bool
     tools_explored: int
@@ -329,7 +339,9 @@ def _on_or_after(value, since: datetime | None) -> bool:
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=MAX_OFFSET),
-    days: int | None = Query(None, ge=1, le=365, description="Only sessions started or ended in the last N calendar days (UTC)"),
+    days: int | None = Query(
+        None, ge=1, le=365, description="Only sessions started or ended in the last N calendar days (UTC)"
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -519,6 +531,71 @@ def get_activity_summary(
         "leaderboard": leaderboard,
         "skills": skills,
     }
+
+
+class EnterpriseScope(BaseModel):
+    people: int
+    only_you: bool
+    first_day: str | None = None
+    last_day: str | None = None
+    synced_at: str | None = None
+
+
+class EnterpriseProduct(BaseModel):
+    product: str | None = None
+    tokens: int | None
+    requests: int | None
+    counted_by_otel: bool
+
+
+class EnterpriseUsage(EnterpriseScope):
+    tokens_outside_claude_code: int | None
+    products: list[EnterpriseProduct]
+
+
+class EnterpriseCount(BaseModel):
+    metric: str
+    value: int | None
+
+
+class EnterpriseEngagement(EnterpriseScope):
+    counts: list[EnterpriseCount]
+
+
+class ClaudeEnterpriseActivityResponse(BaseModel):
+    days: int
+    usage: EnterpriseUsage | None = None
+    engagement: EnterpriseEngagement | None = None
+
+
+@router.get("/claude-enterprise", response_model=ClaudeEnterpriseActivityResponse)
+def get_claude_enterprise_activity(
+    days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Claude Enterprise seat usage and engagement for the Activity center:
+    totals by product over the rows the caller's package grant and row policy
+    allow. ``usage`` and ``engagement`` are ``null`` when the caller cannot
+    read that table or it has not synced yet. A read that returns either is
+    audited as ``usage.claude_enterprise_view``."""
+    from app.services.activity_summary import resolve_period_days
+    from app.services.claude_enterprise_activity import read_claude_enterprise_activity
+
+    period_days = resolve_period_days(days)
+    try:
+        found = read_claude_enterprise_activity(user, period_days, conn)
+    except PolicyError as exc:
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
+    if found["table_ids"]:
+        log_safe(
+            user_id=str(user["id"]),
+            action="usage.claude_enterprise_view",
+            resource="claude_enterprise_usage",
+            params={"days": period_days, "tables": found["table_ids"]},
+            result="success",
+        )
+    return {"days": period_days, "usage": found["usage"], "engagement": found["engagement"]}
 
 
 # ---------------------------------------------------------------------------

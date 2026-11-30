@@ -890,7 +890,15 @@ def _paged_refresh(svc, repos, live, joined, registry, monkeypatch, *, fail_firs
 def test_entries_that_fetch_new_data_start_before_entries_that_replay_a_shared_walk(
     svc, repos, live, joined, registry, runner, monkeypatch
 ):
+    from collections import OrderedDict
+
+    from src.artifacts import entry_timings
+
+    monkeypatch.setattr(entry_timings, "_estimates", OrderedDict())
     results, sent, overlapped = _paged_refresh(svc, repos, live, joined, registry, monkeypatch, fail_first=False)
+    learned = list(entry_timings._estimates)
+    assert len(learned) == 2
+    assert all(entry_timings.estimate(timing) >= entry_timings.STEP_S for timing in learned)
     assert overlapped == [True]
     assert all(results[name]["rows"] == [[1]] for name in ("a1", "a2", "b", "a3"))
     assert sorted(sent) == ["search_issues"] * 2 + ["search_prs"] * 2
@@ -907,15 +915,31 @@ def test_entries_waiting_on_a_failed_shared_walk_fetch_it_themselves(
     assert sent.count("search_issues") >= 3
 
 
-def test_an_entry_with_its_own_fetch_besides_a_shared_walk_is_not_held_back(monkeypatch):
-    from src.artifacts import certified_input_live
+def test_the_longest_learned_entry_starts_first_and_replays_follow_their_leader():
+    from uuid import uuid4
 
-    walks = {
-        "a1": (frozenset({"walk-a"}), True),
-        "a2_plus_own": (frozenset({"walk-a"}), False),
-        "a3": (frozenset({"walk-a"}), True),
-        "b": (frozenset({"walk-b"}), True),
+    from src.artifacts import entry_timings
+    from src.artifacts.certified_input_live import Plan, _order
+
+    tag = uuid4().hex
+    entry_timings.record(f"{tag}-long", 10.0)
+    entry_timings.record(f"{tag}-short", 1.0)
+    walk = frozenset({"walk-a"})
+    plans = {
+        "a_short": Plan(walk, True, f"{tag}-short", 6.0),
+        "a_plus_own": Plan(walk, False, f"{tag}-own", 0.2),
+        "cold_one": Plan(frozenset(), False, f"{tag}-one", 0.2),
+        "a_long": Plan(walk, True, f"{tag}-long", 0.2),
+        "cold_paged": Plan(frozenset({"walk-c"}), True, f"{tag}-paged", 4.0),
+        "a_replay": Plan(walk, True, f"{tag}-replay", 0.2),
     }
-    monkeypatch.setattr(certified_input_live, "_walks", lambda query: walks[query])
-    order = certified_input_live._fetching_first(["a1", "a2_plus_own", "a3", "b"])
-    assert [["a1", "a2_plus_own", "a3", "b"][index] for index in order] == ["a1", "a2_plus_own", "b", "a3"]
+    names = list(plans)
+    order = _order(list(plans.values()))
+    assert [names[index] for index in order] == [
+        "a_long",
+        "cold_paged",
+        "a_plus_own",
+        "cold_one",
+        "a_short",
+        "a_replay",
+    ]

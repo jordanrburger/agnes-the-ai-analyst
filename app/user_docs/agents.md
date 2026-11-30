@@ -85,9 +85,9 @@ start a plain chat with {{ brand }}.
 
 An open agent keeps its actions in its header. If it is yours, **Share…** sits next
 to **More actions**, which holds **Edit agent**, **Save as template…**,
-**Duplicate** and **Delete…**. The side panel's
-**About** tab shows what the agent does, its instructions, owner, schedules, what
-it works with and who it is shared with.
+**Duplicate** and **Delete…**. The side panel beside its chat shows what the
+agent does, its instructions, what it works with, its activity, its outputs and
+its schedules (see [The agent panel](#the-agent-panel)).
 
 **Duplicate** in an agent's **More actions** menu makes your own copy with the same
 role, instructions, tone and greeting, plus the data you can access. An agent set to
@@ -376,24 +376,12 @@ Mark it as handled with the × beside it. In the panel's **Schedules** list a ru
 that waits for a tool approval reads **Needs you** with **Allow the tool** or
 **See why**.
 
-**Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. **Continue in chat**
-there opens that run's conversation in chat, so you can pick it up where it
-stopped and reach the files it saved under **Files**. With the Agents and
-Inbox workflow switched on, a run's report stays in the chat instead: a long
-one is folded until you choose **Show full report**, and the line at the top
-of the card (the schedule and the time) opens that run's row in the **Runs**
-tab, with how it went, how long it took and its transcript. Clicking a run in
-that list takes the chat to its report. The same tab lists the agent's
-schedules, each with **Run now** to test it once without moving its
-next run, and the agent's run history, which you can filter by schedule.
-
-Where your admin has switched on agent work in the main chat, the side panel
-of your own agent starts closed and has only **Files** and **About**: **Run
-details** on a card takes you to that run's report in the chat, and **Manage**
-next to the schedules in **About** opens the agent's schedule settings. Run
-history stays under **History** on the agent's schedules. An agent shared with
-you keeps its **Runs** tab, the list of your own runs of it.
+**Run details** on a card opens the run in the agent's panel, with what
+happened and its full conversation. **Continue in chat** there opens that
+run's conversation in chat, so you can pick it up where it stopped and reach
+the files it saved under **Outputs**. The panel's **Activity** card lists the
+agent's recent runs, and its **Schedule** card lists the schedules, each with
+**Run now** to test it once without moving its next run.
 
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
@@ -679,12 +667,13 @@ Where your administrator has switched on the simple agents list, the list on
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
 shows among **Chats**. Below her are your other agents in one list, ordered by
-the newest message from you or another agent, or the newest finished run: an
-agent that just received work, such as a handoff, moves up under Agnes.
+the newest message from you or another agent, its opening message, or the
+newest finished run: an agent that just received work, such as a handoff, or
+that Agnes just created for you, moves up under Agnes.
 Changing an agent's settings doesn't move it. Each row shows the agent's
 picture, name and a one-line preview of its last message. A dot and a bold
-name mean it posted something you haven't read yet; opening the agent clears
-it. A separate mark shows when it needs you: a question, a failed run or one
+name mean it posted something you haven't read yet, including the greeting of
+an agent Agnes created for you; opening the agent clears it. A separate mark shows when it needs you: a question, a failed run or one
 running too long. The **⋯** menu, or a right-click on the row, has **Mark as
 unread** (**Mark as read** while it is unread) and, on your own agents,
 **Rename** and **Delete**. **+** asks for a name, and Enter creates the agent
@@ -705,11 +694,10 @@ only your list: the agent stays shared with you, its link still works and you
 can still reach it in chat, Slack or the CLI; writing to it again does not
 bring it back, only **Add** does.
 
-## The compact agent panel
+## The agent panel
 
-Where your administrator has switched on the compact agent panel, the panel
-beside an agent's chat on [Agents](/agents) is narrower and made of small
-cards. A card shows only once it has something in it:
+The panel beside an agent's chat on [Agents](/agents) is a narrow column of
+small cards. A card shows only once it has something in it:
 
 - **About**: open from the start. **What I do** (one line on what it is
   for), its instructions and **Asks before**: which of its actions wait for
@@ -738,6 +726,13 @@ cards. A card shows only once it has something in it:
   the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
+- **Place** and **Responsibilities**: where [People](/people) is on, who the
+  agent answers to, its backup and what it answers for. The agent's owner
+  changes them here.
+
+A run that is still going has **Stop** in its details, for the agent's owner
+when the instance allows stopping runs; it asks first and the run ends at its
+next safe point.
 
 Click a card's title to fold it; it stays folded the next time, and a folded
 card shows a short summary beside its title, such as when the agent runs. The

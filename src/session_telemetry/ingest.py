@@ -134,6 +134,7 @@ def ingest(
                     owner=owner,
                     received_at=at,
                     os_type=claim.os_type,
+                    organization_id=claim.organization_id,
                     folder=session_folder,
                 )
             except SessionOwnerConflict as conflict:
@@ -273,6 +274,7 @@ def _append_group(
                     else None,
                     claimant=resolved.user_id,
                     os_type=claim.os_type,
+                    organization_id=claim.organization_id,
                     folder=None if shared else batch.folder,
                     received_at=batch.received_at,
                 )

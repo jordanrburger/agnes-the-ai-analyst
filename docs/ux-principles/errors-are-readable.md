@@ -1,6 +1,6 @@
 # errors-are-readable
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** An error a person sees says what went wrong in plain words and what to do next; it never shows a raw server string, stack text or an HTTP code.
 

@@ -304,7 +304,7 @@ EXPECTED_DEFINITIONS = {
         "default": [],
         "type": "${list(object({name = string, machine_type = optional(string, "
         '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
-        'optional(number, 20), image_tag = optional(string, "dev"), '
+        'optional(number, 20), computers_disk_gb = optional(number, 0), image_tag = optional(string, "dev"), '
         'tls_mode = optional(string, "none"), domain = optional(string, '
         '""), deletion_protection = optional(bool, false), '
         "capacity_reservation = optional(bool, false), domain_alias = "
@@ -354,7 +354,7 @@ EXPECTED_DEFINITIONS = {
     (".", "var.prod_instance"): {
         "type": "${object({name = string, machine_type = optional(string, "
         '"e2-small"), disk_size_gb = optional(number, 30), data_disk_gb = '
-        "optional(number, 50), deletion_protection = optional(bool, "
+        "optional(number, 50), computers_disk_gb = optional(number, 0), deletion_protection = optional(bool, "
         "false), capacity_reservation = optional(bool, false), image_tag = "
         'optional(string, "stable"), upgrade_mode = optional(string, '
         '"auto"), upgrade_schedule = optional(string, "*/5 * * * *"), '
