@@ -65,6 +65,7 @@ class FakeLive:
         self.limits: dict = {"max_result_bytes": 5242880}
         self.on_refresh = None
         self.on_watch = None
+        self.viewer_results: dict | None = None
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         return {
@@ -120,7 +121,8 @@ class FakeLive:
             self.on_watch(watch)
         return {
             "generation": 0,
-            "results": {"revenue": {"columns": ["n"], "rows": [[7]], "row_count": 1, "truncated": False}},
+            "results": self.viewer_results
+            or {"revenue": {"columns": ["n"], "rows": [[7]], "row_count": 1, "truncated": False}},
             "refreshed_at": "2026-09-22T10:05:00+00:00",
             "next_allowed_at": None,
             "refreshed": True,
@@ -377,6 +379,26 @@ def test_a_viewer_refresh_keeps_the_whole_answer_within_the_size_bound(data_clie
     assert body["snapshots"]["medium"] == medium and body["snapshots"]["revenue"]["rows"] == [[7]]
     assert body["results"]["revenue"]["row_count"] == 1 and "rows" not in body["results"]["revenue"]
     assert response.text.count('"rows":[[7]]') == 1
+
+    rows = {name: [[name * 40, n] for n in range(count)] for name, count in (("a", 30), ("b", 60))}
+    live.viewer_results = {
+        name: {"columns": ["v", "n"], "rows": rows[name], "row_count": len(rows[name]), "truncated": False}
+        for name in rows
+    }
+    live.snapshots = {name: {**small, "rows": rows[name], "row_count": len(rows[name])} for name in rows}
+    live.limits = {"max_result_bytes": 0}
+    unseeded = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert unseeded.json()["snapshots"] == {} and unseeded.json()["omitted"] == ["a", "b"]
+    for slack in (10, len(json.dumps(small)) // 2):
+        live.limits = {"max_result_bytes": len(unseeded.content) + slack}
+        seeded = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+        assert len(seeded.content) <= len(unseeded.content) + slack
+        body = seeded.json()
+        for name in rows:
+            assert (name in body["snapshots"]) != ("rows" in body["results"][name])
+    live.limits = {"max_result_bytes": 10 * len(unseeded.content)}
+    generous = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
+    assert sorted(generous.json()["snapshots"]) == ["a", "b"] and generous.json()["omitted"] == []
 
 
 def test_shared_mode_never_consults_the_viewer_gate(data_client, reader_state, live, review):

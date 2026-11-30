@@ -6233,26 +6233,36 @@ def _bounded_seed(
     refused: dict[str, dict],
     results: dict[str, Any] | None = None,
 ) -> list[bytes]:
-    if results is not None:
-        head = [*head, _results_member(results, set(results))]
+    full = [*head, _results_member(results, set())] if results is not None else head
     tail = [("refused", [_compact(refused)])]
-    reserved = _encoded_object([*head, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
+    reserved = _encoded_object([*full, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
     room = int(live.limits.get("max_result_bytes") or 0) - _wire_size(reserved)
     snapshots: list[bytes] = []
+    seeded: set[str] = set()
     omitted: list[str] = []
     for name in sorted(served, key=lambda n: (served[n].get("row_count") or 0, n)):
         key = (b"," if snapshots else b"") + _compact(name) + b":"
-        pieces = _encoded_entry(served[name], room - len(key)) if room > len(key) else None
+        saving = _rows_saving(results, name)
+        budget = room + saving - len(key)
+        pieces = _encoded_entry(served[name], budget) if budget > 0 else None
         if pieces is None:
             omitted.append(name)
             continue
-        room -= len(key) + _wire_size(pieces)
+        room -= len(key) + _wire_size(pieces) - saving
         snapshots += [key, *pieces]
+        seeded.add(name)
     omitted.sort()
     if results is not None:
-        head = [*head[:-1], _results_member(results, set(served) - set(omitted))]
+        head = [*head, _results_member(results, seeded)]
     members = [*head, ("snapshots", [b"{", *snapshots, b"}"]), *tail, ("omitted", [_compact(omitted)])]
     return _encoded_object(members)
+
+
+def _rows_saving(results: dict[str, Any] | None, name: str) -> int:
+    if not results or name not in results:
+        return 0
+    entry = results[name]
+    return _wire_size(_encoded_entry(entry, None) or []) - _wire_size(_encoded_entry(_without_rows(entry), None) or [])
 
 
 def _grouped(pieces: list[bytes]) -> Iterator[bytes]:
