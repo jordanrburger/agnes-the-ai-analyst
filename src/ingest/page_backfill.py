@@ -57,7 +57,7 @@ def _ext_of(filename: str, file_type: str | None) -> str:
 def _is_a_known_transcript(storage_path: str) -> bool:
     from src.ingest import scan_ocr
 
-    if scan_ocr.scan_ocr_enabled():
+    if scan_ocr.scan_ocr_set_on():
         return True
     with open(storage_path, encoding="utf-8", errors="replace") as fh:
         return _OCR_MARKER in fh.read(4096)

@@ -1245,18 +1245,21 @@ class LiveDataService:
         if fetch_plan is not None:
             from src.artifacts import fetch_live
 
-            batch = fetch_live.run(
-                self,
-                artifact,
-                manifest,
-                viewer,
-                fetch_plan,
-                previous=prior_fetches.get("results") or {},
-                prior_refreshed_at=prior_fetches.get("refreshed_at"),
-                attempt=attempt,
-                expires_at=expires_at,
-                ttl_s=ttl_s,
-            )
+            from src.refresh_auth_cache import refresh_scope
+
+            with refresh_scope(viewer):
+                batch = fetch_live.run(
+                    self,
+                    artifact,
+                    manifest,
+                    viewer,
+                    fetch_plan,
+                    previous=prior_fetches.get("results") or {},
+                    prior_refreshed_at=prior_fetches.get("refreshed_at"),
+                    attempt=attempt,
+                    expires_at=expires_at,
+                    ttl_s=ttl_s,
+                )
         try:
             return self._commit_viewer_refresh(
                 artifact,

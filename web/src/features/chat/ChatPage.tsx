@@ -37,8 +37,13 @@ import {
   STARTING_COMPUTER_LABEL,
   usesTheBrowser,
 } from './ComputerPane'
-import { COMPUTERS_KEY, computersAvailable, useAgentComputer } from '../computers/api'
-import { closeDock, useDockedComputer } from '../computers/dock'
+import {
+  COMPUTERS_KEY,
+  computersAvailable,
+  useAgentComputer,
+  useComputersSettled,
+} from '../computers/api'
+import { onDockOpen } from '../computers/dock'
 import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane, type AppPaneHandle } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
@@ -80,6 +85,7 @@ import { callTarget } from './voiceAgent'
 import { agentPageMenu, openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF } from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
+  afterNextPaint,
   shownSession,
   useArtifactsReport,
   useHistoryPaintedReport,
@@ -112,6 +118,7 @@ import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
 import { usePickedConnections } from '../chat-connections/useConnectionEntry'
+import { returnedSignIn, signInMessage, takeSignIn } from '../chat-connections/signInReturn'
 import {
   dataAppTitle,
   httpHref,
@@ -158,7 +165,7 @@ import { DesignerLanding } from './DesignerLanding'
 import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
-import { sameOriginParent } from './railBridge'
+import { AGENT_CONVERSATIONS_UPDATED, reloadRail, sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
 import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
@@ -207,6 +214,7 @@ import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
 import { statusLine, waitingOnHandoff, withLiveWork } from '../agent-conversation/model'
 import { useAgentConversationHost, useHostRequest } from '../agent-conversation/host'
+import { useHistoryStep } from '../agent-conversation/useAgentPanel'
 import { AgentProblemsNote } from '../agent-conversation/AgentProblemsNote'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { isRecipient, rowStatus } from '../agents-list/model'
@@ -759,9 +767,10 @@ export const ChatPage = ({
     return () => document.removeEventListener('keydown', onKey)
   }, [backgroundRuns, active, sidePane, closeSidePane])
   const chatComputer = useAgentComputer(agentId ?? '')
-  const dockedComputer = useDockedComputer()
-  const conversationComputerId = computersAvailable() && chatId ? chatComputer?.id : undefined
-  const paneComputerId = !panelInParent ? (conversationComputerId ?? null) : null
+  const computersSettled = useComputersSettled()
+  const conversationComputerId =
+    computersAvailable() && (chatId || host !== null) ? chatComputer?.id : undefined
+  const paneComputerId = !panelInParent || host !== null ? (conversationComputerId ?? null) : null
   const startingComputer = session.state.turnInFlight && session.state.computerStarting === true
   const phone = useNarrow()
   const waitingKey = Object.values(session.state.decisions)
@@ -770,26 +779,55 @@ export const ChatPage = ({
     .join(' ')
   const [computerOverWaiting, setComputerOverWaiting] = useState<string | null>(null)
   const computerYields = phone && waitingKey !== '' && computerOverWaiting !== waitingKey
-  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null && !computerYields
+  const computerPaneOpen =
+    active && sidePane.isOpen('computer') && paneComputerId !== null && !computerYields
   const openComputerPane = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY, exact: true })
     openSidePane('computer')
   }, [queryClient, openSidePane])
-  const showComputerPane = () => {
+  const reopenComputerPane = () => {
     setComputerOverWaiting(waitingKey)
     openComputerPane()
   }
+  const showComputerPane = () => {
+    const appPane = sidePane.isOpen('app') ? appPaneRef.current : null
+    if (!appPane?.hasUnsaved()) {
+      reopenComputerPane()
+      return
+    }
+    void appPane.flush().then((saved) => {
+      if (saved) {
+        toast.success('Saved your edits to the draft')
+        reopenComputerPane()
+        return
+      }
+      toast.warning("Couldn't save your edits to the draft, so the app stays open", {
+        action: { label: 'Show the computer anyway', onClick: reopenComputerPane },
+      })
+    })
+  }
   const closeComputerPane = () => {
     computerPaneDismissed.current = chatId
-    closeDock()
     closeSidePane('computer')
   }
-  const lastDocked = useRef(dockedComputer)
+  const restoreComputerPane = () => {
+    if (!active) return
+    if (sidePane.isOpen('app') && appPaneRef.current?.hasUnsaved()) window.history.back()
+    else reopenComputerPane()
+  }
+  useHistoryStep(
+    '__computerSheet',
+    phone && computerPaneOpen,
+    closeComputerPane,
+    restoreComputerPane,
+  )
+  const dockOpener = useRef<(computerId: string) => void>(() => undefined)
   useEffect(() => {
-    const changed = dockedComputer !== lastDocked.current
-    lastDocked.current = dockedComputer
-    if (changed && dockedComputer && paneComputerId && !sidePane.isOpen('agent')) openComputerPane()
-  }, [dockedComputer, paneComputerId, sidePane, openComputerPane])
+    dockOpener.current = (computerId) => {
+      if (active && computerId === paneComputerId) showComputerPane()
+    }
+  })
+  useEffect(() => onDockOpen((computerId) => dockOpener.current(computerId)), [])
   useEffect(() => {
     browserOpener.current = (tool) => {
       if (!usesTheBrowser(tool) || !paneComputerId || !session.state.turnInFlight) return
@@ -1203,6 +1241,22 @@ export const ChatPage = ({
       () => undefined,
     )
   }, [lifecycle, queryClient, topicView, active])
+  const mainReadOnOpen = useRef<string | null>(null)
+  useEffect(() => {
+    if (!active || mainReadOnOpen.current !== chatId) mainReadOnOpen.current = null
+    if (!active || !railRow || document.visibilityState !== 'visible') return
+    if (mainReadOnOpen.current === railRow.session_id) return
+    mainReadOnOpen.current = railRow.session_id
+    if (railRow.agent_post_seq <= railRow.read_seq) return
+    lifecycle.markMainRead(railRow.agent_id, railRow.agent_post_seq).then(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+        document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
+        reloadRail()
+      },
+      () => undefined,
+    )
+  }, [lifecycle, queryClient, railRow, active, chatId])
   const started =
     session.state.items.some(
       (item) =>
@@ -1291,11 +1345,37 @@ export const ChatPage = ({
     }),
     host?.onSession ?? null,
   )
-  useHistoryPaintedReport(
-    chatId,
-    transcriptShown && runCards.settled && !approvalLevel.pending && connectionCardsLive,
-    host?.onHistoryPainted ?? null,
-  )
+  const historyPainted =
+    transcriptShown &&
+    runCards.settled &&
+    !approvalLevel.pending &&
+    connectionCardsLive &&
+    computersSettled
+  useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
+  const signInBlocked = readOnly || paused || session.state.turnInFlight
+  const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
+  const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
+  signInLive.current = {
+    items: session.state.items,
+    blocked: signInBlocked,
+    send: session.send,
+  }
+  useEffect(() => {
+    if (!chatId || !signedInSource) return
+    let cancelSecond = () => {}
+    const cancelFirst = afterNextPaint(() => {
+      cancelSecond = afterNextPaint(() => {
+        const live = signInLive.current
+        if (live.blocked || !takeSignIn(chatId, signedInSource)) return
+        const text = signInMessage(live.items, chatId, signedInSource)
+        if (text) live.send(text)
+      })
+    })
+    return () => {
+      cancelFirst()
+      cancelSecond()
+    }
+  }, [chatId, signedInSource])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,

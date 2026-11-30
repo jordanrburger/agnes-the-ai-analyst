@@ -125,10 +125,16 @@ def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] =
 
         row = UserGroupsRepository(conn).get_by_name(name)
     else:
+        from src import refresh_auth_cache
         from src.request_memo import memoized
 
         repo = user_groups_repo()
-        row = memoized(("group_by_name", name), lambda: repo.get_by_name(name), tables=("user_group",), on=repo)
+        row = memoized(
+            ("group_by_name", name),
+            lambda: refresh_auth_cache.group_by_name(repo, name),
+            tables=("user_group",),
+            on=repo,
+        )
     return row["id"] if row else None
 
 
@@ -153,12 +159,13 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
 
         groups = set(UserGroupMembersRepository(conn).list_groups_for_user(user_id))
     else:
+        from src import refresh_auth_cache
         from src.request_memo import memoized
 
         members = user_group_members_repo()
         groups = memoized(
             ("group_ids", user_id),
-            lambda: set(members.list_groups_for_user(user_id)),
+            lambda: refresh_auth_cache.group_ids(members, user_id),
             tables=("user_group",),
             on=members,
         )
@@ -193,10 +200,13 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         # drops the argument. Skip the lookup rather than spend a query on a
         # value nothing reads.
         return True
+    from src import refresh_auth_cache
     from src.request_memo import memoized
 
     repo = users_repo()
-    row = memoized(("user_row", user_id), lambda: repo.get_by_id(user_id), tables=("users",), on=repo)
+    row = memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
     return reaches_everyone_from_row(row)
 
 
@@ -222,6 +232,7 @@ def everyone_tool_group_id() -> str | None:
 
 
 def everyone_tool_group_for(user_id: str) -> str | None:
+    from src import refresh_auth_cache
     from src.repositories import users_repo
     from src.request_memo import memoized
 
@@ -229,7 +240,9 @@ def everyone_tool_group_for(user_id: str) -> str | None:
     if carrier is None:
         return None
     repo = users_repo()
-    row = memoized(("user_row", user_id), lambda: repo.get_by_id(user_id), tables=("users",), on=repo)
+    row = memoized(
+        ("user_row", user_id), lambda: refresh_auth_cache.user_row(repo, user_id), tables=("users",), on=repo
+    )
     return carrier if row and reaches_everyone_from_row(row) else None
 
 
@@ -576,10 +589,14 @@ def _allowed_ids_for_user(
         )
         rows = [r for r in all_rows if r["resource_type"] == resource_type]
     else:
-        rows = resource_grants_repo().list_for_groups(
-            list(group_ids),
-            resource_type,
-            include_everyone=include_everyone,
+        from src import refresh_auth_cache
+
+        grants = resource_grants_repo()
+        rows = refresh_auth_cache.refresh_cached(
+            ("resource_grants.list_for_groups", frozenset(group_ids), resource_type, include_everyone),
+            lambda: grants.list_for_groups(list(group_ids), resource_type, include_everyone=include_everyone),
+            principal=user_id,
+            on=grants,
         )
     return frozenset(r["resource_id"] for r in rows)
 

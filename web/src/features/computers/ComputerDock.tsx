@@ -1,38 +1,49 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { X } from '@keboola/design/icons'
 import { Note, StatusMark, TagChip } from '../../patterns'
-import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns/AppLink'
 import { useComputer, useHand } from './api'
-import { closeDock, computerPageHref, currentPath } from './dock'
-import { ComputerScreen, type ScreenFollow } from './ComputerScreen'
+import { computerPageHref, currentPath } from './dock'
+import { ComputerScreen, useScreenPick, type ScreenFollow } from './ComputerScreen'
 import { HandRequestCard } from './HandRequestCard'
 import {
   BROWSER_UNKNOWN_HEADING,
   BROWSER_UNKNOWN_NOTE,
   NO_BROWSER_HEADING,
   NO_BROWSER_NOTE,
+  OWNER_DISPLAY,
   computerOrigin,
   computerStatus,
   handControl,
   hasNoBrowser,
   hasUnknownBrowser,
   screenLine,
+  type Computer,
 } from './model'
 
 export function ComputerDock({
   computerId,
-  embedded = false,
   follow,
 }: {
   computerId: string
-  embedded?: boolean
   follow?: ScreenFollow
 }) {
   const query = useComputer(computerId)
   const hand = useHand()
   const computer = query.data
   if (!computer) return null
+  return <DockBody computer={computer} follow={follow} hand={hand} />
+}
+
+function DockBody({
+  computer,
+  follow,
+  hand,
+}: {
+  computer: Computer
+  follow?: ScreenFollow
+  hand: ReturnType<typeof useHand>
+}) {
+  const pick = useScreenPick(computer, follow)
   const status = computerStatus(computer, true)
   const control = handControl(computer)
   const sites = computer.allowed_sites ?? []
@@ -57,7 +68,12 @@ export function ComputerDock({
                 size="small"
                 disabled={hand.take.isPending}
                 disabledReason={control.disabledReason}
-                onClick={() => hand.take.mutate(computer)}
+                onClick={() =>
+                  hand.take.mutate({
+                    id: computer.id,
+                    display: pick.shown?.display ?? OWNER_DISPLAY,
+                  })
+                }
               >
                 {hand.take.isPending ? 'Taking control…' : 'Take control'}
               </Button>
@@ -66,16 +82,6 @@ export function ComputerDock({
           <ButtonInline variant="link-reverse" asChild>
             <AppLink href={computerPageHref(computer.id, currentPath())}>Full page</AppLink>
           </ButtonInline>
-          {embedded ? null : (
-            <IconButton
-              variant="invisible"
-              size="small"
-              label="Hide the computer"
-              onClick={closeDock}
-            >
-              <X aria-hidden />
-            </IconButton>
-          )}
         </span>
       </div>
       <HandRequestCard
@@ -94,7 +100,7 @@ export function ComputerDock({
         </Note>
       ) : null}
       <Note tone="neutral">{screenLine(computer)}</Note>
-      <ComputerScreen computer={computer} follow={follow} />
+      <ComputerScreen computer={computer} pick={pick} />
       <div className="tw:flex tw:flex-wrap tw:gap-1" aria-label="Allowed sites">
         {sites.length > 0 ? (
           sites.map((site) => <TagChip key={site}>{computerOrigin(site)}</TagChip>)

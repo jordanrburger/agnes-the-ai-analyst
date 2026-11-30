@@ -5352,7 +5352,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -41997,6 +41997,39 @@
         "title": "CitationTerm",
         "type": "object"
       },
+      "ClaudeEnterpriseActivityResponse": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "engagement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseEngagement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnterpriseUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "ClaudeEnterpriseActivityResponse",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -45574,7 +45607,7 @@
                 "type": "null"
               }
             ],
-            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
+            "description": "While the owner holds an agent's screen (the one they took, or the one of the agent that asked for a hand), that screen, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_browser` switch on and only on the single-computer read and the take-control answer."
           },
           "id": {
             "title": "Id",
@@ -69217,6 +69250,209 @@
           "created"
         ],
         "title": "EnsuredConversationOut",
+        "type": "object"
+      },
+      "EnterpriseCount": {
+        "properties": {
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "metric",
+          "value"
+        ],
+        "title": "EnterpriseCount",
+        "type": "object"
+      },
+      "EnterpriseEngagement": {
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "counts"
+        ],
+        "title": "EnterpriseEngagement",
+        "type": "object"
+      },
+      "EnterpriseProduct": {
+        "properties": {
+          "counted_by_otel": {
+            "title": "Counted By Otel",
+            "type": "boolean"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
+          }
+        },
+        "required": [
+          "tokens",
+          "requests",
+          "counted_by_otel"
+        ],
+        "title": "EnterpriseProduct",
+        "type": "object"
+      },
+      "EnterpriseUsage": {
+        "properties": {
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "only_you": {
+            "title": "Only You",
+            "type": "boolean"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/EnterpriseProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "tokens_outside_claude_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Outside Claude Code"
+          }
+        },
+        "required": [
+          "people",
+          "only_you",
+          "tokens_outside_claude_code",
+          "products"
+        ],
+        "title": "EnterpriseUsage",
         "type": "object"
       },
       "EntityDraft": {
@@ -100554,6 +100790,22 @@
           "action": {
             "title": "Action",
             "type": "string"
+          },
+          "closes_on_retire": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "reject"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an unedited proposal filed because the item's check stopped passing; null when it stays in Review, including when the reader may not decide it.",
+            "title": "Closes On Retire"
           },
           "id": {
             "title": "Id",
@@ -163145,6 +163397,25 @@
         "title": "TagsUpdate",
         "type": "object"
       },
+      "TakeControlBody": {
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The screen to take, by its `display`: an agent's screen from `screens`, or any other value (the owner's own screen is `:99`) for the owner's own screen. It wins over a pending hand request. Without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen.",
+            "title": "Display"
+          }
+        },
+        "title": "TakeControlBody",
+        "type": "object"
+      },
       "TaskContact": {
         "properties": {
           "email": {
@@ -187055,7 +187326,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -286805,6 +287076,80 @@
         ]
       }
     },
+    "/api/me/stats/claude-enterprise": {
+      "get": {
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage`` and ``engagement`` are ``null`` when the caller cannot\nread that table or it has not synced yet. A read that returns either is\naudited as ``usage.claude_enterprise_view``.",
+        "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
+        "parameters": [
+          {
+            "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaudeEnterpriseActivityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Claude Enterprise Activity",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/stats/queries": {
       "get": {
         "description": "Audit-log rows where ``action LIKE 'query.%'`` for the caller.\n\nCovers query.local (DuckDB on parquet), query.hybrid (BQ + local\njoin), query.remote (BQ direct), and query.internal (admin\ninternal queries that get attributed to the actor). Cursor\npagination on (timestamp, id) so streams under concurrent\nwrites don't double-render rows.",
@@ -288543,7 +288888,7 @@
     },
     "/api/memory/items/{item_id}/retire": {
       "post": {
-        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that\nis already retired answers `409 target_not_active` and still closes any retire proposal left open.",
+        "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate. Open retire proposals for the item\nclose as applied, since what they propose is done, and an unchanged proposal opened because the item's re-check\nfailed closes as rejected, since retiring is one of the two answers it asks for; other open proposals stay in\nReview. Each item's `open_proposals` says which way retiring closes each one (`closes_on_retire`).\nRetiring an item that is already retired answers `409 target_not_active` and still closes any of those proposals\nleft open.",
         "operationId": "retire_memory_item_api_memory_items__item_id__retire_post",
         "parameters": [
           {
@@ -304562,7 +304907,7 @@
         ]
       },
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. The owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. The owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. A new or resumed schedule on an agent with a connection that does not work yet is refused with `409 connections_not_ready`, listing them in `connections` (`needs`: `sign_in_or_access`, or `admin_turned_off` for a connection an admin turned off), and so is confirming such a proposal; nothing changes. A connection works when the owner may use it and the agent has a credential for it at run time: the owner's sign-in, or the agent's own token for a connection that takes one. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {
@@ -318031,7 +318376,7 @@
     },
     "/api/v1/computers/{computer_id}/hand-back": {
       "post": {
-        "description": "Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
+        "description": "Hand a computer back to its agents: the hold is cleared, and so are the open hand request and its *Needs you* item unless the owner held another agent's screen than the one that asked. The conversation the owner helped gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on: the one that asked for the hand, or the one whose screen the owner took. Only the owner, signed in as a person. Audited as `computer.hand_back`.",
         "operationId": "hand_back_api_v1_computers__computer_id__hand_back_post",
         "parameters": [
           {
@@ -319735,7 +320080,7 @@
     },
     "/api/v1/computers/{computer_id}/take-control": {
       "post": {
-        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
+        "description": "Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. `display` names the screen to take (the one the owner is looking at): an agent's screen, or the owner's own for any display no live agent screen has; without it the hold goes to the screen of the agent that asked for a hand, else to the owner's own screen. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.",
         "operationId": "take_control_api_v1_computers__computer_id__take_control_post",
         "parameters": [
           {
@@ -319764,6 +320109,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TakeControlBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -329774,13 +330136,13 @@
             }
           },
           {
-            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
             "in": "query",
             "name": "usage",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
               "title": "Usage",
               "type": "boolean"
             }
