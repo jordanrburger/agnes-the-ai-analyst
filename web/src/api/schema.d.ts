@@ -43393,6 +43393,7 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            conflict_request?: components["schemas"]["ProposalConflictRequestOut"] | null;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -46571,6 +46572,10 @@ export interface components {
         };
         PromptPutRequest: {
             content: string;
+        };
+        ProposalConflictRequestOut: {
+            id: string;
+            status: string;
         };
         ProposeScheduleRequest: {
             action: "create" | "update" | "pause" | "resume" | "delete";

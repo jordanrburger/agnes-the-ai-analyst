@@ -102137,6 +102137,17 @@
             "title": "Conflict Items",
             "type": "array"
           },
+          "conflict_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalConflictRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and `memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not see the request."
+          },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
             "items": {
@@ -123884,6 +123895,25 @@
           "content"
         ],
         "title": "PromptPutRequest",
+        "type": "object"
+      },
+      "ProposalConflictRequestOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "The decision request's status: `open` while the people behind each version can settle it, then `decided`, or `withdrawn` once the proposal was decided in memory review.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ProposalConflictRequestOut",
         "type": "object"
       },
       "ProposeScheduleRequest": {
