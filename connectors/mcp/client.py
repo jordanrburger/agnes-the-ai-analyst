@@ -119,6 +119,7 @@ class ToolCallResult:
     too_large: bool = False
     images: tuple["RawImage", ...] = ()
     image_omissions: tuple["ImageOmission", ...] = ()
+    resource_text: str = ""
 
 
 IMAGE_MAX_ENCODED_BYTES = 10_000_000
@@ -238,18 +239,26 @@ def _to_call_result(
        invent rows.
     """
     text_parts: List[str] = []
+    resource_parts: List[str] = []
     block_types: List[str] = []
     for block in content_blocks:
         block_types.append(str(getattr(block, "type", None) or type(block).__name__))
         t = getattr(block, "text", None)
-        if t is None:
-            t = getattr(getattr(block, "resource", None), "text", None)
-        if isinstance(t, str):
+        if t is not None:
             text_parts.append(t)
+            continue
+        embedded = getattr(getattr(block, "resource", None), "text", None)
+        if isinstance(embedded, str):
+            resource_parts.append(embedded)
     text = "\n".join(text_parts)
+    resource_text = "\n".join(resource_parts)
     images, image_omissions, image_bytes = _collect_images(content_blocks)
 
-    size = response_size(text, structured, max_text_bytes) + image_bytes if max_text_bytes is not None else None
+    size = (
+        response_size(text, structured, max_text_bytes) + len(resource_text.encode("utf-8")) + image_bytes
+        if max_text_bytes is not None
+        else None
+    )
     if size is not None and max_text_bytes is not None and size > max_text_bytes:
         return ToolCallResult(
             text="",
@@ -280,6 +289,7 @@ def _to_call_result(
         response_bytes=size,
         images=images,
         image_omissions=image_omissions,
+        resource_text=resource_text,
     )
 
 

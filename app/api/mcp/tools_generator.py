@@ -403,8 +403,21 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
+    text = _with_embedded_files(text, result.resource_text, masked=bool(call.pii_fields))
     text, data = await asyncio.to_thread(cap_passthrough_result, text, data, tool_name=call.original_name)
     return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
+
+
+EMBEDDED_FILE_WITHHELD = (
+    "[An embedded file was left out: this tool has masked fields, and fields inside a file cannot be masked.]"
+)
+
+
+def _with_embedded_files(text: str, resource_text: str, *, masked: bool) -> str:
+    if not resource_text:
+        return text
+    addition = EMBEDDED_FILE_WITHHELD if masked else resource_text
+    return f"{text}\n{addition}" if text else addition
 
 
 def passthrough_annotations(mutating: Any) -> ToolAnnotations:

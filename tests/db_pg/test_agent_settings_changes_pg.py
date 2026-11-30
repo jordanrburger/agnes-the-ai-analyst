@@ -958,6 +958,7 @@ def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(set
 
 def test_a_turn_resumed_by_the_persons_card_answer_stays_their_turn(settings_world, tmp_path):
     import asyncio
+    import dataclasses
 
     from app.chat import approval_level
     from app.chat.config import ChatConfig
@@ -988,6 +989,15 @@ def test_a_turn_resumed_by_the_persons_card_answer_stays_their_turn(settings_wor
         live = _attach_fake_live_with_fake_handle(manager, session.id, OWNER, FakeWS())
         live.turn_message_id = origin
         _park(live, "req-1")
+        live.pending_approvals.clear()
+        live.approval_origin_messages.clear()
+        live.turn_message_id = None
+        plain = manager._config
+        manager._config = dataclasses.replace(plain, harness="copilot")
+        try:
+            await manager._restore_parked_approvals(live, announce=False)
+        finally:
+            manager._config = plain
         resumed = await manager._resume_parked_approval(live, "req-1", "allow", by_person=by_person)
         turn = read_turn(session.id)
         return (

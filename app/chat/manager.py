@@ -11742,9 +11742,7 @@ class ChatManager:
             await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, turn_id)
         resume = {"request_id": request_id, "decision": decision, **({"change": change} if change else {})}
         sender = sender_email or live.user_email
-        origin_message_id = live.approval_origin_messages.pop(request_id, None)
-        if not by_person:
-            origin_message_id = None
+        origin_message_id = live.approval_origin_messages.get(request_id) if by_person else None
         reserved = False
         slack_permit = None
         try:
@@ -11771,6 +11769,7 @@ class ChatManager:
                 sender_email=sender,
                 approval_resume=resume,
             )
+            live.approval_origin_messages.pop(request_id, None)
         except Exception:
             if slack_permit:
                 await asyncio.to_thread(slack_post_approval.revoke, slack_permit)
