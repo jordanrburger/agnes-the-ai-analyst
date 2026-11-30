@@ -11,6 +11,19 @@ python docs/adr/0015-hybrid-search-fusion-eval/eval_fusion.py \
 
 Drop `--skip-bulk` to run the bulk corpus as well. `--queries` selects the Halvorsen query set, a bundled file name or the path of a file of the same shape (for example the `held-out.json` of a split of these queries), and needs `--halvorsen`.
 
+## Re-ranker variant
+
+Set `EVAL_RERANKER_URL` (the full rerank endpoint) and the harness adds a `minmax+rerank` row: the `minmax`
+order, its first `EVAL_RERANKER_TOP_N` (default 20) passages re-ordered by the re-ranker, the rest unchanged.
+`EVAL_RERANKER_KEY` carries the key, `EVAL_RERANKER_MODEL` (default `Qwen/Qwen3-Reranker-4B`),
+`EVAL_RERANKER_TEMPLATE` (default `qwen3`) and `EVAL_RERANKER_TIMEOUT_MS` (default 5000) tune the call. It uses
+the production `rerank()`, so the prompt wrapping and the answer parsing are the ones `collections_rerank`
+runs. The host allowlist is skipped, because the harness runs outside an instance. The `high/medium/low`
+column of this row still reads the fused scores and means nothing for it.
+
+This is the benchmark `features.collections_rerank` waits for: run both corpora, English and the Czech/Slovak
+sets, and turn the switch on only if the row beats `minmax` on paraphrases without losing identifiers.
+
 ## Query sets
 
 | File | Content |

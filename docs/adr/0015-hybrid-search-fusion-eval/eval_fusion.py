@@ -5,19 +5,56 @@ import collections
 import csv
 import datetime
 import json
+import os
 import sys
+import time
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from src.artifacts import search_models
 from src.ingest import retrieval as r
 from src.ingest.chunking import chunk_text
 from src.ingest.embeddings import embed_query, embed_texts
 from tests.remote import _corpus
 
 MODES = ("lexical-only", "minmax", "raw", "max", "floor0.3")
+RERANK_MODE = "minmax+rerank"
 BULK_RUNS = ((4101, 50), (4303, 50), (5001, 50), (5002, 50), (5003, 50), (5004, 100), (5005, 150))
+
+
+def reranker_from_env() -> search_models.RerankerConfig | None:
+    url = os.environ.get("EVAL_RERANKER_URL", "").strip()
+    if not url:
+        return None
+    key = os.environ.get("EVAL_RERANKER_KEY", "")
+    search_models._api_key = lambda: key or None
+    search_models._require_allowed = lambda _url: None
+    return search_models.RerankerConfig(
+        url=url,
+        model=os.environ.get("EVAL_RERANKER_MODEL", "Qwen/Qwen3-Reranker-4B"),
+        prompt_template=os.environ.get("EVAL_RERANKER_TEMPLATE", "qwen3"),
+        timeout_ms=int(os.environ.get("EVAL_RERANKER_TIMEOUT_MS", "5000")),
+        top_n=int(os.environ.get("EVAL_RERANKER_TOP_N", "20")),
+    )
+
+
+RERANKER = reranker_from_env()
+if RERANKER:
+    MODES += (RERANK_MODE,)
+
+
+def rerank_order(candidates: list[dict], order: list[int], query: str) -> list[int]:
+    head, tail = order[: RERANKER.top_n], order[RERANKER.top_n :]
+    scores = search_models.rerank(
+        RERANKER,
+        query,
+        [candidates[j]["text"][: RERANKER.passage_chars] for j in head],
+        time.monotonic() + RERANKER.timeout_ms / 1000,
+    )
+    ranked = sorted(range(len(head)), key=lambda i: (-scores[i], i))
+    return [head[i] for i in ranked] + tail
 
 
 def build_chunks(docs: list[tuple[str, str]]) -> list[dict]:
@@ -59,8 +96,12 @@ def ranked_files(chunks: list[dict], query: str, k: int) -> dict[str, tuple[list
         if mode == "lexical-only":
             fused = lex_norm
         else:
-            fused = [0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode, cosines))]
+            fused = [
+                0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode.removesuffix("+rerank"), cosines))
+            ]
         order = sorted(range(len(candidates)), key=lambda j: (-fused[j], candidates[j]["id"]))
+        if mode == RERANK_MODE:
+            order = rerank_order(candidates, order, query)
         all_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order))
         top_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order[:k]))
         out[mode] = (top_files, all_files, r._confidence([fused[j] for j in order], distinct))
