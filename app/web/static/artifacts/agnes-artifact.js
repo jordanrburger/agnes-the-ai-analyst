@@ -826,6 +826,7 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
+      var generation = cacheGeneration;
       var read = readOnce(name);
       var at = read.at;
       return read.promise
@@ -834,6 +835,7 @@
             var waiter = { name: name, seed: null };
             seedWaiters.push(waiter);
             return Agnes.refresh().then(function () {
+              generation = cacheGeneration;
               var again = waiter.seed ? seedRead(waiter.seed, name) : readOnce(name);
               at = again.at;
               return again.promise;
@@ -845,8 +847,10 @@
         .then(function (body) {
           var late = refusedSince(epoch);
           if (late) { throw late; }
-          cache[name] = body;
-          fetchedAt[name] = at || Date.now();
+          if (generation === cacheGeneration) {
+            cache[name] = body;
+            fetchedAt[name] = at || Date.now();
+          }
           return body;
         });
     },

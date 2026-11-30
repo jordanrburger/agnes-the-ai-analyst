@@ -689,14 +689,14 @@ html.agnes-presenting .pubstatus-badge {
   var asOfNode = null;
 
   function asOfText(iso) {
-    var text = window.AgnesWhen ? window.AgnesWhen.text(iso) : whenText(iso);
+    var text = window.AgnesWhen ? window.AgnesWhen.text(iso) : String(iso);
     return text.indexOf("Yesterday") === 0 ? "y" + text.slice(1) : text;
   }
 
   function whenElement(iso) {
     var node = el("time", null, asOfText(iso));
     node.setAttribute("datetime", String(iso));
-    node.title = window.AgnesWhen ? window.AgnesWhen.exact(iso) : whenExact(iso);
+    if (window.AgnesWhen) { node.title = window.AgnesWhen.exact(iso); }
     asOfNode = node;
     return node;
   }
@@ -704,39 +704,6 @@ html.agnes-presenting .pubstatus-badge {
   window.setInterval(function () {
     if (asOfNode) { asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime")); }
   }, 60000);
-
-  function whenClock(d) {
-    return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  }
-
-  function whenText(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) { return String(iso); }
-    var now = new Date();
-    var minutes = Math.floor(Math.max(0, now.getTime() - d.getTime()) / 60000);
-    if (minutes < 1) { return "just now"; }
-    if (minutes < 60) { return minutes + "\u00a0min ago"; }
-    var start = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
-    var days = Math.round((start(now) - start(d)) / MS_PER_DAY);
-    if (days <= 0) { return whenClock(d); }
-    if (days === 1) { return "Yesterday " + whenClock(d); }
-    if (days < 7) { return days + "\u00a0days ago"; }
-    return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear()
-      ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
-  }
-
-  function whenExact(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) { return String(iso); }
-    var local = d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric",
-      hour: "numeric", minute: "2-digit", timeZoneName: "short" });
-    if (d.getTimezoneOffset() === 0) { return local; }
-    var utc = d.getDate() === d.getUTCDate()
-      ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" })
-      : d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
-        timeZone: "UTC", timeZoneName: "short" });
-    return local + " (" + utc + ")";
-  }
 
   function joinNames(names) {
     if (names.length < 2) { return names.join(""); }
