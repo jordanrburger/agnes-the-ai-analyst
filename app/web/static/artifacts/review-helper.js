@@ -596,6 +596,7 @@
       }
       if (start < 0 || end <= start || end - start > MAX_TWIN) { return false; }
       var same = sameQuoteIn(flat.text.slice(start, end), quote);
+      if (same && !shownWithin(flat, start + same.start, start + same.end, twins[t])) { same = null; }
       if (same) {
         end = start + same.end;
         start += same.start;
@@ -618,7 +619,23 @@
   }
 
   function wordChar(ch) {
-    return !!ch && /[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/.test(ch);
+    return !!ch && /[\p{L}\p{N}\p{M}]/u.test(ch);
+  }
+
+  function shownWithin(flat, start, end, holder) {
+    var holderVisibility = window.getComputedStyle(holder).visibility;
+    for (var i = 0; i < flat.parts.length; i++) {
+      var part = flat.parts[i];
+      if (part.end <= start || part.start >= end) { continue; }
+      var parent = part.node.parentNode;
+      if (inSvg(parent) && !svgTextHolder(parent)) { return false; }
+      for (var el = parent; el && el !== holder; el = el.parentElement) {
+        if (el.hidden) { return false; }
+        var style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility !== holderVisibility) { return false; }
+      }
+    }
+    return true;
   }
 
   function sameQuoteIn(text, quote) {

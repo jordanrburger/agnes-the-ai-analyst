@@ -573,6 +573,27 @@ describe('artifact review helper bilingual documents', () => {
     )
   })
 
+  it('keeps the whole translation highlighted when the same words there are hidden', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<p><span lang="cs">Stav: Agents hotovo.</span>' +
+        '<span lang="en">Status done.<span hidden>Agents</span></span></p>',
+      [{ tid: 't1', exact: 'Agents' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Status done.Agents')
+  })
+
+  it('keeps the whole translation highlighted when the quote ends inside an accented word there', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<p><span lang="cs">Kavárna Cafe.</span><span lang="en">The Cafe\u0301 opens.</span></p>',
+      [{ tid: 't1', exact: 'Cafe' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('The Cafe\u0301 opens.')
+  })
+
   it('keeps the whole translation highlighted when the quote is only part of a word there', () => {
     showOnly('en')
     loadWithAnchors(
