@@ -149,7 +149,7 @@
     "tests/test_chat_uploads.py": 3,
     "tests/test_ci_scope.py": 3,
     "tests/test_cli_admin.py": 2,
-    "tests/test_cli_admin_activity.py": 4,
+    "tests/test_cli_admin_activity.py": 3,
     "tests/test_cli_admin_mcp_tool_update.py": 1,
     "tests/test_cli_admin_news.py": 1,
     "tests/test_cli_admin_sharepoint.py": 5,

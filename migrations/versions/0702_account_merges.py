@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0701_account_merges"
-down_revision: str | Sequence[str] | None = "0700_clear_false_outside_marks"
+revision: str = "0702_account_merges"
+down_revision: str | Sequence[str] | None = "0701_app_menu_sections"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

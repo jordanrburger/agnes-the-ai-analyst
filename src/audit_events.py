@@ -2611,6 +2611,16 @@ CATALOG: dict[str, AuditEvent] = {
     "nav_pin.removed": AuditEvent(
         "nav_pin.removed", "mutation", "A person removed a pinned app or tab from their left menu."
     ),
+    "data_app.menu_section.set": AuditEvent(
+        "data_app.menu_section.set",
+        "mutation",
+        "An admin put a hosted data app's pages into the shared left menu as a named section, or changed that section.",
+    ),
+    "data_app.menu_section.remove": AuditEvent(
+        "data_app.menu_section.remove",
+        "mutation",
+        "An admin took a hosted data app's section out of the shared left menu.",
+    ),
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
     ),

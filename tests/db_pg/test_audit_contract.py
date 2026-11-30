@@ -210,14 +210,18 @@ def test_query_time_range(audit_repo):
     assert later == []
 
 
-def test_query_action_prefix(audit_repo):
+@pytest.mark.parametrize("field", ["action", "resource"])
+def test_query_literal_prefix(audit_repo, field):
     repo, _, _ = audit_repo
-    repo.log(action="sync.trigger")
-    repo.log(action="sync.complete")
-    repo.log(action="auth.login")
-    rows, _ = repo.query(action_prefix="sync.")
-    actions = {r["action"] for r in rows}
-    assert actions == {"sync.trigger", "sync.complete"}
+    prefixes = ("query.local", "query_local", "%local")
+    entries = {prefix: repo.log(action=f"{prefix}.run", resource=f"{prefix}:table") for prefix in prefixes}
+
+    for prefix, entry_id in entries.items():
+        rows, _ = repo.query(**{f"{field}_prefix": prefix})
+        assert [row["id"] for row in rows] == [entry_id], prefix
+
+    rows, _ = repo.query(**{f"{field}_prefix": "query"})
+    assert sorted(row["id"] for row in rows) == sorted([entries["query.local"], entries["query_local"]])
 
 
 def test_query_action_in(audit_repo):

@@ -25,6 +25,14 @@ from src.corporate_memory.conflict_owner import (
     owner_words,
     statement_author,
 )
+from src.corporate_memory.conflict_reports import (
+    covers,
+    disputed_item_ids,
+    is_held,
+    note_version,
+    open_conflict_ids,
+    shareable,
+)
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
     MAX_STATEMENT_CHARS,
@@ -104,6 +112,7 @@ from src.repositories import (
 from src.repositories.improvement_proposals_pg import (
     DIRECT_SIGNAL_KEY,
     EVIDENCE_KIND_PROMOTION,
+    OPEN_STATUSES,
     PROMOTION_WITHDRAWN,
     SIGNAL_WITHDRAWN,
     REOPENS_PROPOSAL_KEY,
@@ -131,6 +140,7 @@ MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
 MATCHES_REJECTED = "matches_rejected"
 REOPEN_MIN_NEW_USERS = 2
+ROUTED_AS_MEMORY_KEY = "routed_as_memory"
 
 
 class _Stop(Exception):
@@ -182,7 +192,15 @@ def _offered_domains() -> list[dict[str, Any]]:
 
 
 def _target_kind(signal: dict) -> str:
+    if signal.get(ROUTED_AS_MEMORY_KEY):
+        return TARGET_KIND_MEMORY
     return TARGET_KIND_SOURCE_GAP if signal.get("signal_kind") == SOURCE_GAP else TARGET_KIND_MEMORY
+
+
+def _as_contradiction(decision: Decision, signal: dict) -> dict:
+    if decision.action != RESOLVE_CONFLICT or not decision.target_id or decision.fallback:
+        return signal
+    return {**signal, ROUTED_AS_MEMORY_KEY: True}
 
 
 def _fix_gap(decision: Decision, signal: dict) -> Decision:
@@ -286,6 +304,8 @@ class _Run:
             "signals": 0,
             "created": 0,
             "source_gaps": 0,
+            "joined_conflicts": 0,
+            "conflict_versions": 0,
             "attached": 0,
             "combined": 0,
             "no_change": 0,
@@ -765,9 +785,13 @@ class _Run:
                 return candidate.id
             if new_users is not None:
                 reopen = self._reopening(candidate.id, new_users, deliberate)
-        decision = self._in_owner_words(self._decide(signal, _with_reported_item(ranked, signal, self.index)), signal)
+        decision = self._decide(signal, _with_reported_item(ranked, signal, self.index))
+        signal = _as_contradiction(decision, signal)
+        decision = self._in_owner_words(decision, signal)
         if decision.statement_kind == STATEMENT_FINDING:
             self._write_unless_finding(decision, signal, reopen)
+        elif decision.action == "attach" and self._joins_open_conflict(decision.target_id, signal):
+            pass
         elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
             self.stats["no_change"] += 1
         elif self._same_as_item(decision):
@@ -798,9 +822,8 @@ class _Run:
         domain_ids = set(_domain_ids(decision, signal))
         scope = _proposed_scope(decision, self._author_scope(signal))
         organisation = MemoryReader.organisation()
-        for proposal_id in self.proposals.open_conflicts_on(
-            decision.target_id, normalise(decision.statement), reader=organisation
-        ):
+        disputed = disputed_item_ids(decision.target_id, decision.conflict_item_ids)
+        for proposal_id in open_conflict_ids(disputed):
             proposal = self.proposals.get(proposal_id, reader=organisation) or {}
             payload = proposal.get("payload") or {}
             if (
@@ -808,13 +831,35 @@ class _Run:
                 or str(payload.get("scope") or ALL) != scope
                 or payload.get("admin_only") is True
                 or payload.get("approved_upstream")
-                or not set(decision.conflict_item_ids) <= set(payload.get("conflict_item_ids") or [])
+                or (self.autopilot and not is_held(proposal))
                 or self._withholds_owner_path(proposal_id, signal)
             ):
                 continue
-            if self._attach(proposal_id, signal):
-                return True
+            if not covers(proposal, disputed):
+                continue
+            known = {e.get("user_id") for e in proposal.get("evidence") or [] if e.get("user_id")}
+            if not self._attach(proposal_id, signal):
+                continue
+            if (
+                signal.get("user_id") not in known
+                and shareable([_evidence(signal)])
+                and note_version(proposal_id, decision.statement, signal.get("user_id"))
+            ):
+                self.stats["conflict_versions"] += 1
+            self.stats["joined_conflicts"] += 1
+            return True
         return False
+
+    def _joins_open_conflict(self, proposal_id: str | None, signal: dict) -> bool:
+        if not proposal_id or _target_kind(signal) == TARGET_KIND_MEMORY:
+            return False
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        if proposal.get("status") not in OPEN_STATUSES or not is_conflict(proposal):
+            return False
+        if not self._attach(proposal_id, {**signal, ROUTED_AS_MEMORY_KEY: True}):
+            return False
+        self.stats["joined_conflicts"] += 1
+        return True
 
     def _combine_candidates(
         self, ranked: list[tuple[Candidate, float]], domain_ids: list[str], scope: str

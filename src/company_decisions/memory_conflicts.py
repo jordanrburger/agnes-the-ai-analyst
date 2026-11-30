@@ -133,6 +133,7 @@ def _when(value: Any) -> str | None:
 
 
 def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
+    from src.corporate_memory.conflict_reports import other_versions
     from src.repositories import memory_items_repo
     from src.repositories.decision_requests_pg import ORIGIN_MEMORY_CONFLICT, OPEN
     from src.corporate_memory.scope import MemoryReader
@@ -147,6 +148,9 @@ def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
     payload = proposal.get("payload") or {}
     authors = [str(proposal["created_by"])] if proposal.get("created_by") else []
     authors += [str(p) for p in payload.get("evidence_people") or proposal.get("evidence_people") or [] if p]
+    authors += [
+        str(e["user_id"]) for e in proposal.get("evidence") or [] if e.get("user_id") and e.get("withdrawn_at") is None
+    ]
     teachers = memory_items_repo().teachers([target_id], reader=MemoryReader.organisation())
     others = [i for i in items if str(i["id"]) != target_id and i.get("status") == "active"]
     subject = _clip(target.get("title") or proposal.get("subject") or request.get("question"), 300)
@@ -169,6 +173,7 @@ def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
             "statement": str(payload.get("statement") or ""),
             "said_by": _names(list(dict.fromkeys(authors))),
             "said_at": _when(proposal.get("created_at")),
+            "also": [_clip(v, 1000) for v in other_versions(payload)],
         },
     }
 
@@ -217,13 +222,16 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
 
 def _fileable(proposal: dict[str, Any] | None) -> bool:
     from src.corporate_memory.conflict_owner import is_conflict
+    from src.corporate_memory.conflict_reports import SCREENED_KEY
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
+    payload = (proposal or {}).get("payload") or {}
     return (
         proposal is not None
         and proposal.get("status") in OPEN_STATUSES
-        and (proposal.get("payload") or {}).get("admin_only") is not True
+        and payload.get("admin_only") is not True
         and is_conflict(proposal)
+        and (bool(payload.get(SCREENED_KEY)) or not autopilot())
     )
 
 

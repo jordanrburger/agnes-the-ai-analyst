@@ -573,6 +573,20 @@
     }).catch(function () {});
   }
 
+  function dueOnOpen() {
+    if (!token || disconnected || refreshing || !manifest || manifest.mode !== "viewer") { return false; }
+    if (manifest.held || !manifest.can_refresh) { return false; }
+    var queries = manifest.queries || [];
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i] && queries[i].own_sign_in && queries[i].refreshed_at) { return true; }
+    }
+    return false;
+  }
+
+  function refreshOnOpen() {
+    if (dueOnOpen()) { Agnes.refresh().catch(function () {}); }
+  }
+
   var HOLD_POLL_MS = 5000;
   var HOLD_POLL_MAX_MS = 300000;
   var holdPolling = false;
@@ -812,6 +826,7 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
+      var generation = cacheGeneration;
       var read = readOnce(name);
       var at = read.at;
       return read.promise
@@ -820,6 +835,7 @@
             var waiter = { name: name, seed: null };
             seedWaiters.push(waiter);
             return Agnes.refresh().then(function () {
+              generation = cacheGeneration;
               var again = waiter.seed ? seedRead(waiter.seed, name) : readOnce(name);
               at = again.at;
               return again.promise;
@@ -831,6 +847,9 @@
         .then(function (body) {
           var late = refusedSince(epoch);
           if (late) { throw late; }
+          if (generation !== cacheGeneration) {
+            return Object.prototype.hasOwnProperty.call(cache, name) ? copyBody(cache[name]) : Agnes.data(name);
+          }
           cache[name] = body;
           fetchedAt[name] = at || Date.now();
           return body;
@@ -939,8 +958,20 @@
       var staleRows = false;
       var refusals = [];
       var missingColumns = [];
+      var perReader = !!(manifest && manifest.mode === "viewer");
+      var oldestAsOf = null;
+      var notComputed = [];
+      var withheld = [];
+      var failedUpdates = [];
+      var earlierDay = false;
+      var today = Math.floor(Date.now() / 86400000);
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
+        var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
+        if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
+        if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
+        if (perReader && q.refreshed_at && q.last_error) { failedUpdates.push(q.name); }
+        if (perReader && q.refreshed_at && q.run_date && Math.floor(Date.parse(q.run_date) / 86400000) < today) { earlierDay = true; }
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
         Object.keys(q.missing_columns || {}).forEach(function (input) {
@@ -972,6 +1003,11 @@
            stalest one): with several queries `refreshed_at` is the newest,
            so the two must not be shown side by side as one reading. */
         oldest_refreshed_at: stalest,
+        oldest_as_of: oldestAsOf,
+        as_of_due: oldestAsOf !== null && (earlierDay || Date.now() - Date.parse(oldestAsOf) > minInterval() * 1000),
+        failed_updates: failedUpdates,
+        not_computed: notComputed,
+        withheld: withheld,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
         refreshing: !!refreshing,
@@ -1584,6 +1620,7 @@
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
+      if (dueOnOpen()) { window.setTimeout(refreshOnOpen, 0); }
       if (screenAsked) { screenSoon(); }
     }, function () {
       manifestSettled = true;

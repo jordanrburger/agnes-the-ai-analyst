@@ -12952,6 +12952,139 @@
         "title": "AnswerOut",
         "type": "object"
       },
+      "AppMenuItem": {
+        "properties": {
+          "aliases": {
+            "description": "Other declared pages that open the same screen; visiting one marks this item.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "href": {
+            "description": "`/apps/view/<slug>?tab=<tab id>`.",
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "path": {
+            "description": "The page's path inside the app, as the app declares it.",
+            "title": "Path",
+            "type": "string"
+          },
+          "tab_id": {
+            "title": "Tab Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab_id",
+          "label",
+          "path",
+          "href"
+        ],
+        "title": "AppMenuItem",
+        "type": "object"
+      },
+      "AppMenuList": {
+        "properties": {
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/AppMenuSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sections"
+        ],
+        "title": "AppMenuList",
+        "type": "object"
+      },
+      "AppMenuSection": {
+        "properties": {
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "covers": {
+            "description": "Other declared pages at the same path as an item, without its query.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Covers",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppMenuItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "more": {
+            "description": "The app's other declared pages, neither listed nor covered; used to mark one as current while it is open.",
+            "items": {
+              "$ref": "#/components/schemas/AppMenuItem"
+            },
+            "title": "More",
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_slug",
+          "app_name",
+          "label",
+          "items"
+        ],
+        "title": "AppMenuSection",
+        "type": "object"
+      },
+      "AppMenuSectionSave": {
+        "properties": {
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "position": {
+            "default": 0,
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "tab_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Tab Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "tab_ids"
+        ],
+        "title": "AppMenuSectionSave",
+        "type": "object"
+      },
       "AppliedPurchaseFilters": {
         "properties": {
           "agent_id": {
@@ -17331,6 +17464,31 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
+          },
           "behind": {
             "anyOf": [
               {
@@ -17925,6 +18083,12 @@
       "ArtifactDataStatus": {
         "description": "Live-data state of one version for the caller, as the reader host would answer that caller's frame.",
         "properties": {
+          "as_of_due": {
+            "default": false,
+            "description": "The oldest numbers shown are older than one cadence or from an earlier UTC day.",
+            "title": "As Of Due",
+            "type": "boolean"
+          },
           "can_refresh": {
             "default": false,
             "title": "Can Refresh",
@@ -17939,6 +18103,14 @@
                 "type": "null"
               }
             ]
+          },
+          "failed_updates": {
+            "description": "Queries that still show numbers although their last update failed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Updates",
+            "type": "array"
           },
           "frame": {
             "$ref": "#/components/schemas/ArtifactFrameState"
@@ -18021,6 +18193,26 @@
               }
             ],
             "title": "Next Allowed At"
+          },
+          "not_computed": {
+            "description": "Queries with no numbers yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Computed",
+            "type": "array"
+          },
+          "oldest_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest numbers shown were fetched (their as_of, else their refresh).",
+            "title": "Oldest As Of"
           },
           "oldest_refreshed_at": {
             "anyOf": [
@@ -18119,6 +18311,14 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "withheld": {
+            "description": "Queries whose numbers are not shown.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Withheld",
+            "type": "array"
           }
         },
         "required": [
@@ -24791,6 +24991,31 @@
               }
             ],
             "title": "Artifact Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
           },
           "columns": {
             "items": {},
@@ -100787,6 +101012,44 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryAutopilotMergeOut": {
+        "properties": {
+          "into": {
+            "title": "Into",
+            "type": "string"
+          },
+          "source_gap_id": {
+            "title": "Source Gap Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_gap_id",
+          "into"
+        ],
+        "title": "MemoryAutopilotMergeOut",
+        "type": "object"
+      },
+      "MemoryAutopilotRepairOut": {
+        "properties": {
+          "converted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Converted",
+            "type": "array"
+          },
+          "merged": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryAutopilotMergeOut"
+            },
+            "title": "Merged",
+            "type": "array"
+          }
+        },
+        "title": "MemoryAutopilotRepairOut",
+        "type": "object"
+      },
       "MemoryAutopilotResultOut": {
         "properties": {
           "item_id": {
@@ -100883,6 +101146,9 @@
           "remaining": {
             "title": "Remaining",
             "type": "integer"
+          },
+          "repaired": {
+            "$ref": "#/components/schemas/MemoryAutopilotRepairOut"
           },
           "results": {
             "items": {
@@ -240044,6 +240310,190 @@
         ]
       }
     },
+    "/api/app-menu": {
+      "get": {
+        "operationId": "list_app_menu_api_app_menu_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMenuList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List App Menu",
+        "tags": [
+          "app-menu"
+        ]
+      }
+    },
+    "/api/app-menu/{slug}": {
+      "delete": {
+        "operationId": "delete_app_menu_section_api_app_menu__slug__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete App Menu Section",
+        "tags": [
+          "app-menu"
+        ]
+      },
+      "put": {
+        "operationId": "save_app_menu_section_api_app_menu__slug__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppMenuSectionSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMenuSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save App Menu Section",
+        "tags": [
+          "app-menu"
+        ]
+      }
+    },
     "/api/artifact-ownership-transfers/{transfer_id}": {
       "get": {
         "description": "One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it\nis offered to.",
@@ -289809,7 +290259,7 @@
     },
     "/api/memory/autopilot/runs": {
       "post": {
-        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
+        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nBefore judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or\nmerged into the open contradiction about the same stored item; `repaired` lists both.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
         "operationId": "run_memory_autopilot_api_memory_autopilot_runs_post",
         "parameters": [
           {
