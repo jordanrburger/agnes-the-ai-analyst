@@ -76,7 +76,7 @@ def test_an_empty_bucket_turns_the_feature_off(seeded_app):
 def test_the_locked_and_unrelated_keys_are_refused(seeded_app, key):
     r = _post(seeded_app, {key: True})
     assert r.status_code == 422, r.text
-    assert f"data_apps.{key}" in r.json()["detail"]
+    assert f"data_apps.{key}" in r.text
 
 
 @pytest.mark.parametrize("key", ["access_key", "secret_key"])

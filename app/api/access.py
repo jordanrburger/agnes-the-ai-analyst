@@ -3349,7 +3349,7 @@ def _count_through_relation(relation) -> int:
     "/users/{user_id}/effective-access",
     response_model=EffectiveAccessResponse,
 )
-async def user_effective_access(
+def user_effective_access(
     user_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

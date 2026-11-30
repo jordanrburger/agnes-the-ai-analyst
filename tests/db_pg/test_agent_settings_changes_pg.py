@@ -788,9 +788,6 @@ def test_withdraw_takes_back_only_a_pending_card_from_the_same_live_chat(setting
     _at_level(world, "ask")
     session = _live_turn(world)
     change_id = _proposed_tone(world, session, "formal")
-    off = _withdraw(world, session, change_id)
-    assert off.status_code == 404 and off.json()["detail"]["code"] == "settings_card_outcomes_disabled"
-    world.flags["settings_card_outcomes"] = True
     other = _withdraw(world, _live_turn(world), change_id)
     assert other.status_code == 403 and other.json()["detail"]["code"] == "change_from_another_chat"
     unattended = _withdraw(world, _scheduled(world), change_id)
@@ -809,7 +806,6 @@ def test_an_applied_card_points_to_undo_and_the_next_turn_hears_each_outcome(set
 
     world = settings_world
     _at_level(world, "ask")
-    world.flags["settings_card_outcomes"] = True
     session = _live_turn(world)
     applied = _proposed_tone(world, session, "formal")
     declined = _proposed_tone(world, session, "friendly")
@@ -965,7 +961,6 @@ def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(set
 
     world = settings_world
     _at_level(world, "ask")
-    world.flags["settings_card_outcomes"] = True
     session = _live_turn(world)
     applied = _proposed_tone(world, session, "formal")
     assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200

@@ -6,6 +6,7 @@ export interface NextStepContext {
   canDecide: boolean
   canEdit: boolean
   holdApprove?: boolean
+  inHeader?: ReadonlySet<NextStepAction['kind']>
   approve: () => void
   reject: () => void
   edit: () => void
@@ -13,6 +14,7 @@ export interface NextStepContext {
 }
 
 function noteAction(action: NextStepAction, context: NextStepContext): NoteAction | undefined {
+  if (context.inHeader?.has(action.kind)) return undefined
   if (action.kind === 'link')
     return context.isAdmin ? { label: action.label, href: action.href } : undefined
   if (action.kind === 'requeue') return { label: action.label, onClick: context.requeue }

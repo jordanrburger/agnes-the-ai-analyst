@@ -676,27 +676,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="settings_card_outcomes",
-        purpose="rollout",
-        issue=8056,
-        introduced="2026-11-23",
-        config_keys=("features", "settings_card_outcomes"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent learns what happened to the settings cards it proposed in a chat: at the start of the next "
-            "turn there it is told which were applied, declined, undone, failed or expired, wherever they were "
-            "decided, so it stops calling an applied change pending. In the owner's live turn it can withdraw a "
-            "card it proposed by mistake in the same chat (agent_settings_withdraw, which never applies "
-            "anything); the card then shows Withdrawn. It says a pending change waits for the person's OK on "
-            "the card and never that it is saved or set up. Off: no outcome note, no withdraw, wording as before."
-        ),
-    ),
-    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -5422,6 +5401,25 @@ SWITCHES: tuple[Switch, ...] = (
             "returns only the notes already copied; the copy runs after each index job and every 15 minutes. A "
             "vector the index does not have is taken from the chunk tables. Needs `knowledge_repository`. Off: "
             "the chunk tables answer, as before. Read on every search."
+        ),
+    ),
+    Switch(
+        name="collections_rerank",
+        purpose="rollout",
+        issue=8750,
+        introduced="2026-11-30",
+        config_keys=("features", "collections_rerank"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Collections search re-orders its best `search.reranker.top_n` passages with the search re-ranker set under "
+            "`search.reranker`, as artifact search does, so the text of those passages goes to that re-ranker. Off: "
+            "Collections search ranks by embeddings and words only and sends nothing to the re-ranker. With no "
+            "re-ranker set, or when it fails, the order is unchanged. Live: read on every search."
         ),
     ),
     Switch(

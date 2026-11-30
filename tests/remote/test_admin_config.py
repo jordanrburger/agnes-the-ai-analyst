@@ -43,6 +43,7 @@ EXCLUDED_FROM_SWEEP = {
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
+    "collections_rerank": "gates a call to the search re-ranker inside Collections search and has no page or route to probe; covered by tests/test_ingest_retrieval.py",
     "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
@@ -513,7 +514,6 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
-    "settings_card_outcomes": SweptFlag(("features", "settings_card_outcomes")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),

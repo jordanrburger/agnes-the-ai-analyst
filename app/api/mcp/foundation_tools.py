@@ -3189,10 +3189,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "connection_offer",
             )
         )
-    from app.api.agent_settings_outcomes import enabled as settings_card_outcomes_enabled
-
-    if not settings_card_outcomes_enabled():
-        hidden.add("agent_settings_withdraw")
     if chat_setup_on or feature_enabled_with_legacy(
         "data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False
     ):

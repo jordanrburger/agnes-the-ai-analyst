@@ -95,7 +95,11 @@ export const fileDetail = (file: FileRef, now = new Date()) => {
     .join(' · ')
 }
 
-const filesUrl = (chatId: string, verb: 'download' | 'preview', filePath: string) =>
+const filesUrl = (
+  chatId: string,
+  verb: 'download' | 'preview' | 'thumb' | 'raw',
+  filePath: string,
+) =>
   `/api/chat/sessions/${encodeURIComponent(chatId)}/files/${verb}?path=${encodeURIComponent(filePath)}`
 
 export const downloadHref = (chatId: string, filePath: string) =>
@@ -103,6 +107,10 @@ export const downloadHref = (chatId: string, filePath: string) =>
 
 export const previewHref = (chatId: string, filePath: string) =>
   filesUrl(chatId, 'preview', filePath)
+
+export const thumbHref = (chatId: string, filePath: string) => filesUrl(chatId, 'thumb', filePath)
+
+export const rawHref = (chatId: string, filePath: string) => filesUrl(chatId, 'raw', filePath)
 
 export const followDownload = (href: string, name: string) => {
   const link = document.createElement('a')

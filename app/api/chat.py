@@ -3595,6 +3595,8 @@ def _request_socket_turn_cancel(repo: ChatRepository, chat_id: str, user_email: 
 
 
 async def _cancel_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, user_email: str) -> str:
+    if mgr.drop_reaction_turn(chat_id) and not mgr.is_turn_in_flight(chat_id):
+        return "not_running"
     if durable_turns_enabled():
         decisions = await asyncio.to_thread(_request_socket_turn_cancel, ws.app.state.chat_repo, chat_id, user_email)
         if decisions is not None:
@@ -3642,6 +3644,18 @@ async def cancel_turns(
         snapshot = await asyncio.to_thread(turn_snapshot, chat_id, body.turn_ids)
         durable = snapshot is not None and snapshot.tracked
     if not body.turn_ids:
+        mgr = getattr(request.app.state, "chat_manager", None)
+        if mgr is not None and mgr.drop_reaction_turn(chat_id) and not mgr.is_turn_in_flight(chat_id):
+            await asyncio.to_thread(
+                log_safe,
+                user_id=user["id"],
+                action="chat.turn.cancel",
+                resource=f"session:{chat_id}",
+                params={"turn_ids": [], "states": [], "signal": "not_running"},
+            )
+            return TurnCancelResponse(
+                turns=[], durable=False, poll_url=f"/api/chat/sessions/{chat_id}/status", signal="not_running"
+            )
         if durable and await asyncio.to_thread(_conversation_tracked, chat_id):
             raise HTTPException(422, "turn_ids needs at least one turn id for a conversation with durable turns")
         signal = await asyncio.to_thread(_signal_running_turn, chat_id)
