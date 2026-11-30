@@ -2274,7 +2274,6 @@ extraction:
   # this route — a normal PDF never pays for it.
   #
   scan_ocr:
-    enabled: true
     # Model for the transcription. Falls back to `extraction.model`, then to
     # the AGNES_VISION_MODEL env var, then to a Haiku-class default. Accepts
     # a tier name (`haiku`/`sonnet`/`opus`) or a concrete claude-* id. It

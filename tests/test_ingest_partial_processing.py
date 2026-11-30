@@ -220,6 +220,48 @@ def test_scanned_pdf_upload_is_transcribed_with_a_model_credential_and_no_settin
     assert calls == ["scan.pdf"]
 
 
+@pytest.mark.parametrize(("key", "shown"), [("", False), ("test-key-not-real", True)])
+def test_the_settings_page_shows_scan_ocr_as_it_runs_when_nothing_is_set(e2e_env, monkeypatch, key, shown):
+    from app.api.admin import _feature_flags_inventory
+
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+
+    (row,) = [r for r in _feature_flags_inventory() if r["name"] == "scan_ocr"]
+
+    assert (row["effective"], row["source"]) == (shown, "default")
+
+
+def test_a_forked_child_gets_a_free_pdfium_lock_while_the_parent_holds_it():
+    import os
+    import signal
+    import threading
+
+    from src.pdfium_lock import PDFIUM_LOCK
+
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with PDFIUM_LOCK:
+            held.set()
+            release.wait(30)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    assert held.wait(10)
+    try:
+        pid = os.fork()
+        if pid == 0:
+            signal.alarm(5)
+            with PDFIUM_LOCK:
+                os._exit(0)
+        _, status = os.waitpid(pid, 0)
+    finally:
+        release.set()
+        thread.join()
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+
 def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monkeypatch, no_docling):
     from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file
