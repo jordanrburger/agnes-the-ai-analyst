@@ -172,13 +172,22 @@ def test_viewer_principal_gets_no_internal_table_carveout(conn):
         owner_email="owner@example.com",
         intersection={},
     )
-    from connectors.internal.access import withheld_from_sessions
+    from connectors.internal.access import withheld_from_principal
 
-    per_user = [t.registry_id for t in INTERNAL_TABLES if not withheld_from_sessions(t.registry_id)]
+    per_user = [t.registry_id for t in INTERNAL_TABLES if not withheld_from_principal(t.registry_id, agent)]
     aggregate = set(internal_ids) - set(per_user)
     assert can_access_table(agent, per_user[0], conn) is True
     assert set(per_user) <= set(get_accessible_tables(agent, conn))
     assert not aggregate & set(get_accessible_tables(agent, conn))
+
+
+def test_viewer_principal_reads_a_people_table_only_through_its_grant_intersection(conn):
+    from src.rbac import can_access_table, get_accessible_tables
+
+    granted = _principal({"table": frozenset({"agnes_absences"}), "data_app": frozenset({"sales"})})
+    assert can_access_table(granted, "agnes_absences", conn) is True
+    assert "agnes_absences" in get_accessible_tables(granted, conn)
+    assert can_access_table(_principal(), "agnes_absences", conn) is False
 
 
 def test_client_kind_and_identity_for_audit(conn):

@@ -53,7 +53,7 @@ from connectors.internal.access import (
     is_internal_table,
     is_people_table,
     people_scope_revision,
-    withheld_from_sessions,
+    withheld_from_principal,
 )
 from app.services.restricted_tables import policy_restricted_tables
 from src.access_policy import (
@@ -81,7 +81,7 @@ from src.query_error_hints import (
     unregistered_table_hint,
     without_catalog_suggestion,
 )
-from src.rbac import _credential_surface, get_accessible_tables, refuse_table, require_table_access
+from src.rbac import _credential_surface, can_access_table, get_accessible_tables, refuse_table, require_table_access
 from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
@@ -2518,10 +2518,15 @@ def _catalog_request_prelude(
         parsed = local_gate.enforce()
         if isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
-                if withheld_from_sessions(_rid):
+                if withheld_from_principal(_rid, user):
                     raise HTTPException(
                         status_code=403,
                         detail=f"Table '{_rid}' is not available to chat and agent sessions.",
+                    )
+                if is_people_table(_rid) and not can_access_table(user, _rid, conn):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Table '{_rid}' is not among the tables this session may read.",
                     )
         # Principals are skipped deliberately (spec §2 carve-out — see
         # `src.rbac.can_access_table`): they have no stack, and

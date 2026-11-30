@@ -701,8 +701,10 @@ def is_people_table(table_id: str) -> bool:
     return table is not None and table.filter_kind == "people"
 
 
-def withheld_from_sessions(table_id: str) -> bool:
-    return is_switch_gated(table_id) or is_people_table(table_id)
+def withheld_from_principal(table_id: str, principal: Any) -> bool:
+    return is_switch_gated(table_id) or (
+        is_people_table(table_id) and bool(getattr(principal, "internal_tables_reachable", False))
+    )
 
 
 def people_scope_revision(table_id: str) -> str:
