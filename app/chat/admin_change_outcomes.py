@@ -25,8 +25,8 @@ def _decided_at(row: dict[str, Any], state: str) -> datetime:
 
 
 def _summary(row: dict[str, Any]) -> str:
-    preview = row.get("preview") if isinstance(row.get("preview"), dict) else {}
-    summary = str(preview.get("summary") or "").strip()
+    preview = row.get("preview")
+    summary = str(preview.get("summary") or "").strip() if isinstance(preview, dict) else ""
     return summary or f"{row.get('method')} {row.get('route_template') or row.get('path')}"
 
 
