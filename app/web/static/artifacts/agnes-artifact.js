@@ -953,13 +953,17 @@
       var staleRows = false;
       var refusals = [];
       var missingColumns = [];
+      var perReader = !!(manifest && manifest.mode === "viewer");
       var oldestAsOf = null;
       var notComputed = [];
       var withheld = [];
+      var failedUpdates = [];
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
-        if (q.as_of && (oldestAsOf === null || Date.parse(q.as_of) < Date.parse(oldestAsOf))) { oldestAsOf = q.as_of; }
-        if (q.own_sign_in && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
+        var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
+        if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
+        if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
+        if (perReader && q.refreshed_at && q.last_error && !q.refusal) { failedUpdates.push(q.name); }
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
         Object.keys(q.missing_columns || {}).forEach(function (input) {
@@ -992,6 +996,8 @@
            so the two must not be shown side by side as one reading. */
         oldest_refreshed_at: stalest,
         oldest_as_of: oldestAsOf,
+        as_of_due: oldestAsOf !== null && Date.now() - Date.parse(oldestAsOf) > minInterval() * 1000,
+        failed_updates: failedUpdates,
         not_computed: notComputed,
         withheld: withheld,
         mode: (manifest && manifest.mode) || "none",

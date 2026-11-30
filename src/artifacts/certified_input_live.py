@@ -230,6 +230,10 @@ def _failed(failure: Failure, attempt: str | None, run_date: str | None = None) 
     return entry
 
 
+def refused(entry: dict) -> bool:
+    return bool(entry.get("error")) and not (entry.get("attempt") and entry.get("refreshed_at"))
+
+
 def public(entry: dict) -> dict:
     shown = {k: v for k, v in entry.items() if k not in INTERNAL_KEYS}
     return shown if "rows" in entry else {**shown, ROWS_OF: entry.get("run_id")}

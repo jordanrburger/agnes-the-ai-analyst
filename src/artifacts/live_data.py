@@ -2308,7 +2308,7 @@ class LiveDataService:
         emptied = bool(stored.get("refreshed_at")) and not shown.get("refreshed_at")
         row = stored if shown.get("result_id") == stored.get("result_id") and not emptied else shown
         verification = verified_metrics.evaluate(query, mode="viewer", row=row, has_object=True, now=now)
-        if certified_entries.reads_inputs(query) and shown.get("error"):
+        if certified_entries.reads_inputs(query) and certified_input_live.refused(shown):
             return self._refused_input_verification(query, viewer, shown, verification, now)
         return verification
 
@@ -2354,7 +2354,7 @@ class LiveDataService:
             entry = certified_input_live.cached(self, artifact, self.manifest(artifact), user).get(query.name)
         if entry is None or not entry.get("refreshed_at"):
             return None
-        if certified_input_live.served(self, artifact, query, user, entry).get("error"):
+        if certified_input_live.refused(certified_input_live.served(self, artifact, query, user, entry)):
             return None
         return self.evidence_detail(entry.get("evidence"), user, tables_required=False)
 

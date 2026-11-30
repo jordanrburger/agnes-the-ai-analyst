@@ -642,17 +642,20 @@ html.agnes-presenting .pubstatus-badge {
         note("Numbers may be incomplete.");
       }
     }
-    var notComputed = (freshness && freshness.not_computed) || [];
+    var warn = notes.length > 0;
+    var failed = (freshness && freshness.failed_updates) || [];
     var withheld = (freshness && freshness.withheld) || [];
+    var notComputed = (freshness && freshness.not_computed) || [];
+    if (withheld.length) { warn = true; note("Numbers not shown for " + joinNames(withheld) + "."); }
     if (notComputed.length) { note("No numbers yet for " + joinNames(notComputed) + "."); }
-    if (withheld.length) { note("Numbers not shown for " + joinNames(withheld) + "."); }
     var asOf = freshness && freshness.oldest_as_of;
-    var lines = asOf ? ["Numbers as of " + formatDate(asOf) + "."].concat(notes) : notes;
-    if (!lines.length) {
+    var dated = asOf && (failed.length || freshness.as_of_due) ? asOf : null;
+    if (dated && failed.length) { warn = true; }
+    if (!dated && !notes.length) {
       if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; resize(); }
       return;
     }
-    var tone = notes.length ? "pubstatus-bar pubstatus-bar--held" : "pubstatus-bar pubstatus-bar--valid";
+    var tone = warn ? "pubstatus-bar pubstatus-bar--held" : "pubstatus-bar pubstatus-bar--valid";
     if (!fetchBar) {
       fetchBar = el("div", tone);
       fetchBar.setAttribute("role", "status");
@@ -660,7 +663,14 @@ html.agnes-presenting .pubstatus-badge {
     }
     fetchBar.className = tone;
     fetchBar.textContent = "";
-    fetchBar.appendChild(el("span", null, lines.join(" ")));
+    var line = el("span", null, "");
+    if (dated) {
+      line.appendChild(el("span", null, "Numbers as of "));
+      line.appendChild(whenElement(dated));
+      line.appendChild(el("span", null, (failed.length ? " · the last update failed." : ".") + (notes.length ? " " : "")));
+    }
+    if (notes.length) { line.appendChild(el("span", null, notes.join(" "))); }
+    fetchBar.appendChild(line);
     if (connect && connectBase) {
       var link = el("a", null, "Connect " + connect.source);
       link.href = connectBase + encodeURIComponent(connect.id);
@@ -674,6 +684,41 @@ html.agnes-presenting .pubstatus-badge {
 
   var progressBar = null;
   var progressPhase = null;
+
+  function whenElement(iso) {
+    var helper = window.AgnesWhen;
+    var node = el("time", null, helper ? helper.text(iso) : whenText(iso));
+    node.setAttribute("datetime", String(iso));
+    node.title = helper ? helper.exact(iso) : whenExact(iso);
+    return node;
+  }
+
+  function whenClock(d) {
+    return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+
+  function whenText(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return String(iso); }
+    var now = new Date();
+    var minutes = Math.floor(Math.max(0, now.getTime() - d.getTime()) / 60000);
+    if (minutes < 1) { return "just now"; }
+    if (minutes < 60) { return minutes + "\u00a0min ago"; }
+    var start = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+    var days = Math.round((start(now) - start(d)) / MS_PER_DAY);
+    if (days <= 0) { return whenClock(d); }
+    if (days === 1) { return "Yesterday " + whenClock(d); }
+    if (days < 7) { return days + "\u00a0days ago"; }
+    return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear()
+      ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function whenExact(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) { return String(iso); }
+    return d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric",
+      hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  }
 
   function joinNames(names) {
     if (names.length < 2) { return names.join(""); }

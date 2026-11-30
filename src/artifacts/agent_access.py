@@ -609,7 +609,7 @@ def read_query(
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
     if snapshot.get("over") == "fetches" or "completeness" in snapshot:
-        for key in ("complete", "completeness", "stale", "run_date", "refusal"):
+        for key in ("complete", "completeness", "stale", "run_date", "refusal", "as_of", "attempt"):
             if key in snapshot:
                 result[key] = snapshot[key]
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None

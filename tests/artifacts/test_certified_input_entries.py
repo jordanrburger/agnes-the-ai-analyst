@@ -318,6 +318,7 @@ def test_only_a_transient_failure_keeps_the_earlier_rows_and_never_extends_their
     assert snapshot["rows"] == [[1]] and snapshot["refreshed_at"] == first["refreshed_at"]
     assert snapshot["complete"] is True and snapshot["stale"] is True and snapshot["attempt"]["state"] == "failed"
     assert snapshot["as_of"] == snapshot["verification"]["data_as_of"]
+    assert live.verification_detail(pub, "big", VIEWER, None)["certification_id"]
     carried = json.loads(cache.kv_get(key))
     deadline = datetime.fromisoformat(stored["expires_at"])
     assert carried["expires_at"] == stored["expires_at"]
