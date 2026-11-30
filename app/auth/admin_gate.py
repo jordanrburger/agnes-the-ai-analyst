@@ -83,8 +83,6 @@ def run_with_gate_state(closed_subject_user_id: Optional[str], fn: Callable[...,
     return context.run(isolated)
 
 
-CHAT_ADMIN_READS_SWITCH = "chat_admin_reads"
-CHAT_ADMIN_WRITES_SWITCH = "chat_admin_writes"
 ADMIN_CHANGE_CLAIM = ADMIN_CHANGE_MARK = "admin_change"
 CHAT_ADMIN_WRITE_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 CHAT_ADMIN_READ_METHODS = frozenset({"GET", "HEAD"})
@@ -121,7 +119,7 @@ def chat_admin_reads_open(payload: Optional[dict], method: str) -> bool:
         return False
     from app.switches import switch_value
 
-    if not switch_value(CHAT_ADMIN_READS_SWITCH) or not switch_value("chat_broker_admin_reads"):
+    if not switch_value("chat_broker_admin_reads"):
         return False
     from src.request_memo import memoized
 
@@ -177,12 +175,7 @@ def _chat_admin_writes_configured() -> bool:
     from app.switches import switch_value
     from src.repositories import use_pg
 
-    try:
-        if not switch_value(CHAT_ADMIN_WRITES_SWITCH):
-            return False
-    except KeyError:
-        return False
-    if not switch_value(CHAT_ADMIN_READS_SWITCH) or not switch_value("chat_broker_admin_reads"):
+    if not switch_value("chat_broker_admin_reads"):
         return False
     return bool(use_pg())
 

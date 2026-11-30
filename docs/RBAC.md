@@ -782,7 +782,7 @@ the chat acts without their admin rights (`require_admin`, and
 `access_denied_detail` for a grant check such as Build apps) instead of "not
 enabled for your account".
 
-With the `chat_admin_reads` rollout switch on (needs `chat_broker_admin_reads`),
+With `chat_broker_admin_reads` on,
 `app.auth.admin_gate.chat_admin_reads_open` lifts the closure for one request
 when all hold: the method is GET or HEAD; the token is a plain identity token
 (`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
@@ -796,16 +796,16 @@ surface stays `stack`. Each tool call writes `mcp.tool_call` with
 `params.chat_session_id`; a brokered CLI read writes its rows with
 `client_kind` `broker` and `params.broker_session_id`.
 
-Any other method keeps the closure unless the `chat_admin_writes` rollout
-switch is on. The runner's approval card inside the sandbox is not a
+Any other method keeps the closure unless admin changes from a chat are
+available. The runner's approval card inside the sandbox is not a
 server-side guarantee, because a process the agent starts can reach the broker
 without it. So a write is decided on the server, as described next (ADR
 [0019](adr/0019-chat-admin-delegation.md)).
 
 #### Categories and defaults
 
-With `chat_admin_writes` on (it needs `chat_admin_reads` and
-`chat_broker_admin_reads`, and cannot be turned on while
+When admin changes from a chat are available (they need
+`chat_broker_admin_reads` on and are unavailable while
 `data_apps.allow_same_origin` is on), every admin write from an eligible chat
 falls into one category. Each category has a policy read live from
 `chat_admin_policy.<category>` in `instance.yaml` (one switch each,
@@ -852,7 +852,6 @@ changes. Make the change yourself in the web app."
 4. Routes behind `require_admin_all_surface`, which answer 403 on a chat's
    `stack` surface anyway.
 5. No self-escalation: a write to `chat_admin_policy`, `chat_admin_trust`,
-   `features.chat_admin_writes`, `features.chat_admin_reads`,
    `features.approval_levels`, `chat.broker_admin_reads`,
    `data_apps.allow_same_origin` or `auth.allowed_domain` through
    `POST /api/admin/server-config` or `POST /api/admin/configure`. A patch
@@ -872,7 +871,7 @@ Deny, then ask, then allow; the most restrictive answer wins. A change is
 - the body cannot be parsed, or one of the checks fails (it fails to `ask`).
 
 Eligibility is the person's own single-person web chat (the same session
-`chat_admin_reads` accepts), a live session, an admin person, a Postgres
+admin reads accept), a live session, an admin person, a Postgres
 backend and a vault key; anything else gets today's refusal and no record.
 
 #### Trusted sources, taint and the value check
@@ -916,8 +915,8 @@ Every `allow` writes an admin change record, `chat.admin_change.run` with
 per turn, and an entry in `GET /api/me/admin-changes`. The six routes are in
 `app/api/chat_admin_changes.py`: the decision, `GET /api/chat/admin-changes/{id}`
 (the chat's long poll for the result), the per-conversation and per-person
-lists, and the outside-content state and clear routes. While `chat_admin_writes`
-is off or cannot run, every one of them answers `404 chat_admin_writes_disabled`,
+lists, and the outside-content state and clear routes. While admin changes from a chat
+are unavailable, every one of them answers `404 chat_admin_writes_disabled`,
 and so do `agnes chat admin-change wait` and the `admin_change_wait` tool that
 read through them.
 

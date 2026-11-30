@@ -9161,7 +9161,7 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/outside-content — `GET` `{tainted, sources: [{kind, label, first_seen_at}]}` for the conversation's person and that conversation's own chat credential (`404` for anyone else).
 - /api/chat/sessions/{chat_id}/outside-content/clear — `POST {}` "I have checked the content": the conversation's person, from an interactive browser session with the app's `Origin`, clears the outside-content mark; the recorded outside values stay. Answers `{cleared, tainted}`. Audited `chat.outside_content.clear`.
 - /api/me/admin-changes — `GET ?before=&limit=` the caller's own admin changes across conversations, newest first, `limit` 1 to 100 (default 50): `{changes: [...]}`.
-- Every route above answers `404 chat_admin_writes_disabled` while admin changes from a chat are off or cannot run (`chat_admin_writes`).
+- Every route above answers `404 chat_admin_writes_disabled` while admin changes from a chat are unavailable.
 - /api/chat/citation
 - /api/chat/landing — `GET`. The chat empty state for the caller, the same data the Jinja `/chat` renders: `admin_notice`, `admin_setup` and `connect_options` (an admin on an instance with no company tables), `home_returning`, `home_offer_tools`, `home_no_reach`, `chat_capabilities` (`tables_total`, `null` when unreadable, and `is_admin`), and `chat_agent_reach` keyed by agent slug (`__default__` is the plain chat): what each agent reaches, its skills, its starter questions (`{{blank}}` marks a word the reader fills in), its `state` and connection issues. `?preview=` is the local-dev render preview and is ignored elsewhere.
 - /api/chat/overview — `GET`. The `/chats` page payload: the caller's own
