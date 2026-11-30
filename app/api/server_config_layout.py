@@ -2022,6 +2022,17 @@ FIELDS: dict[str, _Field] = {
         "device management.",
         "control": "checks",
     },
+    "session_telemetry.enterprise_organization_ids": {
+        "label": "Claude Enterprise organization ids",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Claude organization ids that count as this company's Claude Enterprise organization. "
+        "A Claude Code session whose telemetry names one of them is labelled as run under the Enterprise "
+        "organization; one naming another id as another account; one naming none as no account. "
+        "Empty labels no session either way. Sessions already projected keep their label until projected again.",
+        "control": "chips",
+    },
     "session_telemetry.quiet_after_hours": {
         "label": "Quiet telemetry window (hours)",
         "area": "privacy",
