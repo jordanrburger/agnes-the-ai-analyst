@@ -1154,6 +1154,18 @@ const scenarios = {
     return {newRuns: runs.slice(before), late: late.textContent};
   },
 
+  async late_date_target_impossible_day() {
+    entries = {s: {parameters: [{name: 'accounts', type: 'string', default: 'Z'}]}, d: {parameters: [{name: 'accounts', type: 'date', default: '2026-01-01'}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: '2026-02-30,2026-02-28'});
+    await settle();
+    await pick(filter, '2026-02-30');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'd', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
   async float_bytes() {
     DATA.forEach((c, i) => {
       entries['q' + i] = {parameters: [{name: 'f', type: 'float', default: 0.5}, {name: 'p', type: 'string[]', default: [], all: true}]};
@@ -1345,6 +1357,12 @@ def test_a_single_select_never_lists_more_than_the_cap():
 
 def test_a_component_added_later_refuses_a_report_value_that_is_not_its_type():
     result = _filter("late_date_target")
+    assert result["newRuns"] == []
+    assert "This number does not support Accounts filtering" in result["late"]
+
+
+def test_a_component_added_later_refuses_a_date_that_is_not_on_the_calendar():
+    result = _filter("late_date_target_impossible_day")
     assert result["newRuns"] == []
     assert "This number does not support Accounts filtering" in result["late"]
 

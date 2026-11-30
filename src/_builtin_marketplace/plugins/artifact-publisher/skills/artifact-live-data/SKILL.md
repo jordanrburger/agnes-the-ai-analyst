@@ -243,9 +243,10 @@ list of values:
 - **Empty means All only with the guard.** An empty list makes `$p IS NULL`
   true, so `($p IS NULL OR col IN ($p))` returns every row when the reader
   picked nothing. Without the guard an empty list matches no rows. The
-  report filter offers *All* only when every other use of `$p` sits inside
-  the other side of such an `OR`, and that `OR` is joined to the rest of the
-  `WHERE` by `AND` only.
+  report filter offers *All* only when the guard sits in the main query's
+  `WHERE` or `HAVING` (not in a CTE, a subquery or a `UNION` branch), joined
+  to the rest by `AND` only, and every other use of `$p` is inside the other
+  side of that `OR`.
 - **Lists are sets.** Agnes removes repeats and sorts the values, so order
   never matters, in the page, the CLI and MCP alike.
 - **Limits.** At most 100 values in a list, each string up to 1,000

@@ -211,7 +211,7 @@ Rules for `param` filters:
   else the publish is refused.
 - **Empty means All only with the guard.** The reader's *All* sends an empty
   list, and the filter offers *All* only when every `IN ($p)` sits under
-  `$p IS NULL OR ...` as above. Without the guard an empty list matches no
+  `$p IS NULL OR ...` as above, in the main query's `WHERE` or `HAVING`. Without the guard an empty list matches no
   rows and the filter offers *Default* (the published value) instead. A
   published default that is not among the options is still listed, selected.
 - **Lists are sets.** Order and repeats do not matter: `["B", "A", "A"]` is

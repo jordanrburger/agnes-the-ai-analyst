@@ -382,12 +382,19 @@
     return "This number does not support " + subject + " filtering";
   }
 
+  function calendarDay(text) {
+    var parts = text.split("-").map(Number);
+    var day = new Date(0);
+    day.setUTCFullYear(parts[0], parts[1] - 1, parts[2]);
+    return parts[0] >= 1 && day.getUTCFullYear() === parts[0] && day.getUTCMonth() === parts[1] - 1 && day.getUTCDate() === parts[2];
+  }
+
   function fitsType(type, value) {
     if (type === "string") { return typeof value === "string"; }
     if (type === "int") { return Number.isSafeInteger(value); }
     if (type === "float") { return typeof value === "number" && isFinite(value); }
     if (type === "bool") { return typeof value === "boolean"; }
-    if (type === "date") { return typeof value === "string" && ISO_DATE.test(value); }
+    if (type === "date") { return typeof value === "string" && ISO_DATE.test(value) && calendarDay(value); }
     return false;
   }
 

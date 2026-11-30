@@ -447,36 +447,17 @@ def _is_guard(node: exp.Expression, name: str) -> bool:
     )
 
 
-def _rows_reach_result(select: exp.Expr) -> bool:
-    node: exp.Expr = select
-    while node.parent is not None:
-        parent = node.parent
-        if isinstance(parent, exp.Union):
-            node = parent
-        elif isinstance(parent, exp.Subquery) and isinstance(parent.parent, (exp.From, exp.Join, exp.Union)):
-            node = parent
-        elif isinstance(parent, (exp.From, exp.Join)) and parent.this is node and parent.parent is not None:
-            node = parent.parent
-        elif isinstance(parent, exp.CTE) and isinstance(parent.parent, exp.With) and parent.parent.parent is not None:
-            node = parent.parent.parent
-        else:
-            return False
-    return True
-
-
-def _reachable_from_filter(node: exp.Expression) -> bool:
+def _in_main_filter(node: exp.Expression, root: exp.Expression) -> bool:
     parent = node.parent
     while isinstance(parent, (exp.Paren, exp.And)):
         node, parent = parent, parent.parent
-    if not isinstance(parent, (exp.Where, exp.Having)) or parent.parent is None:
-        return False
-    return _rows_reach_result(parent.parent)
+    return isinstance(parent, (exp.Where, exp.Having)) and isinstance(root, exp.Select) and parent.parent is root
 
 
 def _guarding_ors(tree: exp.Expression, name: str) -> list[tuple[exp.Expression, exp.Expression]]:
     found: list[tuple[exp.Expression, exp.Expression]] = []
     for node in tree.find_all(exp.Or):
-        if not _reachable_from_filter(node):
+        if not _in_main_filter(node, tree):
             continue
         left, right = node.this, node.expression
         if _is_guard(left, name):
