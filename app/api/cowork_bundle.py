@@ -10,7 +10,6 @@ One-click Claude Code setup flow (no terminal needed):
 Bundle structure (unzipping creates a ready-to-open Claude Code workspace)::
 
   agnes-cowork-setup-<ts>/
-  ├── README.txt                ← setup token ID prefix and where to find it
   ├── agnes-bundle.json         ← setup token + server URL (visible to Claude tools)
   ├── setup.py                  ← pure stdlib fallback (no pip required)
   ├── .claude/
@@ -1331,7 +1330,6 @@ def _build_bundle_zip(
     Structure::
 
         <folder_name>/
-        ├── README.txt                ← setup token ID prefix and where to find it
         ├── agnes-bundle.json         ← pre-baked PAT + setup token + server URL
         ├── setup.py                  ← one-time setup (writes .agnes-creds.json)
         ├── agnes.py                  ← pure-stdlib CLI; Claude calls via Bash tool
@@ -1385,9 +1383,6 @@ def _build_bundle_zip(
                 Open {server_url}/settings/api and look under Personal access tokens.
                 Find "Agnes Cowork Setup (auto-generated)" with the same prefix. After
                 exchange, look for "Agnes Cowork (bundle {setup_token_prefix})".
-
-                For a leaked bundle, see "Connecting your AI tools" in Agnes documentation.
-                {server_url}/documentation/connect-your-tools
             """),
         )
         zf.writestr(f"{folder_name}/setup.py", _bundle_setup_py(server_url))
