@@ -110449,7 +110449,7 @@
                 "type": "null"
               }
             ],
-            "description": "The detail (up to 500 characters).",
+            "description": "The detail (up to 380 characters).",
             "title": "Body"
           },
           "needs_you": {

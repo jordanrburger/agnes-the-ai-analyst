@@ -8,6 +8,7 @@ import { Note, OutcomeView, StateView, Timestamp } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import { dataAppDetailApi } from '../../data-app-detail/api'
 import { DETAIL_QUERY_KEY } from '../../data-app-detail/keys'
+import { startLastWorking } from '../../data-app-detail/lastWorking'
 import type { NotificationItem } from '../api'
 import { InboxMark } from '../InboxMark'
 import { PageLink } from '../PageLink'
@@ -34,12 +35,24 @@ const SEVERITY: Record<
 
 const REACHABLE = ['running', 'sleeping', 'deploying', 'linked']
 
-function parts(body: string | null | undefined): { app: string; severity: string; detail: string } {
+const HEAD = /^(.*?) · (info|warning|critical)(?:: |$)/s
+
+export function parts(
+  body: string | null | undefined,
+  name: string | null | undefined,
+): { app: string; severity: string; detail: string } {
   const text = body ?? ''
-  const colon = text.indexOf(': ')
-  const head = colon === -1 ? text : text.slice(0, colon)
-  const [app = '', severity = ''] = head.split(' · ').map((part) => part.trim())
-  return { app, severity, detail: colon === -1 ? '' : text.slice(colon + 2) }
+  const known = name ? `${name} · ` : ''
+  if (known && text.startsWith(known)) {
+    const rest = text.slice(known.length)
+    const match = /^(info|warning|critical)(?:: |$)/.exec(rest)
+    if (match) {
+      return { app: name ?? '', severity: match[1] ?? '', detail: rest.slice(match[0].length) }
+    }
+  }
+  const match = HEAD.exec(text)
+  if (!match) return { app: '', severity: '', detail: text }
+  return { app: match[1] ?? '', severity: match[2] ?? '', detail: text.slice(match[0].length) }
 }
 
 export function AppNoticePanel({
@@ -56,15 +69,15 @@ export function AppNoticePanel({
   const app = useQuery({ queryKey: key, queryFn: () => client.get(slug), retry: false })
   const start = useMutation({
     meta: { errorShownInline: true },
-    mutationFn: () => client.deploy(slug, false),
+    mutationFn: () => startLastWorking(client, slug, app.data?.deployed_sha),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: key })
-      toast('Starting the app. This can take a minute.', 'success')
+      toast('Starting the version that was live. This can take a minute.', 'success')
     },
     onError: (error) => toast.error(`Couldn't start the app. ${humanError(error)} Try again.`),
   })
   const handled = isHandled(item)
-  const { app: appName, severity: severityKey, detail } = parts(item.body)
+  const { app: appName, severity: severityKey, detail } = parts(item.body, app.data?.name)
   const severity = SEVERITY[severityKey] ?? null
   const mark = (
     <InboxMark

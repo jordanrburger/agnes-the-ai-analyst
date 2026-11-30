@@ -11,10 +11,11 @@ KINDS = (INFO_KIND, NEEDS_YOU_KIND)
 TARGET_TYPE = "data_app_notification"
 KEY_MAX = 100
 TITLE_MAX = 200
-BODY_MAX = 500
+BODY_MAX = 380
 SEVERITIES = ("info", "warning", "critical")
 RECIPIENTS = ("owner", "admins")
 CLOSED_BY_APP = "The app closed this"
+APP_DELETED = "The app was deleted"
 _KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
 _TAB = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
@@ -28,7 +29,7 @@ class NotificationError(Exception):
 
 
 def check_key(key: str) -> str:
-    if not isinstance(key, str) or len(key) > KEY_MAX or not _KEY.fullmatch(key):
+    if not isinstance(key, str) or len(key) > KEY_MAX or ".." in key or not _KEY.fullmatch(key):
         raise NotificationError("notification_key_invalid", detail={"max_chars": KEY_MAX})
     return key
 
@@ -128,3 +129,18 @@ def close(row: Mapping[str, Any], key: str) -> None:
 
     for kind in KINDS:
         resolve_target_notifications(kind, TARGET_TYPE, target_id(row["id"], key), CLOSED_BY_APP)
+
+
+def close_all(row: Mapping[str, Any], resolution: str = APP_DELETED) -> None:
+    from app.notifications import resolve_target_notifications
+    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+    try:
+        repo = notifications_inbox_repo()
+    except RequiresPostgresBackend:
+        return
+    prefix = f"{row['id']}:"
+    for kind in KINDS:
+        targets = {tid for _, tid in repo.open_target_pairs(kind, TARGET_TYPE) if str(tid).startswith(prefix)}
+        for tid in sorted(targets):
+            resolve_target_notifications(kind, TARGET_TYPE, tid, resolution)

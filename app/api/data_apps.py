@@ -4791,6 +4791,12 @@ async def _delete_data_app_row(
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
+        try:
+            from src.data_apps import notifications_service
+
+            await run_in_threadpool(notifications_service.close_all, row)
+        except Exception:
+            logger.warning("delete_data_app: closing the notifications of %s failed (continuing)", slug, exc_info=True)
 
         _rmtree_config_dir(slug)
 

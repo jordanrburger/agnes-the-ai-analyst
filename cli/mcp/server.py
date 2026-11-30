@@ -1813,10 +1813,10 @@ def data_app_notify(
     was closed, so use a key that names the thing (``invoice-4411``), never a time.
 
     Args:
-        slug: The app's slug (a deployed hosted app).
-        key: The app's own stable id for this notification (letters, digits, ``._:-``).
+        slug: The app's slug (a hosted app, not a draft or a linked one).
+        key: The app's own stable id for this notification (letters, digits, ``._:-``, never two periods in a row).
         title: What happened, in one line (up to 200 characters).
-        body: The detail (up to 500 characters).
+        body: The detail (up to 380 characters).
         severity: ``info`` (default), ``warning`` or ``critical``.
         to: ``owner`` (default) or ``admins``; admins only for an app an admin owns.
         tab: A tab of the app to open from the Inbox.

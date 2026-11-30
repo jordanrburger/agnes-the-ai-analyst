@@ -42,18 +42,19 @@ Content-Type: application/json
 ```
 
 - **`key`** (in the path): the app's own stable name for the thing: letters, digits and
-  `._:-`, up to 100 characters. Derive it from the subject (`invoice-4411`,
+  `._:-`, up to 100 characters, never two periods in a row. Derive it from the subject (`invoice-4411`,
   `bank-match-2026-11`), never from a time or a counter. Sending the same key again updates
   the same Inbox item and reopens it if it was closed, so a job that runs every hour does not
   pile up copies and a recurring problem comes back as the same item.
 - **`title`**: one line saying what is wrong, up to 200 characters ("Two bank items have no
-  match"). **`body`**: the detail, up to 500. **`severity`**: `info` (default), `warning` or
+  match"). **`body`**: the detail, up to 380. **`severity`**: `info` (default), `warning` or
   `critical`. **`tab`**: a tab id of the app to open (lowercase letters, digits, `_-`).
   Never put a secret, a token or personal data that the recipient should not see in any of
   them.
 - The answer is `{app, key, to, recipients}`. `422 notification_invalid` names the field,
-  `409 notifications_unsupported` means a draft, linked or external app (only a deployed
-  hosted app sends).
+  `409 notifications_unsupported` means a draft, a linked app or one hosted from an external
+  repository (only a hosted app sends; a person who is only a collaborator gets `403`, the
+  app's own token and its jobs are accepted). Deleting the app closes its notifications.
 
 When the problem is gone, close it so it leaves Needs you:
 
@@ -84,7 +85,8 @@ async function send(key, note) {
   if (!res.ok) throw new Error(`notify ${key}: ${res.status} ${await res.text()}`);
 }
 async function close(key) {
-  await fetch(`${base}/${encodeURIComponent(key)}`, { method: 'DELETE', headers });
+  const res = await fetch(`${base}/${encodeURIComponent(key)}`, { method: 'DELETE', headers });
+  if (!res.ok) throw new Error(`close ${key}: ${res.status} ${await res.text()}`);
 }
 ```
 

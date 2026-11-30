@@ -1206,9 +1206,10 @@ Authorization: Bearer $AGNES_TOKEN
 - **`needs_you`**: `true` counts it under **Needs you** on [Home](/dashboard), `false` (the default)
   puts it under Updates. Use `true` only for what a person has to act on.
 - **`severity`** is `info` (the default), `warning` or `critical`; `title` is one line up to 200
-  characters; `body` up to 500; `tab` is a tab of the app to open.
+  characters; `body` up to 380; `tab` is a tab of the app to open.
 - **Closing.** `DELETE /api/data-apps/<slug>/notifications/<key>` closes it when the problem is
   gone, so it leaves Needs you. Closing a key that was never sent is not an error.
+  Deleting the app closes its open notifications.
 
 From a terminal: `agnes app notifications send <slug> <key> --title "..." --needs-you` and
 `agnes app notifications close <slug> <key>`. Assistants use the `data_app_notify` and
