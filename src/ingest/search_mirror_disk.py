@@ -7,15 +7,16 @@ import sqlalchemy as sa
 from sqlalchemy.engine import URL
 
 from src import disk_guard
+from src.search import collection_mirror
 
 BYTES_PER_CHUNK_ESTIMATE = 14 * 1024
-LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "postgres"})
+COMPOSE_HOST = "postgres"
 LOW_DISK = "low_disk"
 DISK_UNKNOWN = "disk_unknown"
 
 _MIRROR_STATS = (
     "SELECT (SELECT reltuples FROM pg_class WHERE oid = 'corpus_chunks'::regclass), "
-    "(SELECT reltuples FROM pg_class WHERE oid = 'search_documents'::regclass)"
+    "(SELECT count(*) FROM search_documents WHERE kind = :kind)"
 )
 
 
@@ -50,8 +51,7 @@ class Disk:
 def volume_path(url: URL, data_directory: str | None, data_dir: str) -> str | None:
     if data_directory and os.path.isdir(data_directory):
         return data_directory
-    host = url.host or str(url.query.get("host", ""))
-    if host.startswith("/") or host in LOCAL_HOSTS:
+    if url.host == COMPOSE_HOST:
         return data_dir
     return None
 
@@ -65,6 +65,6 @@ def open_disk(engine: sa.Engine) -> Disk:
         except sa.exc.DBAPIError:
             data_directory = None
         conn.rollback()
-        chunks, documents = conn.execute(sa.text(_MIRROR_STATS)).one()
+        chunks, documents = conn.execute(sa.text(_MIRROR_STATS), {"kind": collection_mirror.KIND}).one()
     to_copy = max((chunks or 0) - max(documents or 0, 0), 0)
     return Disk(volume_path(engine.url, data_directory, str(_get_data_dir())), int(to_copy * BYTES_PER_CHUNK_ESTIMATE))

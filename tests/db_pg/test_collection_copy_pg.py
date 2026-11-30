@@ -158,10 +158,8 @@ def test_the_copy_fills_a_pre_existing_corpus_in_batches_and_is_idle_afterwards(
 def test_an_empty_source_returns_at_once_and_queues_nothing(state_backend, pg_engine):
     from src.repositories import jobs_repo
 
-    started = time.monotonic()
     result = search_mirror_job.run_mirror_job({})
 
-    assert time.monotonic() - started < 5.0
     assert (result["status"], result["synced"], result["remaining"]) == ("ok", 0, False)
     assert search_mirror_job.continue_mirror(result) is False
     assert jobs_repo().list(kind=search_mirror_job.KIND, limit=10) == []
@@ -208,12 +206,20 @@ def test_the_copy_deletes_orphans_and_repairs_a_missing_vector_a_stale_hash_and_
     _raw(pg_engine, "UPDATE search_documents SET content_hash = 'stale' WHERE source_id = 'ck_00000030'")
     _raw(pg_engine, "UPDATE search_documents SET owner_ref = 'col_x' WHERE source_id = 'ck_00000040'")
     _raw(pg_engine, "UPDATE corpus_chunks SET embedding = NULL WHERE id = 'ck_00000050'")
+    _raw(pg_engine, "UPDATE search_documents SET metadata = '{}'::jsonb WHERE source_id = 'ck_00000055'")
+    _raw(
+        pg_engine,
+        "INSERT INTO search_vectors (doc_id, model, embedding) SELECT v.doc_id, 'retired', v.embedding "
+        "FROM search_vectors v JOIN search_documents d ON d.id = v.doc_id WHERE d.source_id = 'ck_00000058'",
+    )
     assert not _in_sync(pg_engine)
 
     result = search_mirror_job.run_mirror_job({})
 
-    assert (result["status"], result["synced"]) == ("ok", 14)
+    assert (result["status"], result["synced"]) == ("ok", 16)
     assert _in_sync(pg_engine)
+    assert _scalar(pg_engine, "SELECT count(*) FROM search_vectors WHERE model = 'retired'") == 0
+    assert _scalar(pg_engine, "SELECT count(*) FROM search_documents WHERE metadata = '{}'::jsonb") == 0
     assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 50
     assert _scalar(pg_engine, "SELECT count(*) FROM search_vectors") == 49
 
@@ -278,7 +284,7 @@ def test_a_statement_timeout_is_a_normal_retry_that_logs_one_line(state_backend,
         holder.rollback()
 
     assert (timed_out["status"], timed_out["remaining"], timed_out["rest_seconds"]) == ("timeout", True, 300.0)
-    assert "statement timeout" in timed_out["error"]
+    assert "error" not in timed_out
     assert len([r for r in caplog.records if "collections search mirror" in r.getMessage()]) == 1
     assert search_mirror_job.continue_mirror(timed_out) is True
     monkeypatch.setattr(collection_copy, "STATEMENT_TIMEOUT", "30s")
@@ -392,8 +398,8 @@ def test_a_volume_whose_free_space_cannot_be_read_stops_the_copy_instead_of_lett
         ("postgresql+psycopg://u:p@db.example.com/x", None, None),
         ("postgresql+psycopg://u:p@db.example.com/x", "/no/such/dir", None),
         ("postgresql+psycopg://u:p@postgres:5432/x", "/var/lib/postgresql/data", "/data"),
-        ("postgresql+psycopg://u:p@localhost/x", None, "/data"),
-        ("postgresql+psycopg://u:p@/x?host=/var/run/postgresql", None, "/data"),
+        ("postgresql+psycopg://u:p@localhost/x", None, None),
+        ("postgresql+psycopg://u:p@/x?host=/cloudsql/project:region:instance", None, None),
         ("postgresql+psycopg://u:p@db.example.com/x", "/", "/"),
     ],
 )

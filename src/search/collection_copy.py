@@ -36,8 +36,13 @@ def lock_chunks(conn: Any, chunk_ids: Sequence[str]) -> list[str]:
 
 
 def _vector_drift(params: dict[str, Any]) -> str:
-    clauses = []
-    for i, (key, fingerprint, dimensions) in enumerate(collection_mirror.fingerprints()):
+    models = collection_mirror.fingerprints()
+    params["fps"] = [fingerprint for _, fingerprint, _ in models]
+    clauses = [
+        " OR EXISTS (SELECT 1 FROM search_vectors sv JOIN search_documents ds ON ds.id = sv.doc_id "
+        "WHERE ds.kind = :kind AND ds.source_id = c.id AND NOT (sv.model = ANY(CAST(:fps AS text[]))))"
+    ]
+    for i, (key, fingerprint, dimensions) in enumerate(models):
         params.update({f"fp{i}": fingerprint, f"dim{i}": dimensions, f"key{i}": key})
         held = f"COALESCE(cardinality(c.embedding) = :dim{i}, false)"
         if key is not None:
@@ -77,7 +82,8 @@ def scan_window(conn: Any, after: str) -> Window:
             "SELECT id FROM ("
             f"SELECT c.id FROM corpus_chunks c WHERE c.id > :after{chunk_span} AND (NOT EXISTS ("
             "SELECT 1 FROM search_documents d WHERE d.kind = :kind AND d.source_id = c.id "
-            f"AND d.owner_ref = c.corpus_id AND d.content_hash = {collection_mirror.CONTENT_HASH}){drift}) "
+            f"AND d.owner_ref = c.corpus_id AND d.content_hash = {collection_mirror.CONTENT_HASH} "
+            f"AND d.metadata IS NOT DISTINCT FROM {collection_mirror.METADATA}){drift}) "
             "UNION "
             f"SELECT d.source_id FROM search_documents d WHERE d.kind = :kind AND d.source_id > :after{doc_span} "
             "AND NOT EXISTS (SELECT 1 FROM corpus_chunks c WHERE c.id = d.source_id)"

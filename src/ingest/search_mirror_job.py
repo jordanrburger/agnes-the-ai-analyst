@@ -115,7 +115,7 @@ def _retry_result(exc: Exception, started: float, synced: int, cursor: str | Non
         raise exc
     status, rest = retry
     logger.warning("collections search mirror: %s after %d chunks %s, retrying: %s", status, synced, where, exc.orig)
-    return _result(status, started, synced, cursor or None, True, rest, error=str(exc.orig))
+    return _result(status, started, synced, cursor or None, True, rest)
 
 
 def _refused(

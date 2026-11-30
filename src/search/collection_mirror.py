@@ -9,6 +9,11 @@ KIND = "collection_chunk"
 
 CONTENT_HASH = "encode(sha256(convert_to(COALESCE(c.text, ''), 'UTF8')), 'hex')"
 
+METADATA = (
+    "jsonb_build_object('file_id', c.file_id, 'ordinal', c.ordinal, 'section_path', c.section_path, "
+    "'page', c.page, 'bbox', c.bbox, 'chunk_metadata', c.metadata)"
+)
+
 
 def fingerprints() -> list[tuple[str | None, str, int]]:
     from src.artifacts.search_models import builtin_config_for, embeddings_config
@@ -37,9 +42,7 @@ def sync_chunks(conn: Any, chunk_ids: Sequence[str]) -> None:
         sa.text(
             "INSERT INTO search_documents (kind, source_id, owner_ref, content, metadata, content_hash, tsv) "
             "SELECT :kind, c.id, c.corpus_id, COALESCE(c.text, ''), "
-            "jsonb_build_object('file_id', c.file_id, 'ordinal', c.ordinal, 'section_path', c.section_path, "
-            "'page', c.page, 'bbox', c.bbox, 'chunk_metadata', c.metadata), "
-            f"{CONTENT_HASH}, COALESCE(c.tsv, to_tsvector('simple', COALESCE(c.text, ''))) "
+            f"{METADATA}, {CONTENT_HASH}, COALESCE(c.tsv, to_tsvector('simple', COALESCE(c.text, ''))) "
             "FROM corpus_chunks c WHERE c.id = ANY(:ids) "
             "ON CONFLICT (kind, source_id) DO UPDATE SET owner_ref = EXCLUDED.owner_ref, "
             "content = EXCLUDED.content, metadata = EXCLUDED.metadata, content_hash = EXCLUDED.content_hash, "
