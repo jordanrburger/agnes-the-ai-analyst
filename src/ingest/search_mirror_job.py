@@ -86,6 +86,23 @@ def _coarse_probe(engine: Any) -> str | None:
     return None
 
 
+def _sweep_removals(engine: Any, started: float, cursor: str) -> dict[str, Any]:
+    removed = 0
+    while True:
+        try:
+            window = collection_copy.scan_removals(engine, cursor)
+            if window.drifted:
+                collection_copy.repair_removals(engine, window.drifted)
+                removed += len(window.drifted)
+        except Exception as exc:
+            return {**_retry_result(exc, started, removed, cursor, "in the removals"), "removals_only": True}
+        if window.upper is None:
+            return _result("ok", started, removed, None, False, removals_only=True)
+        cursor = window.upper
+        if time.monotonic() - started >= TIME_BUDGET_SECONDS:
+            return _result("ok", started, removed, cursor, True, removals_only=True)
+
+
 def _retry(exc: Exception) -> tuple[str, float] | None:
     if isinstance(exc, sa.exc.OperationalError):
         return RETRY_STATES.get(getattr(exc.orig, "sqlstate", None))
@@ -159,13 +176,15 @@ def run_mirror_job(payload: dict | None) -> dict[str, Any]:
 
     if not use_pg():
         return {"status": "skipped", "reason": "app state is not on Postgres", "synced": 0, "remaining": False}
-    if not mirror_enabled():
-        return {"status": "skipped", "reason": "search_index_mirror is off", "synced": 0, "remaining": False}
     from src.db_pg import get_engine
 
     engine = get_engine()
     started = time.monotonic()
     cursor = (payload or {}).get("after") or None
+    if not mirror_enabled():
+        if not collection_copy.has_documents(engine):
+            return {"status": "skipped", "reason": "search_index_mirror is off", "synced": 0, "remaining": False}
+        return _sweep_removals(engine, started, cursor or "")
     probing_deep = False
     if cursor is None:
         try:
@@ -177,10 +196,10 @@ def run_mirror_job(payload: dict | None) -> dict[str, Any]:
     return _sweep(engine, started, cursor, probing_deep)
 
 
-def enqueue_mirror(*, after: str | None = None, rest_seconds: float = 0.0) -> bool:
+def enqueue_mirror(*, after: str | None = None, rest_seconds: float = 0.0, removals_only: bool = False) -> bool:
     from src.repositories import jobs_repo, use_pg
 
-    if not use_pg() or not mirror_enabled():
+    if not use_pg() or not (removals_only or mirror_enabled()):
         return False
     row = jobs_repo().enqueue(
         KIND,
@@ -195,4 +214,8 @@ def enqueue_mirror(*, after: str | None = None, rest_seconds: float = 0.0) -> bo
 def continue_mirror(result: dict[str, Any] | None) -> bool:
     if not result or not result.get("remaining"):
         return False
-    return enqueue_mirror(after=result.get("after"), rest_seconds=float(result.get("rest_seconds") or 0.0))
+    return enqueue_mirror(
+        after=result.get("after"),
+        rest_seconds=float(result.get("rest_seconds") or 0.0),
+        removals_only=bool(result.get("removals_only")),
+    )

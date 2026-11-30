@@ -103,6 +103,48 @@ def scan(engine: Any, after: str) -> Window:
         return scan_window(conn, after)
 
 
+def has_documents(engine: Any) -> bool:
+    with engine.connect() as conn:
+        return bool(
+            conn.execute(
+                sa.text("SELECT EXISTS (SELECT 1 FROM search_documents WHERE kind = :kind)"),
+                {"kind": collection_mirror.KIND},
+            ).scalar()
+        )
+
+
+def scan_removals(engine: Any, after: str) -> Window:
+    params: dict[str, Any] = {"after": after, "kind": collection_mirror.KIND, "n": BATCH}
+    with engine.begin() as conn:
+        conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
+        rows = conn.execute(
+            sa.text(
+                "SELECT d.source_id, NOT EXISTS (SELECT 1 FROM corpus_chunks c WHERE c.id = d.source_id "
+                "AND c.corpus_id = d.owner_ref) AS stale FROM search_documents d "
+                "WHERE d.kind = :kind AND d.source_id > :after ORDER BY d.source_id LIMIT :n"
+            ),
+            params,
+        ).all()
+    upper = rows[-1].source_id if len(rows) >= BATCH else None
+    return Window([row.source_id for row in rows if row.stale], upper)
+
+
+def repair_removals(engine: Any, chunk_ids: Sequence[str]) -> None:
+    with engine.begin() as conn:
+        conn.execute(sa.text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+        conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
+        present = lock_chunks(conn, chunk_ids)
+        collection_mirror.delete_chunks(conn, sorted(set(chunk_ids) - set(present)))
+        conn.execute(
+            sa.text(
+                "UPDATE search_documents d SET owner_ref = c.corpus_id, updated_at = CURRENT_TIMESTAMP "
+                "FROM corpus_chunks c WHERE d.kind = :kind AND d.source_id = c.id AND c.id = ANY(:ids) "
+                "AND d.owner_ref <> c.corpus_id"
+            ),
+            {"kind": collection_mirror.KIND, "ids": present},
+        )
+
+
 def scan_block(engine: Any, after: str) -> Block:
     with engine.begin() as conn:
         conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))

@@ -464,3 +464,22 @@ def test_with_the_mirror_switched_off_the_job_copies_nothing_and_queues_nothing(
     assert search_mirror_job.enqueue_mirror() is False
     assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 0
     assert jobs_repo().list(kind=search_mirror_job.KIND, limit=10) == []
+
+
+def test_with_the_mirror_switched_off_a_run_still_removes_and_moves_what_is_there_and_adds_nothing(
+    state_backend, pg_engine, monkeypatch
+):
+    _, dim = _serving()
+    _seed(pg_engine, 6, dim=dim)
+    assert search_mirror_job.run_mirror_job({})["synced"] == 6
+    _raw(pg_engine, "DELETE FROM corpus_chunks WHERE id = 'ck_00000002'")
+    _raw(pg_engine, "UPDATE corpus_chunks SET corpus_id = 'col_moved' WHERE id = 'ck_00000003'")
+    _seed(pg_engine, 2, start=100, dim=dim)
+    monkeypatch.setattr(search_mirror_job, "mirror_enabled", lambda: False)
+
+    result = search_mirror_job.run_mirror_job({})
+
+    assert (result["status"], result["synced"], result["remaining"]) == ("ok", 2, False)
+    owners = _mirrored(pg_engine)[0]
+    assert sorted(owners) == [f"ck_{n:08d}" for n in (1, 3, 4, 5, 6)]
+    assert owners["ck_00000003"][0] == "col_moved"
