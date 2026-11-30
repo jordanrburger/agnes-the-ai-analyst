@@ -651,12 +651,23 @@ html.agnes-presenting .pubstatus-badge {
     var asOf = freshness && freshness.oldest_as_of;
     var dated = asOf && (failed.length || freshness.as_of_due) ? asOf : null;
     if (dated && failed.length) { warn = true; }
-    asOfNode = null;
     if (!dated && !notes.length) {
+      asOfNode = null;
+      noticeShown = null;
       if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; resize(); }
       return;
     }
     var tone = warn ? "pubstatus-bar pubstatus-bar--held" : "pubstatus-bar pubstatus-bar--valid";
+    var shown = JSON.stringify([tone, dated, failed.length > 0, notes, connect && connect.id, connectBase]);
+    if (fetchBar && shown === noticeShown) {
+      if (asOfNode) {
+        asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime"));
+        if (window.AgnesWhen) { asOfNode.title = window.AgnesWhen.exact(asOfNode.getAttribute("datetime")); }
+      }
+      return;
+    }
+    noticeShown = shown;
+    asOfNode = null;
     if (!fetchBar) {
       fetchBar = el("div", tone);
       fetchBar.setAttribute("role", "status");
@@ -687,6 +698,7 @@ html.agnes-presenting .pubstatus-badge {
   var progressPhase = null;
 
   var asOfNode = null;
+  var noticeShown = null;
 
   function asOfText(iso) {
     var text = window.AgnesWhen ? window.AgnesWhen.text(iso) : String(iso);
