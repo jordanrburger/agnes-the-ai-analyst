@@ -303,7 +303,6 @@ def _library_row_base(
         "tags": tags or [],
         "owner_key": owner_key or "",
         "match_terms": extra_search,
-        "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
     }
 
 
@@ -929,7 +928,7 @@ class LibraryRowModel:
     `detail_path`) — what Task 2's API serializer emits to a PAT/CLI caller,
     and no more. `page` holds everything else: the template-only vocabulary
     (`stack_endpoint`, `stack_body`, `owner_key`, the legacy `kind` field,
-    `search`, `children`, ...) that `library_page` needs to render
+    `children`, ...) that `library_page` needs to render
     `library.html` unchanged, and that Task 2's serializer must never
     forward to a caller who only asked for the Library.
     """
@@ -1749,8 +1748,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             origin = library_origin(col)
             created = col.get("created_at")
             # What this row can be FOUND by, beyond its own name/description
-            # (`_library_row_base` folds those into `c.search` unconditionally
-            # — see there). A one-file card additionally carries that file's
+            # — a one-file card additionally carries that file's
             # own filename, since the card reads as the file, not a folder
             # holding one. A multi-file folder carries nothing further here —
             # `files` is never fetched for it at index-render time (round 2 of
@@ -2519,8 +2517,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row["marketplace_key"] = mid or ""
             row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
             row["marketplace_builtin"] = mid in _builtin_marketplaces
-            if row["marketplace_label"]:
-                row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"
             # Same three fields the store-entity rows carry, so the trust
             # marker macro reads one vocabulary across every Library row.
             # A curated plugin has no per-item verification state — the
