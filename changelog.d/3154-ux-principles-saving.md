@@ -1,0 +1,2 @@
+### Changed
+- **Two saving principles are now binding, one is retired.** `saved-and-proposed-state` now covers editors that change who can open or use something, and `settings-overview-outcomes` requires collapsed settings sections to show the saved value; both are accepted. `task-scoped-saving` is retired: its one-Save rule lives in `saved-and-proposed-state` and its message rule in `mutation-feedback`.
