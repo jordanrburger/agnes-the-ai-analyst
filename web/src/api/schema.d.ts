@@ -30910,6 +30910,10 @@ export interface components {
             state: string;
         };
         ArtifactDataQuery: {
+            as_of?: string | null;
+            attempt?: {
+                [key: string]: unknown;
+            } | null;
             behind?: boolean | null;
             certified_query?: string | null;
             complete?: boolean | null;
@@ -31810,6 +31814,10 @@ export interface components {
         };
         ArtifactQueryResult: {
             artifact_id?: string | null;
+            as_of?: string | null;
+            attempt?: {
+                [key: string]: unknown;
+            } | null;
             columns: unknown[];
             complete?: boolean | null;
             completeness?: {

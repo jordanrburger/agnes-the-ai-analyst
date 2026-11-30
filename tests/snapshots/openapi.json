@@ -17110,6 +17110,31 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
+          },
           "behind": {
             "anyOf": [
               {
@@ -24570,6 +24595,31 @@
               }
             ],
             "title": "Artifact Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
           },
           "columns": {
             "items": {},
