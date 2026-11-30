@@ -1733,7 +1733,9 @@ applies. Numbers from your own SQL stay marked *Not verified*. A period
 someone already picked is answered from a short-lived cache, and each new one
 counts against the report's hourly limit. From the command line use `agnes
 artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`; a
-relative date is written `--param from=date:months_ago:12`. A
+relative date is written `--param from=date:months_ago:12`. One query
+declares at most 20 parameters unless your admin raised the limit (up to
+100); a lower limit set later never stops an artifact you already published. A
 read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 

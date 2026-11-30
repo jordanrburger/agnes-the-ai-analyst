@@ -1187,7 +1187,15 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   `check_declarations` (every placeholder declared, every declaration used).
   On top of it every parameter needs a default (a default implies
   `required: false`), every date parameter a `min`, and `from` and `to` go
-  together as dates with the default `from` not after the default `to`. The
+  together as dates with the default `from` not after the default `to`. A
+  query declares at most `artifacts.limits.max_parameters_per_query`
+  parameters (default 20, admin-editable up to the code ceiling
+  `HARD_MAX_PARAMETERS` = 100 in `src/semantic/certified_query.py`). The
+  setting is checked only here, when an author sends queries; snapshots,
+  reader runs and `artifact_data` accept up to the ceiling, so lowering the
+  setting never breaks an artifact already published. A reader's `params`
+  object takes at most 100 values and 4096 bytes. Certified queries keep their
+  own cap of 20. The
   SELECT-only guard and the remote-table refusal run on `dependency_sql` (the
   template with `NULL` in every placeholder), at publish and on every
   re-validation. The stored `queries.json` keeps the declaration as written, so
@@ -1289,6 +1297,7 @@ instance limit lifts every query that names no limit of its own:
 | Limit | Default |
 |---|---|
 | rows per query (`max_rows_per_query`) | 5000 |
+| reader parameters one SQL query may declare (`max_parameters_per_query`, 1 to 100, checked at publish) | 20 |
 | query timeout (`query_timeout_s`) | 60s |
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
@@ -10578,11 +10587,13 @@ only.
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Eleven of them are also editable in `/admin/server-config` (or
-`agnes admin config apply`) and are read on every call, so a save applies
-without a restart: `form_response_max_bytes` (1024 to 204800),
+section). These live-data limits are among those also editable in
+`/admin/server-config` (or `agnes admin config apply`) and are read on every
+call, so a save applies without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
-`max_rows`), `max_result_bytes` (65536 to 33554432),
+`max_rows`), `max_parameters_per_query` (1 to 100, the code ceiling;
+checked when an author publishes queries, never against artifacts already
+published), `max_result_bytes` (65536 to 33554432),
 `viewer_results_per_query` (1 to 50),
 `viewer_query_concurrency_per_reader` (1 to 16),
 `viewer_query_concurrency_total` (1 to 64; see

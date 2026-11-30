@@ -7,7 +7,7 @@ from typing import Any
 
 from src.artifacts.errors import ArtifactError
 from src.semantic.certified_query import (
-    MAX_PARAMETERS,
+    HARD_MAX_PARAMETERS,
     CertifiedQueryError,
     ParamSpec,
     bind,
@@ -67,7 +67,13 @@ def resolve_relative(value: Any, name: str, day: date) -> Any:
     return date(day.year - offset, 1, 1).isoformat()
 
 
-def specs(raw: Any, day: date | None = None) -> list[ParamSpec]:
+def declared_cap() -> int:
+    from app.instance_config import artifacts_limits
+
+    return max(1, min(int(artifacts_limits()["max_parameters_per_query"]), HARD_MAX_PARAMETERS))
+
+
+def specs(raw: Any, day: date | None = None, *, max_parameters: int = HARD_MAX_PARAMETERS) -> list[ParamSpec]:
     if not isinstance(raw, list):
         raise CertifiedQueryError("invalid_parameter_spec", "parameters must be a list")
     resolved_day = day or today()
@@ -83,12 +89,18 @@ def specs(raw: Any, day: date | None = None) -> list[ParamSpec]:
             if item.get("default") is not None and "required" not in item:
                 item["required"] = False
         items.append(item)
-    return normalize_parameters(items)
+    return normalize_parameters(items, max_parameters=max_parameters)
 
 
 def declaration_error(sql: str, raw: Any) -> str | None:
+    cap = declared_cap()
+    if isinstance(raw, list) and len(raw) > cap:
+        return (
+            f"at most {cap} parameters are allowed on this instance; an admin can raise "
+            f"artifacts.limits.max_parameters_per_query up to {HARD_MAX_PARAMETERS}"
+        )
     try:
-        declared = specs(raw)
+        declared = specs(raw, max_parameters=cap)
         if not declared:
             return "parameters must declare at least one parameter"
         check_declarations(parse_template(sql), declared)
@@ -114,8 +126,8 @@ def decode(raw: Any) -> dict[str, Any]:
         return {}
     if not isinstance(raw, dict):
         raise _refuse("invalid_parameter_value", "params must be an object of parameter name -> value")
-    if len(raw) > MAX_PARAMETERS:
-        raise _refuse("invalid_parameter_value", f"params take at most {MAX_PARAMETERS} values")
+    if len(raw) > HARD_MAX_PARAMETERS:
+        raise _refuse("invalid_parameter_value", f"params take at most {HARD_MAX_PARAMETERS} values")
     try:
         encoded = json.dumps(raw, sort_keys=True, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError):
@@ -184,6 +196,7 @@ __all__ = [
     "Bound",
     "bind_entry",
     "declaration_error",
+    "declared_cap",
     "decode",
     "default_sql",
     "projection",

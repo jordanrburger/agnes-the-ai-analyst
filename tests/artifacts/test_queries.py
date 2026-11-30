@@ -373,6 +373,48 @@ def test_reader_parameters_are_stored_as_written():
     assert "certified query" in _findings([_q(params={"from": "2026-01-01"})])[0]["error"]
 
 
+def _wide(count: int) -> dict:
+    names = [f"p{i}" for i in range(count)]
+    return _q(
+        sql=f"SELECT COUNT(*) AS n FROM orders WHERE n IN ({', '.join('$' + n for n in names)})",
+        parameters=[{"name": n, "type": "int", "default": i} for i, n in enumerate(names)],
+    )
+
+
+def test_the_parameter_cap_is_the_instance_setting_at_publish_and_never_breaks_a_published_query(monkeypatch):
+    from app import instance_config
+    from src.artifacts import reader_params
+
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_parameters_per_query", 20)
+    error = _findings([_wide(25)])[0]["error"]
+    assert "at most 20 parameters" in error and "max_parameters_per_query" in error
+
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_parameters_per_query", 40)
+    stored = json.loads(_with_gate([_wide(25)]).to_json())
+
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_parameters_per_query", 10)
+    query = validate_manifest(stored, remote_allowed=False, catalog=CATALOG, trusted=True).queries[0]
+    assert len(reader_params.projection(query) or []) == 25
+    assert "IN (0, 1, 2" in reader_params.default_sql(query)
+    chosen = reader_params.decode({f"p{i}": 100 + i for i in range(25)})
+    assert "IN (100, 101, 102" in reader_params.bind_entry(query, chosen).sql
+    assert "at most 10 parameters" in _findings([stored["queries"][0]])[0]["error"]
+
+
+def test_no_setting_lets_a_query_or_a_reader_pass_the_code_ceiling(monkeypatch):
+    from app import instance_config
+    from src.artifacts import reader_params
+    from src.artifacts.errors import ArtifactError
+    from src.semantic.certified_query import HARD_MAX_PARAMETERS
+
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_parameters_per_query", 1000)
+    assert reader_params.declared_cap() == HARD_MAX_PARAMETERS
+    assert f"at most {HARD_MAX_PARAMETERS} parameters" in _findings([_wide(HARD_MAX_PARAMETERS + 1)])[0]["error"]
+    with pytest.raises(ArtifactError) as raised:
+        reader_params.decode({f"p{i}": i for i in range(HARD_MAX_PARAMETERS + 1)})
+    assert raised.value.code == "invalid_parameter_value"
+
+
 class _FetchGate:
     def __init__(self, *, enabled: bool = True) -> None:
         self.enabled = enabled
