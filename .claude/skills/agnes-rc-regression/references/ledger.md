@@ -78,8 +78,9 @@ git worktree add --detach ~/agnes-rc-runs/qa-ledger origin/qa-ledger
 ```
 
 A worktree from an earlier run is brought to the published tip before anything
-is read. If the fast-forward fails, the worktree holds unpublished or diverged
-rows: stop and resolve that before selecting the scope.
+is read. If the fast-forward fails, or the worktree is ahead of `origin/qa-ledger`, it holds
+unpublished or diverged rows: `base` refuses to run until HEAD equals
+`origin/qa-ledger`, so resolve that before selecting the scope.
 
 ```bash
 git -C ~/agnes-rc-runs/qa-ledger fetch -q origin qa-ledger

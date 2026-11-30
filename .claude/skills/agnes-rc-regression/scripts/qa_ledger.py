@@ -1,6 +1,7 @@
 import argparse
 import csv
 import json
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,7 +58,7 @@ def agents_end(run: Path, summary: dict) -> str | None:
             end = json.loads(path.read_text()).get("end")
             if end:
                 ends.append(end)
-    return max(ends) if ends else None
+    return max(ends, key=lambda e: datetime.fromisoformat(e)) if ends else None
 
 
 def ledger_rows(run: Path, args: argparse.Namespace, date: str, issues: dict) -> list[dict]:
@@ -88,7 +89,16 @@ def ledger_rows(run: Path, args: argparse.Namespace, date: str, issues: dict) ->
     ]
 
 
+def git_head(ledger_dir: Path, ref: str) -> str:
+    done = subprocess.run(["git", "-C", str(ledger_dir), "rev-parse", ref], capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit(f"cannot resolve {ref} in {ledger_dir}: fetch origin qa-ledger first")
+    return done.stdout.strip()
+
+
 def cmd_base(args: argparse.Namespace) -> None:
+    if git_head(args.ledger_dir, "HEAD") != git_head(args.ledger_dir, "origin/qa-ledger"):
+        sys.exit("the ledger worktree is not at origin/qa-ledger: publish or discard its unpublished rows, then fast-forward")
     head = last_head(args.ledger_dir)
     if head is None:
         sys.exit("runs.jsonl holds no finished run: take the last stable-* tag before the previous :daily promotion")
