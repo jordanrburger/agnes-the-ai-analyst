@@ -139,7 +139,14 @@ def test_app_cleanup_resumes_from_its_approved_preview_and_asks_again_for_the_de
     from app.api.mcp.foundation_tools import register_foundation_tools
 
     sent: list[tuple[str, str, dict]] = []
-    approved = {"dry_run": True, "idle_days": 90, "candidates": [{"slug": "old-app"}], "deleted": [], "failed": []}
+    approved = {
+        "dry_run": True,
+        "trash": True,
+        "idle_days": 30,
+        "candidates": [{"slug": "old-app"}],
+        "deleted": [],
+        "failed": [],
+    }
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else {}
@@ -168,10 +175,11 @@ def test_app_cleanup_resumes_from_its_approved_preview_and_asks_again_for_the_de
     assert second["state"] == "waiting_on_card" and second["step"] == "delete"
     assert [(m, p) for m, p, _ in sent] == [("GET", "/api/chat/admin-changes/p1"), ("POST", "/api/admin/data-apps/gc")]
     assert sent[1][2]["slugs"] == ["old-app"] and sent[1][2]["dry_run"] is False
+    assert sent[1][2]["trash"] is True and sent[1][2]["trash_days"] == 30 and "idle_days" not in sent[1][2]
 
 
 def test_cli_cleanup_and_handover_stop_on_a_card_and_say_how_to_continue(monkeypatch):
-    approved = {"dry_run": True, "candidates": [{"slug": "old-app", "tables": 0}], "remaining": 0}
+    approved = {"dry_run": True, "trash": True, "idle_days": 30, "candidates": [{"slug": "old-app", "tables": 0}]}
     deleted: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -188,7 +196,7 @@ def test_cli_cleanup_and_handover_stop_on_a_card_and_say_how_to_continue(monkeyp
     assert held.exit_code == 2 and "--from-preview p1" in held.output
     resumed = CliRunner().invoke(app, ["admin", "apps", "gc", "--delete", "--from-preview", "p1", "--yes"])
     assert resumed.exit_code == 0, resumed.output
-    assert deleted and deleted[0]["slugs"] == ["old-app"]
+    assert deleted and deleted[0]["slugs"] == ["old-app"] and deleted[0]["trash_days"] == 30
 
     from cli.commands.admin_artifacts import reassign_artifacts, reassign_succeeded
 

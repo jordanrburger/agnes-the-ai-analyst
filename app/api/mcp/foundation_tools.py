@@ -21994,16 +21994,15 @@ def register_foundation_tools(
         Returns ``{"dry_run", "idle_days", "candidates", "deleted", "failed"}``.
         Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc [--trash] [--from-preview]``.
         """
-        scope = {"trash": True} if trash else {"idle_days": idle_days}
+        scope: dict[str, Any] = {"trash": True} if trash else {"idle_days": idle_days}
         async with _self_call_client() as c:
             if preview_request_id:
-                async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(verify=_self_call_tls())) as plain:
-                    r = await plain.get(
-                        f"{base_url}/api/chat/admin-changes/{_path_segment(preview_request_id)}",
-                        headers=headers_fn(),
-                        timeout=ADMIN_CHANGE_POLL_TIMEOUT_S,
-                    )
-                if _is_held_body(r):
+                r = await c.get(
+                    f"{base_url}/api/chat/admin-changes/{_path_segment(preview_request_id)}",
+                    headers=headers_fn(),
+                    timeout=ADMIN_CHANGE_POLL_TIMEOUT_S,
+                )
+                if _waiting_on_card_id(r) == preview_request_id:
                     return {
                         "state": "waiting_on_card",
                         "step": "preview",
@@ -22021,19 +22020,30 @@ def register_foundation_tools(
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
             waiting = _waiting_on_card_id(r)
-            if waiting and delete:
+            if waiting:
                 return {
                     "state": "waiting_on_card",
                     "step": "preview",
                     "request_id": waiting,
-                    "next": "The preview waits for the person on a card and nothing was deleted. Once it has "
-                    "run (admin_change_wait), call admin_data_apps_gc again with delete=true and "
-                    f"preview_request_id={waiting}; the delete asks on its own card.",
+                    "next": (
+                        "The preview waits for the person on a card and nothing was deleted. Once it has run "
+                        "(admin_change_wait), call admin_data_apps_gc again with delete=true and "
+                        f"preview_request_id={waiting}; the delete asks on its own card."
+                        if delete
+                        else "The preview waits for the person on a card. Once it has run, admin_change_wait with "
+                        "this request id returns the preview."
+                    ),
                 }
             _raise_for_status_with_detail(r)
             preview = r.json()
             if not delete or not preview["candidates"]:
                 return preview
+            if preview_request_id:
+                scope = (
+                    {"trash": True, "trash_days": preview["idle_days"]}
+                    if preview.get("trash")
+                    else {"idle_days": preview["idle_days"]}
+                )
             r = await c.post(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),

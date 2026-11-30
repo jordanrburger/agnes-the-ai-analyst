@@ -210,15 +210,19 @@ def gc(
         except AdminChangeWaiting as waiting:
             if not delete:
                 raise
+            tables_flag = " --delete-tables" if delete_tables else ""
             typer.echo(
                 "The preview waits for the person on a card in the chat and has not run. After it is run, delete "
-                f"what it found with: agnes admin apps gc --delete --from-preview {waiting.request_id}",
+                f"what it found with: agnes admin apps gc --delete --from-preview {waiting.request_id}{tables_flag}",
                 err=True,
             )
             raise typer.Exit(2) from waiting
     if preview.status_code != 200:
         _fail(preview)
     found = preview.json()
+    if from_preview:
+        trash = bool(found.get("trash"))
+        scope = {"trash": True, "trash_days": found["idle_days"]} if trash else {"idle_days": found["idle_days"]}
     candidates = found["candidates"]
     if not delete:
         if as_json:
