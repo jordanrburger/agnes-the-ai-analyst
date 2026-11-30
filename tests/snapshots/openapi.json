@@ -69259,8 +69259,15 @@
             "type": "string"
           },
           "value": {
-            "title": "Value",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
           }
         },
         "required": [
@@ -69278,17 +69285,6 @@
             },
             "title": "Counts",
             "type": "array"
-          },
-          "fetched_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fetched At"
           },
           "first_day": {
             "anyOf": [
@@ -69319,6 +69315,17 @@
           "people": {
             "title": "People",
             "type": "integer"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
           }
         },
         "required": [
@@ -69347,12 +69354,26 @@
             "title": "Product"
           },
           "requests": {
-            "title": "Requests",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
           },
           "tokens": {
-            "title": "Tokens",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens"
           }
         },
         "required": [
@@ -69365,17 +69386,6 @@
       },
       "EnterpriseUsage": {
         "properties": {
-          "fetched_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fetched At"
-          },
           "first_day": {
             "anyOf": [
               {
@@ -69413,9 +69423,27 @@
             "title": "Products",
             "type": "array"
           },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
           "tokens_outside_claude_code": {
-            "title": "Tokens Outside Claude Code",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Outside Claude Code"
           }
         },
         "required": [

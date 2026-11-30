@@ -38347,30 +38347,30 @@ export interface components {
         };
         EnterpriseCount: {
             metric: string;
-            value: number;
+            value: number | null;
         };
         EnterpriseEngagement: {
             counts: components["schemas"]["EnterpriseCount"][];
-            fetched_at?: string | null;
             first_day?: string | null;
             last_day?: string | null;
             only_you: boolean;
             people: number;
+            synced_at?: string | null;
         };
         EnterpriseProduct: {
             counted_by_otel: boolean;
             product?: string | null;
-            requests: number;
-            tokens: number;
+            requests: number | null;
+            tokens: number | null;
         };
         EnterpriseUsage: {
-            fetched_at?: string | null;
             first_day?: string | null;
             last_day?: string | null;
             only_you: boolean;
             people: number;
             products: components["schemas"]["EnterpriseProduct"][];
-            tokens_outside_claude_code: number;
+            synced_at?: string | null;
+            tokens_outside_claude_code: number | null;
         };
         EntityDraft: {
             body: string;

@@ -105,7 +105,8 @@ A section is left out while its table has not synced, or when a row rule
 removes a column the section adds up, such as `email`.
 
 Claude Code appears for reference and is left out of the section's token total.
-The sections show when the data was last refreshed and which days it covers.
+The sections show the last successful sync of each table and which days the data
+covers. A figure the row rule hides shows as **Not available**.
 
 ## Claude Code is counted twice if you add the two sources
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC
 from typing import Any
 
 import duckdb
@@ -12,7 +12,8 @@ from connectors.claude_enterprise.extractor import SOURCE_TABLES
 from src.access_policy import PolicyError, assert_unique_output_columns, catalog_relation_sql, policied_relation
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
-from src.repositories import table_registry_repo
+from src.repositories import sync_state_repo, table_registry_repo
+from src.sync_state_key import resolve_sync_state_key_for_row
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ ENGAGEMENT_METRICS = (
     "claude_code_commits",
     "claude_code_pull_requests",
 )
-SCOPE_COLUMNS = ("date", "user_id", "email", "fetched_at")
+SCOPE_COLUMNS = ("date", "user_id", "email")
 USAGE_COLUMNS = (*SCOPE_COLUMNS, "actor_type", "product", "total_tokens", "requests")
 ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *ENGAGEMENT_METRICS)
 
@@ -92,8 +93,16 @@ def _governed_source(
     return source, relation.params
 
 
+def _synced_at(row: dict) -> str | None:
+    moment = sync_state_repo().get_last_sync(resolve_sync_state_key_for_row(row["name"], row))
+    if moment is None:
+        return None
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
 def _scope(
     analytics: duckdb.DuckDBPyConnection,
+    row: dict,
     source: str,
     bound: dict,
     params: dict,
@@ -103,12 +112,11 @@ def _scope(
     selects = (
         'min("date")',
         'max("date")',
-        "max(epoch(fetched_at))",
         'count(DISTINCT user_id) FILTER (WHERE "date" >= $since)',
         'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND email IS DISTINCT FROM $me)',
         *(f'sum({column}) FILTER (WHERE "date" >= $since)' for column in sums),
     )
-    first_day, last_day, fetched_at, people, others, *totals = analytics.execute(
+    first_day, last_day, people, others, *totals = analytics.execute(
         f"SELECT {', '.join(selects)} FROM {source} WHERE {where}", {**bound, **params}
     ).fetchall()[0]
     scope = {
@@ -116,7 +124,7 @@ def _scope(
         "only_you": others == 0,
         "first_day": first_day.isoformat() if first_day else None,
         "last_day": last_day.isoformat() if last_day else None,
-        "fetched_at": None if fetched_at is None else datetime.fromtimestamp(fetched_at, UTC).isoformat(),
+        "synced_at": _synced_at(row),
     }
     return scope, totals
 
@@ -127,14 +135,15 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
         return None
     source, bound = governed
     products = analytics.execute(
-        "SELECT product, coalesce(sum(total_tokens), 0), coalesce(sum(requests), 0) "
-        f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since GROUP BY product ORDER BY 2 DESC, product',
+        "SELECT product, sum(total_tokens), sum(requests) "
+        f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since GROUP BY product ORDER BY 2 DESC NULLS LAST, product',
         {**bound, "since": params["since"]},
     ).fetchall()
-    scope, _ = _scope(analytics, source, bound, params, SEAT_USERS)
+    scope, _ = _scope(analytics, row, source, bound, params, SEAT_USERS)
+    outside = [tokens for product, tokens, _ in products if product != OTEL_PRODUCT]
     return {
         **scope,
-        "tokens_outside_claude_code": sum(tokens for product, tokens, _ in products if product != OTEL_PRODUCT),
+        "tokens_outside_claude_code": None if None in outside else sum(outside),
         "products": [
             {"product": product, "tokens": tokens, "requests": requests, "counted_by_otel": product == OTEL_PRODUCT}
             for product, tokens, requests in products
@@ -147,12 +156,9 @@ def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, par
     if governed is None:
         return None
     source, bound = governed
-    scope, totals = _scope(analytics, source, bound, params, "TRUE", ENGAGEMENT_METRICS)
-    return {
-        **scope,
-        "counts": [
-            {"metric": metric, "value": value}
-            for metric, value in zip(ENGAGEMENT_METRICS, totals, strict=True)
-            if value
-        ],
-    }
+    scope, totals = _scope(analytics, row, source, bound, params, "TRUE", ENGAGEMENT_METRICS)
+    measured = list(zip(ENGAGEMENT_METRICS, totals, strict=True))
+    counts = [{"metric": metric, "value": value} for metric, value in measured if value]
+    if scope["people"] and all(value is None for value in totals):
+        counts = [{"metric": metric, "value": None} for metric, _ in measured]
+    return {**scope, "counts": counts}

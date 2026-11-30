@@ -54,6 +54,10 @@ function productLabel(product: string | null | undefined): string {
     : 'Not attributed to a product'
 }
 
+function figure(value: number | null): string {
+  return value === null ? 'Not available' : formatNumber(value)
+}
+
 function scopeText(scope: { people: number; only_you: boolean }, days: number): string {
   const whose = scope.only_you
     ? 'Your own seat'
@@ -74,8 +78,8 @@ const productColumns: Column<Product>[] = [
       />
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens) },
-  { id: 'requests', header: 'Requests', cell: (row) => formatNumber(row.requests) },
+  { id: 'tokens', header: 'Tokens', cell: (row) => figure(row.tokens) },
+  { id: 'requests', header: 'Requests', cell: (row) => figure(row.requests) },
 ]
 
 function Freshness({ scope }: { scope: Usage | Engagement }) {
@@ -84,9 +88,9 @@ function Freshness({ scope }: { scope: Usage | Engagement }) {
   return (
     <>
       {first && last ? `Data covers ${dayRange(first, last)}. ` : null}
-      {scope.fetched_at ? (
+      {scope.synced_at ? (
         <>
-          Last refreshed <Timestamp value={scope.fetched_at} />.
+          Last refreshed <Timestamp value={scope.synced_at} />.
         </>
       ) : null}
     </>
@@ -119,7 +123,7 @@ function usageSection(usage: Usage, days: number): DetailSection {
             facts={[
               {
                 label: 'Tokens outside Claude Code',
-                value: formatNumber(usage.tokens_outside_claude_code),
+                value: figure(usage.tokens_outside_claude_code),
               },
             ]}
           />
@@ -158,7 +162,7 @@ function engagementSection(engagement: Engagement, days: number): DetailSection 
           layout="grid"
           facts={engagement.counts.map((count) => ({
             label: METRIC_LABELS[count.metric] ?? count.metric,
-            value: formatNumber(count.value),
+            value: figure(count.value),
           }))}
         />
       ),

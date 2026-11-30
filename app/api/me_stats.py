@@ -530,24 +530,24 @@ class EnterpriseScope(BaseModel):
     only_you: bool
     first_day: str | None = None
     last_day: str | None = None
-    fetched_at: str | None = None
+    synced_at: str | None = None
 
 
 class EnterpriseProduct(BaseModel):
     product: str | None = None
-    tokens: int
-    requests: int
+    tokens: int | None
+    requests: int | None
     counted_by_otel: bool
 
 
 class EnterpriseUsage(EnterpriseScope):
-    tokens_outside_claude_code: int
+    tokens_outside_claude_code: int | None
     products: list[EnterpriseProduct]
 
 
 class EnterpriseCount(BaseModel):
     metric: str
-    value: int
+    value: int | None
 
 
 class EnterpriseEngagement(EnterpriseScope):

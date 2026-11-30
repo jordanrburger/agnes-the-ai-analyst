@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+from app.services.claude_enterprise_activity import ENGAGEMENT_METRICS
 from connectors.claude_enterprise import extractor
 
 USAGE = "claude_enterprise_usage_daily"
@@ -46,8 +47,7 @@ class FakeAnalytics:
 def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_app, monkeypatch):
     from src.db import get_system_db
     from src.orchestrator import SyncOrchestrator
-    from src.repositories import audit_repo
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import audit_repo, sync_state_repo, table_registry_repo
     from tests.conftest import grant_table_via_package
 
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
@@ -63,7 +63,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
         )
     SyncOrchestrator(analytics_db_path=env["analytics_db"]).rebuild()
     conn = get_system_db()
-    registry = TableRegistryRepository(conn)
+    registry = table_registry_repo()
 
     def policy(table, sql):
         registry.set_access_policy(table, sql=sql, note="test", updated_by="admin")
@@ -99,6 +99,9 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert audited() == 1
     assert first["engagement"] is None
     assert (own["people"], own["only_you"], own["tokens_outside_claude_code"]) == (1, True, 10)
+    assert own["synced_at"] is None
+    sync_state_repo().update_sync(table_id=USAGE, rows=5, file_size_bytes=1, hash="h")
+    assert read()["usage"]["synced_at"] is not None
     assert [(p["product"], p["tokens"], p["counted_by_otel"]) for p in own["products"]] == [
         ("claude_code", 500, True),
         ("chat", 10, False),
@@ -115,3 +118,11 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert open_usage["engagement"] is None
     assert (everyone["people"], everyone["only_you"], everyone["tokens_outside_claude_code"]) == (2, False, 17)
     assert everyone["last_day"] == (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+
+    policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS BIGINT) AS total_tokens) FROM {USAGE}")
+    masks = ", ".join(f"CAST(NULL AS BIGINT) AS {metric}" for metric in ENGAGEMENT_METRICS)
+    policy(ENGAGEMENT, f"SELECT * REPLACE ({masks}) FROM {ENGAGEMENT}")
+    masked = read()
+    assert masked["usage"]["tokens_outside_claude_code"] is None
+    assert {(p["tokens"], p["requests"]) for p in masked["usage"]["products"]} == {(None, 1)}
+    assert {count["value"] for count in masked["engagement"]["counts"]} == {None}
