@@ -12797,14 +12797,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
             ),
         },
-        "plain_approval_cards": {
-            "kind": "bool",
-            "default": _flag_default("features", "plain_approval_cards", False),
-            "hint": (
-                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
-                "for every tool. OFF by default. Takes effect on the next approval card."
-            ),
-        },
         "settings_card_outcomes": {
             "kind": "bool",
             "default": _flag_default("features", "settings_card_outcomes", False),
@@ -15801,6 +15793,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "plain_approval_cards"): (
+        "it is ignored; every approval card says in one plain sentence what the agent wants to do. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "claude_enterprise_analytics"): (
         "it is ignored; Claude Enterprise usage sync is always available and needs no switch. "
         "Send null to remove a leftover value."
