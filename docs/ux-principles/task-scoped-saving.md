@@ -1,6 +1,8 @@
 # task-scoped-saving
 
-**Status:** proposed
+**Status:** retired
+
+**Retired:** Its one-Save clause moved into saved-and-proposed-state, the only place it matters (sharing and access); its completion-message half is mutation-feedback and D67 (TEAG-3129).
 
 **Rule:** A settings task has one clearly scoped save action, and its completion message describes the user's result rather than the storage operations used to produce it.
 
