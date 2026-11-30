@@ -39,5 +39,9 @@ export const decisionMessage = (
           'I decided these settings cards:',
           ...told.map((item) => `- ${VERB[item.action]} ${described(item)}`),
         ].join('\n')
-  return maxChars === undefined || [...text].length <= maxChars ? text : SHORT
+  return (
+    [text, SHORT].find(
+      (candidate) => maxChars === undefined || [...candidate].length <= maxChars,
+    ) ?? null
+  )
 }
