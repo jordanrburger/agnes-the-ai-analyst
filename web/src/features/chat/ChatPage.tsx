@@ -163,7 +163,7 @@ import { DesignerLanding } from './DesignerLanding'
 import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
-import { sameOriginParent } from './railBridge'
+import { AGENT_CONVERSATIONS_UPDATED, reloadRail, sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
 import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
@@ -1239,6 +1239,22 @@ export const ChatPage = ({
       () => undefined,
     )
   }, [lifecycle, queryClient, topicView, active])
+  const mainReadOnOpen = useRef<string | null>(null)
+  useEffect(() => {
+    if (!active || mainReadOnOpen.current !== chatId) mainReadOnOpen.current = null
+    if (!active || !railRow || document.visibilityState !== 'visible') return
+    if (mainReadOnOpen.current === railRow.session_id) return
+    mainReadOnOpen.current = railRow.session_id
+    if (railRow.agent_post_seq <= railRow.read_seq) return
+    lifecycle.markMainRead(railRow.agent_id, railRow.agent_post_seq).then(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+        document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
+        reloadRail()
+      },
+      () => undefined,
+    )
+  }, [lifecycle, queryClient, railRow, active, chatId])
   const started =
     session.state.items.some(
       (item) =>
