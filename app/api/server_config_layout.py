@@ -1965,8 +1965,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "advanced",
-        "help": "How many reader parameters (filters a reader sets) one live-data SQL query of a report may "
-        "declare, 1 to 100. Checked when an author publishes; reports already published keep working after "
+        "help": "How many reader parameters (filters a reader sets) one live-data SQL query of an artifact may "
+        "declare, 1 to 100. Checked when an author publishes; artifacts already published keep working after "
         "it is lowered.",
     },
     "artifacts.limits.max_result_bytes": {
