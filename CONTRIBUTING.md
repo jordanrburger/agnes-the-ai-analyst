@@ -1073,19 +1073,27 @@ reds. Quarantine keeps it running and visible without letting it gate.
 - **Who adds an entry:** `.github/workflows/quarantine-update.yml` runs every weekday
   morning. It scores the last 14 days with `scripts/ci/flakiness_score.py` and, for a
   pytest test that failed and passed on the same commit in at least
-  `QUARANTINE_MIN_EVENTS` (2) runs and is not listed yet, opens an issue assigned to the
+  `QUARANTINE_MIN_EVENTS` (2) runs and is not listed yet, opens a Linear ticket assigned to the
   owner and one pull request (`bot/quarantine/<date>`) adding the entries; the owner
   reviews it through CODEOWNERS. While one such PR is open the next run adds nothing.
-  It runs as a dry run until the repository variable `QUARANTINE_UPDATE_LIVE` is `true`,
-  and it pushes with `POSTMERGE_BOT_TOKEN` so the PR gets CI. A person may still add
-  an entry by hand.
+  Only a pass on pytest's rerun counts: a "pass" inferred from another run of the same
+  commit may come from a run that never selected the test. It runs as a dry run until the
+  repository variable `QUARANTINE_UPDATE_LIVE` is `true`. A live run needs a GitHub App
+  (`QUARANTINE_APP_CLIENT_ID`, `QUARANTINE_APP_PRIVATE_KEY`; Contents and Pull requests
+  write) so the PR gets CI, and a Linear OAuth app with the client-credentials grant
+  (`QUARANTINE_LINEAR_CLIENT_ID`, `QUARANTINE_LINEAR_CLIENT_SECRET`) plus the target
+  `QUARANTINE_LINEAR_TEAM_ID`, `QUARANTINE_LINEAR_PROJECT_ID` and
+  `QUARANTINE_LINEAR_ASSIGNEE_ID`; without them it stops with an error. A person may still
+  add an entry by hand; `issue` is the Linear ticket (`TEAG-123` or its URL).
 - **Expiry:** at most 30 days; an entry without `expires` gets `added` plus 14 days. An expired entry stops quarantining
   (the test gates again); it does not fail anyone's CI. The same workflow comments once on
-  the entry's issue, mentioning its owner, until the test is fixed and the entry removed,
-  or the entry is renewed with a new reason.
-- **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
-  refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
-  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the issue.
+  the entry's Linear ticket, which notifies its assignee, until the test is fixed and the
+  entry removed, or the entry is renewed with a new reason.
+- **Who fixes:** the CI owner triages the linked ticket and assigns it; the guard
+  refuses an entry with no linked ticket, and closing the ticket is the owner's cue to remove the entry.
+  A quarantine hides only failures in the test call, not fixture errors, so a test whose
+  flakes are setup or teardown errors still gates and needs its fixture fixed.
+  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the ticket.
 - **vitest:** not covered; a flaky vitest test is listed in the linked issue and
   retried by hand until the owner decides.
 ## Sync-map

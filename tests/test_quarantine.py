@@ -101,7 +101,7 @@ def test_expired_entry_stops_quarantining(pytester: pytest.Pytester):
     result.assert_outcomes(passed=1, failed=2)
 
 
-def test_only_a_test_flaky_on_the_same_commit_twice_is_proposed_for_quarantine():
+def test_only_a_test_that_passed_on_its_rerun_in_two_runs_is_proposed_for_quarantine():
     def item(test: str, kinds: list[tuple[str, str]]) -> dict:
         evidence = [{"kind": kind, "run_id": run, "head_sha": "s", "event": "merge_group"} for kind, run in kinds]
         return {"test_id": test, "score": 0.1, "runs": 40, "evidence": evidence}
@@ -117,8 +117,10 @@ def test_only_a_test_flaky_on_the_same_commit_twice_is_proposed_for_quarantine()
     }
     report = {
         "top": [
-            item(tests["proven"], [("rerun_pass", "1"), ("same_commit_mixed", "2")]),
-            item(tests["weak"], [("rerun_pass", "1"), ("rerun_pass", "1"), ("unrelated_failure_then_pass", "3")]),
+            item(tests["proven"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
+            item(
+                tests["weak"], [("rerun_pass", "1"), ("same_commit_mixed", "2"), ("unrelated_failure_then_pass", "3")]
+            ),
             item(tests["listed"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
             item(tests["vitest"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
         ],
@@ -131,6 +133,6 @@ def test_only_a_test_flaky_on_the_same_commit_twice_is_proposed_for_quarantine()
     data = {"default_owner": "someone", "entries": [entry(tests["listed"])]}
     merged = quarantine_update.add_entries(data, [entry(tests["listed"]), entry(tests["proven"])])
     assert [e["test"] for e in merged["entries"]] == [tests["listed"], tests["proven"]]
-    assert quarantine_update.issue_number("https://github.com/o/r/issues/812") == 812
-    assert quarantine_update.issue_number("#7") == 7
-    assert quarantine_update.issue_number("TEAG-1") is None
+    assert quarantine_update.ticket_identifier("https://linear.app/o/issue/TEAG-812/flaky-test") == "TEAG-812"
+    assert quarantine_update.ticket_identifier("TEAG-7") == "TEAG-7"
+    assert quarantine_update.ticket_identifier("#7") is None

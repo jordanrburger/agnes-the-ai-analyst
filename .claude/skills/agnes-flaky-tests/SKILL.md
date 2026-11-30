@@ -1,13 +1,13 @@
 ---
 name: agnes-flaky-tests
-description: How to fix a flaky test in this repo, from its entry in tests/quarantine.json (or a flakiness-score candidate) to a merged fix with the entry removed. Covers measuring the failure rate from CI data, reproducing the failure the way CI runs it, the causes this suite actually has, validating the fix with a number of runs sized to the rate, and the three valid endings (fix, delete, move to a cheaper level). Use when assigned a quarantine issue, when the flakiness report names a test, or when a merge-queue ejection was classified flaky_single twice.
+description: How to fix a flaky test in this repo, from its entry in tests/quarantine.json (or a flakiness-score candidate) to a merged fix with the entry removed. Covers measuring the failure rate from CI data, reproducing the failure the way CI runs it, the causes this suite actually has, validating the fix with a number of runs sized to the rate, and the three valid endings (fix, delete, move to a cheaper level). Use when assigned a quarantine ticket, when the flakiness report names a test, or when a merge-queue ejection was classified flaky_single twice.
 ---
 
 # agnes-flaky-tests
 
 Finding and parking flaky tests is already automated. `scripts/ci/flakiness_score.py` scores every
 test from 14 days of CI runs, and `tests/quarantine.json` keeps a flaky test running without letting
-it gate, for at most 30 days, with a linked issue (`CONTRIBUTING.md` → *Flaky-test quarantine*).
+it gate, for at most 30 days, with a linked Linear ticket (`CONTRIBUTING.md` → *Flaky-test quarantine*).
 This skill is the step between: making the test deterministic, or deleting it, and removing its
 entry.
 
@@ -87,6 +87,6 @@ well.
 
 In the same PR, remove the entry from `tests/quarantine.json`; `tests/test_quarantine.py` checks the
 file. The PR description says the measured rate, the cause, the command and N from step 4, and
-closes the issue the entry links (`Closes #<n>`). When the fix cannot land before the entry expires,
+closes the Linear ticket the entry links (its ID in the PR title, `TEAG-<n>`). When the fix cannot land before the entry expires,
 renew it with a new reason as `CONTRIBUTING.md` describes; never let it lapse while the test still
 flakes.

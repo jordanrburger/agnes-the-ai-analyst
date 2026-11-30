@@ -8,7 +8,8 @@ from scripts.ci.postmerge_bisect import (
     group_by_culprit,
     is_quarantined,
     jobs_passed,
-    nightly_extras,
+    lane_install,
+    lane_jobs,
     parse_summary_failures,
     quarantine_owner,
     read_quarantine,
@@ -16,6 +17,8 @@ from scripts.ci.postmerge_bisect import (
     run_covers_full_suite,
     should_report_bisect,
     split_flaky,
+    jobs_conclusion,
+    jobs_settled,
     transition,
     write_state,
 )
@@ -182,9 +185,15 @@ def test_the_state_is_written_into_a_directory_that_does_not_exist_yet(tmp_path)
     }
 
 
-def test_a_failed_nightly_only_job_brings_its_extras_and_must_be_green_on_the_good_commit():
-    assert nightly_extras(["test-shard (1)", "rich-extras", "docker-e2e"]) == ["docling", "embeddings"]
-    assert nightly_extras(["test-shard (1)"]) == []
+def test_a_failed_nightly_only_job_is_triaged_alone_in_its_own_environment():
+    shard = {"name": "test-shard (1)", "conclusion": "failure"}
+    rich = {"name": "rich-extras", "conclusion": "failure"}
+    assert lane_jobs([shard, rich]) == [rich]
+    assert lane_jobs([shard]) == [shard]
+    assert lane_install(["test-shard (1)", "rich-extras", "docker-e2e"]) == ["dev", "server", "docling", "embeddings"]
+    assert lane_install(["test-shard (1)"]) == ["dev", "server", "extraction"]
+    assert not jobs_settled([{"name": "rich-extras", "status": "in_progress"}])
+    assert jobs_settled([{**rich, "status": "completed"}]) and jobs_conclusion([rich]) == "failure"
     jobs = [{"name": "rich-extras", "conclusion": "success"}, {"name": "test-pg (1)", "conclusion": "failure"}]
     assert jobs_passed(jobs, ["rich-extras"])
     assert not jobs_passed(jobs, ["rich-extras", "test-pg (1)"])

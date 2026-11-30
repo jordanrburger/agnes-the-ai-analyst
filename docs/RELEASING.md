@@ -501,10 +501,13 @@ nightly-only red would otherwise find no culprit. When the scheduled `ci.yml`
 run fails a `test`, `test-shard`, `test-pg` or `rich-extras` job, its
 `nightly-triage` job dispatches `postmerge.yml` with `run_id` set to that run
 (`dry_run` follows `POSTMERGE_LIVE`). The adopt step waits up to
-`POSTMERGE_ADOPT_WAIT_S` for the run to finish; a failed `rich-extras` job adds
-its extras (`docling`, `embeddings`) to the triage install, and the last good
-commit is then one whose scheduled or dispatched run passed `rich-extras` as
-well as every shard, searched `POSTMERGE_NIGHTLY_LOOKBACK` commits back. A run
+`POSTMERGE_ADOPT_WAIT_S` for the run's test jobs to finish, not for the slower
+Docker E2E. When `rich-extras` failed, triage takes only its failures and
+installs exactly what that job installs (`dev server docling embeddings`, no
+`extraction`), so a test cannot pass on a parser the nightly does not have; the
+shard failures of the same run are left to the hourly run. The last good commit
+is then one whose scheduled or dispatched run passed `rich-extras` as well as
+every shard, searched `POSTMERGE_NIGHTLY_LOOKBACK` commits back. A run
 started with `run_id` (the nightly or by hand) reports only the bisect result,
 never writes `postmerge-state` and never posts the green message, so the hourly
 state of `main` stays what the hourly runs saw.

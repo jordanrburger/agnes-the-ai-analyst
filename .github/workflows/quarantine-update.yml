@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Print the issues, comments and pull request instead of creating them"
+        description: "Print the Linear tickets, comments and pull request instead of creating them"
         type: boolean
         default: true
 
@@ -22,21 +22,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: read
       actions: read
+      pull-requests: read
     env:
       KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
       KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
       KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
       QUARANTINE_MIN_EVENTS: "2"
+      QUARANTINE_LINEAR_TIMEOUT_S: "30"
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || (vars.QUARANTINE_UPDATE_LIVE == 'true' && 'false' || 'true') }}
     steps:
+      - name: Mint the push and pull-request token of the quarantine app
+        id: app-token
+        if: env.DRY_RUN != 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.QUARANTINE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.QUARANTINE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          token: ${{ secrets.POSTMERGE_BOT_TOKEN || github.token }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -56,13 +66,22 @@ jobs:
 
       - name: Quarantine the proven flaky tests and tell owners about expired entries
         env:
-          GH_TOKEN: ${{ secrets.POSTMERGE_BOT_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          LINEAR_CLIENT_ID: ${{ vars.QUARANTINE_LINEAR_CLIENT_ID }}
+          LINEAR_CLIENT_SECRET: ${{ secrets.QUARANTINE_LINEAR_CLIENT_SECRET }}
+          LINEAR_TEAM_ID: ${{ vars.QUARANTINE_LINEAR_TEAM_ID }}
+          LINEAR_PROJECT_ID: ${{ vars.QUARANTINE_LINEAR_PROJECT_ID }}
+          LINEAR_ASSIGNEE_ID: ${{ vars.QUARANTINE_LINEAR_ASSIGNEE_ID }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           dry=()
-          if [ "$DRY_RUN" = true ]; then dry=(--dry-run); fi
-          python3 scripts/ci/quarantine_update.py --repo "$GITHUB_REPOSITORY" --report "$RUNNER_TEMP/flakiness-report.json" --min-events "$QUARANTINE_MIN_EVENTS" "${dry[@]}"
+          if [ "$DRY_RUN" = true ]; then
+            dry=(--dry-run)
+          else
+            git config user.name "$APP_SLUG[bot]"
+            git config user.email "$APP_SLUG[bot]@users.noreply.github.com"
+          fi
+          python3 scripts/ci/quarantine_update.py --repo "$GITHUB_REPOSITORY" --report "$RUNNER_TEMP/flakiness-report.json" --min-events "$QUARANTINE_MIN_EVENTS" --timeout-s "$QUARANTINE_LINEAR_TIMEOUT_S" "${dry[@]}"
 
       - name: Keep the report
         if: always()

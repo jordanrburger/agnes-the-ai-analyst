@@ -80,7 +80,8 @@ jobs:
       run_sha: ${{ steps.ci.outputs.run_sha }}
       run_url: ${{ steps.ci.outputs.run_url }}
       conclusion: ${{ steps.ci.outputs.conclusion }}
-      extras: ${{ steps.ci.outputs.extras }}
+      install: ${{ steps.ci.outputs.install }}
+      nightly: ${{ steps.ci.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,24 +126,24 @@ jobs:
           prune-cache: true
 
       - name: Free disk space for the nightly-only extras
-        if: needs.suite.outputs.extras != ''
+        if: needs.suite.outputs.nightly == 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h /
 
       - name: Install dependencies
         env:
-          EXTRAS: ${{ needs.suite.outputs.extras }}
+          INSTALL: ${{ needs.suite.outputs.install }}
         run: |
-          read -ra extras <<< "$EXTRAS"
-          scripts/ci/install-from-lock.sh dev server extraction "${extras[@]}"
+          read -ra install <<< "$INSTALL"
+          scripts/ci/install-from-lock.sh "${install[@]}"
 
       - name: Re-run the failures, find the last green commit and bisect
         env:
           GH_TOKEN: ${{ github.token }}
           BAD: ${{ needs.suite.outputs.run_sha }}
           RUN_ID: ${{ needs.suite.outputs.run_id }}
-          LOOKBACK: ${{ needs.suite.outputs.extras != '' && env.POSTMERGE_NIGHTLY_LOOKBACK || '' }}
+          LOOKBACK: ${{ needs.suite.outputs.nightly == 'true' && env.POSTMERGE_NIGHTLY_LOOKBACK || '' }}
         run: |
           lookback=()
           if [ -n "$LOOKBACK" ]; then lookback=(--lookback "$LOOKBACK"); fi
