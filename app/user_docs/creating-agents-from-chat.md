@@ -81,6 +81,11 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
+When a card adds or removes connections, knowledge or plugins and the list changed
+since it was shown (say you connected another service on a card above it),
+**Apply change** still works: it adds or removes only what the card shows and
+keeps the rest. **Undo** likewise takes back only what that card changed.
+
 The agent also learns what happened to the cards it proposed in a chat: on your
 next message there it knows which you applied, declined or let expire, wherever
 you decided them, so it no longer calls an applied change waiting. When you

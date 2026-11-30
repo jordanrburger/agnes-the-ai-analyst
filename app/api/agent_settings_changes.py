@@ -1391,8 +1391,8 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
 
 def _rebased_lists(
     base: dict[str, Any], target: dict[str, Any], current: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    base, target = dict(base), dict(target)
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    base, target, moved = dict(base), dict(target), False
     for field in LIST_FIELDS:
         if field not in base or field not in target or _same(field, current.get(field), base[field]):
             continue
@@ -1400,7 +1400,8 @@ def _rebased_lists(
         kept = [item for item in now if item in wanted or item not in was]
         target[field] = kept + [item for item in wanted if item not in was and item not in now]
         base[field] = list(now)
-    return base, target
+        moved = True
+    return base, target, moved
 
 
 def _undo(change_id: str, user_id: str, ctx: Ctx, reach: Any = None) -> dict[str, Any]:
@@ -1420,7 +1421,9 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
         raise _err(409, "change_not_undoable")
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
-    values, before = _rebased_lists(values, row["before"], current)
+    values, before, moved = _rebased_lists(values, row["before"], current)
+    if moved:
+        before = {**before, **{field: current.get(field) for field in MODE_FIELDS if field in before}}
     if not _unchanged_since(row, current, values):
         raise _err(409, "changed_since")
     if reach is not None:
@@ -1695,7 +1698,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
         raise _err(409, "change_not_pending")
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
-    before, proposed = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
+    before, proposed, _ = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
     row = {**row, "before": before, "patch": {**row["patch"], "values": proposed}}
     if not _unchanged_since(row, current, before):
         raise _err(409, "changed_since")
@@ -1710,20 +1713,20 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     critical = bool(row["critical"]) or is_critical(row["patch"].get("values", {}), current)
     _require_session_if_critical(ctx.request, ctx.owner, critical)
     repo = agent_settings_changes_repo()
-    claimed = repo.transition(change_id, "pending", "applying", user_id, patch=row["patch"], before=before)
+    claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:
         raise _err(409, "change_not_pending")
-    values = claimed["patch"].get("values", {})
+    values = proposed
     kept = None
     try:
         kept = _keep_own_version(agent, user_id, claimed["patch"].get("own_setup"))
-        apply_or_restore(agent, values, claimed["before"], ctx, change_id)
+        apply_or_restore(agent, values, before, ctx, change_id)
     except Exception:
         repo.restore_status(change_id, "pending")
         _drop_own_version(agent, kept)
         raise
     settled = {**claimed["patch"], "values": values}
-    claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled) or claimed
+    claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled, before=before) or claimed
     _audit("agent.settings_change.confirm", user_id, claimed)
     return change_view(claimed, agent, revealed=ctx.reveals)
 
