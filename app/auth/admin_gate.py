@@ -132,35 +132,45 @@ def chat_admin_reads_open(payload: Optional[dict], method: str) -> bool:
 
 
 def is_own_web_chat(session_id: str, user_id: str) -> bool:
+    own, agent = own_web_chat(session_id, user_id)
+    if not own:
+        return False
+    if agent is None:
+        return True
+    from src.agent_admin_tools import enabled_for
+
+    return enabled_for(user_id, agent)
+
+
+def own_web_chat(session_id: str, user_id: str) -> tuple[bool, Optional[dict]]:
     from app.chat.types import Surface
     from src.agent_action_policy import is_action_mode_session, is_workflow_step_session
     from src.repositories import chat_session_repo, users_repo
 
     session = chat_session_repo().get_session(session_id)
     if session is None or bool(getattr(session, "is_co_session", False)):
-        return False
+        return False, None
     if getattr(session, "channel_thread_id", None) or getattr(session, "delegated_from", None):
-        return False
+        return False, None
     if (getattr(session, "delegation_depth", None) or 0) > 0:
-        return False
+        return False, None
     if is_action_mode_session(session) or is_workflow_step_session(session):
-        return False
+        return False, None
     surface = getattr(session, "surface", None)
     if getattr(surface, "value", surface) != Surface.WEB.value:
-        return False
+        return False, None
     owner = users_repo().get_by_email(session.user_email)
     if owner is None or str(owner.get("id")) != user_id or not bool(owner.get("active", True)):
-        return False
+        return False, None
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
-        return True
-    from src.agent_scope_intersection import agent_is_passthrough
+        return True, None
     from src.repositories import agents_repo
 
     agent = agents_repo().get_by_id(agent_id)
     if agent is None or agent.get("deleted_at") is not None:
-        return False
-    return agent_is_passthrough(agent) and str(agent.get("owner_user_id")) == user_id
+        return False, None
+    return True, agent
 
 
 def _chat_admin_writes_configured() -> bool:

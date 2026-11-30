@@ -715,6 +715,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
     "PUT /api/v1/agents/{agent_id}/avatar": "agent.avatar.set",
     "PUT /api/v1/agents/{agent_id}/listing": "agent.listing.update",
+    "PUT /api/v1/agents/{agent_id}/admin-tools": "agent.admin_tools.update",
     "DELETE /api/v1/agents/{agent_id}/avatar": "agent.avatar.reset",
     "PUT /api/me/home/layout": "home.layout.save",
     "DELETE /api/me/home/layout": "home.layout.reset",

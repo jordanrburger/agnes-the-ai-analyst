@@ -7413,6 +7413,45 @@ class TestAgentListingSmoke:
         assert unknown.status_code == 403, unknown.text
 
 
+class TestAgentAdminToolsSmoke:
+    def test_admin_turns_admin_tools_on_for_an_own_unrestricted_agent_only(self, seeded_app_both, monkeypatch):
+        import uuid as _uuid
+
+        from app import switches
+        from src import agent_admin_tools
+        from src.repositories import agents_repo
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_panel" else real(name))
+        env = seeded_app_both
+        admin = _admin_headers(env)
+        own_id = str(_uuid.uuid4())
+        narrowed_id = str(_uuid.uuid4())
+        agents_repo().create(id=own_id, owner_user_id="admin1", name="Admin Own", slug="admin-own")
+        agents_repo().create(
+            id=narrowed_id, owner_user_id="admin1", name="Admin Narrowed", slug="admin-narrowed", tables_mode="selected"
+        )
+
+        panel = env["client"].get(f"/api/v1/agents/{own_id}/panel", headers=admin)
+        assert panel.status_code == 200, panel.text
+        assert panel.json()["admin_tools"] == {"enabled": False, "available": True, "reason": None}
+        narrowed = env["client"].get(f"/api/v1/agents/{narrowed_id}/panel", headers=admin).json()["admin_tools"]
+        assert narrowed["available"] is False and narrowed["reason"]
+
+        on = env["client"].put(f"/api/v1/agents/{own_id}/admin-tools", json={"enabled": True}, headers=admin)
+        if env["backend"] == "duckdb":
+            assert on.status_code == 501, on.text
+            return
+        assert on.status_code == 200 and on.json() == {"agent_id": own_id, "enabled": True}
+        assert agent_admin_tools.enabled_for("admin1", agents_repo().get_by_id(own_id)) is True
+        refused = env["client"].put(f"/api/v1/agents/{narrowed_id}/admin-tools", json={"enabled": True}, headers=admin)
+        assert refused.status_code == 400 and refused.json()["detail"]["code"] == "admin_tools_unavailable"
+        analyst = env["client"].put(
+            f"/api/v1/agents/{own_id}/admin-tools", json={"enabled": True}, headers=_analyst_headers(env)
+        )
+        assert analyst.status_code == 403, analyst.text
+
+
 class TestAgentInstructionRevisionsSmoke:
     def test_history_records_edits_restores_as_a_new_revision_and_fails_clean_on_duckdb(
         self, seeded_app_both, monkeypatch

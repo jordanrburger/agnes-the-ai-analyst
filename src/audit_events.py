@@ -2525,6 +2525,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
     ),
+    "agent.admin_tools.update": AuditEvent(
+        "agent.admin_tools.update",
+        "mutation",
+        "An admin turned admin tools on or off for their own conversations with one of their agents.",
+    ),
     "agent.listing.update": AuditEvent(
         "agent.listing.update",
         "mutation",

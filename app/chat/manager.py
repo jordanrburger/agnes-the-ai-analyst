@@ -594,6 +594,19 @@ def _current_tool_fingerprint() -> str | None:
         return None
 
 
+def _session_admin_tools(session_id: str | None) -> str:
+    if not session_id:
+        return "none"
+    from src.agent_admin_tools import session_admin_tools_safe
+    from src.repositories import chat_session_repo
+
+    try:
+        return session_admin_tools_safe(chat_session_repo().get_session(session_id))
+    except Exception:
+        logger.warning("admin tools state unavailable for session %s", session_id, exc_info=True)
+        return "none"
+
+
 def _passthrough_tool_ids() -> list[str] | None:
     try:
         from src.repositories import tool_registry_repo
@@ -852,6 +865,7 @@ def copilot_runner_policy(
             "agent": agent,
             "scope": scope,
             "tools": _current_tool_fingerprint(),
+            "admin_tools": _session_admin_tools(session_id),
             "passthrough": _passthrough_tool_ids(),
         }
         policy["copilot_context"] = hashlib.sha256(
@@ -1270,6 +1284,7 @@ class LiveSession:
     reaction_turns: dict[str, str] = field(default_factory=dict)
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
+    admin_tools_told: str | None = None
     settings_card_outcomes_told: dict = field(default_factory=dict)
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
@@ -3865,7 +3880,6 @@ class ChatManager:
         reason: str | None = None,
     ) -> str | None:
         from app.chat.agent_conversations import is_agent_thread
-        from app.chat.workflow_designer import is_designer_session
         from app.chat.context_clear import (
             CLEAR_COMMAND,
             OWNED_ELSEWHERE_MESSAGE,
@@ -3875,6 +3889,7 @@ class ChatManager:
             cleared_frame,
             marker_parts,
         )
+        from app.chat.workflow_designer import is_designer_session
         from src.repositories import agent_conversation_repo
 
         async with self._get_session_lock(chat_id):
@@ -5605,6 +5620,7 @@ class ChatManager:
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
             live.own_settings_version = await self._own_settings_version_of(agent_row, channel_seat)
+            live.admin_tools_told = await asyncio.to_thread(_session_admin_tools, chat_id)
             recorded = tool_fingerprint
             if (
                 getattr(self._runtime_for_session(session).provider, "sandbox_outlives_handle", False) is True
@@ -10175,6 +10191,7 @@ class ChatManager:
         standing_version: str | None = None
         standing_note = ""
         setup_version: str | None = None
+        admin_tools_state: str | None = None
         outcomes_to_tell: dict[str, str] = {}
         computer_notice: str | None = None
         states_to_tell: dict = {}
@@ -10284,6 +10301,9 @@ class ChatManager:
                     setup_version, setup_note = await self._own_settings_turn(live)
                     if setup_note:
                         wire_text = f"{setup_note}\n{wire_text}"
+                    admin_tools_state, admin_tools_note = await self._admin_tools_turn(live)
+                    if admin_tools_note:
+                        wire_text = f"{admin_tools_note}\n{wire_text}"
                     outcomes_to_tell, outcomes_note = await self._settings_card_outcomes_turn(live)
                     if outcomes_note:
                         wire_text = f"{outcomes_note}\n{wire_text}"
@@ -10332,6 +10352,8 @@ class ChatManager:
                     live.standing_instructions_version = standing_version
                 if setup_version is not None:
                     live.own_settings_version = setup_version
+                if admin_tools_state is not None:
+                    live.admin_tools_told = admin_tools_state
                 live.settings_card_outcomes_told.update(outcomes_to_tell)
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
@@ -11446,6 +11468,17 @@ class ChatManager:
         except Exception:
             logger.warning("agent setup note could not be prepared for %s", live.chat_id, exc_info=True)
             return ""
+
+    async def _admin_tools_turn(self, live: LiveSession) -> tuple[str | None, str]:
+        if getattr(live, "channel_seat", False) or not live.agent_id:
+            return None, ""
+        from src.agent_admin_tools import admin_tools_turn_note
+
+        state = await asyncio.to_thread(_session_admin_tools, live.chat_id)
+        told = live.admin_tools_told
+        if state == told or (told is None and state == "none"):
+            return None, ""
+        return state, admin_tools_turn_note(state)
 
     async def _own_settings_turn(self, live: LiveSession) -> tuple[str | None, str]:
         if getattr(live, "channel_seat", False) or not live.agent_id:

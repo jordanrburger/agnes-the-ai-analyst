@@ -3,6 +3,7 @@ import type { ResourceKind } from '../../patterns/ResourceChip'
 import type { AgentPanel, AgentPanelApi } from './api'
 import { computersAvailable } from '../computers/api'
 import { ComputerSection } from './ComputerSection'
+import { AdminToolsSection } from './AdminToolsSection'
 import { openEndedLine, otherChannelsLine } from './model'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { PlaceAbout, peopleAvailable } from './PlaceAbout'
@@ -143,6 +144,9 @@ export function AboutTab({ panel, api }: { panel: AgentPanel; api?: AgentPanelAp
         <PlaceAbout agentId={panel.agent_id} canEdit={panel.relation === 'owner'} />
       ) : null}
       {computer ? <ComputerSection api={api} panel={panel} /> : null}
+      {api !== undefined && panel.admin_tools ? (
+        <AdminToolsSection api={api} panel={panel} />
+      ) : null}
     </div>
   )
 }

@@ -836,11 +836,14 @@ def with_workspace_rails(
     rendered: str, *, user_email: str | None = None, agent_id: str | None = None, session: Any = None
 ) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
+    from src.agent_admin_tools import admin_tools_rails, session_admin_tools_safe
 
+    admin_tools = session_admin_tools_safe(session)
     return (
         without_views_rails(
             ensure_provenance_rails(rendered)
-            + _tool_lookup_rails()
+            + _tool_lookup_rails(admin_visible=admin_tools == "on")
+            + admin_tools_rails(admin_tools)
             + agent_message_rails(user_email, agent_id, session)
         )
         + views_rails()
@@ -1160,11 +1163,11 @@ def _agent_roster(user_email: str | None, agent_id: str | None, session: Any = N
     return AGENT_ROSTER_HEADER + "\n".join(lines) + "\n"
 
 
-def _tool_lookup_rails() -> str:
+def _tool_lookup_rails(*, admin_visible: bool = False) -> str:
     try:
         from app.chat.tool_search import tool_lookup_rails
 
-        return tool_lookup_rails()
+        return tool_lookup_rails(admin_visible=admin_visible)
     except Exception:
         logger.warning("tool lookup rails unavailable", exc_info=True)
         return ""
