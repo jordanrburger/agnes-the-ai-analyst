@@ -161,7 +161,7 @@ def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
             "said_at": _when(target.get("updated_at") or target.get("created_at")),
             "item_id": target_id,
             "url": _brain_url(target_id, viewer),
-            "also": [_clip(i.get("statement"), 1000) for i in others[:MAX_ITEM_READINGS]],
+            "also": [_clip(i.get("statement"), 1000) for i in others],
         },
         "new": {
             "choice": CHOICE_NEW,
