@@ -2931,10 +2931,11 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     refuse_undeletable(row)
     computer = await run_in_threadpool(_own_computer, row, user)
-    if computer is not None:
-        from app.api.computers import release_idle_conversations
+    from app.chat.manager import get_current_chat_manager
 
-        await release_idle_conversations(computer["id"], str(row["id"]))
+    manager = get_current_chat_manager()
+    if manager is not None:
+        await manager.end_agent_runners(str(row["id"]))
     await run_in_threadpool(delete_agent_profile, row, user)
     from src.computers import service as computers_service
 
