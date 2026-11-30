@@ -1,4 +1,12 @@
+from collections.abc import Iterable
+
+from rich.cells import cell_len
+
 from cli.lib.terminal_text import terminal_plain, terminal_text
+
+
+def column_width(minimum: int, values: Iterable[object]) -> int:
+    return max(minimum, max((cell_len(terminal_plain(value)) for value in values), default=0))
 
 
 def fixed_width_cell(value: object, width: int) -> str:

@@ -17,7 +17,7 @@ from pathlib import Path
 import typer
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put
-from cli.fixed_width import fixed_width_row
+from cli.fixed_width import column_width, fixed_width_row
 from cli.lib.user_input import read_user_text
 
 design_system_app = typer.Typer(help="Manage design systems (DTCG token bundles)", no_args_is_help=True)
@@ -107,7 +107,7 @@ def list_design_systems(
     if not rows:
         typer.echo("No design systems yet.")
         return
-    widths = (27, 40, 5)
+    widths = (27, 40, column_width(5, (r.get("head_version") for r in rows)))
     typer.echo(fixed_width_row(widths, "ID", "SLUG", "HEAD", "NAME"))
     for r in rows:
         head = r.get("head_version")

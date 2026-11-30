@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_get, api_post, api_put
-from cli.fixed_width import fixed_width_row
+from cli.fixed_width import column_width, fixed_width_row
 from cli.lib.user_input import read_user_text
 
 content_system_app = typer.Typer(
@@ -79,7 +79,7 @@ def list_content_systems(
     if not rows:
         typer.echo("No content systems available.")
         return
-    widths = (56, 9)
+    widths = (min(56, column_width(44, (row.get("ref") for row in rows))), 9)
     typer.echo(fixed_width_row(widths, "REF", "ORIGIN", "TITLE"))
     for row in rows:
         typer.echo(fixed_width_row(widths, row.get("ref"), row.get("kind"), row.get("title")))
