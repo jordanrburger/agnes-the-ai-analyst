@@ -690,7 +690,9 @@ def extract_text(path: str, file_type: str | None = None, *, name: str | None = 
     page_kind = source_kind(name, ext) if ext in _PLAIN_EXTS else None
     if page_kind is not None:
         text = _read_text_exactly(path)
-        return ExtractResult(full_text=text, page_starts=slide_starts(text) if page_kind == "slides" else [])
+        result = markdown_result(text) if ext in _MARKDOWN_EXTS else ExtractResult(full_text=text)
+        result.page_starts = slide_starts(text) if page_kind == "slides" else []
+        return result
 
     doc = _try_docling(path)
     if doc is not None and doc.full_text.strip():

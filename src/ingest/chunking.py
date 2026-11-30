@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Optional
 
 from src.ingest.markdown_sections import LINE_BREAK
@@ -157,3 +157,13 @@ def chunk_text(
             ordinal += 1
 
     return chunks
+
+
+def chunks_as_stored(source: "ExtractResult | str", stored: list[tuple[int, str]]) -> Optional[List[Chunk]]:
+    """``source`` chunked by headings or by windows, whichever gives ``stored``; ``None`` when neither does."""
+    shapes = [source] if isinstance(source, str) else [source, replace(source, elements=[])]
+    for candidate in shapes:
+        chunks = chunk_text(candidate)
+        if [(c.ordinal, c.text) for c in chunks] == stored:
+            return chunks
+    return None
