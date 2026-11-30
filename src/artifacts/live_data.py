@@ -503,7 +503,7 @@ class LiveDataService:
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
                 own = mode == "viewer" and certified_entries.reads_inputs(query)
-                stamp = result.get("refreshed_at") if own else _viewer_refreshed_at(cached, result)
+                stamp = result.get("refreshed_at") if own or not result else _viewer_refreshed_at(cached, result)
                 refreshed = _aware_iso(stamp)
                 entry.update(
                     refreshed_at=stamp,

@@ -301,7 +301,6 @@ const scenarios = {
     };
     const Agnes = load();
     await settle();
-    await runNext();
     const shown = (await Agnes.data('a')).rows[0][0];
     await settle();
     return {shown, refreshes: count('POST /refresh')};
