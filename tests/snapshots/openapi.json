@@ -287203,7 +287203,7 @@
     },
     "/api/me/stats/claude-enterprise": {
       "get": {
-        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens\noutside Claude Code, with team totals, when the leaderboard is on and the\nrows are not only the caller's own; it is ``null`` otherwise or when a row\npolicy hides tokens. ``usage`` and ``engagement`` are ``null`` when the\ncaller cannot read that table or it has not synced yet. A read that returns\neither is audited as ``usage.claude_enterprise_view``.",
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens\noutside Claude Code, with team totals, when the leaderboard is on and the\nrows are not only the caller's own; it is ``null`` otherwise, when no seat\nhas usage outside Claude Code in the period, or when a row policy masks a\ncolumn the ranking uses. ``usage`` and ``engagement`` are ``null`` when the\ncaller cannot read that table or it has not synced yet. A read that returns\neither is audited as ``usage.claude_enterprise_view``.",
         "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
         "parameters": [
           {

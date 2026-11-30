@@ -121,7 +121,8 @@ than their own row, two more sections follow the leaderboard:
 With the row rule from the setup above, everyone sees only their own seat and
 these two sections stay hidden. Without it, everyone who has the package sees
 everyone's names and figures. They stay hidden too when a row rule hides token
-or request figures.
+or request figures, and in a period in which no seat used anything outside
+Claude Code.
 
 A section is left out while its table has not synced, or when a row rule
 removes a column the section needs, such as `email`. A rule that removes a

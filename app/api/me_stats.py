@@ -597,8 +597,9 @@ def get_claude_enterprise_activity(
     totals by product over the rows the caller's package grant and row policy
     allow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens
     outside Claude Code, with team totals, when the leaderboard is on and the
-    rows are not only the caller's own; it is ``null`` otherwise or when a row
-    policy hides tokens. ``usage`` and ``engagement`` are ``null`` when the
+    rows are not only the caller's own; it is ``null`` otherwise, when no seat
+    has usage outside Claude Code in the period, or when a row policy masks a
+    column the ranking uses. ``usage`` and ``engagement`` are ``null`` when the
     caller cannot read that table or it has not synced yet. A read that returns
     either is audited as ``usage.claude_enterprise_view``."""
     from app.services.activity_summary import resolve_period_days
