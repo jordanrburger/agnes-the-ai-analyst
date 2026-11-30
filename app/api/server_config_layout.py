@@ -8215,6 +8215,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
+    "features.agent_flags": {
+        "label": "Let agents flag findings and actions for people",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A running agent can put a finding or an action in the Inbox and under Needs you of its owner, of a person in a group it is shared with, or of such a group, with the document and report it concerns and a link to its run, and close it when the problem is gone. Off by default.",
+    },
     "features.chat_clear_command_enabled": {
         "label": "Let people clear an agent's context with /clear",
         "area": "server",
