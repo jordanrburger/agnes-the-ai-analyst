@@ -454,7 +454,8 @@ An agent's tools from connected services (passthrough tools) depend on who is
 running it: your groups' grants, whether the connection signs in with your own
 account, and whether you have connected it. [Agents](/agents) shows a
 **Tools for you** section for each agent, and `agnes agent tools <agent>`
-prints the same list. Every tool is one of:
+prints the same list. Use `--json` to see tool and connection names
+shortened with an ellipsis in the table. Every tool is one of:
 
 - **available** — the agent can use it for you;
 - **limited** — it is offered but a call may be refused, for example because

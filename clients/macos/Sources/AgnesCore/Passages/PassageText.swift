@@ -1,50 +1,68 @@
 import Foundation
 
-struct PassageAnchor: Codable, Hashable, Sendable {
-  let exact: String
-  var prefix = ""
-  var suffix = ""
+public struct PassageAnchor: Codable, Hashable, Sendable {
+  public let exact: String
+  public var prefix = ""
+  public var suffix = ""
 
-  static func == (left: PassageAnchor, right: PassageAnchor) -> Bool {
+  public init(exact: String, prefix: String = "", suffix: String = "") {
+    self.exact = exact
+    self.prefix = prefix
+    self.suffix = suffix
+  }
+
+  public static func == (left: PassageAnchor, right: PassageAnchor) -> Bool {
     left.exact.utf8.elementsEqual(right.exact.utf8) && left.prefix.utf8.elementsEqual(right.prefix.utf8)
       && left.suffix.utf8.elementsEqual(right.suffix.utf8)
   }
 }
 
-enum PassagePlace: Equatable, Sendable {
+public enum PassagePlace: Equatable, Sendable {
   case found(Range<Int>)
   case missing
   case ambiguous
 
-  var range: Range<Int>? {
+  public var range: Range<Int>? {
     if case .found(let range) = self { return range }
     return nil
   }
 }
 
-struct PassageSelection: Hashable, Sendable {
-  let anchor: PassageAnchor
-  var threadIDs: [String] = []
+public struct PassageSelection: Hashable, Sendable {
+  public let anchor: PassageAnchor
+  public var threadIDs: [String] = []
+
+  public init(anchor: PassageAnchor, threadIDs: [String] = []) {
+    self.anchor = anchor
+    self.threadIDs = threadIDs
+  }
 }
 
-struct PassageMark: Equatable, Sendable {
-  let id: String
-  let anchor: PassageAnchor
-  let open: Bool
-  var isWaiting = false
+public struct PassageMark: Equatable, Sendable {
+  public let id: String
+  public let anchor: PassageAnchor
+  public let open: Bool
+  public var isWaiting = false
+
+  public init(id: String, anchor: PassageAnchor, open: Bool, isWaiting: Bool = false) {
+    self.id = id
+    self.anchor = anchor
+    self.open = open
+    self.isWaiting = isWaiting
+  }
 }
 
-enum PassageLimits {
-  static let exact = 2_000
-  static let context = 32
-  static let text = 1_000_000
-  static let selected = 8_000
-  static let marks = 200
-  static let occurrences = 1_000
-  static let phraseMatches = 64
+public enum PassageLimits {
+  public static let exact = 2_000
+  public static let context = 32
+  public static let text = 1_000_000
+  public static let selected = 8_000
+  public static let marks = 200
+  public static let occurrences = 1_000
+  public static let phraseMatches = 64
 }
 
-final class PassageText: Sendable {
+public final class PassageText: Sendable {
   private struct Flat: Sendable {
     let units: [UInt16]
     let starts: [Int]
@@ -54,12 +72,12 @@ final class PassageText: Sendable {
   private let units: [UInt16]
   private let flat: Flat
 
-  init(_ text: String) {
+  public init(_ text: String) {
     units = Array(text.utf16)
     flat = Self.collapse(units)
   }
 
-  func quoted(start: Int, end: Int, selected: String) -> (anchor: PassageAnchor, range: Range<Int>?)? {
+  public func quoted(start: Int, end: Int, selected: String) -> (anchor: PassageAnchor, range: Range<Int>?)? {
     if start >= 0, end > start, end <= units.count { return quoted(start..<end) }
     let wanted = Array(selected.utf16)
     guard wanted.contains(where: { !Self.isSpace($0) }) else { return nil }
@@ -68,7 +86,7 @@ final class PassageText: Sendable {
     return Self.quote(selected).map { (PassageAnchor(exact: $0), nil) }
   }
 
-  func quoted(_ range: Range<Int>) -> (anchor: PassageAnchor, range: Range<Int>?)? {
+  public func quoted(_ range: Range<Int>) -> (anchor: PassageAnchor, range: Range<Int>?)? {
     guard range.lowerBound >= 0, range.upperBound <= units.count else { return nil }
     let bounds = Self.bounds(units, range)
     guard !bounds.isEmpty else { return nil }
@@ -83,7 +101,7 @@ final class PassageText: Sendable {
     return (anchor, bounds)
   }
 
-  func locate(_ anchor: PassageAnchor) -> PassagePlace {
+  public func locate(_ anchor: PassageAnchor) -> PassagePlace {
     let exact = Array(anchor.exact.utf16)
     guard exact.count <= PassageLimits.exact * 2, exact.contains(where: { !Self.isSpace($0) }) else { return .missing }
     let raw = Self.best(exact, in: units, prefix: Array(anchor.prefix.utf16), suffix: Array(anchor.suffix.utf16))
@@ -98,7 +116,7 @@ final class PassageText: Sendable {
     return .found(flat.starts[range.lowerBound]..<flat.ends[range.upperBound - 1])
   }
 
-  func matches(_ phrase: String) -> [[Range<Int>]] {
+  public func matches(_ phrase: String) -> [[Range<Int>]] {
     let wanted = Array(phrase.trimmingCharacters(in: .whitespacesAndNewlines).utf16)
     let limit = PassageLimits.phraseMatches + 1
     let collapsed = Self.collapse(wanted).units
@@ -109,7 +127,7 @@ final class PassageText: Sendable {
     return [raw, spaced, uncased(collapsed, limit: limit), loose(wanted, limit: limit)]
   }
 
-  static func choose(_ tiers: [[Range<Int>]], visible: Set<Range<Int>>) -> PassagePlace {
+  public static func choose(_ tiers: [[Range<Int>]], visible: Set<Range<Int>>) -> PassagePlace {
     for shown in [tiers.map { $0.filter(visible.contains) }, tiers] {
       for (matches, all) in zip(shown, tiers) {
         if all.count > PassageLimits.phraseMatches || matches.count > 1 { return .ambiguous }
@@ -119,13 +137,13 @@ final class PassageText: Sendable {
     return .missing
   }
 
-  static func quote(_ text: String) -> String? {
+  public static func quote(_ text: String) -> String? {
     let units = Array(text.utf16)
     let bounds = bounds(units, 0..<units.count)
     return bounds.isEmpty ? nil : String(decoding: units[bounds], as: UTF16.self)
   }
 
-  static func occurrences(of needle: [UInt16], in hay: [UInt16], limit: Int) -> [Int] {
+  public static func occurrences(of needle: [UInt16], in hay: [UInt16], limit: Int) -> [Int] {
     guard !needle.isEmpty, needle.count <= hay.count, limit > 0 else { return [] }
     var fallback = [Int](repeating: 0, count: needle.count)
     var length = 0
@@ -148,7 +166,7 @@ final class PassageText: Sendable {
     return found
   }
 
-  static func isSpace(_ unit: UInt16) -> Bool {
+  public static func isSpace(_ unit: UInt16) -> Bool {
     switch unit {
     case 9...13, 32, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: true
     default: false

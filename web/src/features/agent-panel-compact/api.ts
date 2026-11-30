@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { guardOn } from '../../bootstrap'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 
 export type AgentBudget = components['schemas']['MandateView']
@@ -56,6 +57,7 @@ const switchedOff = (error: unknown) => error instanceof ApiError && error.statu
 export function compactPanelApi(api: ApiClient) {
   const agentPath = (agentId: string) => ({ params: { path: { agent_id: agentId } } })
   const asksBefore = async (agentId: string): Promise<AsksBefore | null> => {
+    if (!guardOn('approval_levels')) return null
     try {
       return asksBeforeOf(
         await unwrap(

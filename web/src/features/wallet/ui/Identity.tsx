@@ -1,5 +1,6 @@
 import { AppLink } from '../../../patterns/AppLink'
 import { StatusMark } from '../../../patterns/StatusMark'
+import { personLabel } from '../../../patterns/personLabel'
 import { personHref } from '../detail/hrefs'
 import { CopyIdButton } from './CopyButton'
 import type { AgentRef, PersonRef } from './types'
@@ -7,11 +8,6 @@ import type { AgentRef, PersonRef } from './types'
 const ROW = 'tw:inline-flex tw:items-center tw:gap-1 tw:whitespace-nowrap'
 const STACK = 'tw:inline-flex tw:flex-col tw:items-start'
 const MUTED = 'tw:text-muted-foreground'
-
-export function personLabel(person: PersonRef): string {
-  if (person.deleted) return `Deleted user · ${person.id}`
-  return person.name || person.email || person.id
-}
 
 export function agentLabel(agent: AgentRef): string {
   if (agent.deleted) return `Deleted agent · ${agent.id}`
@@ -29,7 +25,7 @@ export function PersonName({ person, automatic = false, detail = false }: Person
   if (!person) return <span className={MUTED}>Nobody</span>
   const secondary = detail && !person.deleted && person.name && person.email ? person.email : null
   const row = (
-    <span className={ROW} data-person-id={person.id}>
+    <span className={ROW} data-person-id={person.id} title={person.deleted ? person.id : undefined}>
       {person.deleted ? (
         <StatusMark tone="unavailable" label={personLabel(person)} />
       ) : (

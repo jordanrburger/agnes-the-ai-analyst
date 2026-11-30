@@ -191,7 +191,7 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES, register_foundation_tools
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, register_foundation_tools
     from app.chat import runner
 
     mcp = MCPServer("probe")
@@ -201,7 +201,6 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
         t.name
         for t in tools
         if t.name in FOUNDATION_TOOL_NAMES
-        and t.name not in ADMIN_TOOL_NAMES
         and t.annotations is not None
         and t.annotations.read_only_hint is True
         and not t.annotations.open_world_hint
@@ -219,7 +218,8 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__whoami")
     assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__certified_query_run")
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__data_app_deploy")
-    assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
+    assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
+    assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_job_enqueue")
     assert not runner._mcp_tool_is_read_only("mcp__some-plugin__whoami")
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
     assert runner._tool_runs_ungated("mcp__agnes-foundation__report_cant_answer")

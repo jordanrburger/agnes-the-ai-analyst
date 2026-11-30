@@ -7,7 +7,7 @@ user sees there, and when to send them.
 
 - `/chat` — a new conversation with you. The empty state is the landing
   dashboard: greeting, composer, task-starter suggestions. With Home on, the
-  way in is the "Ask or search" field at the top of the sidebar (⌘K or ⇧⌘O):
+  way in is the "Ask or search" field in the navigation (⌘K or ⇧⌘O):
   its first row starts a new chat, and typing a question asks it right away.
 - `/chats` — every conversation the user has had: tabs (Active, Pinned,
   Shared, Archived, All), search, filter, ordering under Display, rename,

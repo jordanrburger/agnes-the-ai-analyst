@@ -7,6 +7,7 @@ import {
   type Fact,
   useSectionSubheadingTag,
 } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import { StateBadge } from './columns'
 import { staleReason, toleranceText } from './state'
 import type { CertifiedQueryDetail } from './types'
@@ -29,18 +30,27 @@ function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): ReactN
 export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
   const Subheading = useSectionSubheadingTag()
   const { certification, reference } = row
+  const owner = certification.reference_owner
   const facts: Fact[] = [{ label: 'State', value: <StateBadge state={certification.state} /> }]
   if (certification.certified_at) {
+    const certifier = personLabel({
+      id: certification.certified_by,
+      email: certification.certified_by_email,
+    })
     facts.push(
       {
         label: 'Reference owner',
-        value: certification.reference_owner?.email ?? certification.reference_owner?.user_id ?? '',
+        value: owner ? personLabel({ id: owner.user_id, email: owner.email }) : '',
+        title: owner?.email ? undefined : owner?.user_id,
       },
       {
         label: 'Certified by',
         value: certification.admin_override
-          ? `${certification.certified_by_email ?? certification.certified_by} (admin, on the owner’s behalf)`
-          : (certification.certified_by_email ?? certification.certified_by ?? ''),
+          ? `${certifier} (admin, on the owner’s behalf)`
+          : certifier,
+        title: certification.certified_by_email
+          ? undefined
+          : (certification.certified_by ?? undefined),
       },
       { label: 'Certified at', value: <Timestamp value={certification.certified_at} /> },
     )

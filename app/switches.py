@@ -1035,8 +1035,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item. On, the sidebar also leads with one 'Ask or "
-            "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
+            "a calendar card) and its rail item. On, Home comes first in the sidebar, and one 'Ask or "
+            "search' field replaces New chat and Search (⌘K and ⇧⌘O open it). The sidebar groups its rows "
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
@@ -3844,6 +3844,32 @@ SWITCHES: tuple[Switch, ...] = (
             "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
             "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_flags",
+        purpose="rollout",
+        issue=8783,
+        introduced="2026-11-30",
+        config_keys=("features", "agent_flags"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent flags: an agent puts a finding or an action in front of a person, from inside its own run or "
+            "conversation (`POST /api/v1/agent-flags`, MCP `flag_raise`). A flag carries a title, a body, an "
+            "Agnes link, a document number and the report and line it concerns, links to the run that raised "
+            "it, and goes to the agent's owner, a person in a group the agent is shared with, or such a group "
+            "(`403 flag_recipient_not_allowed` for anyone else). It shows in the Inbox and under Needs you on "
+            "Home until the agent resolves it (`POST /api/v1/agent-flags/{flag_id}/resolve`, MCP "
+            "`flag_resolve`); the same `key` updates or reopens it. People list the flags addressed to them "
+            "or raised by agents they own (`GET /api/v1/agent-flags`, `agnes agent flag list|show`, MCP `flags_list` and `flag_get`), "
+            "filtered by report. Raising and resolving are audited as `agent.flag.raised` and "
+            "`agent.flag.resolved`. Off: the routes answer `404 agent_flags_disabled` and the tools are not "
+            "listed; flags already in the Inbox stay there. Postgres only. Live, read on every request."
         ),
     ),
     Switch(

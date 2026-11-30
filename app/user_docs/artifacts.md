@@ -2764,6 +2764,9 @@ agnes artifact export <id> -o q3-review.zip   # the whole artifact with its hist
 agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
 
+Use `agnes artifact list --json` to see owner names and other values shortened
+with an ellipsis in the table.
+
 When the artifact's current version is pinned to an older one, publishing a new version
 succeeds but readers keep seeing the pinned one. `agnes artifact update` and
 `agnes artifact page update` on the home page then print which version readers still see and how to

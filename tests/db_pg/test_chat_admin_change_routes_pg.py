@@ -231,3 +231,21 @@ def test_waiters_over_the_cap_get_the_pending_answer_at_once(admin_change_world)
         chat_admin_changes._waiters.pop(change_id, None)
     assert answer.status_code == 202 and answer.json()["status"] == "admin_change_pending"
     assert time.monotonic() - started < 10
+
+
+def test_the_next_message_says_what_happened_to_cards_the_agent_waited_on(admin_change_world):
+    from app.chat.admin_change_outcomes import outcomes_turn
+    from tests.db_pg._chat_admin_change_world import ADMIN_ID
+
+    w = admin_change_world
+    ran, ran_digest = held_request(w, **_ask_knowledge(w, "ran"))
+    declined, declined_digest = held_request(w, **_ask_knowledge(w, "declined"))
+    waiting, _ = held_request(w, **_ask_knowledge(w, "waiting"))
+    assert decide_as(w, ran, "run", ran_digest).status_code == 202
+    assert w.client.get(f"/api/chat/admin-changes/{ran}?wait=5", headers=w.chat_headers()).status_code == 201
+    assert decide_as(w, declined, "decline", declined_digest).status_code == 200
+
+    told, note = outcomes_turn(w.session_id, ADMIN_ID, {})
+    assert told == {ran: "executed", declined: "declined"} and waiting not in note
+    assert "the change was made (HTTP 201)" in note and "nothing changed" in note
+    assert outcomes_turn(w.session_id, ADMIN_ID, told) == ({}, "")

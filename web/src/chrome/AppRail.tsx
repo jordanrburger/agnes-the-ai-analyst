@@ -579,6 +579,15 @@ export function AppRail({ nav }: { nav: Nav }) {
         ) : (
           <>
             <div className="rail-nav rail-nav-top">
+              {can.home_dashboard ? (
+                <Row
+                  id="nav-home"
+                  href="/dashboard"
+                  on={is('home')}
+                  icon={icon('home', is('home'))}
+                  label="Home"
+                />
+              ) : null}
               {can.can_chat ? (
                 <Row
                   id="new-chat"
@@ -601,15 +610,6 @@ export function AppRail({ nav }: { nav: Nav }) {
               {askUnified ? searchRow : null}
               {lookNext ? null : inboxRow}
               {askUnified ? null : searchRow}
-              {can.home_dashboard ? (
-                <Row
-                  id="nav-home"
-                  href="/dashboard"
-                  on={is('home')}
-                  icon={icon('home', is('home'))}
-                  label="Home"
-                />
-              ) : null}
               {lookNext ? inboxRow : null}
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}

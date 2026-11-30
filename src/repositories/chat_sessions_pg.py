@@ -1442,6 +1442,18 @@ class ChatSessionPgRepository:
             )
         return [_row_to_session(r) for r in rows]
 
+    def list_agent_computer_sessions(self, agent_id: str) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM chat_sessions WHERE agent_id = :agent_id AND sandbox_id LIKE 'computer:%'"),
+                    {"agent_id": agent_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
+
     def list_recently_active(self, *, limit: int = 200) -> list[ChatSession]:
         """Sessions with at least one message, most-recently-active first,
         capped at *limit*. Cross-user (no owner filter) — same shape as

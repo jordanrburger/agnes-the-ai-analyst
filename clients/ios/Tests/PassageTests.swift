@@ -1,3 +1,4 @@
+import AgnesCore
 import WebKit
 import XCTest
 
@@ -373,6 +374,25 @@ final class PassageTests: XCTestCase {
     let shown = await reader.reveal("t1")
     XCTAssertFalse(shown)
     XCTAssertNotNil(reader.places["t1"]?.range)
+  }
+
+  func testShowInTextFindsAThreadBeyondTheHighlightLimit() async throws {
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot(text)
+    let crowd = (0..<PassageLimits.marks).map {
+      PassageMark(id: "o\($0)", anchor: PassageAnchor(exact: "Intro."), open: true)
+    }
+    let addressed = PassageMark(id: "t1", anchor: PassageAnchor(exact: "Costs fall"), open: false)
+    let reader = await marked(script, crowd + [addressed])
+    script.answers[PassageScript.reveal] = NSNumber(value: true)
+    let unknown = await reader.reveal("t1")
+    XCTAssertFalse(unknown)
+    let shown = await reader.reveal("t1", anchor: PassageAnchor(exact: "Costs fall"))
+    XCTAssertTrue(shown)
+    let call = try XCTUnwrap(script.calls.last { $0.body == PassageScript.reveal })
+    let range = offsets("Costs fall", in: text)
+    XCTAssertEqual(call.arguments["start"] as? Int, range.lowerBound)
+    XCTAssertEqual(call.arguments["end"] as? Int, range.upperBound)
   }
 
   private func page(_ html: String) async -> (WKWebView, WebPassageScript) {

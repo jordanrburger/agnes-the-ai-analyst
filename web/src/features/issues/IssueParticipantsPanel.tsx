@@ -12,6 +12,7 @@ import {
   matchesAllTerms,
   type PersonOption,
 } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import { toast } from '../../patterns/toast'
 import type { issuesApi } from './api'
 import type {
@@ -49,7 +50,9 @@ function who(person: {
   email?: string | null
   user_id?: string | null
 }): string {
-  return person.name || person.email || person.user_id || 'Someone'
+  return person.user_id
+    ? personLabel({ id: person.user_id, name: person.name, email: person.email })
+    : person.name || person.email || 'Someone'
 }
 
 function byWhom(

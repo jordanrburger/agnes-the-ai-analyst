@@ -440,6 +440,11 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
+    "agent_flags": SweptFlag(
+        ("features", "agent_flags"),
+        (StatusProbe("analyst_a", "/api/v1/agent-flags", (404,), (200, 501)),),
+        surface_needs_on=("agent_profiles",),
+    ),
     "ai_settings_redesign": SweptFlag(("features", "ai_settings_redesign")),
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
