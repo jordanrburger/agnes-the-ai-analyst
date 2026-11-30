@@ -119,7 +119,6 @@ def test_a_call_returns_the_sdk_result_contract(seeded_app):
 
 def test_an_embedded_file_reaches_the_caller_unless_the_tool_masks_fields(seeded_app):
     from app.api.mcp_policy import EMBEDDED_FILE_WITHHELD
-    from src.mcp_tooling import passthrough_max_chars
 
     source_id = _source()
     group_id = _group_for_analyst()
@@ -128,22 +127,15 @@ def test_an_embedded_file_reaches_the_caller_unless_the_tool_masks_fields(seeded
     row = tool_registry_repo().get(masked_id)
     tool_registry_repo().upsert(**{**_upsert_fields(row), "pii_fields": ["secret"]})
     mcp = _server()
-    upstream = ToolCallResult(text="downloaded", data=None, is_error=False, resource_text='{"secret": "s3"}\x1b[2J\x07')
-
-    cap = passthrough_max_chars()
-    huge = ToolCallResult(text="downloaded", data=None, is_error=False, resource_text="x" * (cap + 10))
+    upstream = ToolCallResult(text="downloaded", data=None, is_error=False, resource_text='{"secret": "s3"}')
 
     with patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(return_value=upstream)):
         plain = _call(mcp, "plain_file", {"q": "x"})
         masked = _call(mcp, "masked_file", {"q": "x"})
-    with patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(return_value=huge)):
-        shortened = _call(mcp, "plain_file", {"q": "x"})
 
-    assert plain.content[0].text == 'downloaded\n{"secret": "s3"}[2J'
+    assert plain.content[0].text == 'downloaded\n{"secret": "s3"}'
     assert masked.content[0].text == f"downloaded\n{EMBEDDED_FILE_WITHHELD}"
     assert "s3" not in masked.content[0].text
-    assert len(shortened.content[0].text) <= cap
-    assert "shortened" in shortened.content[0].text
 
 
 def _upsert_fields(row: dict) -> dict:

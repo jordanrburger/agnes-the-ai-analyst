@@ -1169,6 +1169,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     text, _data = passthrough_text(
         result,
         tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
+        bounded=True,
     )
     log_safe(
         user_id=contributor_id,
