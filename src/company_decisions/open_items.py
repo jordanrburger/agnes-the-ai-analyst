@@ -299,8 +299,8 @@ def _conflicts(
             continue
         newer = _full(payload.get("statement") or proposal.get("statement"))
         subject = _short(payload.get("title") or current[0].get("title") or newer)
-        readings = [Reading("A", _full(current[0].get("statement")), "What company memory says now")]
-        readings.append(Reading("B", newer, "A newer statement"))
+        readings = [Reading("A", _full(current[0].get("statement")), "In the Brain now")]
+        readings.append(Reading("B", newer, "New statement"))
         text = f"{subject}. {newer}"
         terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
         current_people = frozenset().union(*(teachers.get(str(i["id"]), frozenset()) for i in current))
