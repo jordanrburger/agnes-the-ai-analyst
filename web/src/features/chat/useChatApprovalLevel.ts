@@ -9,7 +9,11 @@ import {
   approvalLevelOptionsWithin,
 } from '../me-profile/approvalLevelOptions'
 import { toast } from '../../patterns/toast'
-import { approvalHintFor, rememberApprovalHint } from '../agents-list/revealHints'
+import {
+  approvalHintFor,
+  forgetApprovalHint,
+  rememberApprovalHint,
+} from '../agents-list/revealHints'
 
 export interface ChatApprovalLevel {
   scope: 'default' | 'agent'
@@ -103,7 +107,10 @@ export function useChatApprovalLevel({
         const row = await unwrap(api.GET('/api/me/preferences/approval-level'))
         return remembered(hintKey, { effective: row.effective, override: null, limit: row.limit })
       } catch (error) {
-        if (switchedOff(error)) return null
+        if (switchedOff(error)) {
+          forgetApprovalHint(hintKey)
+          return null
+        }
         throw error
       }
     },

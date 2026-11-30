@@ -59,8 +59,23 @@ const adminModePaused = (): boolean => {
 const cardRef = (card: ConnectionCard) => card.source_id ?? `service:${card.name}`
 
 const rememberedCard = (card: ConnectionCard): ConnectionCard | null => {
-  const hint = cardHintFor(card.session_id, cardRef(card))
+  if (!card.source_id) return null
+  const hint = cardHintFor(card.session_id, card.source_id)
   return hint ? ({ ...card, ...hint } as ConnectionCard) : null
+}
+
+const rememberLive = (card: ConnectionCard, live: ConnectionCard) => {
+  if (!card.source_id) return
+  rememberCardHint(card.session_id, card.source_id, {
+    kind: live.kind,
+    source_id: live.source_id ?? null,
+    href: live.href ?? null,
+    oauth_setup_href: live.oauth_setup_href ?? null,
+    admin: live.admin ?? null,
+    attach: live.attach ?? null,
+    owner: live.owner ?? null,
+    redirect: live.redirect ?? null,
+  })
 }
 
 const liveCardQuery = (card: ConnectionCard, client: ChatConnectionsClient) => ({
@@ -69,16 +84,7 @@ const liveCardQuery = (card: ConnectionCard, client: ChatConnectionsClient) => (
     client
       .card(card.source_id ? { sourceId: card.source_id } : { service: card.name }, card.session_id)
       .then((live) => {
-        rememberCardHint(card.session_id, cardRef(card), {
-          kind: live.kind,
-          source_id: live.source_id ?? null,
-          href: live.href ?? null,
-          oauth_setup_href: live.oauth_setup_href ?? null,
-          admin: live.admin ?? null,
-          attach: live.attach ?? null,
-          owner: live.owner ?? null,
-          redirect: live.redirect ?? null,
-        })
+        rememberLive(card, live)
         return live
       }),
   initialData: rememberedCard(card) ?? card,
@@ -114,8 +120,9 @@ export const ConnectionOfferCard = ({
   const key = query.queryKey
   const live = useQuery(query)
   const current = live.data
+  const known = live.dataUpdatedAt > 0 || rememberedCard(card) !== null
   const browserDecides =
-    live.dataUpdatedAt === 0 &&
+    !known &&
     !live.isError &&
     live.failureCount === 0 &&
     ((card.kind === 'request_access' && !card.admin && viewerIsAdmin()) ||
@@ -152,6 +159,7 @@ export const ConnectionOfferCard = ({
       (next) => {
         setBusy(false)
         if (next) {
+          rememberLive(card, next)
           queryClient.setQueryData(key, next)
           afterwards?.(next)
         } else void live.refetch()
@@ -265,7 +273,7 @@ export const ConnectionOfferCard = ({
         <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
-      {current.kind === 'connect' && current.oauth_setup_href && live.dataUpdatedAt > 0 && (
+      {current.kind === 'connect' && current.oauth_setup_href && known && (
         <Note
           tone="neutral"
           actions={[{ label: 'Set up sign-in', href: current.oauth_setup_href, external: true }]}

@@ -114,6 +114,16 @@ function write<S extends Section>(section: S, entries: Record<string, Hints[S][s
   save(updated)
 }
 
+function forget<S extends Section>(section: S, key: string) {
+  const hints = load()
+  if (!hints || !Object.prototype.hasOwnProperty.call(hints[section], key)) return
+  const next = { ...hints[section] }
+  delete next[key]
+  const updated = { ...hints, [section]: next }
+  if (cache) cache = { owner: cache.owner, hints: updated }
+  save(updated)
+}
+
 export const scheduleHintFor = (agentId: string) => read('schedules', agentId)
 export const rememberScheduleHints = (hints: Record<string, ScheduleHint>) =>
   write('schedules', hints)
@@ -129,6 +139,7 @@ export const rememberComputerHint = (agentId: string, computerId: string | null)
 export const approvalHintFor = (key: string) => read('approval', key)
 export const rememberApprovalHint = (key: string, hint: ApprovalHint) =>
   write('approval', { [key]: hint })
+export const forgetApprovalHint = (key: string) => forget('approval', key)
 
 export const tailHintFor = (sessionId: string) => read('tails', sessionId)
 export const rememberTailHint = (sessionId: string, runAtEnd: boolean) =>
