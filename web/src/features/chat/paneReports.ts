@@ -29,7 +29,7 @@ export const shownSession = (input: ShownSessionInput): ShownSession | null => {
 
 const PAINT_FALLBACK_MS = 250
 
-const afterNextPaint = (run: () => void) => {
+export const afterNextPaint = (run: () => void) => {
   let done = false
   const once = () => {
     if (done) return

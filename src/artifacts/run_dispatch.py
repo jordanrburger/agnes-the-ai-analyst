@@ -61,10 +61,11 @@ def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
 
 
 def _tool_source(tool_id: str) -> dict[str, Any] | None:
+    from src import refresh_auth_cache
     from src.repositories import mcp_sources_repo, tool_registry_repo
 
-    tool = tool_registry_repo().get(tool_id)
-    return mcp_sources_repo().get(tool["source_id"]) if tool is not None else None
+    tool = refresh_auth_cache.tool(tool_registry_repo(), tool_id)
+    return refresh_auth_cache.mcp_source(mcp_sources_repo(), tool["source_id"]) if tool is not None else None
 
 
 def _utf8(text: str) -> int:

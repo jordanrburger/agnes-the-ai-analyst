@@ -633,7 +633,7 @@ const TOOL_COLUMNS: Column<MCPToolSummary>[] = [
         {!t.enabled && (
           <span title={DISABLED_TITLE}>
             {' '}
-            <StatusMark tone="stopped" label="Disabled" />
+            <StatusMark tone="unavailable" label="Disabled" quiet />
           </span>
         )}
       </>

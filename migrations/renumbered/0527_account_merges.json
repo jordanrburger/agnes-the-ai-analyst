@@ -164,7 +164,8 @@
     "0688_schedule_proposal_undo",
     "0689_workflow_human_task_parts",
     "0690_extraction_run_days",
-    "0691_source_modified_by"
+    "0691_source_modified_by",
+    "0692_session_claude_account"
   ],
-  "stamp": "0692_account_merges"
+  "stamp": "0693_account_merges"
 }

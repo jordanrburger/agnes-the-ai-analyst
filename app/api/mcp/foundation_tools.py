@@ -6252,7 +6252,7 @@ def register_foundation_tools(
 
         ``responsibilities`` is the full list (at most 10, each 1 to 300 characters) of what the agent answers for; it replaces the agent's list. ``capabilities`` is a list of ``{"name", "description"}`` (at most 10) added to the agent's Capabilities, or changing the description of one it holds. An agent proposes both with ``agent_responsibilities_propose`` and ``capability_propose``. Refusals: ``people_disabled``, ``capability_name_invalid``, ``capability_limit``.
 
-        In the person's own live turn the change is usually applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. Where the person chose to approve every change, or for a new or changed routine or a changed check, it may instead become a card (`status: pending`), so always read `status`. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). A refusal changes nothing; for an agent you just created it still exists, so say in one line what was not set and why. Runs without a prompt.
+        In the person's own live turn the change is usually applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. Where the person chose to approve every change, or for a new or changed routine or a changed check, it may instead become a card (`status: pending`), so always read `status`. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). A new schedule waits until the agent's connections work: `connections_not_ready` names the connections the person must sign in to or get access to first (`detail.connections`); call `connection_offer` for each in this turn and add the schedule again once they have. A refusal changes nothing; for an agent you just created it still exists, so say in one line what was not set and why. Runs without a prompt.
 
         Mirrors ``POST /api/v1/agent-settings-changes``.
         """
@@ -6309,6 +6309,17 @@ def register_foundation_tools(
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        if reason == "connections_not_ready":
+            return {
+                "status": "denied",
+                "reason": reason,
+                "detail": detail,
+                "next_step": "Now, in this turn, call connection_offer for each connection in detail.connections whose "
+                "needs is sign_in_or_access. For one whose needs is admin_turned_off, offer no card: an admin turned "
+                "it off, so say only an admin can turn it back on, or offer to remove it from the agent. The schedule "
+                "was not added: tell the person in one plain sentence that you add it once these work, and add it "
+                "with the same call after they do.",
+            }
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
 
     @tool(read_only=True)

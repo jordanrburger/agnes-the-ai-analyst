@@ -210,10 +210,11 @@ def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
     )
     from src.artifacts.mcp_fetch import passthrough_tool
     from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
+    from src import refresh_auth_cache
     from src.repositories import mcp_sources_repo
 
     ref = fetch.tool_ref
-    source = mcp_sources_repo().get_by_name(fetch.source)
+    source = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), fetch.source)
     tool = passthrough_tool(source, fetch.tool)
     if source is None or not source.get("enabled", True) or tool is None or not tool.get("enabled", True):
         raise _refused("input_unavailable", fetch, f"{ref} is not an enabled passthrough tool of an enabled MCP source")

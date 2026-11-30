@@ -26,6 +26,13 @@ export const landingApi = (api: ApiClient) => ({
         body: { seq },
       }),
     ),
+  markMainRead: (agentId: string, seq: number): Promise<unknown> =>
+    unwrap(
+      api.POST('/api/v1/agents/{agent_id}/conversation/read', {
+        params: { path: { agent_id: agentId } },
+        body: { seq },
+      }),
+    ),
   release: (chatId: string): Promise<unknown> =>
     unwrap(
       api.PUT('/api/chat/sessions/{chat_id}/archived', {

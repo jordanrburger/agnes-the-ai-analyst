@@ -85,6 +85,7 @@ import { callTarget } from './voiceAgent'
 import { agentPageMenu, openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF } from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
+  afterNextPaint,
   shownSession,
   useArtifactsReport,
   useHistoryPaintedReport,
@@ -117,6 +118,7 @@ import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
 import { usePickedConnections } from '../chat-connections/useConnectionEntry'
+import { returnedSignIn, signInMessage, takeSignIn } from '../chat-connections/signInReturn'
 import {
   dataAppTitle,
   httpHref,
@@ -163,7 +165,7 @@ import { DesignerLanding } from './DesignerLanding'
 import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
-import { sameOriginParent } from './railBridge'
+import { AGENT_CONVERSATIONS_UPDATED, reloadRail, sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
 import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
@@ -1239,6 +1241,22 @@ export const ChatPage = ({
       () => undefined,
     )
   }, [lifecycle, queryClient, topicView, active])
+  const mainReadOnOpen = useRef<string | null>(null)
+  useEffect(() => {
+    if (!active || mainReadOnOpen.current !== chatId) mainReadOnOpen.current = null
+    if (!active || !railRow || document.visibilityState !== 'visible') return
+    if (mainReadOnOpen.current === railRow.session_id) return
+    mainReadOnOpen.current = railRow.session_id
+    if (railRow.agent_post_seq <= railRow.read_seq) return
+    lifecycle.markMainRead(railRow.agent_id, railRow.agent_post_seq).then(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+        document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
+        reloadRail()
+      },
+      () => undefined,
+    )
+  }, [lifecycle, queryClient, railRow, active, chatId])
   const started =
     session.state.items.some(
       (item) =>
@@ -1327,15 +1345,37 @@ export const ChatPage = ({
     }),
     host?.onSession ?? null,
   )
-  useHistoryPaintedReport(
-    chatId,
+  const historyPainted =
     transcriptShown &&
-      runCards.settled &&
-      !approvalLevel.pending &&
-      connectionCardsLive &&
-      computersSettled,
-    host?.onHistoryPainted ?? null,
-  )
+    runCards.settled &&
+    !approvalLevel.pending &&
+    connectionCardsLive &&
+    computersSettled
+  useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
+  const signInBlocked = readOnly || paused || session.state.turnInFlight
+  const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
+  const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
+  signInLive.current = {
+    items: session.state.items,
+    blocked: signInBlocked,
+    send: session.send,
+  }
+  useEffect(() => {
+    if (!chatId || !signedInSource) return
+    let cancelSecond = () => {}
+    const cancelFirst = afterNextPaint(() => {
+      cancelSecond = afterNextPaint(() => {
+        const live = signInLive.current
+        if (live.blocked || !takeSignIn(chatId, signedInSource)) return
+        const text = signInMessage(live.items, chatId, signedInSource)
+        if (text) live.send(text)
+      })
+    })
+    return () => {
+      cancelFirst()
+      cancelSecond()
+    }
+  }, [chatId, signedInSource])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,

@@ -20,6 +20,7 @@ from src.artifacts.fetch_live import (
     UNAVAILABLE,
     Failure,
 )
+from src.refresh_auth_cache import refresh_scope
 from src.semantic import certified_query_inputs as query_inputs
 from src.semantic.certified_query import CertifiedQueryError
 from src.source_access import bq_references
@@ -116,9 +117,10 @@ def failure_of(exc: CertifiedQueryError, state: certified_entries.Current) -> Fa
 def _source_id(source: str | None) -> str | None:
     if source is None:
         return None
+    from src import refresh_auth_cache
     from src.repositories import mcp_sources_repo
 
-    row = mcp_sources_repo().get_by_name(source)
+    row = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source)
     return str(row["id"]) if row else None
 
 
@@ -347,7 +349,7 @@ def refresh(run: Run) -> dict[str, dict]:
     shown = {q.name: served(live, artifact, q, viewer, have[q.name]) for q in queries if q.name in have}
     due = [q for q in queries if due_at(live, artifact, have.get(q.name), shown.get(q.name), now) <= now]
     workers = min(len(due), live.viewer_query_workers())
-    with run_dispatch.shared_dispatch():
+    with refresh_scope(viewer), run_dispatch.shared_dispatch():
         if workers <= 1:
             ran = [_refresh_one(run, query) for query in due]
         else:
@@ -474,8 +476,8 @@ def _execute(run: Run, query: Any) -> tuple[dict, list[str] | None]:
     newer = certified_entries.moved(query, state.certification)
     if newer is not None:
         return run.lapsed(query, newer, bound), None
-    failure = fetch_live._without_memo(lambda: _gate(state, run.viewer))
-    if failure is None and fetch_live._without_memo(lambda: binding(state, user_id)) != bound:
+    failure = fetch_live.fresh(lambda: _gate(state, run.viewer))
+    if failure is None and fetch_live.fresh(lambda: binding(state, user_id)) != bound:
         failure = Failure(
             CHANGED,
             "binding_changed",
