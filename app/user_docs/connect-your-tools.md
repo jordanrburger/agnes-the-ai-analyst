@@ -216,13 +216,13 @@ Google account, connect yours once. See
   still exchange it until it expires, 24 hours after it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
   under **Personal access tokens** stops neither the exchange nor the
   "Agnes Cowork (bundle a1b2c3d4)" token. If a bundle leaked:
-  1. Stop the bundle: with one of your tokens, call
-     `GET /api/user/setup-tokens`, take the `id` that starts with `a1b2c3d4`
-     once its dashes are removed, and call
-     `DELETE /api/user/setup-tokens/<id>`. This also revokes the "Agnes
-     Cowork Setup (auto-generated)" token. If the bundle is not in the list,
-     it was already exchanged or has expired, which does not mean its tokens
-     are revoked.
+  1. In [API & CLI](/settings/api), under **Cowork setup bundles**, find the
+     bundle by its prefix and choose **Revoke** from its actions menu. In the CLI, run
+     `agnes auth token setup-bundle list`, then
+     `agnes auth token setup-bundle revoke <id>` with the full ID. Revoking
+     the bundle also revokes its "Agnes Cowork Setup (auto-generated)" token.
+     If the bundle is missing from the list, check **Personal access tokens**
+     for any tokens that still work.
   2. Under **Personal access tokens**, revoke the "Agnes Cowork Setup
      (auto-generated)" token and the "Agnes Cowork (bundle a1b2c3d4)"
      token, if there is one.
