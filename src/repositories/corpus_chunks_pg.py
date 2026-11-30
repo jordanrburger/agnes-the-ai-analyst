@@ -474,8 +474,6 @@ class CorpusChunksPgRepository:
         dim = BUILTIN_MODELS[keep_model][1]
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
-            if not conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM corpus_chunk_vectors)")).scalar():
-                return 0
             touched = list(
                 conn.execute(
                     sa.text(
@@ -489,7 +487,7 @@ class CorpusChunksPgRepository:
                 ).scalars()
             )
             removed = len(touched)
-            if removed < limit:
+            if removed < limit and dim != BUILTIN_MODELS[LEGACY_BUILTIN][1]:
                 cleared = list(
                     conn.execute(
                         sa.text(
