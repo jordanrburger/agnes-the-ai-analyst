@@ -21,7 +21,8 @@ from src.ingest import embeddings as local_embeddings
 from tests.remote import _corpus
 
 MODES = ("lexical-only", "minmax", "raw", "max", "floor0.3")
-RERANK_MODE = "minmax+rerank"
+RERANK_MODE = "raw+rerank"
+RERANK_FALLBACKS = collections.Counter()
 BULK_RUNS = ((4101, 50), (4303, 50), (5001, 50), (5002, 50), (5003, 50), (5004, 100), (5005, 150))
 
 
@@ -70,12 +71,16 @@ if RERANKER:
 
 def rerank_order(candidates: list[dict], order: list[int], query: str) -> list[int]:
     head, tail = order[: RERANKER.top_n], order[RERANKER.top_n :]
-    scores = search_models.rerank(
-        RERANKER,
-        query,
-        [candidates[j]["text"][: RERANKER.passage_chars] for j in head],
-        time.monotonic() + RERANKER.timeout_ms / 1000,
-    )
+    try:
+        scores = search_models.rerank(
+            RERANKER,
+            query,
+            [candidates[j]["text"][: RERANKER.passage_chars] for j in head],
+            time.monotonic() + RERANKER.timeout_ms / 1000,
+        )
+    except search_models.SearchModelError:
+        RERANK_FALLBACKS["queries"] += 1
+        return order
     ranked = sorted(range(len(head)), key=lambda i: (-scores[i], i))
     return [head[i] for i in ranked] + tail
 
@@ -163,6 +168,8 @@ def append_rows(path: Path, label: str, title: str, stats: dict) -> None:
 
 
 def report(title: str, stats: dict, rows: tuple[Path, str] | None = None) -> None:
+    if RERANKER:
+        print(f"re-ranker fell back to the fused order for {RERANK_FALLBACKS['queries']} queries so far")
     if rows is not None:
         append_rows(rows[0], rows[1], title, stats)
     print(f"\n## {title}")
