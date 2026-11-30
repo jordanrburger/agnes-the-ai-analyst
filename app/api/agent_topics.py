@@ -387,19 +387,17 @@ async def delete_agent_thread(
     user, thread, _agent = resolved
     if thread.agent_thread != TOPIC_THREAD:
         raise HTTPException(status_code=409, detail={"code": "main_conversation"})
-    repo = chat_message_repo()
     manager = getattr(request.app.state, "chat_manager", None)
-    if await asyncio.to_thread(lambda: turn_status(manager, repo, thread.id).in_flight):
+    if await asyncio.to_thread(lambda: turn_status(manager, chat_message_repo(), thread.id).in_flight):
         raise HTTPException(status_code=409, detail={"code": "turn_running"})
-    conversations = agent_conversation_repo()
-    if await asyncio.to_thread(conversations.topic_has_task, thread.id):
+    if await asyncio.to_thread(lambda: agent_conversation_repo().topic_has_task(thread.id)):
         raise HTTPException(status_code=409, detail={"code": "topic_has_task"})
     await asyncio.to_thread(fence_runs_before_teardown, [thread.id])
     torn_down, why = await _kill_quietly(request, thread.id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
     if not torn_down:
         raise _teardown_failed(why, operation="deleted")
     try:
-        deleted = await asyncio.to_thread(conversations.delete_topic, thread.id)
+        deleted = await asyncio.to_thread(lambda: agent_conversation_repo().delete_topic(thread.id))
     except TopicHasTask as exc:
         raise HTTPException(status_code=409, detail={"code": "topic_has_task"}) from exc
     if not deleted:
