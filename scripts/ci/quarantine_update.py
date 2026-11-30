@@ -147,7 +147,7 @@ def find_or_open_issue(repo: str, item: Proven, owner: str, dry_run: bool) -> in
             "--state",
             "open",
             "--search",
-            f'"{title}" in:title',
+            f"in:title {json.dumps(title)}",
             "--json",
             "number,title",
         )
