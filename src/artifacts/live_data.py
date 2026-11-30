@@ -1839,7 +1839,7 @@ class LiveDataService:
         if withheld is not None:
             return {**base, "state": "withheld", "reason": withheld}
         expires = _aware_iso(entry.get("expires_at"))
-        if expires is None or expires <= datetime.now(UTC):
+        if expires is None or expires <= datetime.now(UTC) or self.outlived(artifact, entry):
             return {**base, "state": "expired", "reason": "this result expired and is not recomputed"}
         return {
             **base,
@@ -2816,7 +2816,7 @@ class LiveDataService:
             if not result.get("rows") and not result.get("result_id") and result.get("refreshed_at") is None:
                 checked[name] = result_records.public_entry(result)
                 continue
-            if _expired(result):
+            if self.outlived(artifact, result):
                 continue
             if _earlier_day(result) and not self.keeps_last_good():
                 if result.get("error") and _attempted_today(result):
@@ -2892,6 +2892,13 @@ class LiveDataService:
         floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
         default = int(self.limits.get("default_refresh_interval_s", 3600) or 3600)
         return max(floor, int(artifact.get("refresh_min_interval_s") or default))
+
+    def outlived(self, artifact: dict, entry: dict) -> bool:
+        if _expired(entry):
+            return True
+        refreshed = _aware_iso(entry.get("refreshed_at"))
+        life = timedelta(seconds=self.viewer_retention_s(artifact))
+        return refreshed is not None and datetime.now(UTC) >= refreshed + life
 
     def keeps_last_good(self) -> bool:
         return int(self.limits.get("viewer_result_retention_s", VIEWER_RETENTION_DEFAULT_S) or 0) > 0

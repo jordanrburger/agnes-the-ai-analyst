@@ -327,6 +327,8 @@ def _serve_failure(live: Any, artifact: dict, query: Any, viewer: dict, entry: d
     failure = scoped_gate(query, certified_entries.current(query), viewer)
     if failure is not None:
         return failure
+    if live.outlived(artifact, entry):
+        return Failure(CHANGED, "expired", "these numbers expired before a refresh could replace them")
     denied = live._denial(query, viewer, entry)
     return Failure(CHANGED, "access_changed", denied) if denied is not None else None
 

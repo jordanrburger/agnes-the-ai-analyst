@@ -549,6 +549,18 @@ def test_with_retention_off_a_plain_result_lives_two_cadences_as_before(world):
     assert live.snapshot(ARTIFACT, "payroll", viewer=VIEWER) is None
 
 
+def test_lowering_retention_applies_to_kept_results_at_once(world):
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    live.limits["viewer_result_retention_s"] = 0
+
+    _elapse(world["cache"], 3700)
+    assert _rows(live) == [[100000]]
+    _elapse(world["cache"], 3600)
+    assert live.snapshot(ARTIFACT, "payroll", viewer=VIEWER) is None
+    assert live.next_allowed_at(ARTIFACT, VIEWER) is None
+
+
 def test_a_result_over_a_table_with_a_row_policy_keeps_two_cadences(world):
     world["policies"].revision["warehouse_report"] = "rev-1"
     live = world["build"]()
