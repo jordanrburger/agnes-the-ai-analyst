@@ -46,6 +46,7 @@ NUMERIC_TYPE = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DE
 
 
 LEADERS_TOP_N = 10
+LEADERS_MAX_ROWS = 50
 LEADERBOARD_COLUMNS = frozenset({"date", "email", "actor_type", "product", "total_tokens", "requests"})
 NO_AGNES_ACCOUNT = "Seat user without an Agnes account"
 OUTSIDE_CLAUDE_CODE = f"product IS DISTINCT FROM '{OTEL_PRODUCT}'"
@@ -195,23 +196,23 @@ def _leaderboard(
     if masked & LEADERBOARD_COLUMNS or not {"total_tokens", "requests"} <= numbers:
         return None
     measured = analytics.execute(
-        "SELECT lower(email), "
+        'SELECT coalesce(user_id, lower(email)), arg_max(lower(email), "date"), bool_or(lower(email) = $me), '
         f"coalesce(sum(total_tokens) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
         f"coalesce(sum(requests) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
         f"coalesce(sum(total_tokens) FILTER (WHERE NOT ({OUTSIDE_CLAUDE_CODE})), 0), "
-        f'count(DISTINCT "date") FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), sum(total_tokens), sum(requests) '
+        f'count(DISTINCT "date") FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), sum(total_tokens), sum(requests), '
+        "count(product) "
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
-        {**bound, "since": params["since"]},
+        {**bound, "since": params["since"], "me": params["me"]},
     ).fetchall()
     if measured and (
-        all(tokens is None for *_, tokens, _ in measured) or all(requests is None for *_, requests in measured)
+        all(row[7] is None for row in measured)
+        or all(row[8] is None for row in measured)
+        or not any(row[9] for row in measured)
     ):
         return None
-    people = [row[:5] for row in measured]
-    if people and all(email == params["me"] for email, *_ in people):
+    if measured and all(row[2] for row in measured):
         return None
-    if not people:
-        return {"rows": [], "top_count": 0, "teams": []}
     try:
         all_users = users_repo().list_all()
         teams, no_team = leaderboard_teams(all_users)
@@ -223,17 +224,22 @@ def _leaderboard(
     rows = [
         {
             "email": email,
+            "is_me": bool(mine),
             "user": user_by_email.get(email),
             "tokens": int(tokens),
             "requests": int(requests),
             "claude_code_tokens": int(claude_code or 0),
             "active_days": int(days),
         }
-        for email, tokens, requests, claude_code, days in people
+        for _, email, mine, tokens, requests, claude_code, days, *_ in measured
+        if tokens or requests
     ]
+    if not rows:
+        return {"rows": [], "top_count": 0, "teams": []}
     ordered = ranked(rows, key=lambda row: (row["tokens"], row["requests"], row["active_days"]))
-    top = [row for row in ordered if row["rank"] <= LEADERS_TOP_N]
-    mine = next((row for row in ordered if row["email"] == params["me"] and row["rank"] > LEADERS_TOP_N), None)
+    top = [row for row in ordered if row["rank"] <= LEADERS_TOP_N][:LEADERS_MAX_ROWS]
+    shown = {id(row) for row in top}
+    mine_row = next((row for row in ordered if row["is_me"] and id(row) not in shown), None)
 
     def payload(row: dict) -> dict:
         person = row["user"]
@@ -246,7 +252,7 @@ def _leaderboard(
             "requests": row["requests"],
             "claude_code_tokens": row["claude_code_tokens"],
             "active_days": row["active_days"],
-            "is_me": row["email"] == params["me"],
+            "is_me": row["is_me"],
         }
 
     by_user_id = {row["user"]["id"]: row for row in rows if row["user"]}
@@ -268,7 +274,7 @@ def _leaderboard(
         )
     seat_teams.sort(key=lambda team: (-team["tokens"], team["display_name"]))
     return {
-        "rows": [payload(row) for row in top] + ([payload(mine)] if mine else []),
+        "rows": [payload(row) for row in top] + ([payload(mine_row)] if mine_row else []),
         "top_count": len(top),
         "teams": seat_teams,
     }

@@ -212,6 +212,7 @@ const leaderColumns: Column<Leader>[] = [
   {
     id: 'person',
     header: 'Person',
+    col: { width: '36%' },
     cell: (row) => (
       <LeaderboardPerson name={row.display_name} team={row.team_label} isMe={row.is_me} />
     ),
@@ -236,13 +237,12 @@ const seatTeamColumns: Column<SeatTeam>[] = [
   {
     id: 'team',
     header: 'Team',
+    col: { width: '40%' },
     cell: (team) => (
-      <div>
-        <strong>{team.display_name}</strong>
-        <div className="tw:text-sm tw:text-muted-foreground">
-          {`${pluralize(team.seat_users, 'seat user', 'seat users')}`}
-        </div>
-      </div>
+      <ResourceName
+        title={team.display_name}
+        meta={pluralize(team.seat_users, 'seat user', 'seat users')}
+      />
     ),
   },
   {
@@ -294,7 +294,7 @@ function boardSections(usage: Usage, board: Board, days: number): DetailSection[
           />
         </>
       ),
-      footer: `Claude Code is shown for reference and left out of the ranking, because session telemetry counts it in the leaderboard above.${onBoard ? '' : ' You are not on this board: it lists the seat users with usage in this period.'}`,
+      footer: `Claude Code is shown for reference and left out of the ranking, because session telemetry counts it in the leaderboard above.${onBoard ? '' : ' You are not on this board: it lists the seat users with usage outside Claude Code in this period.'}`,
     },
     {
       id: 'claude-enterprise-teams',

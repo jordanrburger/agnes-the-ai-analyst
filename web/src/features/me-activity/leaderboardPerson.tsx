@@ -1,5 +1,6 @@
 import { Badge } from '@keboola/design'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
+import { ResourceName } from '../../patterns/ResourceName'
 
 export function LeaderboardPerson({
   name,
@@ -11,15 +12,11 @@ export function LeaderboardPerson({
   isMe: boolean
 }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-3">
-      <PersonAvatar aria-hidden user={{ name, email: undefined }} size={32} />
-      <div>
-        <div className="tw:flex tw:items-center tw:gap-2">
-          <strong>{name}</strong>
-          {isMe ? <Badge color="blue-inverse">You</Badge> : null}
-        </div>
-        <div className="tw:text-sm tw:text-muted-foreground">{team}</div>
-      </div>
-    </div>
+    <ResourceName
+      mark={<PersonAvatar aria-hidden user={{ name, email: undefined }} size={32} />}
+      title={name}
+      badge={isMe ? <Badge color="blue-inverse">You</Badge> : undefined}
+      meta={team}
+    />
   )
 }

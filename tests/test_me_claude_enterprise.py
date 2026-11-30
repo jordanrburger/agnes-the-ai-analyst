@@ -139,8 +139,8 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     board = everyone["leaderboard"]
     assert [
         (r["rank"], r["display_name"], r["tokens"], r["claude_code_tokens"], r["is_me"]) for r in board["rows"]
-    ] == [(1, "Analyst", 10, 500, True), (2, NO_AGNES_ACCOUNT, 7, 0, False), (3, NO_AGNES_ACCOUNT, 0, 40, False)]
-    assert board["top_count"] == 3
+    ] == [(1, "Analyst", 10, 500, True), (2, NO_AGNES_ACCOUNT, 7, 0, False)]
+    assert board["top_count"] == 2
 
     listed = ", ".join(
         f"CAST(NULL AS BIGINT) AS {metric}" if metric == "cowork_sessions" else metric for metric in ENGAGEMENT_METRICS

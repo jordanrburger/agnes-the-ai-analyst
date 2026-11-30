@@ -470,6 +470,7 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
   {
     id: 'person',
     header: 'Person',
+    col: { width: '36%' },
     cell: (row) => (
       <LeaderboardPerson name={row.display_name} team={row.team_label} isMe={row.is_me} />
     ),
