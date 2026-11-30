@@ -217,15 +217,16 @@ const leaderColumns: Column<Leader>[] = [
   {
     id: 'tokens',
     header: 'Tokens outside Claude Code',
-    cell: (row) => <strong>{formatNumber(row.tokens)}</strong>,
+    cell: (row) => (
+      <div>
+        <strong>{formatNumber(row.tokens)}</strong>
+        <div className="tw:text-sm tw:text-muted-foreground">
+          {`Claude Code ${formatNumber(row.claude_code_tokens)}`}
+        </div>
+      </div>
+    ),
   },
   { id: 'requests', header: 'Requests', cell: (row) => formatNumber(row.requests) },
-  {
-    id: 'claude_code',
-    header: 'Claude Code tokens (reference)',
-    compact: 'hide',
-    cell: (row) => formatNumber(row.claude_code_tokens),
-  },
   { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
 ]
 
