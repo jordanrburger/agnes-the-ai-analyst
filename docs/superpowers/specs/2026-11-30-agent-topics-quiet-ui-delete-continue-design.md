@@ -32,17 +32,37 @@ context.
   rename, mark done and reopen (`PATCH /api/v1/agent-threads/{session_id}`),
   mark read. Open-topic limit per person and agent, 20 by default.
 - CLI `agnes chat topic new|rename|close|reopen|read`, `agnes chat topics`.
-- Web entry points, all visible whether or not the person uses topics:
-  a **+** "New topic with <agent>" action on every agent row in the rail,
-  which opens an inline title field (`web/src/chrome/history/RailAgents.tsx`),
-  and a **Done topics** link under it shown unconditionally; a `TopicTree`
-  with **New topic** under the open agent on `/agents`
+- Web entry points in the code: a **+** "New topic with <agent>" action on
+  every agent row of the rail's Agents section, which opens an inline title
+  field (`web/src/chrome/history/RailAgents.tsx`), and a **Done topics** link
+  under it shown unconditionally; a `TopicTree` with **New topic** under the
+  open agent in the classic `/agents` list
   (`web/src/features/agents-list/TopicTree.tsx`, which opens the title dialog
   of `startTopic`). Inside an open topic the header ⋯ has **Rename topic** and
   **Mark done** (`web/src/features/chat/ChatPage.tsx`); a done topic shows
-  "This topic is done" with **Reopen**. `app/user_docs/agent-topics.md` still
-  describes a conversation switcher under the agent's name with **New
-  topic…**; no such component exists in `web/src`, so that paragraph is stale.
+  "This topic is done" with **Reopen**.
+- **What production shows: no way into topics at all.** Production runs the
+  `simple_agents_list` switch, whose `SimpleAgentsList` renders no
+  `TopicTree`, and its rail has no Agents section. The header ⋯ of an agent's
+  main conversation reads Copy transcript, Share…, Edit agent, Save as
+  template…, Duplicate, Delete… (checked in the browser, 2026-11-30). A topic
+  can be opened only from the CLI or when the agent posts into one.
+- **Conversation history** (`web/src/features/chat/ConversationHistory.tsx`):
+  a History icon in the conversation header, shown only when there is more
+  than the current conversation, lists the current conversation, earlier web
+  conversations with the agent (read only, with **Back to current**) and
+  questions asked from data apps (`GET /api/chat/agents/{agent_ref}/conversations`).
+  It lists no topics.
+- `app/user_docs/agent-topics.md` still describes a conversation switcher
+  under the agent's name with **New topic…**; no such component exists in
+  `web/src`, so that paragraph is stale.
+- **Earlier attempt at branching.** The hackathon branch built **Open in
+  topic** (`POST /api/v1/agent-threads/{session_id}/continue-in-topic`, switch
+  `agent_message_actions`), which seeded a new topic with the quoted message
+  and the six messages before it, on the legacy chat page. Its port to `main`
+  (draft PR #5735) was closed without merging; the Linear ticket TEAG-964
+  ("Hackathon → prod: agent topics as tasks…") is still *Needs decision* and
+  also proposes archive, recap and recall for topics.
 - No delete. `hard_delete_session` (`src/repositories/chat_sessions_pg.py`)
   deletes only rows with `agent_thread IS NULL`, and
   `DELETE /api/chat/sessions/{chat_id}/permanent` refuses agent threads
@@ -113,26 +133,40 @@ agent's context to messages before it, like `/clear` does today
 person loses the thread they were in, which is the opposite of the request.
 
 A keeps one conversation self-contained and needs no change to the runtimes,
-so it is the one to build.
+so it is the one to build. The hackathon's **Open in topic** was A with a
+cut: it copied the quoted message and the six before it. A copies the whole
+conversation up to the answer, because the restore path already bounds what
+the agent reads (the newest 24,000 characters as context, the rest as a file
+it can open), so a cut adds a rule without saving anything.
 
 ## Design
 
 ### 1. Quiet entry point (G1, G2)
 
-- Rail: remove the per-agent **+** action and its inline title field. An
-  agent row shows its topics (indented, as today), together with the **Done
-  topics** link, only when the person has at least one open topic with that
-  agent. Someone whose topics with an agent are all done finds them on
-  `/agents` (next point). This needs no new field from the server: the rail
-  already knows the open topics.
-- `/agents` list: `TopicTree` renders only when the person has at least one
-  topic (open or done) with the agent (it already loads both lists), and loses
-  its **New topic** button.
-- Conversation header ⋯, main conversation and every topic: **New topic…**
-  opens the existing title dialog (`startTopic`). In an open topic, the ⋯ menu
-  reads **New topic…**, **Rename topic…**, **Mark done**, then **Delete
-  topic…** last after a separator. In a done topic, it reads **New topic…**
-  and **Delete topic…** (Reopen stays on the "This topic is done" notice).
+The design targets what production runs: the simple Agents list and the
+conversation header. Nothing is added to the list or the rail.
+
+- **Create:** the conversation header ⋯, in the main conversation and in every
+  topic, gets **New topic…** as its first item, which opens the existing title
+  dialog (`startTopic`) and then opens the new topic.
+- **Find and switch:** the **Conversation history** menu lists, under
+  Current, the person's open topics with that agent (title, unread dot), then
+  a **Done topics** entry when there is at least one, then the earlier
+  conversations as today. Picking a topic opens it in place, like picking an
+  earlier conversation. Because the History icon already hides itself when
+  there is nothing but the current conversation, someone who has never used
+  topics sees no change.
+- **In a topic:** the header title is the topic's title, and the ⋯ menu reads
+  **New topic…**, **Rename topic…**, **Mark done**, the agent's items, then
+  **Delete topic…** last after a separator. In a done topic it reads **New
+  topic…** and **Delete topic…** (Reopen stays on the "This topic is done"
+  notice). **Back to main conversation** sits where **Back to current** sits
+  for an earlier conversation.
+- **Unread:** an unread post in a topic shows on the agent's row as the
+  unread mark the row already has; the History icon carries the same dot.
+- The classic list's `TopicTree` and the rail's Agents section keep working
+  for instances that run without `simple_agents_list`, minus their always-on
+  **New topic** / **+** buttons, so every instance has one way in.
 - The limit message keeps today's wording, which takes the number from the
   server's `topic_limit_reached` answer and never hard-codes it; **Continue
   from here** uses the same message.
@@ -272,8 +306,11 @@ so it is the one to build.
 - The Brain reads copies as context but never captures from them.
 - Continue allowed from a done topic too (it reads like reopening history
   without reopening the topic).
-- A person whose topics with an agent are all done finds them on `/agents`,
-  not in the rail.
+- Topics are listed in the existing **Conversation history** menu, not in the
+  Agents list or the rail; that menu is the Agents page owner's component, so
+  the change is agreed with them before it is built.
+- **Continue from here** over the hackathon's "Open in topic": the action is
+  about where the conversation goes on from, not about a topic.
 
 ## Left to the builder
 
