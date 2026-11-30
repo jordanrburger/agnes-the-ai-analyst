@@ -1470,6 +1470,9 @@ tr.is-expired,
 }
 
 .form-page__choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   font-weight: 400;
 }
 

@@ -36,6 +36,10 @@ interface FormData {
   active: Decision[]
 }
 
+function isStaleConflict(request: DecisionRequest): boolean {
+  return request.origin === 'memory_conflict' && !request.conflict
+}
+
 function optional(value: unknown): string | null {
   const trimmed = String(value ?? '').trim()
   return trimmed === '' ? null : trimmed
@@ -214,7 +218,7 @@ function DecideRequestRoute() {
       review_by: '',
     },
     submitLabel: 'Decide',
-    submitDisabled: !data.request.can_decide || data.request.origin === 'memory_conflict',
+    submitDisabled: !data.request.can_decide,
     submitConfirm: (values) =>
       values.mode === LINK
         ? {
@@ -241,6 +245,13 @@ function DecideRequestRoute() {
       query={query}
       header={(data) => {
         const sides = conflictSides(data.request)
+        if (!sides && isStaleConflict(data.request)) {
+          return {
+            eyebrow: 'Contradiction in the Brain',
+            title: data.request.question,
+            back: { href: requestPath(data.request.id), label: 'The request' },
+          }
+        }
         return sides
           ? {
               eyebrow: 'Contradiction in the Brain',
@@ -257,10 +268,10 @@ function DecideRequestRoute() {
             }
       }}
       notes={(data) =>
-        data.request.origin === 'memory_conflict' && !conflictSides(data.request) ? (
+        isStaleConflict(data.request) && data.request.status === 'open' ? (
           <Note tone="warn">
-            What the Brain held for this contradiction has changed since it was asked, so it can no
-            longer be settled here. Go back to the request and reload it.
+            This contradiction can no longer be settled here: the statement in the Brain was retired
+            or changed, or it no longer reaches everyone. An admin settles it in memory review.
           </Note>
         ) : (
           !data.request.can_decide && (
@@ -272,7 +283,8 @@ function DecideRequestRoute() {
       }
       sections={(data) => {
         const sides = conflictSides(data.request)
-        return [sides ? conflictSection(data, sides) : section(data)]
+        if (sides) return [conflictSection(data, sides)]
+        return isStaleConflict(data.request) ? [] : [section(data)]
       }}
       loading="Loading the request"
       failed={

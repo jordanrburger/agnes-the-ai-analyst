@@ -99865,10 +99865,12 @@
       },
       "MemoryConflictSideOut": {
         "properties": {
-          "also_contradicts": {
-            "default": 0,
-            "title": "Also Contradicts",
-            "type": "integer"
+          "also": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Also",
+            "type": "array"
           },
           "choice": {
             "enum": [

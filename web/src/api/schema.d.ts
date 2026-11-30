@@ -43041,7 +43041,7 @@ export interface components {
             subject: string;
         };
         MemoryConflictSideOut: {
-            also_contradicts: number;
+            also?: string[];
             choice: "new" | "current";
             item_id?: string | null;
             label: string;

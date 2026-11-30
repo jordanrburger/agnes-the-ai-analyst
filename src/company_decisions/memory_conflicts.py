@@ -114,7 +114,8 @@ def _names(user_ids: Sequence[str]) -> list[str]:
     return [str(info[i].get("name") or "A colleague") for i in user_ids if i in info]
 
 
-def _brain_url(item_id: str, viewer: Any) -> str:
+def _brain_url(item_id: str, viewer: Any) -> str | None:
+    from app.instance_config import get_knowledge_enabled
     from src.brain_pages.sync import enabled, page_url_for_item
 
     try:
@@ -124,7 +125,7 @@ def _brain_url(item_id: str, viewer: Any) -> str:
                 return found
     except Exception:
         logger.warning("decision request: Brain page link for item %s unavailable", item_id, exc_info=True)
-    return f"/knowledge/memory?sel={item_id}"
+    return f"/knowledge/memory?sel={item_id}" if get_knowledge_enabled() else None
 
 
 def _when(value: Any) -> str | None:
@@ -132,27 +133,22 @@ def _when(value: Any) -> str | None:
 
 
 def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
-    from src.corporate_memory.conflict_owner import contradicted_item_ids
+    from src.repositories import memory_items_repo
+    from src.repositories.decision_requests_pg import ORIGIN_MEMORY_CONFLICT, OPEN
     from src.corporate_memory.scope import MemoryReader
-    from src.repositories import improvement_proposals_repo, memory_items_repo
-    from src.repositories.decision_requests_pg import ORIGIN_MEMORY_CONFLICT
 
-    if request.get("origin") != ORIGIN_MEMORY_CONFLICT or not request.get("origin_ref"):
+    if request.get("origin") != ORIGIN_MEMORY_CONFLICT or request.get("status") != OPEN:
         return None
-    reader = MemoryReader.organisation()
-    proposal = improvement_proposals_repo().get(request["origin_ref"], reader=reader)
-    if proposal is None:
+    try:
+        proposal, items, target = _settleable(request)
+    except DecisionError:
         return None
-    items_repo = memory_items_repo()
-    target_id = str(proposal.get("target_id") or next(iter(contradicted_item_ids(proposal)), ""))
-    target = items_repo.get(target_id, reader=reader) if target_id else None
-    if target is None:
-        return None
+    target_id = str(target["id"])
     payload = proposal.get("payload") or {}
     authors = [str(proposal["created_by"])] if proposal.get("created_by") else []
     authors += [str(p) for p in payload.get("evidence_people") or proposal.get("evidence_people") or [] if p]
-    teachers = sorted(items_repo.teachers([target_id], reader=reader).get(target_id, frozenset()))
-    others = len([i for i in contradicted_item_ids(proposal) if i != target_id])
+    teachers = memory_items_repo().teachers([target_id], reader=MemoryReader.organisation())
+    others = [i for i in items if str(i["id"]) != target_id and i.get("status") == "active"]
     subject = _clip(target.get("title") or proposal.get("subject") or request.get("question"), 300)
     return {
         "subject": subject,
@@ -161,11 +157,11 @@ def sides(request: dict[str, Any], viewer: Any) -> dict[str, Any] | None:
             "choice": CHOICE_CURRENT,
             "label": CURRENT_LABEL,
             "statement": str(target.get("statement") or ""),
-            "said_by": _names(teachers),
+            "said_by": _names(sorted(teachers.get(target_id, frozenset()))),
             "said_at": _when(target.get("updated_at") or target.get("created_at")),
             "item_id": target_id,
             "url": _brain_url(target_id, viewer),
-            "also_contradicts": others,
+            "also": [_clip(i.get("statement"), 1000) for i in others[:MAX_ITEM_READINGS]],
         },
         "new": {
             "choice": CHOICE_NEW,
@@ -286,22 +282,30 @@ def check_choice(request: dict[str, Any], choice: str | None) -> None:
         raise DecisionError("memory_conflict_choice_required", 422)
 
 
-def chosen_statement(request: dict[str, Any], choice: str) -> tuple[str, str]:
+def _settleable(
+    request: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     from src.corporate_memory.conflict_owner import contradicted_item_ids, organisation_wide
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo, memory_items_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
-    proposal = improvement_proposals_repo().get(request["origin_ref"], reader=MemoryReader.organisation())
+    proposal = improvement_proposals_repo().get(request.get("origin_ref") or "", reader=MemoryReader.organisation())
     if proposal is None or proposal.get("status") not in OPEN_STATUSES:
         raise DecisionError("memory_conflict_proposal_not_open", 409)
     items_repo = memory_items_repo()
-    items = [items_repo.get(i, reader=MemoryReader.organisation()) for i in contradicted_item_ids(proposal)]
+    found = (items_repo.get(i, reader=MemoryReader.organisation()) for i in contradicted_item_ids(proposal))
+    items = [i for i in found if i is not None]
     target = items_repo.get(proposal.get("target_id") or "", reader=MemoryReader.organisation())
     if target is None or target.get("status") != "active":
         raise DecisionError("memory_conflict_target_not_active", 409)
-    if not organisation_wide(proposal, [*(i for i in items if i is not None), target]):
+    if not organisation_wide(proposal, [*items, target]):
         raise DecisionError("memory_conflict_not_organisation_wide", 409)
+    return proposal, items, target
+
+
+def chosen_statement(request: dict[str, Any], choice: str) -> tuple[str, str]:
+    proposal, _items, target = _settleable(request)
     chosen = (proposal.get("payload") or {}).get("statement") if choice == CHOICE_NEW else target.get("statement")
     statement = str(chosen or "")
     if not statement.strip():

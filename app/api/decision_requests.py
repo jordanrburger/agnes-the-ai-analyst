@@ -102,7 +102,7 @@ class MemoryConflictSideOut(BaseModel):
     said_at: str | None
     item_id: str | None = None
     url: str | None = None
-    also_contradicts: int = 0
+    also: list[str] = Field(default_factory=list)
 
 
 class MemoryConflictOut(BaseModel):

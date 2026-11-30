@@ -1,7 +1,6 @@
 import type { components } from '../../api/schema'
 import { AppLink, Timestamp } from '../../patterns'
 import type { ChoiceOption } from '../../patterns/FormPage'
-import { pluralize } from '../../patterns/pluralize'
 import type { DecisionRequest } from './requests'
 
 export type ConflictSides = components['schemas']['MemoryConflictOut']
@@ -36,11 +35,6 @@ function Source({ side }: { side: ConflictSide }) {
       </span>,
     )
   }
-  if (side.also_contradicts) {
-    parts.push(
-      <span key="more">Also keeps {pluralize(side.also_contradicts, 'more statement')}</span>,
-    )
-  }
   if (side.url) {
     parts.push(
       <AppLink key="url" href={side.url} external={/^https?:/.test(side.url)}>
@@ -55,7 +49,17 @@ export function conflictOptions(sides: ConflictSides): ChoiceOption[] {
   return [sides.current, sides.new].map((side) => ({
     value: side.choice,
     label: label(side),
-    body: side.statement,
+    body:
+      side.choice === 'current' && side.also && side.also.length > 0 ? (
+        <>
+          <span>{side.statement}</span>
+          {side.also.map((statement, index) => (
+            <span key={index}>Also in the Brain: {statement}</span>
+          ))}
+        </>
+      ) : (
+        side.statement
+      ),
     meta: <Source side={side} />,
   }))
 }
