@@ -144,7 +144,7 @@ def test_a_config_patch_touching_a_protected_key_is_refused_whole(admin_change_w
     from app.instance_config import get_value
 
     _allow_everything(admin_change_world)
-    refused = _save_config(admin_change_world, {"features": {"chat_admin_writes": False, "news": True}})
+    refused = _save_config(admin_change_world, {"features": {"news": True}, "chat": {"broker_admin_reads": False}})
     assert refused.status_code == 403 and "cannot be done from a chat" in refused.text
     assert get_value("features", "news") is not True
 
@@ -165,9 +165,7 @@ def _attempt(world, case: str):
     from src.repositories import agents_repo, chat_session_repo
 
     headers = world.chat_headers()
-    if case == "switch_off":
-        world.overrides["chat_admin_writes"] = False
-    elif case == "same_origin_on":
+    if case == "same_origin_on":
         world.overrides["data_apps_allow_same_origin"] = True
     elif case == "non_admin":
         session = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB)
@@ -194,7 +192,7 @@ def _attempt(world, case: str):
     return world.client.post(HOLD_PATH, headers=headers, json=HOLD_BODY)
 
 
-@pytest.mark.parametrize("case", ["switch_off", "same_origin_on", "non_admin", "scoped_agent"])
+@pytest.mark.parametrize("case", ["same_origin_on", "non_admin", "scoped_agent"])
 def test_not_eligible_keeps_todays_refusal_and_records_nothing(admin_change_world, case):
     assert _attempt(admin_change_world, case).status_code == 403
     assert chat_admin_changes_repo().count_pending(user_id="admin1") == 0

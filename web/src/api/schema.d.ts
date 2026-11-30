@@ -17663,6 +17663,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/preferences/admin-tools/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get"];
+        put: operations["set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/preferences/approval-level": {
         parameters: {
             query?: never;
@@ -29535,6 +29551,15 @@ export interface components {
             trust?: string | null;
             unit_path?: string[] | null;
             unit_source?: ("agent" | "parent" | "owner" | "agent_led") | null;
+        };
+        AgentAdminTools: {
+            agent_id: string;
+            available: boolean;
+            enabled: boolean;
+            reason?: string | null;
+        };
+        AgentAdminToolsUpdate: {
+            enabled: boolean;
         };
         AgentApprovalLevel: {
             agent_id: string;
@@ -115840,6 +115865,96 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAdminTools"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_admin_tools_api_me_preferences_admin_tools_agents__agent_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAdminToolsUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAdminTools"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
