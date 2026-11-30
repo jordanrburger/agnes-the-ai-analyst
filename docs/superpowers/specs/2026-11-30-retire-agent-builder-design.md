@@ -1,0 +1,264 @@
+# Retire the agent builder: agents are made in chat, set up in the panel
+
+Date: 2026-11-30 · Status: proposal, approach and template rule decided, awaiting approval
+
+## Intent
+
+People find the agent builder (`/agents/build`) confusing: a page with its own
+chat with a "builder", about twenty settings sections, a Preview conversation,
+drafts and **Mark ready**. Making an agent should be as simple as telling
+your Agnes what you want. Changing an agent afterwards must stay possible
+and visible: every setting the builder offers today keeps a home where its
+owner can see and change it.
+
+## What exists today (verified in the code, 2026-11-30)
+
+- **The builder** is the route `web/src/routes/agents/build.tsx` on
+  `BuilderShell`. Its UI lives in `web/src/features/agent-builder/` (about
+  9,400 lines), with `app/api/agent_builder.py` (the builder conversation)
+  and `app/api/agent_builder_page.py` on the server, the MCP tool
+  `agent_builder_propose`, and a builder chat profile in `app/chat/profiles.py`.
+  `app/api/builder_core.py` and the `BuilderShell` pattern are shared with the
+  skill, data-package, MCP-source, semantic-model and studio builders, so they
+  stay.
+- **Making an agent in chat** already works (switch `agent_chat_setup`,
+  `app/user_docs/creating-agents-from-chat.md`). The agent is created at once,
+  is ready, opens with its own setup questions, and has Undo for 24 hours.
+- **Changing an agent in chat** already covers everything the builder can set
+  (`agent_settings_update`, `app/api/agent_settings_fields.py`), with Undo and
+  approval cards for changes that let the agent do more.
+- **The agent panel** (switch `agent_panel`,
+  `web/src/features/agent-panel-compact/`) is the right column beside an
+  agent's chat. Its cards are About (What I do, instructions and Asks before,
+  all editable in place), Works with (with **Add** for a connection),
+  Activity, In progress, Outputs, Schedule (Run now, Pause, Delete; adding and
+  editing a schedule still opens the builder), Spending, Place and
+  Responsibilities.
+- **New agent without the builder** exists in the simple agents list (switch
+  `simple_agents_list`): **+** asks only for a name (`NewAgentDialog`) and
+  opens the agent's chat.
+- **Ways into the builder** (each must get a new target):
+  1. **+** on Agents → template gallery, **Build it**, **Start blank**
+     (`NewAgentGallery`, `AgentsWelcome`, `templateModel.ts`).
+  2. **Edit agent** in the agent's **More actions** (`chat/agentPage.ts`,
+     `agents-list/AgentDetail.tsx`).
+  3. **Edit agent** in the panel's About card and **Settings** in the panel
+     header (`AboutCard.tsx`, `agent-panel/PanelBody.tsx`,
+     `builder_path` in `app/api/agent_panel.py`).
+  4. Schedule **Edit**, **Add one**, **Manage schedules**
+     (`CompactAgentPanel.tsx`, `AgentDetail.tsx`).
+  5. "Make an agent from this answer" in chat (`chat/answerHandoff.ts`).
+  6. **Duplicate** and **Save as template** follow-ups
+     (`routes/agents/index.tsx`), the share dialog
+     (`share-dialog/ShareDialog.tsx`), and the "Copy: …" link a chat
+     duplicate reveals (`agent_settings_fields.py`).
+  7. Deep links with `?open=…&section=…` from notices and docs
+     (`routeGate.ts`, redirect `agents_builder`).
+
+## How other platforms do it (research, 2026-11-30)
+
+- **Grok Bot**: **New Bot** asks only for a name and picture; the job goes in
+  the first message. Clicking the bot's name in its chat opens its details.
+  Approval rules are account-wide; there is no model picker.
+- **Notion custom agents**: each agent is a page with **Chat / Activity /
+  Settings** tabs; Settings holds instructions, triggers, tools and model.
+- **Microsoft Agent Builder**: **Describe** (chat) and **Configure** (form) stay
+  in sync; you can keep refining by talking.
+- **ChatGPT GPTs and Gemini Gems**, the classic builder pages, are being
+  retired or folded into other products.
+- Anti-pattern seen: settings reachable only through chat cannot be
+  inspected (Grok Bots cannot show their own review rules). Hence the
+  visible settings surface below.
+
+## Goals
+
+- Making an agent never shows a builder: a name (and optionally what it
+  should do), then the agent's own chat.
+- Everything an owner changes often is editable in the agent panel without
+  leaving the chat.
+- Every other setting the builder has today is on one plain **Advanced
+  settings** page, reachable from the panel and from the agent's menu.
+- Old links to `/agents/build` keep working.
+
+## Non-goals
+
+- Sharing agents: unchanged (the share dialog stays as it is).
+- The CLI and MCP surfaces for agents: unchanged, except removing
+  `agent_builder_propose`.
+- The other builders (skills, data packages, MCP sources, semantic models,
+  studio) and `BuilderShell` itself.
+- The macOS app: its parity row `agents.builder` is updated in a follow-up
+  through the macOS parity process.
+- Changing what any setting does, who may change it, or which changes need an
+  approval card.
+
+## Anti-goals
+
+- A setting the builder has today that no surface shows any more.
+- A second, smaller builder: the Advanced settings page has no chat, no
+  Preview and no drafts.
+- Settings reachable only by talking to the agent.
+
+## Approaches considered
+
+- **A. Everything in the panel.** A gear switches the panel into a wider
+  settings mode. Never leaves the chat, but the large sections (allowed
+  actions, triggers, spending: 450–760 lines each today) do not fit a narrow
+  column.
+- **B. A Settings tab beside the agent's chat** (Notion-style) holding every
+  setting as one form. Simple and roomy, but every small change takes you
+  away from the conversation.
+- **C. Panel for the frequent settings, Advanced settings page for the rest.**
+  **Chosen** by Zdeněk on 2026-11-30: quick edits stay beside the chat, the
+  heavy sections get a full page, and the page reuses today's section
+  components.
+
+## Design
+
+### 1. Making an agent
+
+- **+** on Agents opens `NewAgentDialog` for everyone, not only in the
+  simple list. It gets a second, optional field, **What should it do?**.
+  **Create** makes a ready agent (name and role from the dialog) and opens
+  its chat; with the role given, `agent_chat_setup` skips the "what should
+  it do" question, as it already does when the job is known.
+- The dialog has a quiet link **Start from a template** that opens the
+  existing template gallery. **Use template** creates the agent and opens its
+  chat (no builder); the template's suggested data, connections and schedule
+  arrive there as approval cards (see Decided). **Build it** and **Start
+  blank** are removed.
+- "Make an agent from this answer" opens the same dialog with **What should
+  it do?** filled in from the answer.
+- **Duplicate** opens the copy's chat; the "Copy: …" link points there too.
+- Asking Agnes in chat ("create an agent that …") is unchanged and is the
+  path the help text and empty state point to first.
+
+### 2. The agent panel (frequent settings)
+
+The panel keeps its cards. Changes:
+
+| Card | Becomes editable in place |
+|---|---|
+| **About** | Name (today only via **Rename** in the list), What I do, instructions, Asks before. **Edit agent** becomes **Advanced settings** |
+| **Works with** | **Add** and remove for data, files and memory, plugins and skills, besides connections (today's ingredient picker, `IngredientPicker`, in the panel width) |
+| **Schedule** | **Add schedule** and **Edit** open the schedule editor in the panel (cadence with `CadenceEditor`, prompt, on/off) instead of the builder |
+| **Spending** | Unchanged (shows the mandate; changing it is on the Advanced page) |
+
+The in-place editing above goes into `CompactAgentPanel` (the panel beside an
+agent's chat on Agents). The older chat side pane (`agent-panel/PanelBody.tsx`)
+gets no new editing: its **Settings** button becomes **Advanced settings** and
+its Schedules tab links to the Schedules section of that page. *(My call: the
+lasting conversation lives on Agents, so one panel carries the editing.)*
+
+### 3. Advanced settings page
+
+- A `FormPage` route, for example
+  `/agents/settings?open=<agent id>&section=<section>` (the exact path is
+  the builder's call; keeping `open` and `section` makes the old deep links a
+  plain rewrite).
+- Who may open it, and who sees it read-only, is exactly who may open the
+  builder today: the owner, an admin for the system-owned agents
+  `may_manage_agent` allows, and read-only for anyone the builder showed
+  read-only. Nobody gains or loses access.
+- It reuses today's section components where they fit, without the builder
+  conversation, Preview or **Save draft / Mark ready**. Sections that already
+  save themselves (autonomy, schedules, triggers, credentials and the like)
+  keep doing so. The fields the builder saved together through
+  `PUT /agents/{id}` (name, role, instructions, tone, greeting, data,
+  plugins, connections, surfaces) save each change on its own as the panel
+  already does (`useSettingsSave`: on blur or pick, with **Undo**). Approval
+  cards for changes that let the agent do more are unchanged. *(My call:
+  one save model across panel and page, no unsaved-changes state.)*
+- Sections, in this order: **About** (who the agent reaches, today's builder
+  About view `AboutReach`), **Identity** (tone, greeting, address read-only,
+  instructions from an artifact, instruction history, and **Your standing
+  instructions** where that switch is on), **Data & resources**
+  and **Capabilities** (the full lists), **Schedules** (full list),
+  **Approvals** (my approval level, unattended tools, shared approvals),
+  **Allowed actions**, **Triggers**, **Execution** (runtime, answer review,
+  run limits, internet access, computer), **Credentials**, **Team channels**,
+  **Voice**, **Surfaces**, **Spending**, **Boundaries** (model, monthly token
+  cap, daily limit) and **Runs**. A section the instance has switched off is
+  not shown, as today.
+- The page header carries the agent's lifecycle actions: **Pause / Resume**,
+  **Duplicate**, **Save as template**, **Delete…**.
+
+### 4. Drafts and the address
+
+- New agents are created **ready**, as chat-created agents already are, so
+  their address (slug) is fixed at creation from the name.
+- Existing draft agents stay drafts. The Advanced settings page shows a note
+  "This agent is a draft" with **Mark ready**; nothing else about drafts is
+  shown.
+
+### 5. Old links
+
+`/agents/build?open=<id>[&section=…]` redirects to the Advanced settings page
+with the same parameters; `?new=1` and `?template=…` redirect to Agents with
+the new-agent dialog or the template open. The route record
+`web/pages/agents.build.json` becomes a redirect.
+
+### 6. Removed
+
+- The builder route and its shell hook, the builder conversation
+  (`app/api/agent_builder.py`), its page endpoint, the builder chat profile,
+  the MCP tool `agent_builder_propose` and the Preview pane.
+- Section components move from `features/agent-builder/` to the Advanced
+  settings feature folder; whatever only the builder used is deleted.
+
+### 7. Rollout
+
+- One rollout switch, for example `agent_builder_retired` (starts off, with
+  its issue and date), covers sections 1–5. Off: today's behaviour. On: the
+  new flow and the redirects.
+- It does not depend on the other agent switches, which are all off by
+  default: `NewAgentDialog` is used whether or not `simple_agents_list` is on;
+  creating from **+** already posts the setup questions through
+  `POST /api/v1/agents` without `agent_chat_setup`; and where `agent_panel`
+  is off, the Advanced settings page holds every setting (the panel only adds
+  quicker edits). So deleting the builder leaves no instance without a
+  settings surface. *(My call.)*
+- First PR: the new dialog, panel editing, Advanced settings page and
+  redirects behind the switch. Turn it on at Keboola dev, then Keboola prod,
+  then other instances.
+- Second PR, after it has run on prod: delete the builder (section 6) and the
+  switch. The split is justified because the deletion depends on the first
+  PR being verified in production.
+
+### 8. Documentation and coupled surfaces
+
+Same PR as the change: `app/user_docs/agents.md` (**Building an agent**
+rewritten as **Creating and setting up an agent**), `agent-panel.md`,
+`creating-agents-from-chat.md`, the web guide skill
+(`agnes-web-guide/references/user-pages.md`), `GLOSSARY.md` (agent panel
+entry, builder references), `docs/agents.md`, the C4 model (builder core
+description), and a changelog fragment.
+
+## Decided
+
+- **Approach C** (panel + Advanced settings), Zdeněk, 2026-11-30.
+- **Templates propose, they do not apply** (option A), Zdeněk, 2026-11-30.
+  **Use template** creates the agent with the template's content only (role,
+  instructions, tone, greeting). In its first message the agent proposes the
+  template's suggested data, connections and schedule as the same approval
+  cards a chat change uses (**Apply change** / **Decline**). Preset
+  application for built-in templates (`apply_template_presets` in
+  `app/api/agents_admin.py`, `app/agent_templates/__init__.py`) is not used on
+  this path; no built-in template carries presets today. Rejected: applying
+  everything at once, because the agent would gain access and a token-spending
+  schedule nobody looked at.
+
+## Left to the builder
+
+- The exact path of the Advanced settings page.
+- How the panel shows the ingredient picker and schedule editor at its width
+  (inline expand or a small dialog), within the pattern catalogue.
+- Which section components need small changes to work outside
+  `BuilderShell`.
+
+## Success looks like
+
+- A new user makes an agent from Agents or from chat without seeing a builder.
+- Every setting the builder had is visible and changeable either in the panel
+  or on Advanced settings (checked against the section list above).
+- Every old link lands on the right agent and section.
