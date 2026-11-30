@@ -1290,6 +1290,13 @@ class LiveDataService:
             with refresh_scope(viewer):
                 entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy, publish)
             ran = {query.name: entry for query, entry in zip(queries, entries, strict=True) if entry is not None}
+            skipped = [query.name for query, entry in zip(queries, entries, strict=True) if entry is None]
+            for name in skipped:
+                kept = previous.get(name)
+                if isinstance(kept, dict):
+                    ran[name] = kept
+                    if kept.get("result_id"):
+                        published[name] = str(kept["result_id"])
             with _viewer_cache_reachable():
                 inputs = (
                     refreshing.result()
@@ -1334,6 +1341,7 @@ class LiveDataService:
                 inputs=inputs,
                 catalog_due=catalog_due,
                 published=published,
+                complete=not skipped,
             )
         finally:
             if batch is not None:
@@ -1357,6 +1365,7 @@ class LiveDataService:
         inputs: dict[str, dict],
         catalog_due: bool = True,
         published: dict[str, str] | None = None,
+        complete: bool = True,
     ) -> Callable[[], dict]:
         results = {query.name: ran[query.name] for query in manifest.queries if query.name in ran}
         kept = {
@@ -1407,9 +1416,13 @@ class LiveDataService:
                 held = {str(entry["result_id"]) for entry in ahead.values() if entry.get("result_id")}
                 results = {**retain(conn, results=results, protected=held), **ahead}
                 catalog = {name: _catalog_entry(entry) for name, entry in results.items()}
-                payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": catalog}
-                if ahead:
-                    payload["progressive_attempt"] = later
+                payload = {
+                    "refreshed_at": attempt if complete else prior_refreshed_at,
+                    "enforcement_mode": enforcement_mode,
+                    "results": catalog,
+                }
+                if ahead or not complete:
+                    payload["progressive_attempt"] = later if ahead else attempt
                 self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
             fetched = batch.commit(conn, finished) if batch is not None else {}
         current = (self._valid_viewer_catalog(artifact, newer) if catalog_newer else None) or {}

@@ -963,7 +963,7 @@ def test_a_refused_viewer_filtered_result_stays_for_the_credential_that_ran_it(s
     assert live.cache.kv_get(_entry_key("run-1")) is not None
 
 
-def _progressive(client, stack, monkeypatch) -> dict:
+def _progressive(client, stack, monkeypatch, *, warm: bool = False) -> dict:
     import threading
     import time
     from types import SimpleNamespace
@@ -983,15 +983,21 @@ def _progressive(client, stack, monkeypatch) -> dict:
     _decide(stack, number, "approve")
     second = threading.Event()
     called: list[tuple[str, int]] = []
+    blocks = {"at": 2}
 
     def run(sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None):
         called.append((next(q["name"] for q in queries if q["sql"].split(" AS")[0] in sql), threading.get_ident()))
-        if len(called) == 2:
+        if len(called) == blocks["at"]:
             second.wait(10)
         return FakeResult(rows=[[len(called)]])
 
     monkeypatch.setattr(stack["runner"], "run", run)
     token = _page_token(stack, number)
+    if warm:
+        monkeypatch.setattr(stack["live"], "_interval", lambda artifact: 0)
+        blocks["at"] = 6
+        assert client.post(f"/p/{share}/data/refresh", headers=token).status_code == 200
+    first = len(called) + 1
     started = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
     assert started.status_code == 202, started.text
     poll = f"/p/{share}/data/refresh/{started.json()['run_id']}"
@@ -999,8 +1005,8 @@ def _progressive(client, stack, monkeypatch) -> dict:
     body = client.get(poll, headers=token).json()
     while body["completed"] != ["q0"] and time.monotonic() < deadline:
         body = client.get(poll, headers=token).json()
-    assert body["status"] == "running" and body["snapshots"]["q0"]["rows"] == [[1]]
-    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
+    assert body["status"] == "running" and body["snapshots"]["q0"]["rows"] == [[first]]
+    assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[first]]
     now[0] += runs.LEASE_S + 1
     return {
         "runs": runs,
@@ -1035,6 +1041,18 @@ def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_r
     assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
     skipped = client.get(f"/p/{share}/data/q2", headers=token)
     assert (skipped.status_code, skipped.json()["error"]) == (409, "refresh_required")
+
+
+def test_a_stopped_refresh_of_a_warm_report_keeps_the_numbers_it_did_not_reach(client, stack, monkeypatch):
+    world = _progressive(client, stack, monkeypatch, warm=True)
+    share, token = world["share"], world["token"]
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    names = ("q0", "q1", "q2", "q3")
+    rows = {name: client.get(f"/p/{share}/data/{name}", headers=token).json()["rows"] for name in names}
+    assert rows == {"q0": [[5]], "q1": [[6]], "q2": [[3]], "q3": [[4]]}
+    stamps = {q["name"]: q["refreshed_at"] for q in client.get(f"/p/{share}/data", headers=token).json()["queries"]}
+    assert stamps["q2"] < stamps["q0"]
 
 
 def test_a_reopened_report_runs_the_queries_an_abandoned_refresh_left_out(client, stack, monkeypatch):

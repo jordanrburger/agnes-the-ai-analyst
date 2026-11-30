@@ -649,6 +649,9 @@
           if (pending.length > 1) {
             pending[0].then(function (first) {
               if (settled || self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
+              self._waitingKey = null;
+              self._shownKey = key;
+              self._shownSelection = requested;
               draw(self, [first].concat(pending.slice(1).map(function () { return PENDING_RESULT; })));
             });
           }

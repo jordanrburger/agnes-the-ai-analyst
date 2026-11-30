@@ -44,7 +44,8 @@ const fetch = async (url, init) => {
   const key = init.method + ' ' + path;
   calls.push({key, query: query || null, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials});
   await new Promise(r => setImmediate(r));   // stay async, like the network
-  const [status, body] = answer(key);
+  let [status, body] = answer(key);
+  if (status === 'defer') { [status, body] = await body; }
   if (status === 'network') { throw new TypeError('Failed to fetch'); }
   return {ok: status >= 200 && status < 300, status, json: async () => body};
 };
@@ -363,6 +364,67 @@ const scenarios = {
     await settle();
     return {before, during, plain: tile(plain), reads: count('GET /b'), warm: tile(warm), valueBeforeTarget,
       warmReads: [warmBefore, count('GET /c')], progressive: calls.filter(c => c.key === 'POST /refresh').map(c => c.query)};
+  },
+
+  async a_late_read_never_replaces_a_delivered_entry() {
+    let release = null;
+    const deferred = new Promise(resolve => { release = resolve; });
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    routes = {
+      'GET /': [MANIFEST],
+      'GET /a': [['defer', deferred]],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [[200, {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+        snapshots: {a: {columns: ['v'], rows: [['new']]}}}], [200, {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}}]],
+    };
+    const Agnes = load();
+    await settle();
+    let early = null;
+    let listened = null;
+    Agnes.data('a').then(r => { early = r.rows; });
+    await settle();
+    Agnes.onData((freshness, reason) => {
+      if (reason === 'progress') { Agnes.data('a').then(r => { listened = r.rows; }); }
+    });
+    Agnes.refresh();
+    await settle();
+    await runNext();
+    await settle();
+    release([200, {columns: ['v'], rows: [['old']]}]);
+    await settle();
+    const later = (await Agnes.data('a')).rows;
+    return {early, listened, later, reads: count('GET /a')};
+  },
+
+  async kpi_value_outlasts_the_still_running_timer() {
+    routes = {
+      'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
+        {name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]},
+        {name: 'd', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'POST /a/runs': [[200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]]}]],
+      'POST /d/runs': [[202, {run_key: 'k2', status: 'running', name: 'd', max_wait_s: 3660}]],
+      'GET /d/runs/k2': [[202, {run_key: 'k2', status: 'running'}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.setAttribute('target-query', 'd');
+    kpi.setAttribute('target-value', 'value');
+    kpi.connectedCallback();
+    kpi.applyRange({last_days: 90});
+    await settle();
+    const tile = el => {
+      let found = null;
+      (function walk(n) { if (String(n.className || '').split(' ').includes('agnes-value')) { found = n.text; } (n.children || []).forEach(walk); })(el);
+      return found;
+    };
+    const start = clock;
+    const shown = tile(kpi);
+    let guard = 0;
+    while (clock - start < 16000 && guard++ < 200 && await runNext()) { }
+    return {shown, after: tile(kpi), elapsed: clock - start};
   },
 
   async announce_refetches_only_changed_data() {
@@ -706,6 +768,12 @@ def test_parallel_cold_panels_share_one_refresh():
     assert selective["during"] == selective["before"] and selective["reads"] == 1
     assert (selective["plain"], selective["warm"], selective["valueBeforeTarget"]) == ("2", "3", "2")
     assert selective["warmReads"] == [1, 1] and selective["progressive"] == ["progressive=1"]
+
+    late = _run("a_late_read_never_replaces_a_delivered_entry")
+    assert (late["early"], late["listened"], late["later"], late["reads"]) == ([["old"]], [["new"]], [["new"]], 1)
+
+    kept = _run("kpi_value_outlasts_the_still_running_timer")
+    assert kept["shown"] == kept["after"] == "42" and kept["elapsed"] >= 15000
 
     progressive = _run("progressive_refresh_delivers_each_entry")
     assert progressive["afterFirst"] == ["a"]

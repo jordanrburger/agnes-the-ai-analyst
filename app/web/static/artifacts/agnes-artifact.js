@@ -60,6 +60,7 @@
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
   var rowReads = Object.create(null);
+  var entryGeneration = Object.create(null);
   var cacheGeneration = 0;
   var seeded = emptySeed();
   var seedTimer = null;
@@ -800,6 +801,10 @@
     return { promise: readRows(name), at: 0 };
   }
 
+  function generationOf(name) {
+    return cacheGeneration + ":" + (entryGeneration[name] || 0);
+  }
+
   function notYetRun() {
     var error = helperError("refresh_required", "this query has not been run for you yet");
     error.status = 409;
@@ -814,6 +819,7 @@
       var name = names[i];
       if (typeof name !== "string" || pass.done[name]) { continue; }
       pass.done[name] = true;
+      entryGeneration[name] = (entryGeneration[name] || 0) + 1;
       delete cache[name];
       delete rowReads[name];
       fresh.push(name);
@@ -970,6 +976,7 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
+      var generation = generationOf(name);
       var read = readOnce(name);
       var at = read.at;
       return read.promise
@@ -985,6 +992,7 @@
               seedWaiters.push(waiter);
             }
             return Promise.race([woken, refreshed]).then(function () {
+              generation = generationOf(name);
               var again = waiter.seed ? seedRead(waiter.seed, name) : readOnce(name);
               at = again.at;
               return again.promise;
@@ -996,8 +1004,10 @@
         .then(function (body) {
           var late = refusedSince(epoch);
           if (late) { throw late; }
-          cache[name] = body;
-          fetchedAt[name] = at || Date.now();
+          if (generationOf(name) === generation) {
+            cache[name] = body;
+            fetchedAt[name] = at || Date.now();
+          }
           return body;
         });
     },
