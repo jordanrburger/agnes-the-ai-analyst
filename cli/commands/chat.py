@@ -2819,7 +2819,11 @@ def chat_topic_delete(
 @topic_app.command("continue")
 def chat_topic_continue(
     session_id: str = typer.Argument(..., help="The main conversation or topic to continue from"),
-    through_turn: str = typer.Option(..., "--through-turn", help="The turn whose answer the new topic continues from"),
+    through_turn: str = typer.Option(
+        ...,
+        "--through-turn",
+        help="The turn whose answer the new topic continues from; list them with `agnes chat transcript <id> --turns`",
+    ),
     title: str | None = typer.Option(
         None, "--title", help="Topic title; without one it is named from its first question"
     ),
@@ -3667,10 +3671,27 @@ def render_transcript(
 _TRANSCRIPT_PAGE_SIZE = 200
 
 
+def _answered_turns(messages: list[dict]) -> list[tuple[str, str]]:
+    questions: dict[str, str] = {}
+    answered: list[str] = []
+    for message in messages:
+        turn_id = message.get("turn_id")
+        if not turn_id:
+            continue
+        if message.get("role") == "user" and turn_id not in questions:
+            questions[turn_id] = (str(message.get("content") or "").strip().splitlines() or [""])[0][:80]
+        elif message.get("role") == "assistant" and turn_id not in answered:
+            answered.append(turn_id)
+    return [(turn_id, questions.get(turn_id, "")) for turn_id in answered]
+
+
 @chat_app.command("transcript", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_transcript(
     chat_id: str = typer.Argument(..., help="Conversation id (see `agnes chat sessions`)"),
     as_json: bool = typer.Option(False, "--json", help="Emit the raw message list instead of markdown"),
+    turns: bool = typer.Option(
+        False, "--turns", help="List each finished answer's turn id and question, for `agnes chat topic continue`"
+    ),
 ) -> None:
     """The whole thread, in the web's Copy transcript markdown layout.
 
@@ -3693,7 +3714,7 @@ def chat_transcript(
     message, and is `null` from a server that does not report it.
     """
     title = UNTITLED_CHAT_LABEL
-    if not as_json:
+    if not as_json and not turns:
         try:
             session_row = _find_session_row(chat_id)
         except (V2ClientError, AuthError) as exc:
@@ -3725,6 +3746,10 @@ def chat_transcript(
             break
     if as_json:
         typer.echo(json.dumps({"messages": messages, "agent_post_seq": agent_post_seq}, indent=2, default=str))
+        return
+    if turns:
+        for turn_id, question in _answered_turns(messages):
+            typer.echo(f"{turn_id}  {question}")
         return
     exported_at = datetime.now(UTC).isoformat()
     typer.echo(render_transcript(messages, title=title, chat_id=chat_id, exported_at=exported_at), nl=False)

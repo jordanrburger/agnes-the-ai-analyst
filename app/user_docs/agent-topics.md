@@ -51,6 +51,7 @@ The copied messages cost nothing: they carry no tokens or spend, and they are no
 ```bash
 agnes chat topic new revenue-analyst
 agnes chat topic new revenue-analyst "Q3 close"
+agnes chat transcript <session id> --turns
 agnes chat topic continue <session id> --through-turn <turn id>
 agnes chat topic delete <topic id>
 agnes chat topics revenue-analyst
