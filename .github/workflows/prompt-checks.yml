@@ -84,6 +84,7 @@ jobs:
           enable-cache: true
 
       - name: Install Python dependencies
+        id: deps
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Render every branch of the analyst prompt template
@@ -92,13 +93,13 @@ jobs:
           python -m scripts.ci.prompt_checks render | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Commands the prompts name have an MCP counterpart
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           python -m pytest tests/test_instruction_surface_parity.py -q -p no:cacheprovider
 
       - name: Report the analyst prompt size
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
