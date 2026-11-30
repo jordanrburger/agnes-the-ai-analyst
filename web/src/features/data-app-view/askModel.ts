@@ -1,6 +1,7 @@
 import type { AskContext } from '../../patterns/askContext'
 import type { DecisionCard } from '../chat/model'
 import { ROOT_TAB } from './model'
+import { splitAskContext } from '../chat/askContextBlock'
 
 export interface AskTab {
   id: string
@@ -35,7 +36,6 @@ export function askTabId(tab: AskTab | null): string | null {
   return tab && tab.id !== ROOT_TAB ? tab.id : null
 }
 
-/** The page Agnes may name: the one it loaded, until the person may have moved. */
 export function askedTab(tab: AskTab | null, pageKnown: boolean): AskTab | null {
   return pageKnown ? tab : null
 }
@@ -89,14 +89,12 @@ export function askAvailability({
 
 export type Waiting = 'question' | 'approval' | null
 
-/** What a card in this conversation is waiting on, if anything. */
 export function waitingOn(cards: readonly DecisionCard[]): Waiting {
   const open = cards.filter((card) => card.decision === null)
   if (open.some((card) => card.kind === 'question')) return 'question'
   return open.length > 0 ? 'approval' : null
 }
 
-/** Typed text answers a waiting single question, the way "Something else" does. */
 export function typedAnswer(
   cards: readonly DecisionCard[],
   text: string,
@@ -106,12 +104,24 @@ export function typedAnswer(
   return { requestId: card.requestId, answers: { [card.questions[0]!.question]: text.trim() } }
 }
 
+export function canTypeAnswer(cards: readonly DecisionCard[]): boolean {
+  return typedAnswer(cards, '-') !== null
+}
+
 export const WAITING_PLACEHOLDER: Record<Exclude<Waiting, null>, string> = {
   question: 'Answer the question above, or type your own answer…',
   approval: 'Agnes is waiting for your OK above…',
 }
 
-/** Three first questions for an empty conversation, from the app's own pages. */
+export const QUESTIONS_PLACEHOLDER = 'Answer the questions above…'
+
+export function lastAsked(questions: readonly string[]): string | null {
+  const last = questions.at(-1)
+  if (!last) return null
+  const asked = (splitAskContext(last)?.question ?? last).trim()
+  return asked ? asked : null
+}
+
 export function starterQuestions(appName: string, tabs: readonly AskTab[]): string[] {
   const pages = tabs.filter((tab) => tab.id !== ROOT_TAB).slice(0, 2)
   return [

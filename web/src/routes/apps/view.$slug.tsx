@@ -53,9 +53,12 @@ import {
   askAvailability,
   askedTab,
   starterQuestions,
+  canTypeAnswer,
+  lastAsked,
   typedAnswer,
   waitingOn,
 } from '../../features/data-app-view/askModel'
+import { lastUserText } from '../../features/chat/transcriptReducer'
 import {
   ROOT_TAB,
   FRAME_THEME_TYPE,
@@ -217,6 +220,8 @@ function DataAppViewRoute() {
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
   const askWaitingOn = waitingOn(Object.values(ask.session.state.decisions))
+  const askTypeable = canTypeAnswer(Object.values(ask.session.state.decisions))
+  const askAgainText = lastAsked(lastUserText(ask.session.state))
   const askWaiting = Object.values(ask.session.state.decisions).some(
     (card) => card.decision === null,
   )
@@ -602,8 +607,9 @@ function DataAppViewRoute() {
             availability={availability}
             value={ask.value}
             onChange={ask.setValue}
-            busy={ask.session.state.turnInFlight && askWaitingOn !== 'question'}
+            busy={ask.session.state.turnInFlight && !askTypeable}
             waiting={askWaitingOn}
+            typeable={askTypeable}
             onStop={ask.session.stop}
             responder={panel === ASK_PANEL && ask.started ? responderName : null}
             context={askContext}
@@ -636,6 +642,8 @@ function DataAppViewRoute() {
             agentId={ask.agentId}
             chats={chats}
             moreInChats={hasOlderAskChats(askSessions.data)}
+            historyFailed={askSessions.isError}
+            onRetryHistory={() => void askSessions.refetch()}
             onSelect={(id, agent) => {
               ask.openChat(id, agent)
               focusLater(() => composer.current)
@@ -646,7 +654,7 @@ function DataAppViewRoute() {
               composer.current?.focus()
             }}
             onSend={submit}
-            onAskAgain={lastQuestion ? () => submit(lastQuestion) : null}
+            onAskAgain={askAgainText ? () => submit(askAgainText) : null}
             unavailable={availability.enabled ? null : availability.reason}
             onNew={() => {
               ask.openChat(null)
@@ -705,6 +713,7 @@ function DataAppViewRoute() {
             <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
               <div
                 className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
+                inert={narrow && panel === ASK_PANEL}
                 style={{
                   flex:
                     panel !== ASK_PANEL ? '1 1 0%' : narrow ? '0 0 0%' : `${100 - dockShare} 1 0%`,

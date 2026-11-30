@@ -11,11 +11,6 @@ import type { ChatSession } from '../chat/useChatSession'
 
 const NO_ERRORED_PANES: ReadonlySet<string> = new Set()
 
-/**
- * The conversation under an open app, drawn by the full chat's Transcript so
- * an answer looks and behaves the same here as on the chat page: paragraphs,
- * "Ask next", copy, rate and retry, approval and question cards.
- */
 export function AppAskThread({
   session,
   client,

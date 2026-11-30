@@ -8,14 +8,6 @@ function frameHasFocus(): boolean {
   return focused instanceof HTMLIFrameElement && focused.matches(CANVAS_FRAME)
 }
 
-/**
- * Whether Agnes still knows which page of the app the person sees.
- *
- * Agnes knows the page it loaded (`frameKey` changes on every load it
- * makes). Once the person works inside the app frame, or an agent command
- * runs there, the app may have moved and most apps don't say where, so the
- * page is unknown until Agnes loads one again.
- */
 export function usePageKnown(frameKey: string, watching: boolean) {
   const [known, setKnown] = useState(true)
   const key = useRef(frameKey)

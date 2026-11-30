@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from 'react'
 
-/** Where the floating window sits, as its distance from the app area's bottom-right corner. */
 export interface FloatPlace {
   right: number
   bottom: number
@@ -67,7 +66,6 @@ function savePlace(place: FloatPlace): void {
   }
 }
 
-/** Keep the window fully inside the app area. */
 export function clampPlace(
   place: FloatPlace,
   area: { width: number; height: number },
@@ -88,11 +86,6 @@ const MOVES: Record<string, [number, number]> = {
   ArrowDown: [0, -KEY_STEP],
 }
 
-/**
- * Ask as a window over the app: the app keeps its full size, the person
- * drags the window (or moves it with the arrow keys on its grab bar) off
- * what they are reading, and minimises it to a small pill in the same spot.
- */
 export function FloatingAsk({
   area,
   expanded,

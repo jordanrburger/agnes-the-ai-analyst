@@ -8,6 +8,8 @@ import {
   askedTab,
   askPlaceholder,
   askTabId,
+  canTypeAnswer,
+  lastAsked,
   starterQuestions,
   typedAnswer,
   waitingOn,
@@ -119,6 +121,30 @@ describe('waiting cards', () => {
     })
     expect(typedAnswer([approval], 'yes')).toBeNull()
     expect(typedAnswer([question], '  ')).toBeNull()
+  })
+
+  it('offers typing only to a card with one question', () => {
+    const several = {
+      ...question,
+      questions: [
+        { question: 'Which department?', multiSelect: false, options: [] },
+        { question: 'Which period?', multiSelect: false, options: [] },
+      ],
+    } as unknown as DecisionCard
+    expect(canTypeAnswer([question])).toBe(true)
+    expect(canTypeAnswer([several])).toBe(false)
+    expect(typedAnswer([several], 'Finance')).toBeNull()
+  })
+})
+
+describe('lastAsked', () => {
+  it('asks again the last question of the shown conversation, without its page line', () => {
+    const context = appAskContext('finance', 'Finance Overview', { id: 'cash', label: 'Cash' })
+    expect(lastAsked(['Revenue?', withAskContext('Why is cash down?', context)])).toBe(
+      'Why is cash down?',
+    )
+    expect(lastAsked(['Plain question'])).toBe('Plain question')
+    expect(lastAsked([])).toBeNull()
   })
 })
 

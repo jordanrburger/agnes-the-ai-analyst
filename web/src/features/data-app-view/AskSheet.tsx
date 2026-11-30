@@ -4,10 +4,10 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   PanelBottom,
   PictureInPicture2,
   Plus,
+  RotateCw,
   Sparkles,
   X,
 } from 'lucide-react'
@@ -15,7 +15,7 @@ import { forwardRef, type ReactNode } from 'react'
 import { chatColumn } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
-import { formatRelative } from '../../patterns/timeFormat'
+import { formatTimestamp } from '../../patterns/timeFormat'
 import { StatusMark } from '../../patterns/StatusMark'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
@@ -34,6 +34,8 @@ export interface AskSheetProps {
   agentId: string | null
   chats: AskChat[]
   moreInChats: boolean
+  historyFailed?: boolean
+  onRetryHistory?: () => void
   onSelect: (id: string, agentId: string | null) => void
   onArchive: (chat: AskChat) => void
   onNew: () => void
@@ -50,11 +52,6 @@ export interface AskSheetProps {
   footer: ReactNode
 }
 
-/**
- * The conversation under an open app: one conversation at a time. Earlier
- * conversations about the app stay in the sidebar's Chats; the dock reopens
- * the latest one.
- */
 export function AskSheet({
   brand,
   title,
@@ -66,6 +63,8 @@ export function AskSheet({
   agentId,
   chats,
   moreInChats,
+  historyFailed = false,
+  onRetryHistory,
   onSelect,
   onArchive,
   onNew,
@@ -81,15 +80,22 @@ export function AskSheet({
   share,
   footer,
 }: AskSheetProps) {
-  const menu = conversationMenu({ chats, chatId, moreInChats, onSelect, onNew })
+  const menu = conversationMenu({
+    chats,
+    chatId,
+    moreInChats,
+    onSelect,
+    onNew,
+    historyFailed,
+    onRetryHistory,
+  })
   const current = chatId ? (chats.find((chat) => chat.id === chatId) ?? null) : null
   const more: OverflowMenuItem[] = [
     ...(chatId
       ? [
           {
             label: 'Open in full chat',
-            icon: <ExternalLink aria-hidden size={14} />,
-            onSelect: () => window.location.assign(`/chat?session=${encodeURIComponent(chatId)}`),
+            href: `/chat?session=${encodeURIComponent(chatId)}`,
           },
         ]
       : []),
@@ -196,7 +202,6 @@ const NEEDS: Record<Exclude<Waiting, null>, string> = {
   approval: 'Needs your OK',
 }
 
-/** The closed dock: one row that brings the last conversation back. */
 export const ResumeBar = forwardRef<
   HTMLButtonElement,
   { title: string; waiting: Waiting; onOpen: () => void }
@@ -221,7 +226,6 @@ export const ResumeBar = forwardRef<
   )
 })
 
-/** The minimised floating window: one pill that opens the chat again. */
 export const AskPill = forwardRef<
   HTMLButtonElement,
   { brand: string; title: string | null; waiting: Waiting; onOpen: () => void }
@@ -249,13 +253,14 @@ export const AskPill = forwardRef<
 
 export const MENU_CHATS = 10
 
-/** The conversation switcher: the newest conversations in this app, with when each was last active. */
 export function conversationMenu({
   chats,
   chatId,
   moreInChats,
   onSelect,
   onNew,
+  historyFailed = false,
+  onRetryHistory,
   now = new Date(),
 }: {
   chats: AskChat[]
@@ -263,11 +268,13 @@ export function conversationMenu({
   moreInChats: boolean
   onSelect: (id: string, agentId: string | null) => void
   onNew: () => void
+  historyFailed?: boolean
+  onRetryHistory?: () => void
   now?: Date
 }): OverflowMenuItem[] {
   const recent: OverflowMenuItem[] = chats.slice(0, MENU_CHATS).map((chat, index) => ({
     label: chat.title,
-    description: chat.when ? formatRelative(chat.when, now) : undefined,
+    description: chat.when ? formatTimestamp(chat.when, { now }) : undefined,
     heading: index === 0 ? 'Recent in this app' : undefined,
     icon: chat.id === chatId ? <Check aria-hidden size={14} /> : <span aria-hidden />,
     onSelect: () => onSelect(chat.id, chat.agentId ?? null),
@@ -276,7 +283,7 @@ export function conversationMenu({
     {
       label: 'New conversation',
       icon: <Plus aria-hidden size={14} />,
-      separator: recent.length > 0,
+      separator: recent.length > 0 || historyFailed,
       onSelect: onNew,
     },
   ]
@@ -284,5 +291,18 @@ export function conversationMenu({
     chats.length > MENU_CHATS || moreInChats
       ? [{ label: 'Older conversations are in Chats', disabled: true }]
       : []
-  return [...recent, ...fresh, ...more]
+  const failed: OverflowMenuItem[] =
+    historyFailed && recent.length === 0
+      ? [
+          {
+            label: 'Try again',
+            description: "Couldn't load earlier conversations",
+            heading: 'Recent in this app',
+            icon: <RotateCw aria-hidden size={14} />,
+            keepFocus: true,
+            onSelect: () => onRetryHistory?.(),
+          },
+        ]
+      : []
+  return [...failed, ...recent, ...fresh, ...more]
 }

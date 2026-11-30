@@ -2,7 +2,13 @@ import { Sparkles } from 'lucide-react'
 import type { Ref } from 'react'
 import { AppLink, chatColumn, Composer, type ComposerHandle } from '../../patterns'
 import type { AskContext } from '../../patterns/askContext'
-import { askPlaceholder, WAITING_PLACEHOLDER, type AskAvailability, type Waiting } from './askModel'
+import {
+  askPlaceholder,
+  QUESTIONS_PLACEHOLDER,
+  WAITING_PLACEHOLDER,
+  type AskAvailability,
+  type Waiting,
+} from './askModel'
 
 export interface AskAppBarProps {
   brand: string
@@ -16,6 +22,7 @@ export interface AskAppBarProps {
   context?: AskContext | null
   composerRef?: Ref<ComposerHandle>
   waiting?: Waiting
+  typeable?: boolean
 }
 
 export function AskAppBar({
@@ -30,6 +37,7 @@ export function AskAppBar({
   context = null,
   composerRef,
   waiting = null,
+  typeable = true,
 }: AskAppBarProps) {
   const enabled = availability.enabled
   return (
@@ -49,9 +57,11 @@ export function AskAppBar({
           placeholder={
             !enabled
               ? availability.reason
-              : waiting
-                ? WAITING_PLACEHOLDER[waiting]
-                : askPlaceholder(brand, context?.label)
+              : waiting === 'question' && !typeable
+                ? QUESTIONS_PLACEHOLDER
+                : waiting
+                  ? WAITING_PLACEHOLDER[waiting]
+                  : askPlaceholder(brand, context?.label)
           }
           value={value}
           onChange={onChange}
