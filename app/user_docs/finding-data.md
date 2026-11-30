@@ -124,6 +124,8 @@ With live (`remote`) tables, the question you ask is what counts:
 
 A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. An admin gets everyone's rows only from the browser, a regular personal access token or a workspace set up with `agnes init --as-admin`; from a chat, an MCP connector or a default `agnes init` workspace an admin also gets only their own rows. Your admin can let everyone see everyone's sessions. Then a second sessions table, `agnes_sessions_everyone`, lists all people's sessions to you from the browser, your own chat, the command line or an MCP connector alike, except the sessions their owner marked private, and its scope note says those are left out. `agnes_sessions` stays your own sessions, and telemetry, turns, LLM calls, the audit log and issue reports stay your own too. A conversation shared with other people, or run by an agent with narrower access than yours, cannot read the everyone table. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
 
+When catalog checks refuse a query over a built-in table, the audit log records a hash of the statement, including for dry runs.
+
 ## Who can change a shared collection
 
 A collection you share with a group, or that an admin grants to one, gives that group one of two levels:
