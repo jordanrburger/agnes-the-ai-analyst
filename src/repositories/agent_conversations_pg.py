@@ -18,6 +18,7 @@ TOPIC_THREAD = "topic"
 POST_KEY_PREFIX = "personal_agent"
 AGENT_POST_KEY_PREFIX = "agent_post:"
 POST_KEY_PREFIXES = (POST_KEY_PREFIX, AGENT_POST_KEY_PREFIX)
+OPENING_KEY_PREFIXES = ("agent-greeting-", "agent-setup-")
 UNSEEN_POSTS_LIMIT = 10
 TITLE_MAX_CHARS = 120
 
@@ -255,7 +256,9 @@ class AgentConversationPgRepository:
                         "LEFT JOIN LATERAL (SELECT m.created_at FROM chat_messages m "
                         "WHERE m.session_id = s.id AND (m.role = 'user' "
                         "OR starts_with(m.client_msg_id, :prefix_main) "
-                        "OR starts_with(m.client_msg_id, :prefix_topic)) "
+                        "OR starts_with(m.client_msg_id, :prefix_topic) "
+                        "OR starts_with(m.client_msg_id, :prefix_greeting) "
+                        "OR starts_with(m.client_msg_id, :prefix_setup)) "
                         "ORDER BY m.created_at DESC, m.id DESC LIMIT 1) inbound ON true "
                         "WHERE s.user_email = :user_email AND s.agent_thread = 'main'"
                     ),
@@ -263,6 +266,8 @@ class AgentConversationPgRepository:
                         "user_email": user_email,
                         "prefix_main": POST_KEY_PREFIXES[0],
                         "prefix_topic": POST_KEY_PREFIXES[1],
+                        "prefix_greeting": OPENING_KEY_PREFIXES[0],
+                        "prefix_setup": OPENING_KEY_PREFIXES[1],
                     },
                 )
                 .mappings()
@@ -411,7 +416,7 @@ class AgentConversationPgRepository:
                 {"id": session_id, "at": upto_at, "mid": upto_id},
             )
 
-    def note_away_reply(self, session_id: str) -> None:
+    def count_unread_post(self, session_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(

@@ -92,7 +92,7 @@ def ready_greeting(agent: dict[str, Any]) -> str:
 def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
     from app.chat.types import DuplicateClientMessage
     from src.agent_chat_setup.switch import opens_ready
-    from src.repositories import chat_message_repo
+    from src.repositories import agent_conversation_repo, chat_message_repo
 
     greeting = str(agent.get("greeting") or "").strip()
     if opens_ready():
@@ -120,6 +120,7 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
         )
     except DuplicateClientMessage:
         return
+    agent_conversation_repo().count_unread_post(conversation_id)
 
 
 SETUP_WITHDRAWN = (

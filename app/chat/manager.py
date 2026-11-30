@@ -11551,7 +11551,7 @@ class ChatManager:
         try:
             session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
             if session is not None and is_agent_thread(session):
-                await asyncio.to_thread(agent_conversation_repo().note_away_reply, live.chat_id)
+                await asyncio.to_thread(agent_conversation_repo().count_unread_post, live.chat_id)
         except Exception:
             logger.warning("away reply could not be counted as unread for %s", live.chat_id, exc_info=True)
 
