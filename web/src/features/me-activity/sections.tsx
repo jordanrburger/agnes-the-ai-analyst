@@ -492,7 +492,7 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
   ]
 }
 
-function leaderboardColumns(withSeat: boolean): Column<ActivityLeaderboard['rows'][number]>[] {
+function leaderboardColumns(): Column<ActivityLeaderboard['rows'][number]>[] {
   return [
     { id: 'rank', header: 'Rank', cell: (row) => `#${row.rank}` },
     {
@@ -508,17 +508,20 @@ function leaderboardColumns(withSeat: boolean): Column<ActivityLeaderboard['rows
         />
       ),
     },
-    { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
-    ...(withSeat
-      ? [
-          {
-            id: 'seat_tokens',
-            header: 'Of which Claude Enterprise',
-            cell: (row: ActivityLeaderboard['rows'][number]) =>
-              row.enterprise ? formatNumber(row.seat_tokens ?? 0) : '—',
-          },
-        ]
-      : []),
+    {
+      id: 'tokens',
+      header: 'Tokens',
+      cell: (row) => (
+        <div>
+          <strong>{formatNumber(row.tokens)}</strong>
+          {row.seat_tokens ? (
+            <div className="tw:text-sm tw:text-muted-foreground">
+              {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise`}
+            </div>
+          ) : null}
+        </div>
+      ),
+    },
     { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
     { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
   ]
@@ -601,7 +604,7 @@ function leaderboardSections(
             a rank.
           </p>
           <IndexBody
-            columns={leaderboardColumns(withSeat)}
+            columns={leaderboardColumns()}
             rows={board.rows}
             rowKey={(row) => String(board.rows.indexOf(row))}
             state="ready"

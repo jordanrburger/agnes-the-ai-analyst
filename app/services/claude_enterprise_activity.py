@@ -15,6 +15,7 @@ from src.access_policy_schema import reader_masked_columns
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
 from src.repositories import sync_state_repo, table_registry_repo, users_repo
+from src.session_telemetry import cowork
 from src.sql_ident import quote_ident
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 SOURCE_TYPE = "claude_enterprise"
 USAGE_SOURCE_TABLE, ENGAGEMENT_SOURCE_TABLE = SOURCE_TABLES
 OTEL_PRODUCT = "claude_code"
+COWORK_PRODUCT = "cowork"
 SEAT_USERS = "actor_type = 'user_actor'"
 ENGAGEMENT_METRICS = (
     "chat_messages",
@@ -88,9 +90,11 @@ def read_seat_tokens_by_email(user: dict, period_days: int, conn: duckdb.DuckDBP
         source, bound, masked, numbers = governed
         if masked & SEAT_TOKEN_COLUMNS or "total_tokens" not in numbers:
             return None
+        telemetry_products = (OTEL_PRODUCT, COWORK_PRODUCT) if cowork.enabled() else (OTEL_PRODUCT,)
+        outside = f"coalesce(product, '') NOT IN ({', '.join(repr(product) for product in telemetry_products)})"
         measured = analytics.execute(
-            "SELECT lower(email), coalesce(sum(total_tokens) FILTER (WHERE "
-            f'{OUTSIDE_CLAUDE_CODE}), 0), count(DISTINCT "date") FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), '
+            f"SELECT lower(email), coalesce(sum(total_tokens) FILTER (WHERE {outside}), 0), "
+            f'count(DISTINCT "date") FILTER (WHERE {outside}), '
             "sum(total_tokens) IS NOT NULL "
             f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
             {**bound, "since": params["since"]},

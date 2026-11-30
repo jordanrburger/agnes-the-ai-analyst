@@ -154,6 +154,15 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert [(r["display_name"], r["tokens"], r["seat_tokens"], r["enterprise"]) for r in merged["rows"]] == [
         ("Analyst", 10, 10, True)
     ]
+    from app.services.claude_enterprise_activity import read_seat_tokens_by_email
+    from src.repositories import users_repo
+    from src.session_telemetry import cowork
+
+    analyst = users_repo().get_by_id("analyst1")
+    assert read_seat_tokens_by_email(analyst, 30, conn)["other@test.com"]["tokens"] == 7
+    with monkeypatch.context() as scope:
+        scope.setattr(cowork, "enabled", lambda: True)
+        assert read_seat_tokens_by_email(analyst, 30, conn)["other@test.com"]["tokens"] == 0
     policy(USAGE, f"SELECT * REPLACE ('redacted' AS user_id) FROM {USAGE}")
     redacted = read()["usage"]
     assert [r["tokens"] for r in redacted["leaderboard"]["rows"]] == [10, 7]

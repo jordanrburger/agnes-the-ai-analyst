@@ -121,7 +121,8 @@ than their own row, two more sections follow the leaderboard:
 The main leaderboard counts the same seat usage. When the reader may read more
 than their own seat row, each person's tokens outside Claude Code from the seat
 data are added to the tokens that rank them (Claude Code is already in their
-session telemetry, so it is not added twice), and a seat user with no session
+session telemetry, so it is not added twice, and neither is Cowork while Cowork
+session telemetry is on), and a seat user with no session
 telemetry ranks too. A person with seat data carries a "Claude Enterprise"
 badge, and an "Of which Claude Enterprise" column shows their seat tokens. Team
 totals include it. Active days are the larger of the telemetry days and the seat
