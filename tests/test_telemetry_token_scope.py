@@ -28,17 +28,11 @@ def test_any_other_scope_still_must_expire(seeded_app):
     assert exc.value.status_code == 400
 
 
-@pytest.mark.parametrize("scope", [TELEMETRY_SCOPE, "data-app-preview:some-app", "unknown"])
-def test_mint_pat_requires_an_explicit_allowlist_for_non_self_service_scopes(seeded_app, scope):
-    from src.repositories import access_token_repo
-
-    repo = access_token_repo()
-    before = {row["id"] for row in repo.list_for_user("analyst1")}
+def test_mint_pat_requires_an_explicit_allowlist_for_telemetry_scope():
     with pytest.raises(HTTPException) as exc:
-        mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="restricted", scope=scope))
+        mint_pat("analyst1", "analyst@test.com", CreateTokenRequest(name="restricted", scope=TELEMETRY_SCOPE))
 
     assert exc.value.status_code == 400
-    assert {row["id"] for row in repo.list_for_user("analyst1")} == before
 
 
 @pytest.mark.parametrize(

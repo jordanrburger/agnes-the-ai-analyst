@@ -39,6 +39,10 @@ MAX_PAT_TTL_DAYS = 365
 DEFAULT_PAT_TTL_DAYS = 90
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
+_SELF_SERVICE_SCOPE_ERROR = (
+    "scope must be 'general' or 'bootstrap-analyst'; a telemetry token is issued only by "
+    "POST /auth/tokens/telemetry (agnes telemetry enable)"
+)
 TOKEN_NAME_MAX_LENGTH = PLAIN_NAME_MAX_LENGTH
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
@@ -51,7 +55,7 @@ class CreateTokenRequest(BaseModel):
     scope: str = Field(
         default="general",
         description=(
-            "Credential scope affecting where the token can be used and how long it can last. "
+            "Controls where the token can be used and how long it can last. "
             "Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). "
             "Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion."
         ),
@@ -178,19 +182,23 @@ def _row_to_admin_item(row: dict) -> AdminTokenItem:
     )
 
 
+def require_allowed_pat_scope(scope: str, allowed_scopes: Set[str], detail: str) -> None:
+    if scope not in allowed_scopes:
+        raise HTTPException(status_code=400, detail=detail)
+
+
 def mint_pat(
     user_id: str,
     email: str,
     payload: CreateTokenRequest,
     *,
     allowed_scopes: Set[str] = SELF_SERVICE_SCOPES,
-    invalid_scope_detail: str = "This credential scope is not allowed for token issuance",
+    invalid_scope_detail: str = "This scope is not allowed for token issuance",
     store: Callable[..., None] | None = None,
     lineage: dict | None = None,
     scopes: Sequence[str] = (),
 ) -> CreateTokenResponse:
-    if payload.scope not in allowed_scopes:
-        raise HTTPException(status_code=400, detail=invalid_scope_detail)
+    require_allowed_pat_scope(payload.scope, allowed_scopes, invalid_scope_detail)
     plain_name(payload.name, TOKEN_NAME_MAX_LENGTH)
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
@@ -282,6 +290,7 @@ async def create_token(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     if payload.scopes:
+        require_allowed_pat_scope(payload.scope, SELF_SERVICE_SCOPES, _SELF_SERVICE_SCOPE_ERROR)
         raise HTTPException(
             status_code=422,
             detail={
@@ -290,15 +299,7 @@ async def create_token(
                 "POST /api/admin/service-accounts/{service_account_id}/tokens.",
             },
         )
-    result = mint_pat(
-        user["id"],
-        user["email"],
-        payload,
-        invalid_scope_detail=(
-            "scope must be 'general' or 'bootstrap-analyst'; a telemetry token is issued only by "
-            "POST /auth/tokens/telemetry (agnes telemetry enable)"
-        ),
-    )
+    result = mint_pat(user["id"], user["email"], payload, invalid_scope_detail=_SELF_SERVICE_SCOPE_ERROR)
     _audit(
         conn,
         user["id"],

@@ -1,2 +1,5 @@
 ### Fixed
-- The API schema now explains how credential scope affects a personal access token's use and lifetime. The shared issuer checks the allowed credential scopes before signing a token.
+- The API schema now explains how the scope of a personal access token affects its use and lifetime.
+
+### Internal
+- The shared PAT issuer checks allowed scopes before signing or storing a token.

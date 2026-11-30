@@ -30,7 +30,14 @@ from app.api._display_name import DISPLAY_NAME_MAX_LEN
 from app.api._plain_name import plain_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.api.server_config_layout import setting_path
-from app.api.tokens import DEFAULT_PAT_TTL_DAYS, SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
+from app.api.tokens import (
+    DEFAULT_PAT_TTL_DAYS,
+    SELF_SERVICE_SCOPES,
+    CreateTokenRequest,
+    CreateTokenResponse,
+    mint_pat,
+    require_allowed_pat_scope,
+)
 from app.auth.access import require_admin
 from app.auth.group_sources import group_labels
 from app.auth.dependencies import require_session_token
@@ -83,6 +90,8 @@ router = APIRouter(
 
 
 PURPOSE_MAX_LENGTH = 500
+_SERVICE_ACCOUNT_PAT_SCOPES = SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE}
+_SERVICE_ACCOUNT_PAT_SCOPE_ERROR = "scope must be 'general', 'bootstrap-analyst' or 'telemetry'"
 
 
 JOB_SCOPES_FIELD = Field(
@@ -163,7 +172,10 @@ class ServiceAccountToken(BaseModel):
     name: str
     scope: str | None = Field(
         default=None,
-        description="The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.",
+        description=(
+            "Scope set at issuance. `general` follows the account's access. `bootstrap-analyst` lasts at most one hour. "
+            "`telemetry` is limited to telemetry ingestion."
+        ),
     )
     scopes: list[str] = Field(
         default_factory=list,
@@ -515,13 +527,15 @@ async def mint_service_account_token(
             status_code=400,
             detail="A telemetry token takes expires_in_days, not ttl_seconds; send expires_in_days null for no expiry",
         )
+    if payload.scopes:
+        require_allowed_pat_scope(payload.scope, _SERVICE_ACCOUNT_PAT_SCOPES, _SERVICE_ACCOUNT_PAT_SCOPE_ERROR)
     scopes = _requested_scopes(payload.scopes)
     result = mint_pat(
         account["id"],
         account["email"],
         _with_default_expiry(payload),
-        allowed_scopes=SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE},
-        invalid_scope_detail="scope must be 'general', 'bootstrap-analyst' or 'telemetry'",
+        allowed_scopes=_SERVICE_ACCOUNT_PAT_SCOPES,
+        invalid_scope_detail=_SERVICE_ACCOUNT_PAT_SCOPE_ERROR,
         scopes=scopes,
     )
     log_safe(
