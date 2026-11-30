@@ -1121,7 +1121,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
         enforce_per_user_credential,
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
-        redact_response,
+        passthrough_text,
     )
     from connectors.mcp.client import call_tool_async
     from src.audit_helpers import log_safe
@@ -1166,10 +1166,10 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     except Exception as exc:
         logger.warning("contributed tool %s failed", tool.get("tool_id"), exc_info=True)
         raise ContributionError(502, "contribution_tool_failed", tool=tool_name, detail=type(exc).__name__) from exc
-    text, _data = redact_response(
-        text=result.text,
-        data=result.data,
-        pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
+    text, _data = await asyncio.to_thread(
+        passthrough_text,
+        result,
+        tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )
     log_safe(
         user_id=contributor_id,
