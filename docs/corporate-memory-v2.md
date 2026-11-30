@@ -1860,7 +1860,12 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   keeps an open card visible after later turns and on reload, and never asks
   for one after a failed or stopped turn); when the same item comes up in a
   newer conversation, the open card moves there instead of a new one counting
-  against the week.
+  against the week. In web chat the card is a `ChatCard` that starts as one
+  row (the question, **Answer**, **×**); **Answer** opens the readings and
+  actions. **×** hides it in that conversation only, remembered in the browser
+  (`agnes.decision-offer.hidden`, keyed by conversation and offer); the offer
+  stays open on the server, so it still counts for the conversation and can
+  move to a newer conversation about the item.
 - **Answering: an answer is binding only with the right to decide.** The
   card says which (`binding`). For an item in several domains that means
   every one of them. Answers to one item are serialised (a Postgres advisory
