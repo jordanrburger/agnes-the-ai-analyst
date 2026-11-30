@@ -27,8 +27,8 @@ SELECT DISTINCT
        a.end_half_day
   FROM directory_absences a
   JOIN directory_people p ON p.id = a.person_id
+  JOIN user_org_attributes o ON o.email = lower(p.primary_email)
   LEFT JOIN users u ON u.id = p.user_id
-  LEFT JOIN user_org_attributes o ON o.email = lower(p.primary_email)
 """
 
 

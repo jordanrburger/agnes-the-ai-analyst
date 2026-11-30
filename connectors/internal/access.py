@@ -24,6 +24,7 @@ SQL-injection considerations:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import re
@@ -663,10 +664,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         filter_kind="people",
         display_name="Absences of everyone",
         description=(
-            "Approved absences from the directory, one row per absence: who is away (email, name), the first and "
-            "last day, and whether the first or last day is only half a day. The same people and periods the "
-            "People page shows; people hidden from People or departed are left out. Filter on dates to read "
-            "every absence in a range in one query. "
+            "Approved absences from the directory, one row per absence as its source recorded it: who is away "
+            "(email, name), the first and last day, and whether the first or last day is only half a day. Only "
+            "people the People page shows; people hidden from People, departed or listed only by an identity "
+            "provider are left out. People joins one person's overlapping or adjacent absences into one stretch; "
+            "this table keeps them apart. Filter on dates to read every absence in a range in one query. "
+            "Chat and agent sessions cannot read it; they find who is away with the directory search. "
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         column_descriptions={
@@ -691,6 +694,25 @@ def is_internal_table(table_id: str) -> bool:
 
 def is_switch_gated(table_id: str) -> bool:
     return table_id in SHARED_USAGE_TABLE_IDS
+
+
+def is_people_table(table_id: str) -> bool:
+    table = INTERNAL_TABLES_BY_ID.get(table_id)
+    return table is not None and table.filter_kind == "people"
+
+
+def withheld_from_sessions(table_id: str) -> bool:
+    return is_switch_gated(table_id) or is_people_table(table_id)
+
+
+def people_scope_revision(table_id: str) -> str:
+    if not is_people_table(table_id):
+        return ""
+    from src.repositories import directory_repo
+
+    filtered = _people_filter_clause()
+    shown = directory_repo().shown_people_revision() if filtered != "WHERE FALSE" else ""
+    return hashlib.sha256(f"{filtered}\n{shown}".encode()).hexdigest()[:16]
 
 
 def internal_table_ids() -> tuple[str, ...]:

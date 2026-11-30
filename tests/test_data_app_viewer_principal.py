@@ -172,9 +172,9 @@ def test_viewer_principal_gets_no_internal_table_carveout(conn):
         owner_email="owner@example.com",
         intersection={},
     )
-    from connectors.internal.access import is_switch_gated
+    from connectors.internal.access import withheld_from_sessions
 
-    per_user = [t.registry_id for t in INTERNAL_TABLES if not is_switch_gated(t.registry_id)]
+    per_user = [t.registry_id for t in INTERNAL_TABLES if not withheld_from_sessions(t.registry_id)]
     aggregate = set(internal_ids) - set(per_user)
     assert can_access_table(agent, per_user[0], conn) is True
     assert set(per_user) <= set(get_accessible_tables(agent, conn))

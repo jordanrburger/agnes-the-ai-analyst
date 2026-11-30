@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import datetime
 
 from connectors.internal.access import (
     INTERNAL_TABLES,
@@ -278,7 +279,8 @@ def ensure_internal_tables_registered() -> set[str]:
         # refresh (it even resets `registered_at`). "Did the row exist?" is
         # the only durable first-seen signal available without new schema.
         try:
-            existed = repo.get(table.registry_id) is not None
+            prior = repo.get(table.registry_id)
+            existed = prior is not None
         except Exception:
             # Can't tell — assume it existed. Being wrong this way skips a
             # package member; being wrong the other way would re-add one an
@@ -288,6 +290,8 @@ def ensure_internal_tables_registered() -> set[str]:
                 table.registry_id,
             )
             existed = True
+            prior = None
+        stamp = (prior or {}).get("registered_at")
         try:
             repo.register(
                 id=table.registry_id,
@@ -307,6 +311,7 @@ def ensure_internal_tables_registered() -> set[str]:
                 query_mode="internal",
                 profile_after_sync=False,
                 registered_by="system_seed",
+                registered_at=stamp if isinstance(stamp, datetime) else None,
             )
         except Exception:
             # Logged but not fatal — startup must continue even if the

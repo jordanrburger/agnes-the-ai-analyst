@@ -2357,8 +2357,25 @@ class TestAbsences:
         named = list(identities_in_scope(sql).values())
         result, _ = run_named_query(sql, named, dict(users_repo().get_by_id("admin1")), max_rows=100, max_bytes=100000)
         assert result.rows == [["petra@test.com", "Petra", day(3), day(4), False, True]]
+        from app.api.query import internal_scope_revision
+        from src.repositories import table_registry_repo
+
+        stamp = table_registry_repo().get("agnes_absences")["registered_at"]
+        ensure_internal_tables_registered()
+        assert table_registry_repo().get("agnes_absences")["registered_at"] == stamp
+        reader = dict(users_repo().get_by_id("analyst1"))
+        revision = internal_scope_revision(reader, "agnes_absences", None)
         _set_people_switch(tmp_path, False)
         assert rows() == []
+        assert internal_scope_revision(reader, "agnes_absences", None) != revision
+        _set_people_switch(tmp_path, True)
+        assert rows() == [["petra@test.com", "Petra", day(3), day(4), False, True]]
+        hidden = client.patch(
+            "/api/admin/directory/people/petra@test.com", json={"hidden": True}, headers=_auth(admin_token)
+        )
+        assert hidden.status_code == 200, hidden.text
+        assert rows() == []
+        assert internal_scope_revision(reader, "agnes_absences", None) != revision
 
     @staticmethod
     def _day(offset: int) -> str:

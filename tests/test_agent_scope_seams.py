@@ -157,11 +157,11 @@ def test_get_accessible_tables_never_returns_all_for_agent_principal():
 
 
 def test_get_accessible_tables_returns_intersection_for_agent_principal():
-    from connectors.internal.access import INTERNAL_TABLES, is_switch_gated
+    from connectors.internal.access import INTERNAL_TABLES, withheld_from_sessions
     from src.rbac import can_access_table, get_accessible_tables
 
-    per_user = {t.registry_id for t in INTERNAL_TABLES if not is_switch_gated(t.registry_id)}
-    aggregate = {t.registry_id for t in INTERNAL_TABLES if is_switch_gated(t.registry_id)}
+    per_user = {t.registry_id for t in INTERNAL_TABLES if not withheld_from_sessions(t.registry_id)}
+    aggregate = {t.registry_id for t in INTERNAL_TABLES if withheld_from_sessions(t.registry_id)}
     principal = _agent_principal(table={"t1"} | aggregate)
     result = get_accessible_tables(principal)
     assert "t1" in result
