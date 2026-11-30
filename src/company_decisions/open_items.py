@@ -147,14 +147,16 @@ def _defined_in(text: str, term: str) -> bool:
         return True
     for part in re.split(r"(?<=[.;!?])\s+", folded):
         label = re.match(r"\W*" + re.escape(_fold(term)) + r"\s*:", part)
-        if label is not None and (
-            _CALCULATION.search(part, label.end()) is not None or _ARITHMETIC.search(part, label.end()) is not None
-        ):
+        if label is not None and _FORMULA.search(_LINK.sub(" ", part[label.end() :])) is not None:
             return True
     return False
 
 
-_ARITHMETIC = re.compile(r"[\w)](?:\s*[+/×÷]\s*|\s+-\s+)[\w(]")
+_LINK = re.compile(r"\S+://\S+|\bwww\.\S+")
+_FORMULA = re.compile(
+    r"\b(?:divided by|multiplied by|times|minus|plus|sum of|average of|ratio of|share of|percentage of)\b"
+    r"|[\w)](?:\s*[+/×÷*]\s*|\s+-\s+)[\w(]"
+)
 
 
 def defines_term(text: str, term: str) -> bool:
