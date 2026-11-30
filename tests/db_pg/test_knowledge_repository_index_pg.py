@@ -63,6 +63,11 @@ def _index_now(user_id: str = "analyst1") -> dict:
     return run({"user_id": user_id})
 
 
+@pytest.fixture(autouse=True)
+def _mirror_on(world, search_index_mirror_on):
+    return None
+
+
 @pytest.fixture
 def vault(world):
     _create(world, world.tokens.owner)

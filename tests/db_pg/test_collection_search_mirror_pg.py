@@ -12,7 +12,7 @@ from src.ingest.embeddings import embedding_dimension
 from src.repositories import corpus_chunks_repo
 from src.search import collection_mirror
 
-pytestmark = pytest.mark.pg_only
+pytestmark = [pytest.mark.pg_only, pytest.mark.usefixtures("search_index_mirror_on")]
 
 
 def _embedding_package(monkeypatch, installed):
@@ -162,10 +162,11 @@ def _endpoint_settings(tmp_path, monkeypatch, dimensions):
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(
+        "features:\n  search_index_mirror: true\n"
         "search:\n  embeddings:\n    url: https://models.example.com/v1/embeddings\n"
         f"    model: vendor/model-x\n    dimensions: {dimensions}\n"
     )
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("STATE_DIR", str(state))
     getattr(instance_config, "reset_cache", lambda: None)()
     return f"vendor/model-x|{dimensions}|"
 
