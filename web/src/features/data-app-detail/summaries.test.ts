@@ -1,8 +1,8 @@
 import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 import { failedJobItems, jobRunHref } from './jobNotes'
-import { JOBS_QUERY_KEY, TABLES_QUERY_KEY } from './keys'
-import { refreshJobs } from './refreshJobs'
+import { AGENT_ACCESS_QUERY_KEY, JOBS_QUERY_KEY, TABLES_QUERY_KEY } from './keys'
+import { refreshDeployedState } from './refreshDeployedState'
 import { sectionVisibility } from './sectionVisibility'
 import { agentsSummary, failedJobs } from './summaries'
 import type { AgentAccess, DataAppJob, DataAppJobRun } from './types'
@@ -96,12 +96,14 @@ describe('job run link', () => {
 })
 
 describe('refresh after deploy', () => {
-  it('marks the jobs list stale so a removed job drops out', async () => {
+  it('marks the jobs list and agent access stale so both follow the new code', async () => {
     const client = new QueryClient()
     client.setQueryData(JOBS_QUERY_KEY('app'), { data: [] })
+    client.setQueryData(AGENT_ACCESS_QUERY_KEY('app'), { enabled: true })
     client.setQueryData(TABLES_QUERY_KEY('app'), { tables: [] })
-    await refreshJobs(client, 'app')
+    await refreshDeployedState(client, 'app')
     expect(client.getQueryState(JOBS_QUERY_KEY('app'))?.isInvalidated).toBe(true)
+    expect(client.getQueryState(AGENT_ACCESS_QUERY_KEY('app'))?.isInvalidated).toBe(true)
     expect(client.getQueryState(TABLES_QUERY_KEY('app'))?.isInvalidated).toBe(false)
   })
 })

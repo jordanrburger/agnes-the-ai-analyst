@@ -19,7 +19,7 @@ import { canOpenApp, needsStandaloneOpen } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { DeployConfirm } from './DeployConfirm'
-import { refreshJobs } from './refreshJobs'
+import { refreshDeployedState } from './refreshDeployedState'
 import { pluralize } from '../../patterns/pluralize'
 import { TEXT_LINK } from '../../patterns/textLink'
 
@@ -95,7 +95,7 @@ export function useDataAppHeaderActions(
     onSuccess: () => {
       setConfirmingDeploy(false)
       toast('Deployed', 'success')
-      return Promise.all([invalidate(), refreshJobs(queryClient, slug)])
+      return Promise.all([invalidate(), refreshDeployedState(queryClient, slug)])
     },
     onError: (e: unknown) => toast.error(errMessage(e)),
   })

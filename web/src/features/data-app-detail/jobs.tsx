@@ -274,6 +274,9 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
     void navigate({
       to: '.',
       search: (prev) => ({ ...prev, job: undefined, job_run: undefined }),
+      hash: true,
+      resetScroll: false,
+      hashScrollIntoView: false,
       replace: true,
     })
   const [runsOf, setRunsOf] = useState<DataAppJob | null>(null)

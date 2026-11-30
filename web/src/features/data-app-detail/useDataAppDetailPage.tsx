@@ -17,7 +17,7 @@ import { DEPLOYMENTS_QUERY_KEY, DETAIL_QUERY_KEY, READINESS_QUERY_KEY } from './
 import { ADMIN_APPS_PAGE } from './paths'
 import { appFacts, appStatus } from './present'
 import { failedJobItems } from './jobNotes'
-import { refreshJobs } from './refreshJobs'
+import { refreshDeployedState } from './refreshDeployedState'
 import { asideSections, mainSections } from './sections'
 import { sectionVisibility } from './sectionVisibility'
 import { useSectionSummaries } from './useSectionSummaries'
@@ -69,7 +69,7 @@ export function useDataAppDetailPage(
     if (deploying && readiness.data && readiness.data.state !== 'deploying') {
       void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) })
       void queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(slug) })
-      void refreshJobs(queryClient, slug)
+      void refreshDeployedState(queryClient, slug)
     }
   }, [deploying, readiness.data, queryClient, slug])
 
