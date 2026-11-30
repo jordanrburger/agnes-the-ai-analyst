@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 import time
 from collections.abc import Callable, Hashable, Iterator
@@ -11,6 +12,8 @@ from typing import Any, TypeVar
 from src.request_memo import _NO_REPOSITORY, _repository_key
 
 T = TypeVar("T")
+
+log = logging.getLogger(__name__)
 
 MAX_AGE_S = 600.0
 SHARED = object()
@@ -71,6 +74,9 @@ def _principal(viewer: Any) -> str | None:
     try:
         human = resolve_passthrough_human(viewer)
     except SourceAccessRefusal:
+        return None
+    except Exception:
+        log.warning("refresh authorization cache: could not resolve the reader, reading fresh", exc_info=True)
         return None
     return user_id if human.user_id == user_id else None
 

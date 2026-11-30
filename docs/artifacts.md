@@ -2503,6 +2503,17 @@ changed in the upstream system (the reader loses access to a Linear team) is
 seen only on the next fetch, which happens at the latest when the cached
 result expires: at most two refresh intervals.
 
+Within one refresh for one signed-in reader, Agnes reads that reader's
+authorization rows (user row, group memberships, the Admin, Super Admin and
+Everyone groups, resource and tool grants, Purchased Access classification,
+the source and tool rows) once and reuses them for every page, for at most
+ten minutes (`src/refresh_auth_cache.py`). The reader's sign-in, rate limit,
+fetch budget and audit record are still read or written on every page, and
+the check at the end of the run reads everything fresh, so a grant removed or
+a tool disabled while the run pages through an input is refused there instead
+of between two pages. Agent principals, view-as and anything other than a
+person's own refresh never reuse these rows.
+
 **What Agnes does not promise.**
 
 - Paging is not a consistent snapshot: rows that move between pages while
