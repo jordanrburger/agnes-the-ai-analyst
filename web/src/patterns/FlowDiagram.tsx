@@ -71,7 +71,7 @@ import { formatNumber } from './numberFormat'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { StateView } from './StateView'
 import { StatusMark } from './StatusMark'
-import { FINISHED_WORD, STATUS_WORDS } from './statusWords'
+import { DONE_WORD, STATUS_WORDS } from './statusWords'
 import {
   FIT_PADDING,
   MAX_FLOW_NODES,
@@ -1809,7 +1809,7 @@ function Legend({ lanes }: { lanes: readonly FlowLane[] }) {
 }
 
 const STATE_KEY: readonly (readonly [RunState, string])[] = [
-  ['done', FINISHED_WORD],
+  ['done', DONE_WORD],
   ['running', STATUS_WORDS.running],
   ['failed', STATUS_WORDS.failed],
   ['needs', STATUS_WORDS['needs-you']],

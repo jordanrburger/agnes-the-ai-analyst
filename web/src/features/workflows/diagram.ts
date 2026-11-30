@@ -1,4 +1,4 @@
-import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
+import { DONE_WORD, type StatusTone } from '../../patterns/statusWords'
 import type {
   FlowEdgeSpec,
   FlowGlyph,
@@ -627,7 +627,7 @@ function worst(states: readonly string[]): FlowStatus | undefined {
     if (!top || (RANK[mark.tone] ?? 0) > (RANK[top.tone] ?? 0)) top = mark
   }
   if (top) return { tone: top.tone, label: top.label }
-  if (finished) return { tone: 'stopped', label: FINISHED_WORD, finished: true }
+  if (finished) return { tone: 'ready', label: DONE_WORD, finished: true }
   if (skipped) return { ...stepMark({ state: 'skipped' }), skipped: true }
   return undefined
 }
@@ -681,7 +681,7 @@ export function overlayFor(
   }
   if (Object.keys(out).length > 0) {
     const first = model.nodes[0]
-    if (first) out[first.id] = { tone: 'stopped', label: FINISHED_WORD, finished: true }
+    if (first) out[first.id] = { tone: 'ready', label: DONE_WORD, finished: true }
   }
   return out
 }

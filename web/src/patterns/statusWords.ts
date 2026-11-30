@@ -37,6 +37,8 @@ export const NEEDS_OWNER_WORD = 'Needs owner'
 
 export const FINISHED_WORD = 'Finished'
 
+export const DONE_WORD = 'Done'
+
 export function needsYouWords(count: number): string {
   return count > 1 ? `${count} need you` : STATUS_WORDS['needs-you']
 }

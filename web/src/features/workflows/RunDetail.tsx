@@ -32,7 +32,7 @@ import {
   spentShare,
   type BudgetStop,
 } from '../budget/raiseBudget'
-import { DestinationView, MarkdownValue, SentView } from './ApprovalContent'
+import { DestinationView, MarkdownValue, SentView, type MarkdownView } from './ApprovalContent'
 import { ApprovalConfirm } from './ApprovalDecision'
 import { StepDataReads } from './StepDataReads'
 import { StepWaits, useViewerWaits, waitRef } from './StepWaits'
@@ -264,17 +264,9 @@ export function agentTextOf(step: RunStep): ReadonlySet<string> | undefined {
   return step.agent_text_fields ? new Set(step.agent_text_fields) : undefined
 }
 
-function AnswerValue({
-  row,
-  title,
-  exactSwitch,
-}: {
-  row: AnswerRow
-  title: string
-  exactSwitch: boolean
-}) {
-  if (row.kind === 'markdown' && exactSwitch)
-    return <MarkdownValue name={row.label} text={row.value} />
+function AnswerValue({ row, title, view }: { row: AnswerRow; title: string; view?: MarkdownView }) {
+  if (row.kind === 'markdown' && view)
+    return <MarkdownValue name={row.label} text={row.value} shown={view} />
   if (row.kind === 'markdown') {
     return (
       <ReadMore lines={MARKDOWN_LINES}>
@@ -286,28 +278,28 @@ function AnswerValue({
   return row.value
 }
 
-function answerFacts(rows: AnswerRow[], title: string, exactSwitch: boolean): Fact[] {
+function answerFacts(rows: AnswerRow[], title: string, view?: MarkdownView): Fact[] {
   return rows.map((row) => ({
     label: row.label,
-    value: <AnswerValue row={row} title={title} exactSwitch={exactSwitch} />,
+    value: <AnswerValue row={row} title={title} view={view} />,
   }))
 }
 
 export function StepAnswer({
   rows,
   title,
-  exactSwitch = false,
+  view,
 }: {
   rows: AnswerRow[]
   title: string
-  exactSwitch?: boolean
+  view?: MarkdownView
 }) {
   const short = rows.filter((row) => row.kind === 'text')
   const long = rows.filter((row) => row.kind !== 'text')
   if (long.length === 0) {
     return (
       <FactList
-        facts={answerFacts(short, title, exactSwitch)}
+        facts={answerFacts(short, title, view)}
         layout="properties"
         label={`Output of ${title}`}
       />
@@ -317,13 +309,13 @@ export function StepAnswer({
     <div className="tw:flex tw:flex-col tw:gap-3">
       {short.length > 0 && (
         <FactList
-          facts={answerFacts(short, title, exactSwitch)}
+          facts={answerFacts(short, title, view)}
           layout="properties"
           label={`Output of ${title}`}
         />
       )}
       <FactList
-        facts={answerFacts(long, title, exactSwitch)}
+        facts={answerFacts(long, title, view)}
         layout="stacked"
         label={short.length > 0 ? `More output of ${title}` : `Output of ${title}`}
       />

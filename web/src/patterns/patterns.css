@@ -4102,6 +4102,70 @@ p.connection__result {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  container-type: inline-size;
+}
+
+@container (max-width: 520px) {
+  .editable-rows .data-table-wrap {
+    overflow: visible;
+  }
+
+  .editable-rows .data-table,
+  .editable-rows .data-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .editable-rows .data-table thead {
+    display: none;
+  }
+
+  .editable-rows .data-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 8px 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--ds-border);
+  }
+
+  .editable-rows .data-table td {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+  }
+
+  .editable-rows .data-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--ds-text-secondary);
+    font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
+  }
+
+  .editable-rows
+    .data-table
+    td:is([data-kind='toggle'], [data-kind='remove'], [data-kind='actions']) {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .editable-rows .data-table td[data-kind='toggle'] {
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .editable-rows .data-table td[data-kind='remove'] {
+    justify-content: flex-end;
+  }
+
+  .editable-rows .data-table td[data-off] {
+    display: none;
+  }
 }
 
 .editable-rows__empty {

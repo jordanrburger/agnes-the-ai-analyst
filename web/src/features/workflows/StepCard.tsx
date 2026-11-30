@@ -1,8 +1,13 @@
 import { Tabs, TabsContent } from '@keboola/design'
-import { useState, type ReactNode } from 'react'
-import { CodeBlock, Note } from '../../patterns'
+import { useMemo, useState, type ReactNode } from 'react'
+import { CodeBlock, Note, Segmented } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { FlowLane } from '../../patterns/flowLayout'
+import { agentsListApi } from '../agents-list/api'
+import { useRunTranscript } from '../agents-list/Transcript'
+import { activityOf } from './activityModel'
+import type { MarkdownView } from './ApprovalContent'
+import { outputSummary } from './passes'
 import type { StepEdit } from './editor/DiagramEditor'
 import type { StatusTone } from '../../patterns/statusWords'
 import { dateTime, durationText } from '../../patterns/moment'
@@ -65,29 +70,59 @@ export function instanceLine(step: RunStep, now: Date): string {
     .join(' · ')
 }
 
-function outputOf(step: RunStep, title: string): ReactNode {
-  const query = queryResultOf(step.output)
-  if (query) return <QueryRows result={query} output={step.output} title={title} />
-  const answer = answerRows(step.output, agentTextOf(step))
-  if (answer) return <StepAnswer rows={answer} title={title} exactSwitch />
-  const preview = previewOf(step.output)
-  return preview !== null ? (
-    <CodeBlock code={preview} label={`Output of ${step.step_path}`} wrap />
-  ) : null
-}
-
 function Output({ step, title }: { step: RunStep; title: string }) {
-  const body = outputOf(step, title)
-  if (body === null) return null
+  const [view, setView] = useState<MarkdownView>('preview')
+  const query = queryResultOf(step.output)
+  const answer = query ? null : answerRows(step.output, agentTextOf(step))
+  const preview = query || answer ? null : previewOf(step.output)
+  if (!query && !answer && preview === null) return null
+  const markdown = answer?.some((row) => row.kind === 'markdown') === true
   return (
     <section
       aria-label="Output"
       className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:px-3 tw:pt-2 tw:pb-3"
     >
-      <span className="tw:text-xs tw:text-muted-foreground">Output</span>
-      {body}
+      <div className="tw:flex tw:min-h-6 tw:items-center tw:justify-between tw:gap-2">
+        <span className="tw:text-xs tw:text-muted-foreground">Output</span>
+        {markdown && (
+          <Segmented
+            type="single"
+            size="small"
+            aria-label="Show the output as"
+            value={view}
+            onValueChange={(next: string) => next && setView(next as MarkdownView)}
+          >
+            <Segmented.Item value="preview">Preview</Segmented.Item>
+            <Segmented.Item value="exact">Exact text</Segmented.Item>
+          </Segmented>
+        )}
+      </div>
+      {query ? (
+        <QueryRows result={query} output={step.output} title={title} />
+      ) : answer ? (
+        <StepAnswer rows={answer} title={title} view={view} />
+      ) : (
+        <CodeBlock code={preview ?? ''} label={`Output of ${step.step_path}`} wrap />
+      )}
     </section>
   )
+}
+
+function useActivityCount(api: ApiClient, agent: AgentRunRef | undefined): number | null {
+  const client = useMemo(() => agentsListApi(api), [api])
+  const pages = useRunTranscript(
+    client,
+    agent?.agent_id ?? '',
+    agent?.agent_run_id ?? '',
+    agent !== undefined,
+  )
+  return useMemo(() => {
+    if (!agent || !pages.data) return null
+    const model = activityOf(pages.data.pages.flatMap((page) => page.messages))
+    const count =
+      (model.task === null ? 0 : 1) + model.tools.length + (model.reply === null ? 0 : 1)
+    return count > 0 ? count : null
+  }, [agent, pages.data])
 }
 
 function Parties({ label, parties }: { label: string; parties: readonly StepParty[] }) {
@@ -157,6 +192,9 @@ function InThisRun({
         <>
           <Outcome step={last} title={title} sentBack={sentBack} />
           {waits}
+          {stepState(last) === 'succeeded' && outputSummary(last.output) !== null && (
+            <p className="tw:m-0 tw:text-sm">{outputSummary(last.output)}</p>
+          )}
           <Output step={last} title={title} />
         </>
       )}
@@ -209,6 +247,7 @@ export function StepCard({
   const last = steps[steps.length - 1]
   const working = last !== undefined && stepState(last) === 'running'
   const agentName = agent ? (agent.agent_name ?? agent.agent_slug ?? null) : null
+  const activity = useActivityCount(api, agent)
   const who: FlowLane | undefined =
     lane ??
     (agent && agentName
@@ -234,7 +273,25 @@ export function StepCard({
         aria-label={`About ${title}`}
         triggers={[
           { value: 'run' as Tab, title: 'In this run' },
-          ...(agent ? [{ value: 'activity' as Tab, title: 'Activity' }] : []),
+          ...(agent
+            ? [
+                {
+                  value: 'activity' as Tab,
+                  title:
+                    activity === null ? (
+                      'Activity'
+                    ) : (
+                      <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+                        Activity
+                        <span className="tw:rounded-full tw:bg-muted tw:px-1.5 tw:text-xs tw:text-muted-foreground">
+                          {activity}
+                        </span>
+                      </span>
+                    ),
+                  ...(activity === null ? {} : { 'aria-label': `Activity, ${activity} items` }),
+                },
+              ]
+            : []),
           { value: 'settings' as Tab, title: 'Step settings' },
         ]}
         value={tab}

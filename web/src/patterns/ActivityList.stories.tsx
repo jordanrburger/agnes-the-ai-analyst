@@ -33,9 +33,9 @@ export const TableWithTag: Story = {
 
 export const TableWithParties: Story = {
   args: {
-    label: 'Passed between steps',
+    label: 'Handoffs',
     layout: 'table',
-    columns: ['From', 'To', 'What was passed', 'State', 'At'],
+    columns: ['From', 'To', 'What changed hands', 'State', 'At'],
     items: [
       {
         id: 'p1',

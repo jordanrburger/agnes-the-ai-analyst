@@ -49,7 +49,9 @@ export function StepCardHead({
             {lane.label}
           </span>
           {lane.subtitle && (
-            <span className="tw:truncate tw:text-muted-foreground">{lane.subtitle}</span>
+            <span className="tw:truncate tw:text-muted-foreground" title={lane.subtitle}>
+              {lane.subtitle}
+            </span>
           )}
         </span>
       )}

@@ -1,4 +1,5 @@
 import { durationText } from '../../patterns/moment'
+import { pluralize } from '../../patterns/pluralize'
 import { STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import type { DiagramModel } from './diagram'
 import { clip, humanize, isObj, items, list, resolve, stepKind, str, type Obj } from './present'
@@ -164,8 +165,12 @@ function whoOf(
 function stateOf(step: RunStep): { tone: StatusTone; label: string } {
   const mark = stepMark(step)
   if (LOUD.has(mark.tone)) return mark
-  return { tone: 'stopped', label: stepState(step) === 'cancelled' ? STATUS_WORDS.stopped : '' }
+  const state = stepState(step)
+  if (state === 'cancelled') return { tone: 'stopped', label: STATUS_WORDS.stopped }
+  return { tone: 'stopped', label: state === 'succeeded' ? HANDED_OVER : '' }
 }
+
+export const HANDED_OVER = 'Handed over'
 
 const time = (value: string | null | undefined): number => (value ? Date.parse(value) : 0)
 
@@ -265,6 +270,46 @@ export function resultLine(step: RunStep | null): string {
     if (names.length > 0) return clip(names.join(', '), LINE_MAX)
   }
   return stepMark(step).label
+}
+
+const SHORT_WORDS = 12
+
+function wordCount(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length
+}
+
+function joined(parts: readonly string[]): string {
+  if (parts.length < 2) return parts.join('')
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+function lower(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1)
+}
+
+export function outputSummary(output: unknown): string | null {
+  if (typeof output === 'string') {
+    return output.trim() ? `Returned ${pluralize(wordCount(output), 'word')}.` : null
+  }
+  if (!isObj(output)) return null
+  const parts: string[] = []
+  for (const [name, value] of Object.entries(output)) {
+    const label = lower(humanize(name))
+    if (typeof value === 'string') {
+      if (!value.trim() || MACHINE_REF.test(value)) continue
+      const words = wordCount(value)
+      parts.push(
+        words > SHORT_WORDS
+          ? `${label} (${pluralize(words, 'word')})`
+          : `${label} “${clip(value, 40)}”`,
+      )
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
+      parts.push(`${label} ${String(value)}`)
+    } else if (Array.isArray(value)) {
+      parts.push(`${label} (${pluralize(value.length, 'item')})`)
+    }
+  }
+  return parts.length > 0 ? `Returned ${joined(parts)}.` : null
 }
 
 export function tookText(step: RunStep | null): string | null {

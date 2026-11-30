@@ -24,9 +24,10 @@ import { useAnswerTask } from './useAnswerTask'
 import { useApprovalDecision } from './useApprovalDecision'
 import { useNow } from './useNow'
 
-export const PASSED_TITLE = 'Passed between steps'
-export const PASSED_EMPTY = 'Nothing has been passed between steps yet.'
-export const PASSED_COLUMNS = ['From', 'To', 'What was passed', 'State', 'At'] as const
+export const PASSED_TITLE = 'Handoffs'
+export const PASSED_META = 'Who passed what to whom, newest first'
+export const PASSED_EMPTY = 'Nothing has changed hands in this run yet.'
+export const PASSED_COLUMNS = ['From', 'To', 'What changed hands', 'State', 'At'] as const
 
 function sideLine(side: PassSide): string {
   if (!side.step) return side.who
@@ -169,7 +170,7 @@ export function PassedBetweenSteps({
   })
 
   return (
-    <SectionCard id="workflow-passed" title={PASSED_TITLE}>
+    <SectionCard id="workflow-passed" title={PASSED_TITLE} meta={PASSED_META}>
       {items.length === 0 ? (
         <StateView state="empty" message={PASSED_EMPTY} />
       ) : (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diagramModel } from './diagram'
-import { computePasses } from './passes'
+import { computePasses, outputSummary } from './passes'
 import type { RunStep } from './types'
 
 const DEFINITION = {
@@ -79,5 +79,17 @@ describe('computePasses', () => {
   it('shows nothing for a step the run has not reached', () => {
     const rows = computePasses({ model, definition: DEFINITION, steps: [], run })
     expect(rows).toEqual([])
+  })
+})
+
+describe('outputSummary', () => {
+  it('says in one sentence what a step returned', () => {
+    const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ')
+    expect(outputSummary({ body, risk_count: 1 })).toBe(
+      'Returned body (40 words) and risk count 1.',
+    )
+    expect(outputSummary({ decision: 'ok', ref: 'abcdefghijkl:3' })).toBe('Returned decision “ok”.')
+    expect(outputSummary('two words')).toBe('Returned 2 words.')
+    expect(outputSummary(null)).toBeNull()
   })
 })

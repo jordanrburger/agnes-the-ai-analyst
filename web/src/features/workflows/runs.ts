@@ -1,4 +1,5 @@
 import {
+  DONE_WORD,
   FINISHED_WORD,
   runStatus,
   STATUS_WORDS,
@@ -174,7 +175,7 @@ export function stepMark(step: StepLike): Mark {
     case SENT_BACK:
       return { tone: 'stopped', label: STATUS_WORDS.stopped }
     case 'succeeded':
-      return { tone: 'stopped', label: FINISHED_WORD }
+      return { tone: 'ready', label: DONE_WORD }
     default:
       return runMark({ state: stepState(step), cancel_requested_at: null })
   }
