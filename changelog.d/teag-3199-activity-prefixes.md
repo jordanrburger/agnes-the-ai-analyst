@@ -1,2 +1,2 @@
 ### Fixed
-- **Admin activity prefix filters match literally.** `%` and `_` in action and resource prefixes no longer match unrelated audit entries.
+- **Admin activity API prefix filters match literally.** `%` and `_` in action and resource prefixes no longer match unrelated audit entries.
