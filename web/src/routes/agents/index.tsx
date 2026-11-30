@@ -1565,7 +1565,8 @@ function AgentsRoute() {
         onSession={(sessionId, pinned) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
-          if (inUrl !== search.session) void navigate({ search: (s) => ({ ...s, session: inUrl }) })
+          if (inUrl !== search.session)
+            void navigate({ search: (s) => ({ ...s, session: inUrl }), replace: true })
         }}
         onSaveTemplate={
           openAgent.mine && openAgent.ownership.kind === 'mine'

@@ -1367,20 +1367,31 @@ export const ChatPage = ({
     let cancelSecond = () => {}
     const cancelFirst = afterNextPaint(() => {
       cancelSecond = afterNextPaint(() => {
-        const live = signInLive.current
-        if (live.blocked || !takeSignIn(chatId, signedInSource)) return
-        const shown = queryClient.getQueryData<ConnectionCard>(
-          connectionCardKey(chatId, signedInSource),
-        )
-        const text = signInMessage(live.items, chatId, signedInSource, shown?.name)
-        if (text) live.send(text)
+        if (signInLive.current.blocked || !takeSignIn(chatId, signedInSource)) return
+        void queryClient
+          .fetchQuery({
+            queryKey: connectionCardKey(chatId, signedInSource),
+            queryFn: () => chatConnectionsClient.card({ sourceId: signedInSource }, chatId),
+            staleTime: 30_000,
+          })
+          .then(
+            (card: ConnectionCard) => card.name,
+            () => null,
+          )
+          .then((name) => {
+            const live = signInLive.current
+            const text = live.blocked
+              ? null
+              : signInMessage(live.items, chatId, signedInSource, name)
+            if (text) live.send(text)
+          })
       })
     })
     return () => {
       cancelFirst()
       cancelSecond()
     }
-  }, [chatId, signedInSource, queryClient])
+  }, [chatId, signedInSource, queryClient, chatConnectionsClient])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,
