@@ -349,15 +349,37 @@ def test_a_rotated_link_frees_the_cache_limit_its_old_numbers_held(live, pub, re
     assert old not in inline and cache.kv_get(old) is None
 
 
-def test_a_run_of_the_old_link_finishing_late_never_deletes_the_new_links_numbers(live, pub, repos, runner, cache):
+@pytest.mark.parametrize("rotated_during_commit", [False, True])
+def test_a_run_of_the_old_link_finishing_late_never_deletes_the_new_links_numbers(
+    live, pub, repos, runner, cache, monkeypatch, rotated_during_commit
+):
     _refresh(live, pub)
-    rotated = _rotate(repos, pub)
-    runner.default.rows = [["new"]]
-    assert live.refresh_viewer(rotated, viewer=VIEWER)["results"]["big"]["rows"] == [["new"]]
+    if rotated_during_commit:
+        _age(live, pub, cache, "big")
+        live._interval = lambda _artifact: 60
+        reserve = live.reserve_inline_result
+        newer_run: dict = {}
+
+        def rotate_first(*args, **kwargs):
+            if not newer_run:
+                newer_run["artifact"] = _rotate(repos, pub)
+                runner.default.rows = [["new"]]
+                live.refresh_viewer(newer_run["artifact"], viewer=VIEWER)
+                runner.default.rows = [["late"]]
+            return reserve(*args, **kwargs)
+
+        monkeypatch.setattr(live, "reserve_inline_result", rotate_first)
+        runner.default.rows = [["late"]]
+        assert _refresh(live, pub)["rows"] == [["late"]]
+        rotated = newer_run["artifact"]
+    else:
+        rotated = _rotate(repos, pub)
+        runner.default.rows = [["new"]]
+        assert live.refresh_viewer(rotated, viewer=VIEWER)["results"]["big"]["rows"] == [["new"]]
+        runner.default.rows = [["late"]]
+        assert _refresh(live, pub)["rows"] == [["late"]]
     newer = certified_input_live._key(rotated, live.manifest(rotated), VIEWER, "big")
     stored = json.loads(cache.kv_get(newer))
-    runner.default.rows = [["late"]]
-    assert _refresh(live, pub)["rows"] == [["late"]]
     assert cache.kv_get(certified_input_live._rows_key(newer, stored["run_id"])) is not None
     assert newer in json.loads(cache.kv_get(live._viewer_ledger_key(pub, VIEWER)))["inline"]
     assert live.snapshot(rotated, "big", viewer=VIEWER)["rows"] == [["new"]]

@@ -1675,10 +1675,11 @@ class LiveDataService:
         *,
         reachable: frozenset[str] | None = None,
         release: Callable[[str], None] | None = None,
+        current: Callable[[Any], bool] | None = None,
     ) -> ArtifactError | None:
         self.data_repo.lock_viewer_cache(conn, ledger_key)
         ledger, inline = self._viewer_ledger(ledger_key)
-        if reachable is not None:
+        if reachable is not None and (current is None or current(conn)):
             for gone in [k for k in inline if k != key and k not in reachable]:
                 inline.pop(gone)
                 if release is not None:

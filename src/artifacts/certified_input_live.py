@@ -558,11 +558,11 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
     reachable = frozenset(_key(run.artifact, run.manifest, run.viewer, q.name) for q in input_queries(run.manifest))
     with live.data_repo.engine.begin() as conn:
         live.data_repo.lock_viewer_cache(conn, key)
-        current = live.repo.get_in(conn, run.artifact["id"])
         reserve = functools.partial(
             live.reserve_inline_result,
-            reachable=reachable if current is not None and _identity(current) == identity else None,
+            reachable=reachable,
             release=functools.partial(_release, live),
+            current=functools.partial(_still_current, live, run.artifact["id"], identity),
         )
         newer = _load(live, key)
         if newer is not None and str(newer.get("last_attempt_at") or "") > run.attempt:
@@ -597,6 +597,11 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
         if newer is not None and newer.get("run_id") and newer.get("run_id") != entry.get("run_id"):
             live.cache.kv_delete(_rows_key(key, newer["run_id"]))
     return entry
+
+
+def _still_current(live: Any, artifact_id: str, identity: tuple[int, str, Any], conn: Any) -> bool:
+    found = live.repo.get_in(conn, artifact_id)
+    return found is not None and _identity(found) == identity
 
 
 def _identity(artifact: dict) -> tuple[int, str, Any]:

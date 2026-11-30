@@ -702,7 +702,11 @@ html.agnes-presenting .pubstatus-badge {
   }
 
   window.setInterval(function () {
-    if (asOfNode) { asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime")); }
+    if (window.Agnes && typeof window.Agnes.freshness === "function") {
+      renderFetchNotice(window.Agnes.freshness());
+    } else if (asOfNode) {
+      asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime"));
+    }
   }, 60000);
 
   function joinNames(names) {
