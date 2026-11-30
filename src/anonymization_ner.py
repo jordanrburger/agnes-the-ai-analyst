@@ -758,6 +758,12 @@ def resolve_llm_provider(*own_setting_path: str) -> tuple[str, str]:
     return "anthropic", "ai.provider"
 
 
+def llm_credential_present(*own_setting_path: str) -> bool:
+    if resolve_llm_provider(*own_setting_path)[0] == "vertex":
+        return _vertex_config() is not None
+    return bool(_static_key())
+
+
 def build_client(
     model: str,
     timeout_s: float,

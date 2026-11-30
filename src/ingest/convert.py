@@ -73,12 +73,10 @@ Pages are separated by ``\\n\\n---\\n\\n``.
 
 A PDF with no text layer at all (a scan) is **not** an error: it returns
 ``engine="empty"`` with empty markdown. Transcribing such a scan is a separate
-feature with its own cost surface — :mod:`src.ingest.scan_ocr`,
-**on by default**, switched off with ``extraction.scan_ocr.enabled: false``.
-While it is off this module never calls a model and the empty result above is
-what it always was; with it on, a scan comes back as ``engine="ocr"`` and a
-transcription that could not be produced at all is a :class:`ConversionError`,
-never a silently empty document.
+feature with its own cost surface — :mod:`src.ingest.scan_ocr`. With it, a
+scan comes back as ``engine="ocr"`` and a transcription that could not be
+produced at all is a :class:`ConversionError`, never a silently empty
+document.
 
 Rescue chain (live finding 2026-09, wave 2)
 --------------------------------------------

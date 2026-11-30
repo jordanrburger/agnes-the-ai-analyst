@@ -102,7 +102,8 @@ answers worse, and the crawl takes longer.
   convert, up to 30 minutes, and then counts as failed. Change the base in
   **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
 - **Scans.** A scanned PDF is read by scan OCR
-  (`extraction.scan_ocr.enabled`, on by default; it sends each page of a
+  (`extraction.scan_ocr.enabled`, on by default when a model credential is
+  configured; it sends each page of a
   PDF without a text layer to the AI model, so set it to `false` to keep
   pages on the instance).
 

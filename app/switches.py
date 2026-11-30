@@ -3166,6 +3166,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="scan_ocr",
+        purpose="kill",
+        config_keys=("extraction", "scan_ocr", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read the pages of a PDF that has no text layer with the vision model, for uploads to collections "
+            "and SharePoint crawls. On when the instance has a model credential and nothing is set. Off, no page "
+            "is sent to a model: an uploaded scan is rejected and a crawled one is reported as empty."
+        ),
+    ),
+    Switch(
         name="extraction_facts_spend_cap",
         purpose="rollout",
         introduced="2026-11-04",

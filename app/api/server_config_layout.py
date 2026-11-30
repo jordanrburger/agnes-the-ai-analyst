@@ -3327,6 +3327,15 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
+    "extraction.scan_ocr.enabled": {
+        "label": "Read scanned PDFs with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends the pages of a PDF without a text layer to the configured AI provider, which costs money "
+        "per page. On by default where a model credential exists. Turning it off takes effect on the next file.",
+        "control": "toggle",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",

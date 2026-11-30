@@ -120,7 +120,8 @@ crawl's own rules; see
 - **Size:** up to 100 MB per uploaded file, 20 MB for a file attached in a
   chat.
 - **Scanned PDFs:** an uploaded PDF that contains only page images has no
-  text to search. Scan OCR is on by default: an AI model reads the pages and
+  text to search. Scan OCR is on by default when the instance has an AI model
+  credential: the model reads the pages and
   the file is indexed; if reading fails, the file shows **Needs review** with
   the reason. When an admin has turned scan OCR off, the file is rejected: run
   it through OCR first (most scanners and PDF tools can add a text layer).

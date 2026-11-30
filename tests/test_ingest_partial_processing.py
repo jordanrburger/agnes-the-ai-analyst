@@ -201,6 +201,25 @@ def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, t
     assert any("Invoice 2026-17" in text for text in corpus_chunks_repo().list_text_for_file(file_id))
 
 
+def test_scanned_pdf_upload_is_transcribed_with_a_model_credential_and_no_setting(
+    e2e_env, tmp_path, monkeypatch, no_docling
+):
+    from src.ingest import scan_ocr
+    from src.ingest.runner import ingest_file
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    calls = []
+    monkeypatch.setattr(
+        scan_ocr,
+        "transcribe_upload_scan",
+        lambda path, *, source_path=None: calls.append(source_path) or "Invoice 2026-17 total due 4200 EUR",
+    )
+    corpus_id = _new_corpus("scan-pdf-default")
+    file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
+    assert ingest_file(file_id) == "indexed"
+    assert calls == ["scan.pdf"]
+
+
 def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monkeypatch, no_docling):
     from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file

@@ -2273,10 +2273,6 @@ extraction:
   # comes back with engine "ocr". Only a genuinely empty text layer takes
   # this route — a normal PDF never pays for it.
   #
-  # ON by default. Transcription is per PAGE, about a thousandth of a dollar
-  # at the default Haiku-class model, and a document is capped at max_pages.
-  # Set `enabled: false` to send no page to a model: nothing is rendered and
-  # a scan is reported as empty, as before the feature existed.
   scan_ocr:
     enabled: true
     # Model for the transcription. Falls back to `extraction.model`, then to
@@ -2315,7 +2311,8 @@ extraction:
     concurrency: 3
     # Triage: before paying to transcribe a scan up to max_pages, transcribe
     # just a short preview and let a cheap classification call decide
-    # whether the rest is worth it. ON by default — set `enabled: false` here to go back to the old "transcribe
+    # whether the rest is worth it. ON by default once scan_ocr.enabled is
+    # true — set `enabled: false` here to go back to the old "transcribe
     # everything up to max_pages" behaviour, byte-for-byte.
     triage:
       enabled: true
