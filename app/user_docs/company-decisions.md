@@ -118,10 +118,12 @@ and **Not sure**, **Ask someone** and **Not me**.
   cards off for you.
 - With **Brain autopilot** on, cards are only about two versions of something,
   never about a fact nobody confirmed. A card goes to the people behind each
-  version and to the owner of a metric the question names, under their next
-  answer in Agnes whatever the conversation is about. It is settled when both
-  sides pick the same version, or when an admin or the metric's owner answers;
-  other answers count as votes. The version that loses is removed from what
+  version and to the owner of a metric the question names, under their answer
+  in Agnes when the conversation is about it. A conflict you are not talking
+  about still reaches you: the Brain page comment on it tags you, and admins
+  see it on Decision requests. It is settled when both sides pick the same
+  version, or when an admin or the metric's owner answers; other answers count
+  as votes. The version that loses is removed from what
   Agnes knows, and the Brain page that showed the disagreement is rewritten.
 - In Claude Code, an Agnes workspace shows the same question after Claude's
   answer, with a link to settle it in Agnes. `agnes open-items` lists what you
