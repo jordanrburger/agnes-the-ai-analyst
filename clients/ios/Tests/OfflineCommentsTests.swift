@@ -188,6 +188,14 @@ final class OfflineCommentsTests: XCTestCase {
       target: target(4), backend: OfflineCommentsBackend(), drafts: nil, readSaved: { kept }, marksShownVersion: true, onUnauthorized: {})
     await shown.reload()
     XCTAssertEqual(shown.passageMarks, [])
+    let older = try XCTUnwrap(shown.thread("c1"))
+    XCTAssertFalse(shown.mayPlace(older))
+    let same = ArtifactCommentsModel(
+      target: target(3), backend: OfflineCommentsBackend(), drafts: nil, readSaved: { kept }, marksShownVersion: true,
+      onUnauthorized: {})
+    await same.reload()
+    XCTAssertTrue(same.mayPlace(try XCTUnwrap(same.thread("c1"))))
+    XCTAssertTrue(live(FakeComments(Make.listing([])), version: 4).mayPlace(older))
   }
 
   func testALockedCopyShowsNoCommentsAndReadsNone() async throws {

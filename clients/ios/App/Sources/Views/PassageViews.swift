@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 import UIKit
 import WebKit
@@ -66,7 +67,7 @@ struct PassagePlaceView: View {
 
   var body: some View {
     switch place {
-    case .found:
+    case .found, nil:
       Button(CommentText.showInText, action: onShow)
         .buttonStyle(.bordered)
         .frame(minHeight: 44)
@@ -74,8 +75,6 @@ struct PassagePlaceView: View {
       note(CommentText.notInText)
     case .ambiguous:
       note(CommentText.severalInText)
-    case nil:
-      EmptyView()
     }
   }
 

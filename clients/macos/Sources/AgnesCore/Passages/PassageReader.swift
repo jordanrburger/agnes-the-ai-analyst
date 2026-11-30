@@ -1,12 +1,12 @@
 import Foundation
 import Observation
 
-enum PassageCapture: Equatable, Sendable {
+public enum PassageCapture: Equatable, Sendable {
   case passage(PassageSelection)
   case text(String)
 }
 
-enum PassageSearchFailure: Error, Equatable {
+public enum PassageSearchFailure: Error, Equatable {
   case missing
   case ambiguous
   case unreadable
@@ -14,10 +14,10 @@ enum PassageSearchFailure: Error, Equatable {
 
 @MainActor
 @Observable
-final class PassageReader {
-  private(set) var hasSelection = false
-  private(set) var generation = 0
-  private(set) var places: [String: PassagePlace] = [:]
+public final class PassageReader {
+  public private(set) var hasSelection = false
+  public private(set) var generation = 0
+  public private(set) var places: [String: PassagePlace] = [:]
   @ObservationIgnored private weak var script: (any PassageScripting)?
   @ObservationIgnored private var token = 0
   @ObservationIgnored private var selectionCheck = 0
@@ -26,13 +26,13 @@ final class PassageReader {
   @ObservationIgnored private var marked: (token: Int, ids: [String], lengths: [Int])?
   @ObservationIgnored private let markDelays: [Duration]
 
-  init(markDelays: [Duration] = [.zero, .seconds(1), .seconds(3)]) {
+  public init(markDelays: [Duration] = [.zero, .seconds(1), .seconds(3)]) {
     self.markDelays = markDelays
   }
 
-  func attach(_ script: any PassageScripting) { self.script = script }
+  public func attach(_ script: any PassageScripting) { self.script = script }
 
-  func documentChanged() {
+  public func documentChanged() {
     generation += 1
     painted = false
     hasSelection = false
@@ -41,7 +41,7 @@ final class PassageReader {
     marked = nil
   }
 
-  func selectionChanged(from sender: any PassageScripting) async {
+  public func selectionChanged(from sender: any PassageScripting) async {
     guard sender === script else { return }
     selectionCheck += 1
     let check = selectionCheck
@@ -51,7 +51,7 @@ final class PassageReader {
     hasSelection = confirmed
   }
 
-  func deselect(_ anchor: PassageAnchor?) async {
+  public func deselect(_ anchor: PassageAnchor?) async {
     let generation = generation
     if let anchor {
       guard case .passage(let selection) = await capture(), selection.anchor == anchor else { return }
@@ -63,7 +63,7 @@ final class PassageReader {
     hasSelection = false
   }
 
-  func capture() async -> PassageCapture? {
+  public func capture() async -> PassageCapture? {
     guard let (snapshot, _) = await read() else { return nil }
     let generation = generation
     let marks = marks.filter { $0.open && !$0.isWaiting }
@@ -77,7 +77,7 @@ final class PassageReader {
     return generation == self.generation ? captured : nil
   }
 
-  func find(_ phrase: String) async -> Result<PassageSelection, PassageSearchFailure> {
+  public func find(_ phrase: String) async -> Result<PassageSelection, PassageSearchFailure> {
     guard let script, let (snapshot, token) = await read(.find), !snapshot.over else { return .failure(.unreadable) }
     let generation = generation
     let marks = marks.filter { $0.open && !$0.isWaiting }
@@ -106,7 +106,7 @@ final class PassageReader {
     return generation == self.generation ? outcome : .failure(.unreadable)
   }
 
-  func mark(_ wanted: [PassageMark]) async {
+  public func mark(_ wanted: [PassageMark]) async {
     let generation = generation
     let bounded = Array(wanted.prefix(PassageLimits.marks))
     marks = bounded
@@ -125,17 +125,17 @@ final class PassageReader {
     }
   }
 
-  func locate(_ anchor: PassageAnchor) async -> PassagePlace? {
+  public func locate(_ anchor: PassageAnchor) async -> PassagePlace? {
     let generation = generation
     guard let (snapshot, _) = await read(), !snapshot.over else { return nil }
     let place = await Task.detached { PassageText(snapshot.text).locate(anchor) }.value
     return generation == self.generation ? place : nil
   }
 
-  func reveal(_ id: String) async -> Bool {
+  public func reveal(_ id: String, anchor: PassageAnchor? = nil) async -> Bool {
     let generation = generation
-    guard let anchor = marks.first(where: { $0.id == id })?.anchor, let (snapshot, token) = await read(.reveal),
-      !snapshot.over
+    guard let anchor = anchor ?? marks.first(where: { $0.id == id })?.anchor,
+      let (snapshot, token) = await read(.reveal), !snapshot.over
     else { return false }
     let place = await Task.detached { PassageText(snapshot.text).locate(anchor) }.value
     guard generation == self.generation else { return false }
@@ -146,7 +146,7 @@ final class PassageReader {
     return generation == self.generation && PassageValue.bool(shown) == true
   }
 
-  func thread(at point: CGPoint) async -> String? {
+  public func thread(at point: CGPoint) async -> String? {
     guard !hasSelection, let marked, !marked.ids.isEmpty, let script, point.x.isFinite, point.y.isFinite
     else { return nil }
     let generation = generation

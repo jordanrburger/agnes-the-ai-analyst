@@ -6,6 +6,7 @@ struct ReaderCommentsInspector: View {
   @ObservedObject var account: AccountModel
   let onLink: (URL) -> Bool
   let onClose: () -> Void
+  var onShowInText: ((RemoteCommentThread) -> Void)?
 
   private static let hiddenPickerLabel = ""
 
@@ -23,8 +24,8 @@ struct ReaderCommentsInspector: View {
           .padding(16)
           .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onChange(of: comments.revealedThreadID) { _, id in
-          guard let id else { return }
+        .onChange(of: comments.revealRevision) { _, _ in
+          guard let id = comments.revealedThreadID else { return }
           withAnimation { proxy.scrollTo(id, anchor: .top) }
         }
       }
@@ -143,6 +144,16 @@ struct ReaderCommentsInspector: View {
                 .font(AgnesTheme.font(size: 11))
                 .foregroundStyle(AgnesTheme.textMuted)
             }
+            if let onShowInText {
+              Button(Vocabulary.commentsShowInText) { onShowInText(thread) }
+                .buttonStyle(.link)
+                .font(AgnesTheme.metaFont)
+            }
+            if let note = comments.placeNotes[thread.id] {
+              Text(note)
+                .font(AgnesTheme.font(size: 11))
+                .foregroundStyle(AgnesTheme.textMuted)
+            }
           }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -225,14 +236,45 @@ struct ReaderCommentsInspector: View {
     }
   }
 
+  private func passageQuote(_ passage: ReaderPassageComment) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(Vocabulary.commentsSelectedPassage).agnesSectionLabel()
+      HStack(alignment: .top, spacing: 8) {
+        Rectangle().fill(AgnesTheme.assistantLine).frame(width: 3)
+        Text(passage.anchor.exact)
+          .font(AgnesTheme.font(size: 12).italic())
+          .foregroundStyle(AgnesTheme.textSecondary)
+          .lineLimit(4)
+          .textSelection(.enabled)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      if let version = passage.target.version, version != comments.target?.version {
+        Text(Vocabulary.commentsFromVersion(version: version))
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+      }
+      Button(Vocabulary.commentsWholeDocumentInstead) { comments.dropPassage() }
+        .buttonStyle(.link)
+        .font(AgnesTheme.metaFont)
+        .disabled(comments.isPosting)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
   @ViewBuilder
   private var composer: some View {
     if comments.phase == .loaded {
       if mayComment {
+        let passage = comments.shownPassage
         VStack(alignment: .trailing, spacing: 8) {
-          TextField(Vocabulary.artifactsCommentPlaceholder, text: $comments.draft, axis: .vertical)
-            .textFieldStyle(.roundedBorder)
-            .lineLimit(2...6)
+          if let passage { passageQuote(passage) }
+          TextField(
+            passage == nil ? Vocabulary.artifactsCommentPlaceholder : Vocabulary.commentsPassagePlaceholder,
+            text: $comments.draft, axis: .vertical
+          )
+          .textFieldStyle(.roundedBorder)
+          .lineLimit(2...6)
+          .accessibilityLabel(passage == nil ? Vocabulary.artifactsCommentPlaceholder : Vocabulary.commentsSelectedPassage)
           HStack {
             if comments.isPosting { ProgressView().controlSize(.small) }
             Button(Vocabulary.artifactsPostComment) { Task { await comments.postComment() } }
