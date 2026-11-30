@@ -5,6 +5,7 @@ import re
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _COMMENT = re.compile(r"^\s*<!--.*-->\s*$")
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
 PATH_SEPARATOR = " > "
 SECTION_VERSION = 1
 
@@ -52,7 +53,7 @@ def markdown_sections(text: str) -> list[tuple[str | None, str]]:
         if body:
             sections.append((PATH_SEPARATOR.join(title for _, title in trail) or None, body))
 
-    for line in text.splitlines():
+    for line in LINE_BREAK.split(text):
         if fence is not None:
             current.append(line)
             if _closes(line, fence):

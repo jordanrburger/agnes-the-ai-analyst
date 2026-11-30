@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import List, Optional
 
+from src.ingest.markdown_sections import LINE_BREAK
 from src.ingest.pages import PageStarts, page_at
 from src.ingest.text_extract import ExtractResult
 
@@ -108,10 +109,10 @@ def _chunk_page(starts: PageStarts, offset: int, piece: str) -> Optional[int]:
 
 
 def _placed(full: str, sections: list[str]) -> list[Optional[Callable[[int], int]]]:
-    lines = full.splitlines(keepends=True)
-    flat_lines = full.splitlines()
+    flat_lines = LINE_BREAK.split(full)
+    breaks = [len(found.group()) for found in LINE_BREAK.finditer(full)] + [0]
     flat_starts = list(accumulate((len(line) + 1 for line in flat_lines), initial=0))
-    full_starts = list(accumulate((len(line) for line in lines), initial=0))
+    full_starts = list(accumulate((len(line) + end for line, end in zip(flat_lines, breaks, strict=True)), initial=0))
     flat = "\n".join(flat_lines)
 
     def mapper(at: int) -> Callable[[int], int]:

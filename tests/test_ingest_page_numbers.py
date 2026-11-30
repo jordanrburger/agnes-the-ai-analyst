@@ -87,7 +87,7 @@ def _write_deck(tmp_path: Path, name: str, slides: int) -> Path:
         slide = deck.slides.add_slide(layout)
         slide.shapes.title.text = f"Slide title s{number}"
         body = slide.placeholders[1].text_frame
-        body.text = " ".join(f"s{number}t{k}" for k in range(500))
+        body.text = " ".join(f"s{number}t{k}" for k in range(500)) + "\vafter a soft break"
     path = tmp_path / name
     deck.save(str(path))
     return path
@@ -255,7 +255,7 @@ def test_decks_get_slide_numbers_uploaded_and_stored(tmp_path, monkeypatch):
     for chunk in chunks:
         m = _SLIDE_TOKEN.search(chunk.text)
         assert m is not None
-        assert chunk.page == int(m.group(1) or m.group(2)) or chunk.text.lstrip().startswith("<!--")
+        assert chunk.page == int(m.group(1) or m.group(2))
 
     stored = extract_text_content(uploaded.full_text, "md", "deck.pptx")
     assert stored.page_starts == uploaded.page_starts
