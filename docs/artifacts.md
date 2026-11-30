@@ -961,7 +961,9 @@ off, while the (immutable) bundle keeps saying what it said.
   policy for that reader (the policy revision does not cover the contents of
   tables a policy reads). Each catalog result records the UTC day it ran
   (`run_date`); one from an earlier day is due at once and shown labelled
-  with its day, and with the setting at 0 it is not shown. The per-reader
+  with its day, and with the setting at 0 it is not shown but computed
+  again. At 0 a catalog entry otherwise behaves as before: a failed refresh
+  keeps its last rows for up to two cadences. The per-reader
   entry, its result records and the ledger live as long as the longest-lived
   result they hold. Opening the report or a failed refresh never moves that
   deadline. A read through REST, the CLI (`agnes artifact query`) or MCP
@@ -1312,7 +1314,7 @@ instance limit lifts every query that names no limit of its own:
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, never below `max_result_bytes`, 0 disables) | 32 MiB |
-| how long a reader's last good result of a certified entry with MCP inputs or a catalog entry stays available to that reader (`viewer_result_retention_s`, 0 to 2592000, never less than two refresh cadences; a catalog entry over a table with a row policy for that reader, or in a passthrough artifact, keeps two cadences; 0 turns keeping it off: a failed refresh leaves no rows and a result from an earlier UTC day is not shown) | 72 hours |
+| how long a reader's last good result of a certified entry with MCP inputs or a catalog entry stays available to that reader (`viewer_result_retention_s`, 0 to 2592000, never less than two refresh cadences; a catalog entry over a table with a row policy for that reader, or in a passthrough artifact, keeps two cadences; at 0 a certified entry with MCP inputs keeps no rows after a failed refresh, a catalog entry keeps them after a failed refresh for up to two cadences as before, and a result from an earlier UTC day is not shown but computed again) | 72 hours |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 

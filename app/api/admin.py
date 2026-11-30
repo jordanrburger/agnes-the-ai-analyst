@@ -9350,9 +9350,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Seconds a reader's own last good result of a certified query with MCP inputs or of a "
                         "catalog query stays available to that reader while a newer one is fetched (0 to 2592000; "
                         "never shorter than two refresh cadences). A catalog result over a table with a row policy "
-                        "for that reader, or in a passthrough artifact, keeps two cadences. 0 turns this off: a "
-                        "failed refresh drops the result and numbers from an earlier day are not shown. Read per "
-                        "refresh."
+                        "for that reader, or in a passthrough artifact, keeps two cadences. At 0, a certified "
+                        "result with MCP inputs is dropped after a failed refresh, a catalog result is kept after a "
+                        "failed refresh for up to two cadences as before, and numbers from an earlier day are not "
+                        "shown but computed again. Read per refresh."
                     ),
                 },
                 "max_working_copies_per_user": {

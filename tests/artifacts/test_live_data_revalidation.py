@@ -539,7 +539,13 @@ def test_with_retention_off_a_plain_result_lives_two_cadences_as_before(world):
     live.refresh_viewer(ARTIFACT, viewer=VIEWER)
     assert _catalog_ttl(world["cache"]) == 7200 and _expires_in(world["cache"]) <= 7200
 
-    _elapse(world["cache"], 7300)
+    _elapse(world["cache"], 3700)
+    world["runner"].outcome = RuntimeError("warehouse is down")
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    carried = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
+    assert carried["rows"] == [[100000]] and carried["last_error"]
+
+    _elapse(world["cache"], 3600)
     assert live.snapshot(ARTIFACT, "payroll", viewer=VIEWER) is None
 
 

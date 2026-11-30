@@ -1810,7 +1810,9 @@ query or a new certification hides them at once. Numbers from a table with a
 row filter for you, or from a report that asks the warehouse with your own
 account, are kept only for two refresh periods. When your admin has turned
 keeping last numbers off, numbers from an earlier day are not kept: they are
-computed again when you open the report.
+computed again when you open the report. Numbers that need your own sign-in to
+a tool are then not kept after a failed update; other numbers stay for up to
+two refresh periods, as before.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
