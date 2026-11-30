@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC
 from typing import Any
 
@@ -38,7 +39,9 @@ ENGAGEMENT_METRICS = (
 )
 SCOPE_COLUMNS = ("date", "user_id", "email")
 USAGE_COLUMNS = (*SCOPE_COLUMNS, "actor_type", "product", "total_tokens", "requests")
-ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *ENGAGEMENT_METRICS)
+LINE_METRICS = ("claude_code_lines_added", "claude_code_lines_removed")
+ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *(metric for metric in ENGAGEMENT_METRICS if metric not in LINE_METRICS))
+NUMERIC_TYPE = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL")
 
 
 def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.DuckDBPyConnection) -> dict:
@@ -71,7 +74,7 @@ def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckD
 
 def _governed_source(
     analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, columns: tuple[str, ...]
-) -> tuple[str, dict, frozenset[str]] | None:
+) -> tuple[str, dict, frozenset[str], frozenset[str]] | None:
     relation = policied_relation(row["id"], user)
     synced = analytics.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_name = ?", [relation.view_name]
@@ -96,7 +99,8 @@ def _governed_source(
     masked = (
         reader_masked_columns(row.get("access_policy_sql") or "", relation.params) if relation.policied else frozenset()
     )
-    return source, relation.params, masked
+    numbers = frozenset(column[0] for column in described if NUMERIC_TYPE.match(str(column[1])))
+    return source, relation.params, masked, numbers
 
 
 def _synced_at(row: dict) -> str | None:
@@ -140,9 +144,12 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
     governed = _governed_source(analytics, row, user, USAGE_COLUMNS)
     if governed is None:
         return None
-    source, bound, _ = governed
+    source, bound, _, numbers = governed
+    tokens_sum, requests_sum = (
+        f"sum({column})" if column in numbers else "NULL" for column in ("total_tokens", "requests")
+    )
     products = analytics.execute(
-        "SELECT product, sum(total_tokens), sum(requests) "
+        f"SELECT product, {tokens_sum}, {requests_sum} "
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since GROUP BY product ORDER BY 2 DESC NULLS LAST, product',
         {**bound, "since": params["since"]},
     ).fetchall()
@@ -162,10 +169,12 @@ def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, par
     governed = _governed_source(analytics, row, user, ENGAGEMENT_COLUMNS)
     if governed is None:
         return None
-    source, bound, masked = governed
-    scope, totals = _scope(analytics, row, source, bound, params, "TRUE", ENGAGEMENT_METRICS)
-    measured = list(zip(ENGAGEMENT_METRICS, totals, strict=True))
-    hidden = set(masked)
+    source, bound, masked, numbers = governed
+    summed = tuple(metric for metric in ENGAGEMENT_METRICS if metric in numbers)
+    scope, totals = _scope(analytics, row, source, bound, params, "TRUE", summed)
+    found = dict(zip(summed, totals, strict=True))
+    measured = [(metric, found.get(metric)) for metric in ENGAGEMENT_METRICS]
+    hidden = set(masked) | (set(ENGAGEMENT_METRICS) - numbers)
     if all(value is None for value in totals):
         hidden.update(ENGAGEMENT_METRICS)
     counts = [

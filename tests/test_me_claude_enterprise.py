@@ -137,6 +137,24 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     partly = {count["metric"]: count["value"] for count in read()["engagement"]["counts"]}
     assert partly == {"chat_messages": 43, "cowork_sessions": None, "claude_code_lines_added": 120}
 
+    redacted = ", ".join(
+        "'Redacted' AS claude_code_lines_added" if metric == "claude_code_lines_added" else metric
+        for metric in ENGAGEMENT_METRICS
+        if metric != "claude_code_lines_removed"
+    )
+    policy(ENGAGEMENT, f'SELECT "date", user_id, email, {redacted} FROM {ENGAGEMENT}')
+    policy(
+        USAGE,
+        f"SELECT \"date\", user_id, email, actor_type, product, 'Redacted' AS total_tokens, requests FROM {USAGE}",
+    )
+    text = read()
+    assert {count["metric"]: count["value"] for count in text["engagement"]["counts"]} == {
+        "chat_messages": 43,
+        "claude_code_lines_added": None,
+        "claude_code_lines_removed": None,
+    }
+    assert {(p["tokens"], p["requests"]) for p in text["usage"]["products"]} == {(None, 1)}
+
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS BIGINT) AS total_tokens) FROM {USAGE}")
     masks = ", ".join(f"CAST(NULL AS BIGINT) AS {metric}" for metric in ENGAGEMENT_METRICS)
     policy(ENGAGEMENT, f"SELECT * REPLACE ({masks}) FROM {ENGAGEMENT}")

@@ -171,7 +171,7 @@ function engagementSection(engagement: Engagement, days: number): DetailSection 
     footer: (
       <>
         {engagement.counts.some((count) => count.metric.startsWith('claude_code'))
-          ? 'Figures marked (reference) are Claude Code, which session telemetry also counts. '
+          ? 'Figures marked (reference) are Claude Code, kept apart from your other numbers on this page. '
           : null}
         <Freshness scope={engagement} />
       </>
