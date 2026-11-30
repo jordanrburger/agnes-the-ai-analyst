@@ -6155,6 +6155,8 @@ def _encoded_entry(entry: Any, budget: int | None) -> list[bytes] | None:
     head = _compact({key: value for key, value in entry.items() if key != "rows"})
     pieces = [head[:-1] + (b',"rows":[' if len(head) > 2 else b'"rows":[')]
     size = len(pieces[0]) + 2
+    if budget is not None and size > budget:
+        return None
     start, step = 0, 1
     while start < len(rows):
         chunk = _compact(rows[start : start + step])[1:-1]

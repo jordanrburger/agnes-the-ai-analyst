@@ -357,14 +357,15 @@ def test_a_viewer_refresh_keeps_the_whole_answer_within_the_size_bound(data_clie
     small = {**live.snapshots["revenue"], "rows": [[1]]}
     medium = {**small, "rows": [[n, "ž"] for n in range(50)], "row_count": 50}
     big = {**small, "rows": [["é" * 50]] * 200, "row_count": 200}
-    live.snapshots = {"revenue": small, "tiny": small, "medium": medium, "big": big}
     cap = len(json.dumps(small, separators=(",", ":"))) * 3 + 2000
+    wide = {**small, "rows": [], "row_count": 0, "notes": "x" * cap}
+    live.snapshots = {"revenue": small, "tiny": small, "medium": medium, "big": big, "wide": wide}
     live.limits = {"max_result_bytes": cap}
     token = _token(reader_state["artifact"])
     response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
     body = response.json()
     assert len(response.content) <= cap
-    assert sorted(body["snapshots"]) == ["medium", "revenue", "tiny"] and body["omitted"] == ["big"]
+    assert sorted(body["snapshots"]) == ["medium", "revenue", "tiny"] and body["omitted"] == ["big", "wide"]
     assert body["snapshots"]["medium"] == medium and body["snapshots"]["revenue"]["rows"] == [[7]]
     assert body["results"]["revenue"]["rows"] == [[7]]
 
