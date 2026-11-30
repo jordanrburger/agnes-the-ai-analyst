@@ -425,7 +425,20 @@ class MessageContextClearedPart(_StoredRecord):
     reason: Literal["length_limit"] | None = None
 
 
-MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]
+class MessageContinuedFromPart(_StoredRecord):
+    """The line a topic started with Continue from here opens with, pointing at the answer it continues."""
+
+    type: Literal["continued_from"]
+    source_session_id: str
+    source_message_id: str
+    source_title: str
+    at: str
+
+
+MessagePart = Annotated[
+    MessageTextPart | MessageToolPart | MessageContextClearedPart | MessageContinuedFromPart,
+    Field(discriminator="type"),
+]
 
 
 class StoredToolCall(_StoredRecord):

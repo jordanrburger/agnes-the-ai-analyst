@@ -2798,6 +2798,26 @@ def chat_topic_reopen(
     )
 
 
+@topic_app.command("continue")
+def chat_topic_continue(
+    session_id: str = typer.Argument(..., help="The main conversation or topic to continue from"),
+    through_turn: str = typer.Option(..., "--through-turn", help="The turn whose answer the new topic continues from"),
+    title: str | None = typer.Option(
+        None, "--title", help="Topic title; without one it is named from its first question"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Start a topic holding the conversation up to and including that turn's answer."""
+    payload: dict = {"through_turn_id": through_turn}
+    if title:
+        payload["title"] = title
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/v1/agent-threads/{encode_segment(session_id)}/continue", payload),
+        lambda body: f"Opened topic {body.get('session_id')} with {body.get('copied', 0)} messages from {session_id}.",
+    )
+
+
 @topic_app.command("read")
 def chat_topic_read(
     topic_id: str = typer.Argument(..., help="Topic id"),

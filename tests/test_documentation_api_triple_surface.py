@@ -1331,8 +1331,8 @@ _AGENT_QUESTION_ASK_REASON = (
 )
 _AGENT_TOPIC_REASON = (
     "agent topics — a person's own topics with an agent (list/create/rename/"
-    "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
-    "and `agnes chat topic new|rename|close|reopen|read`. No MCP analogue by design: topics are "
+    "close/reopen/mark-read/continue/delete). The CLI reaches them through `agnes chat topics` "
+    "and `agnes chat topic new|rename|close|reopen|read|continue|delete`. No MCP analogue by design: topics are "
     "a person-to-agent surface next to the conversation, whose turns are an "
     "open SSE stream"
 )
@@ -4070,6 +4070,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,
+    "/api/v1/agent-threads/{session_id}/continue": _AGENT_TOPIC_REASON,
     "/api/v1/agent-posts": _AGENT_POST_REASON,
     "/api/v1/agent-messages": _AGENT_MESSAGE_REASON,
     "/api/v1/conversational-agents": (

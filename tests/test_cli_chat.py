@@ -3095,3 +3095,11 @@ class TestAgentConversations:
             result = runner.invoke(app, ["chat", "topics", "research-bot"])
         assert result.exit_code == 0, result.output
         assert "New topic" in result.output and "Untitled" not in result.output
+
+    def test_topic_continue_posts_the_turn(self):
+        opened = {"session_id": "chat_new", "kind": "topic", "title": None, "copied": 4}
+        with patch("cli.commands.chat.api_post_json", return_value=opened) as mock_post:
+            result = runner.invoke(app, ["chat", "topic", "continue", "chat_main", "--through-turn", "turn_1"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.args == ("/api/v1/agent-threads/chat_main/continue", {"through_turn_id": "turn_1"})
+        assert "chat_new" in result.output

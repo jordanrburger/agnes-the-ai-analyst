@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -1417,7 +1418,7 @@ def test_topic_blank_title_still_refused(world, topics_on):
     assert created.status_code == 422
 
 
-def _insert_message(session_id, role, content, *, copied_from=None, at=None):
+def _insert_message(session_id, role, content, *, copied_from=None, at=None, turn_id=None, parts=None, tokens=None):
     from datetime import UTC, datetime
 
     from src.repositories import agent_conversation_repo
@@ -1432,9 +1433,9 @@ def _insert_message(session_id, role, content, *, copied_from=None, at=None):
             role=role,
             content=content,
             tool_calls=None,
-            parts=None,
-            tokens_in=None,
-            tokens_out=None,
+            parts=parts,
+            tokens_in=tokens,
+            tokens_out=tokens,
             cache_read_tokens=None,
             cache_creation_tokens=None,
             llm_calls=None,
@@ -1442,7 +1443,7 @@ def _insert_message(session_id, role, content, *, copied_from=None, at=None):
             llm_ttfb_ms=None,
             model=None,
             sender_email=GRANTEE,
-            turn_id=None,
+            turn_id=turn_id,
             client_msg_id=None,
             copied_from_message_id=copied_from,
         )
@@ -1486,3 +1487,124 @@ def test_corpus_export_skips_copied_messages(world):
     )
     records = records_for_session_ids(bundle, [topic.id])
     assert [m["content"] for m in records[0]["messages_json"]] == ["typed question"]
+
+
+_TURN_SEQ = itertools.count(1)
+
+
+def _turn(session_id, turn_id, outcome):
+    from src.repositories import agent_conversation_repo
+
+    with agent_conversation_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_turns(chat_id, turn_id, seq, generation, sandbox_id, user_email, exec_state, outcome) "
+                "VALUES (:c, :t, :s, 1, 'sb1', :e, 'delivered', :o)"
+            ),
+            {"c": session_id, "t": turn_id, "s": next(_TURN_SEQ), "e": GRANTEE, "o": outcome},
+        )
+
+
+def _main_with_two_turns(world):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_conversation_repo
+
+    main, _ = agent_conversation_repo().ensure_main(user_email=GRANTEE, agent_id=world.agent_id)
+    start = datetime.now(UTC) - timedelta(minutes=5)
+    for i, (turn, q, a) in enumerate((("turn_1", "Q1", "A1"), ("turn_2", "Q2", "A2"))):
+        _insert_message(main.id, "user", q, at=start + timedelta(seconds=10 * i), turn_id=turn)
+        _insert_message(main.id, "assistant", a, at=start + timedelta(seconds=10 * i + 5), turn_id=turn, tokens=50)
+        _turn(main.id, turn, "answered")
+    return main
+
+
+def _continue(world, session_id, turn_id):
+    return world.client.post(
+        f"/api/v1/agent-threads/{session_id}/continue",
+        json={"through_turn_id": turn_id},
+        headers=_auth(world.grantee_token),
+    )
+
+
+def test_continue_copies_up_to_the_turn(world, topics_on):
+    from src.repositories import chat_message_repo
+
+    main = _main_with_two_turns(world)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["copied"] == 2 and body["title"] is None and body["kind"] == "topic"
+    msgs = chat_message_repo().list_messages(body["session_id"])
+    assert [m.content for m in msgs[:2]] == ["Q1", "A1"]
+    assert all(m.copied_from_message_id for m in msgs[:2])
+    from src.repositories import agent_conversation_repo
+
+    with agent_conversation_repo().engine.connect() as conn:
+        usage = conn.execute(
+            sa.text(
+                "SELECT coalesce(sum(tokens_in), 0) + coalesce(sum(tokens_out), 0) + coalesce(sum(spend_usd), 0) "
+                "FROM chat_messages WHERE session_id = :s"
+            ),
+            {"s": body["session_id"]},
+        ).scalar()
+    assert usage == 0
+    assert msgs[0].turn_id and msgs[0].turn_id != "turn_1" and msgs[0].turn_id == msgs[1].turn_id
+    assert msgs[-1].role == "system" and msgs[-1].parts[0]["type"] == "continued_from"
+    assert msgs[-1].parts[0]["source_session_id"] == main.id
+    assert len(chat_message_repo().list_messages(main.id)) == 4
+
+
+def test_continue_respects_clear(world, topics_on):
+    from datetime import UTC, datetime
+
+    from app.chat.context_clear import marker_parts
+    from src.repositories import chat_message_repo
+
+    main = _main_with_two_turns(world)
+    _insert_message(main.id, "system", "/clear", parts=marker_parts(), at=datetime.now(UTC))
+    _insert_message(main.id, "user", "Q3", turn_id="turn_3", at=datetime.now(UTC))
+    _insert_message(main.id, "assistant", "A3", turn_id="turn_3", at=datetime.now(UTC))
+    _turn(main.id, "turn_3", "answered")
+    r = _continue(world, main.id, "turn_3")
+    assert r.status_code == 201, r.text
+    msgs = chat_message_repo().list_messages(r.json()["session_id"])
+    assert [m.content for m in msgs if m.role != "system"] == ["Q3", "A3"]
+
+
+def test_continue_unknown_turn_404(world, topics_on):
+    main = _main_with_two_turns(world)
+    r = _continue(world, main.id, "turn_x")
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "turn_not_found"
+
+
+def test_continue_running_turn_409(world, topics_on):
+    from datetime import UTC, datetime
+
+    from src.repositories import agent_conversation_repo
+
+    main = _main_with_two_turns(world)
+    _insert_message(main.id, "user", "Q3", turn_id="turn_3", at=datetime.now(UTC))
+    _turn(main.id, "turn_3", None)
+    before = len(agent_conversation_repo().list_threads(GRANTEE, world.agent_id, include_closed=True))
+    r = _continue(world, main.id, "turn_3")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "turn_running"
+    assert len(agent_conversation_repo().list_threads(GRANTEE, world.agent_id, include_closed=True)) == before
+
+
+def test_continue_held_session_409(world, topics_on, monkeypatch):
+    import app.auth.session_sensitivity as sensitivity
+
+    main = _main_with_two_turns(world)
+    monkeypatch.setattr(sensitivity, "chat_held", lambda chat_id: chat_id == main.id)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "session_restricted"
+
+
+def test_continue_at_limit_409(world, topics_on, monkeypatch):
+    import app.api.agent_topics as topics_api
+
+    main = _main_with_two_turns(world)
+    monkeypatch.setattr(topics_api, "max_open_topics", lambda: 0)
+    r = _continue(world, main.id, "turn_1")
+    assert r.status_code == 409 and r.json()["detail"] == {"code": "topic_limit_reached", "limit": 0}

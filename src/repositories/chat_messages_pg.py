@@ -328,7 +328,8 @@ class ChatMessagePgRepository:
                 "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                 "tokens_out, cache_read_tokens, cache_creation_tokens, "
                 "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
+                "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, "
+                "copied_from_message_id, created_at FROM chat_messages "
                 "WHERE session_id = :session_id"
             )
             params: dict = {"session_id": session_id}
@@ -368,6 +369,7 @@ class ChatMessagePgRepository:
                 client_msg_id=r["client_msg_id"],
                 sender_agent_id=r["sender_agent_id"],
                 sender_session_id=r["sender_session_id"],
+                copied_from_message_id=r["copied_from_message_id"],
                 created_at=r["created_at"],
             )
             for r in rows

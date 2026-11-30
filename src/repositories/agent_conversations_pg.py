@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from app.chat.types import ChatMessage, ChatSession, Surface
-from src.repositories.chat_messages_pg import _decode_json_column, insert_message_on
+from src.repositories.chat_messages_pg import _decode_json_column, _gen_id, insert_message_on
 from src.repositories.chat_sessions_pg import _row_to_session
 
 MAIN_THREAD = "main"
@@ -629,6 +630,85 @@ class AgentConversationPgRepository:
                 created_by=created_by,
                 limit=limit,
             )
+
+    def continue_topic(
+        self,
+        *,
+        session_id: str,
+        main_session_id: str,
+        user_email: str,
+        agent_id: str,
+        title: str | None,
+        limit: int,
+        messages: list[ChatMessage],
+        marker_parts: list[dict],
+    ) -> tuple[ChatSession, int]:
+        turns: dict[str, str] = {}
+        with self._engine.begin() as conn:
+            self._lock_pair(conn, user_email, agent_id)
+            self._create_topic_on(
+                conn,
+                session_id=session_id,
+                main_session_id=main_session_id,
+                user_email=user_email,
+                agent_id=agent_id,
+                title=title,
+                created_by="person",
+                limit=limit,
+            )
+            for message in messages:
+                turn_id = None
+                if message.turn_id:
+                    turn_id = turns.setdefault(message.turn_id, str(uuid.uuid4()))
+                insert_message_on(
+                    conn,
+                    msg_id=_gen_id("msg"),
+                    now=message.created_at,
+                    session_id=session_id,
+                    role=message.role,
+                    content=message.content,
+                    tool_calls=message.tool_calls,
+                    parts=message.parts,
+                    tokens_in=None,
+                    tokens_out=None,
+                    cache_read_tokens=None,
+                    cache_creation_tokens=None,
+                    llm_calls=None,
+                    llm_duration_ms=None,
+                    llm_ttfb_ms=None,
+                    model=message.model,
+                    sender_email=message.sender_email,
+                    turn_id=turn_id,
+                    client_msg_id=None,
+                    sender_agent_id=message.sender_agent_id,
+                    sender_session_id=message.sender_session_id,
+                    copied_from_message_id=message.id,
+                )
+            now = datetime.now(UTC)
+            insert_message_on(
+                conn,
+                msg_id=_gen_id("msg"),
+                now=now,
+                session_id=session_id,
+                role="system",
+                content="",
+                tool_calls=None,
+                parts=marker_parts,
+                tokens_in=None,
+                tokens_out=None,
+                cache_read_tokens=None,
+                cache_creation_tokens=None,
+                llm_calls=None,
+                llm_duration_ms=None,
+                llm_ttfb_ms=None,
+                model=None,
+                sender_email=user_email,
+                turn_id=None,
+                client_msg_id=None,
+            )
+            topic = self._fetch_session(conn, session_id)
+        assert topic is not None
+        return topic, len(messages)
 
     def acquire_topic_on(
         self,
