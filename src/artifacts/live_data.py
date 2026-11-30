@@ -502,7 +502,8 @@ class LiveDataService:
                 )
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
-                stamp = _viewer_refreshed_at(cached, result)
+                own = mode == "viewer" and certified_entries.reads_inputs(query)
+                stamp = result.get("refreshed_at") if own else _viewer_refreshed_at(cached, result)
                 refreshed = _aware_iso(stamp)
                 entry.update(
                     refreshed_at=stamp,
@@ -1664,10 +1665,24 @@ class LiveDataService:
         self.cache.kv_set(ledger_key, json.dumps(body), ttl_s=longest)
 
     def reserve_inline_result(
-        self, conn: Any, ledger_key: str, catalog_key: str, key: str, size: int, ttl_s: int
+        self,
+        conn: Any,
+        ledger_key: str,
+        catalog_key: str,
+        key: str,
+        size: int,
+        ttl_s: int,
+        *,
+        reachable: frozenset[str] | None = None,
+        release: Callable[[str], None] | None = None,
     ) -> ArtifactError | None:
         self.data_repo.lock_viewer_cache(conn, ledger_key)
         ledger, inline = self._viewer_ledger(ledger_key)
+        if reachable is not None:
+            for gone in [k for k in inline if k != key and k not in reachable]:
+                inline.pop(gone)
+                if release is not None:
+                    release(gone)
         held = inline.pop(key, None)
         now = datetime.now(UTC).timestamp()
         items = [item for item in ledger if item["expires"] > now]
@@ -2854,6 +2869,9 @@ class LiveDataService:
         floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
         default = int(self.limits.get("default_refresh_interval_s", 3600) or 3600)
         return max(floor, int(artifact.get("refresh_min_interval_s") or default))
+
+    def keeps_last_good(self) -> bool:
+        return int(self.limits.get("viewer_result_retention_s", VIEWER_RETENTION_DEFAULT_S) or 0) > 0
 
     def viewer_retention_s(self, artifact: dict) -> int:
         cadences = _VIEWER_CACHE_CADENCES * self._interval(artifact)

@@ -72,7 +72,7 @@ def _numbers(manifest: dict) -> dict[str, Any]:
         if not refreshed:
             (withheld if query.get("last_error") or refused else not_computed).append(name)
             continue
-        if query.get("last_error") and not refused:
+        if query.get("last_error"):
             failed.append(name)
         run_date = query.get("run_date")
         if isinstance(run_date, str) and run_date < now.date().isoformat():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextvars
+import functools
 import json
 import logging
 import time
@@ -122,8 +123,10 @@ def _current_binding(query: Any, user_id: str | None) -> Bound:
     return certified_entries.scoped(key, lambda: binding(certified_entries.current(query), user_id))
 
 
-def _bound_now(query: Any, entry: dict, user_id: str | None) -> bool:
-    return entry.get("input_binding") == _current_binding(query, user_id).dated or _recorded(query, entry, user_id)
+def _bound_now(live: Any, query: Any, entry: dict, user_id: str | None) -> bool:
+    if entry.get("input_binding") == _current_binding(query, user_id).dated:
+        return True
+    return live.keeps_last_good() and _recorded(query, entry, user_id)
 
 
 def _recorded(query: Any, entry: dict, user_id: str | None) -> bool:
@@ -286,7 +289,7 @@ def _load(live: Any, key: str) -> dict | None:
 
 def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: Any) -> dict | None:
     entry = _load(live, _key(artifact, manifest, viewer, query.name))
-    if entry is None or not _bound_now(query, entry, person_id(viewer)):
+    if entry is None or not _bound_now(live, query, entry, person_id(viewer)):
         return None
     wrapped = {"enforcement_mode": entry.get("enforcement_mode"), "results": {query.name: entry}}
     return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
@@ -314,10 +317,10 @@ def served(live: Any, artifact: dict, query: Any, viewer: dict, entry: dict) -> 
 
 
 def _serve_failure(live: Any, artifact: dict, query: Any, viewer: dict, entry: dict) -> Failure | None:
-    held = live._certified_hold(artifact, query, entry, "viewer", as_recorded=True)
+    held = live._certified_hold(artifact, query, entry, "viewer", as_recorded=live.keeps_last_good())
     if held is not None:
         return _lapse_failure(held)
-    if not _bound_now(query, entry, person_id(viewer)):
+    if not _bound_now(live, query, entry, person_id(viewer)):
         return Failure(
             CHANGED, "binding_changed", "the connection or the tool settings changed; refresh to see the numbers"
         )
@@ -483,7 +486,8 @@ def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
                 Bound("", ""),
             )
             prior = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
-            return _carried(prior, failed) if _retainable(prior) else _without_carry(failed)
+            kept = live.keeps_last_good() and _retainable(prior)
+            return _carried(prior, failed) if kept else _without_carry(failed)
     try:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
         if done is not None and str(done.get("committed_at") or "") >= run.attempt:
@@ -548,8 +552,12 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
     ledger_key = live._viewer_ledger_key(run.artifact, run.viewer)
     catalog_key = live._viewer_cache_key(run.artifact, run.viewer)
     ttl_s = max(1, run.ttl_s)
-    carry = bool(entry.get("carry"))
+    carry = bool(entry.get("carry")) and live.keeps_last_good()
     entry = _without_carry(entry)
+    reachable = frozenset(_key(run.artifact, run.manifest, run.viewer, q.name) for q in input_queries(run.manifest))
+    reserve = functools.partial(
+        live.reserve_inline_result, reachable=reachable, release=functools.partial(_release, live)
+    )
     with live.data_repo.engine.begin() as conn:
         live.data_repo.lock_viewer_cache(conn, key)
         newer = _load(live, key)
@@ -563,20 +571,20 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
                 bound = Bound(entry["access_binding"], entry["input_binding"])
                 entry, lines, carry = _without_carry(run.lapsed(query, held, bound)), None, False
         if lines is not None:
-            refused = live.reserve_inline_result(conn, ledger_key, catalog_key, key, _stored_bytes(entry, lines), ttl_s)
+            refused = reserve(conn, ledger_key, catalog_key, key, _stored_bytes(entry, lines), ttl_s)
             if refused is not None:
                 kept = Bound(entry["access_binding"], entry["input_binding"])
                 evidence = {k: entry["evidence"][k] for k in ("kind", "certification_id", "definition_hash")}
                 failure = Failure("too_large", refused.code, refused.message)
                 entry = _without_carry(run.failed(failure, kept, {**evidence, "failed": True}))
-                lines, carry = None, True
+                lines, carry = None, live.keeps_last_good()
         if lines is None:
             if carry and _retainable(newer):
                 assert newer is not None
                 kept_entry = _carried(newer, entry)
                 live.cache.kv_set(key, _meta_json(kept_entry), ttl_s=_remaining_s(newer))
                 return kept_entry
-            live.reserve_inline_result(conn, ledger_key, catalog_key, key, 0, ttl_s)
+            reserve(conn, ledger_key, catalog_key, key, 0, ttl_s)
             live.cache.kv_set(key, json.dumps(entry, allow_nan=False), ttl_s=ttl_s)
         else:
             rows_key = _rows_key(key, entry["run_id"])
@@ -585,6 +593,13 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
         if newer is not None and newer.get("run_id") and newer.get("run_id") != entry.get("run_id"):
             live.cache.kv_delete(_rows_key(key, newer["run_id"]))
     return entry
+
+
+def _release(live: Any, key: str) -> None:
+    gone = _load(live, key)
+    if gone is not None and gone.get("run_id"):
+        live.cache.kv_delete(_rows_key(key, str(gone["run_id"])))
+    live.cache.kv_delete(key)
 
 
 def _meta_json(entry: dict) -> str:

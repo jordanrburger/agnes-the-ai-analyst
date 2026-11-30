@@ -9346,8 +9346,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 259200,
                     "hint": (
                         "Seconds a reader's own last good result of a certified query with MCP inputs stays "
-                        "available to that reader while a newer one is fetched (0 to 2592000; 0 keeps it two "
-                        "refresh cadences). Never shorter than two cadences. Read per refresh."
+                        "available to that reader while a newer one is fetched (0 to 2592000; never shorter than "
+                        "two refresh cadences). 0 turns this off: a failed refresh drops the result and numbers "
+                        "from an earlier day are not shown. Read per refresh."
                     ),
                 },
                 "max_working_copies_per_user": {

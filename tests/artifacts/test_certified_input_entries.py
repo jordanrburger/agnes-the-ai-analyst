@@ -331,6 +331,44 @@ def test_only_a_transient_failure_keeps_the_earlier_rows_and_never_extends_their
     assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
 
 
+def test_a_rotated_link_frees_the_cache_limit_its_old_numbers_held(live, pub, runner, cache):
+    live.limits.update(max_result_bytes=6000, max_viewer_cache_bytes_per_reader=9000)
+    runner.default.rows = [["x" * 3500]]
+    assert _refresh(live, pub)["rows"] == [["x" * 3500]]
+    old = certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")
+    rotated = {**pub, "share_generation": int(pub.get("share_generation") or 0) + 1}
+    runner.default.rows = [["y" * 3500]]
+    assert live.refresh_viewer(rotated, viewer=VIEWER)["results"]["big"]["rows"] == [["y" * 3500]]
+    inline = json.loads(cache.kv_get(live._viewer_ledger_key(pub, VIEWER)))["inline"]
+    assert old not in inline and cache.kv_get(old) is None
+
+
+def test_no_retention_drops_failed_and_earlier_day_numbers_as_before(
+    svc, repos, live, joined, upstream, cache, monkeypatch
+):
+    live.limits["viewer_result_retention_s"] = 0
+    joined["check"](joined["recertify"](DATED_SQL, DATED_PARAMETERS, inputs=[_input()]))
+    _day(monkeypatch, "2026-11-24")
+    pub = _artifact(svc, repos, mode="viewer", queries=[{**ENTRY, "params": {"n": 3, "upto": "today"}}])
+    assert _refresh(live, pub)["rows"] == [[1]]
+    _day(monkeypatch, "2026-11-25")
+    shown = live.snapshot(pub, "big", viewer=VIEWER)
+    assert shown is None or shown["rows"] == []
+    assert _refresh(live, pub)["rows"] == [[1]]
+    _age(live, pub, cache, "big")
+    live._interval = lambda _artifact: 60
+    upstream.answer = BAD
+    assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def test_a_certified_entry_without_its_own_result_is_not_dated_by_the_catalog(svc, repos, live, joined):
+    raw = {"name": "raw", "sql": "SELECT 1 AS n FROM subs"}
+    pub = _artifact(svc, repos, mode="viewer", queries=[raw, dict(ENTRY)])
+    live.refresh_viewer(pub, viewer=VIEWER, include_fetches=False)
+    entries = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}
+    assert entries["raw"]["refreshed_at"] and entries["big"]["refreshed_at"] is None
+
+
 def test_a_refused_replacement_keeps_the_earlier_rows_and_their_share_of_the_cache_limit(
     svc, repos, live, joined, upstream, runner, cache
 ):

@@ -970,7 +970,7 @@
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
-        if (perReader && q.refreshed_at && q.last_error && !q.refusal) { failedUpdates.push(q.name); }
+        if (perReader && q.refreshed_at && q.last_error) { failedUpdates.push(q.name); }
         if (perReader && q.refreshed_at && q.run_date && Math.floor(Date.parse(q.run_date) / 86400000) < today) { earlierDay = true; }
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }

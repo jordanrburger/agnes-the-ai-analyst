@@ -1623,8 +1623,9 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a reader's own last good numbers of a certified query with MCP inputs stay available "
-        "to that reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000; 0 keeps "
-        "them two refresh cadences, never less. Only that reader sees them; every open re-checks their access. "
+        "to that reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never "
+        "less than two refresh cadences. 0 turns this off: a failed refresh drops them and numbers from an "
+        "earlier day are not shown. Only that reader sees them; every open re-checks their access. "
         "Applies to the next refresh.",
     },
     "artifacts.limits.max_working_copies_per_user": {

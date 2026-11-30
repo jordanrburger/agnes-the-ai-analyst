@@ -1299,7 +1299,7 @@ instance limit lifts every query that names no limit of its own:
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, never below `max_result_bytes`, 0 disables) | 32 MiB |
-| how long a reader's last good result of a certified entry with MCP inputs stays available to that reader (`viewer_result_retention_s`, 0 to 2592000; 0 and anything shorter mean two refresh cadences) | 72 hours |
+| how long a reader's last good result of a certified entry with MCP inputs stays available to that reader (`viewer_result_retention_s`, 0 to 2592000, never less than two refresh cadences; 0 turns keeping it off: a failed refresh leaves no rows and a result from an earlier UTC day is not shown) | 72 hours |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 

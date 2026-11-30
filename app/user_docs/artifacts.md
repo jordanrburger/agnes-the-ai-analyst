@@ -1754,7 +1754,10 @@ next month. Dates are counted in UTC and worked out again at every refresh, so a
 without publishing again. When a new UTC day changes the resolved dates, the
 numbers of the earlier dates are hidden and the entry is refreshed when the
 report is opened; while an admin has metric governance turned off they can stay
-hidden until it is turned on again.
+hidden until it is turned on again. A certified query that reads MCP inputs in
+a report that shows each reader their own data is the exception: your numbers
+from the earlier day stay visible, labelled with when they were fetched, until
+the new day's numbers arrive (see below).
 
 To keep a report on the version that is certified today, use **Lock version** next
 to the query in the report's **Data** settings (owners and Editors). The report then keeps that
