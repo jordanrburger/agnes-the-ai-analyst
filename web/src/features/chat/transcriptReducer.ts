@@ -1311,7 +1311,11 @@ const onFrame = (
       return {
         ...state,
         turnInFlight: true,
-        activity: { kind: frame.kind, tool: frame.tool ?? null },
+        activity:
+          state.activity?.kind === 'reaction' &&
+          (frame.kind === 'thinking' || frame.kind === 'starting')
+            ? state.activity
+            : { kind: frame.kind, tool: frame.tool ?? null, emoji: frame.emoji ?? null },
       }
     case 'tool_call':
       return {

@@ -1,0 +1,2 @@
+### Changed
+- **Chat**: an emoji reaction now reaches the agent right away when it is not busy. A 👍 on a message that offered or asked something ("Shall I build an artifact from this?") is a yes, and the agent goes ahead; any other reaction gets no reply. While the agent considers it, the chat shows **Considering your 👍…** instead of **Thinking…**. A reaction added during a running turn still reaches the agent at the start of its next turn.

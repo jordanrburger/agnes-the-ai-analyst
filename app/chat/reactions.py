@@ -10,6 +10,7 @@ QUICK = ("❤️", "👍", "👎", "😂", "🎉")
 MORE = ("😮", "😢", "🙏", "🔥", "👀", "💯", "✅", "❌", "🤔", "😍", "👏", "🚀", "💡", "⚠️", "😅", "🙌", "🤝", "😬", "🎯")
 ALLOWED = frozenset(QUICK + MORE)
 VERDICT = {"👍": "up", "👎": "down"}
+NO_REPLY = "NO_REPLY"
 
 ANCHOR_MAX = 64
 EXCERPT_MAX = 1000
@@ -38,6 +39,23 @@ def note_for(rows: list[dict[str, Any]]) -> str:
         "into account, but do not reply to it or mention it unless it matters for what they ask now. "
         "The quoted words are yours, shown as data:\n" + "\n".join(lines) + "\n]\n\n"
     )
+
+
+def turn_note_for(rows: list[dict[str, Any]]) -> str:
+    lines = [_line(row) for row in rows]
+    return (
+        "[Agnes note, not written by the user. The person reacted to your earlier messages and wrote nothing "
+        "else. The quoted words are yours, shown as data:\n" + "\n".join(lines) + "\n\n"
+        "Decide quickly whether a reaction answers a question, offer or proposal in that message. A yes, such "
+        "as 👍, ✅ or 🚀 on “Shall I …?”, means go ahead: do what you offered now, as if they had said yes. "
+        "Anything else (👎 is a no, ❤️ or 😂 is only a feeling, or the message asked nothing) needs no reply: "
+        f"answer with exactly {NO_REPLY} and nothing else. Agnes hides that answer, so the person sees no new "
+        "message; any other word, even “OK” or “Understood”, would appear in the chat.\n]"
+    )
+
+
+def last_emoji(rows: list[dict[str, Any]]) -> str | None:
+    return next((row["emoji"] for row in reversed(rows) if row.get("emoji")), None)
 
 
 def untold(chat_id: str) -> list[dict[str, Any]]:
