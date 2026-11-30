@@ -1,5 +1,6 @@
 import { ApiError } from '../../api/errors'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
+import { topicLimitWords } from '../agent-conversation/startTopic'
 
 export const UNTITLED_TOPIC = 'New topic'
 
@@ -42,4 +43,13 @@ export function deleteTopicError(err: unknown): string {
   if (code === 'turn_running')
     return 'The agent is still answering in this topic. Try again when the answer is done.'
   return 'The topic could not be deleted. Try again.'
+}
+
+export function continueTopicError(err: unknown): string {
+  const code =
+    err instanceof ApiError ? (err.detail as { code?: string } | undefined)?.code : undefined
+  if (code === 'turn_running') return 'Wait for this answer to finish, then try again.'
+  if (code === 'session_restricted')
+    return 'This conversation is held as sensitive, so it cannot be continued in a topic.'
+  return topicLimitWords(err)
 }

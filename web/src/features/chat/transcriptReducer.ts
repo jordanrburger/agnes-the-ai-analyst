@@ -306,6 +306,22 @@ const isClearedRow = (row: HistoryMessage) =>
 
 const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
 
+const continuedItem = (row: HistoryMessage): TranscriptItem | null => {
+  if (row.role !== 'system') return null
+  const part = (row.parts ?? []).find((p) => p.type === 'continued_from')
+  if (!part || part.type !== 'continued_from') return null
+  return {
+    kind: 'continued',
+    continued: {
+      id: row.id,
+      sourceSessionId: part.source_session_id,
+      sourceMessageId: part.source_message_id,
+      sourceTitle: part.source_title,
+      at: part.at,
+    },
+  }
+}
+
 const clearReason = (row: HistoryMessage) =>
   (row.parts ?? []).some(
     (part) => part.type === 'context_cleared' && part.reason === 'length_limit',
@@ -314,6 +330,8 @@ const clearReason = (row: HistoryMessage) =>
     : undefined
 
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
+  const continued = continuedItem(row)
+  if (continued) return [continued]
   if (isClearedRow(row)) {
     const reason = clearReason(row)
     return [

@@ -169,7 +169,13 @@ import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { AGENT_CONVERSATIONS_UPDATED, reloadRail, sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
-import { deleteTopicError, topicMenuHead, topicMenuTail, topicTitle } from './topicMenu'
+import {
+  continueTopicError,
+  deleteTopicError,
+  topicMenuHead,
+  topicMenuTail,
+  topicTitle,
+} from './topicMenu'
 import { conversationApi } from '../agent-conversation/api'
 import { startTopic } from '../agent-conversation/startTopic'
 import { copyTranscript } from './transcriptExport'
@@ -1717,6 +1723,20 @@ export const ChatPage = ({
     },
     meta: { success: 'Topic deleted.', errorShownInline: true },
   })
+  const continueTopic = useMutation({
+    mutationFn: (turnId: string) => conversationApi.continueTopic(chatId ?? '', turnId),
+    onSuccess: (created) => {
+      topicsChanged()
+      onOpen(created.session_id, true)
+    },
+    onError: (error) => toast.warning(continueTopicError(error)),
+    meta: { success: 'Topic started from that answer.', errorShownInline: true },
+  })
+  const canContinueTopic =
+    agentTopics &&
+    agentId !== undefined &&
+    chatId !== null &&
+    (threadKind === 'main' || threadKind === 'topic')
   const topicMenu = {
     topicsOn: agentTopics && agentId !== undefined && chatId !== null,
     kind: threadKind,
@@ -2385,6 +2405,10 @@ export const ChatPage = ({
               </div>
             ) : (
               <Transcript
+                onContinueTopic={
+                  canContinueTopic ? (turnId) => continueTopic.mutate(turnId) : undefined
+                }
+                onOpenContinuedSource={(continued) => onOpen(continued.sourceSessionId, true)}
                 chatKey={chatId}
                 state={handingOff && handoffState ? handoffState : shownState}
                 waitingLabel={

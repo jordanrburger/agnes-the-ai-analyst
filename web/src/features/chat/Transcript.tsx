@@ -16,10 +16,11 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { ContinuedFromDivider } from './ContinuedFromDivider'
 import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
-import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
+import type { ChatNotice, ContinuedFrom, TranscriptItem, TranscriptState } from './model'
 import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
 import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
@@ -86,6 +87,8 @@ export interface TranscriptProps {
   canFixAnswer?: boolean
   resultOnly?: boolean
   waitingLabel?: string | null
+  onContinueTopic?: (turnId: string) => void
+  onOpenContinuedSource?: (continued: ContinuedFrom) => void
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -118,9 +121,11 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.kind === 'admin_change_done'
-          ? `admin-change-done-${item.requestId}`
-          : item.message.id
+        : item.kind === 'continued'
+          ? `continued-${item.continued.id}`
+          : item.kind === 'admin_change_done'
+            ? `admin-change-done-${item.requestId}`
+            : item.message.id
     : ''
 
 const POINTER_FOCUS_MS = 100
@@ -169,6 +174,8 @@ export const Transcript = ({
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
+  onContinueTopic,
+  onOpenContinuedSource,
   resultOnly = false,
   waitingLabel = null,
 }: TranscriptProps) => {
@@ -321,6 +328,16 @@ export const Transcript = ({
     if (item.kind === 'admin_change_done') {
       return <AdminChangeDoneRow key={itemKey(item)} item={item} />
     }
+    if (item.kind === 'continued') {
+      const continued = item.continued
+      return (
+        <ContinuedFromDivider
+          key={itemKey(item)}
+          continued={continued}
+          onView={onOpenContinuedSource ? () => onOpenContinuedSource(continued) : null}
+        />
+      )
+    }
     if (item.kind === 'notice') {
       return (
         <NoticeRow
@@ -409,6 +426,11 @@ export const Transcript = ({
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
+          onContinueTopic={
+            onContinueTopic && message.turnId && !message.producerRunId
+              ? () => onContinueTopic(message.turnId!)
+              : undefined
+          }
           resultOnly={resultOnly}
           exchangeAt={
             rowsAt && rowsAt.size > 0

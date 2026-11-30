@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { deleteTopicError, topicMenuHead, topicMenuTail, topicTitle } from './topicMenu'
+import {
+  continueTopicError,
+  deleteTopicError,
+  topicMenuHead,
+  topicMenuTail,
+  topicTitle,
+} from './topicMenu'
 
 const handlers = () => ({
   onNew: vi.fn(),
@@ -53,5 +59,20 @@ describe('topic menu', () => {
       "This topic receives an agent task's results. Mark it done instead.",
     )
     expect(deleteTopicError(new Error('x'))).toBe('The topic could not be deleted. Try again.')
+  })
+})
+
+describe('continue errors', () => {
+  it('says why an answer cannot be continued', () => {
+    const err = (code: string, extra = {}) => new ApiError('409', 409, [], { code, ...extra }, '')
+    expect(continueTopicError(err('turn_running'))).toBe(
+      'Wait for this answer to finish, then try again.',
+    )
+    expect(continueTopicError(err('session_restricted'))).toBe(
+      'This conversation is held as sensitive, so it cannot be continued in a topic.',
+    )
+    expect(continueTopicError(err('topic_limit_reached', { limit: 20 }))).toBe(
+      'You already have 20 open topics with this agent. Mark one done to open another.',
+    )
   })
 })

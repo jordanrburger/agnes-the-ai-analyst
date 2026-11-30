@@ -1,5 +1,14 @@
 import { AnswerActions, Button, type AnswerVote } from '@keboola/design'
-import { Copy, Ellipsis, FilePlus, Info, Pin, RotateCcw, Zap } from '@keboola/design/icons'
+import {
+  Copy,
+  Ellipsis,
+  FilePlus,
+  Info,
+  MessageSquarePlus,
+  Pin,
+  RotateCcw,
+  Zap,
+} from '@keboola/design/icons'
 import { useState } from 'react'
 import { ChatAnswerActions, OverflowMenu, Timestamp, useLookNext } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
@@ -13,7 +22,7 @@ import { PIN_COPY } from './pinHome'
 import { plainAnswerText } from './plainCopy'
 import { usePinAnswer, type AnswerPin } from './usePinAnswer'
 
-const MENU_ORDER = ['artifact', 'pin-home', 'agent', 'run-details']
+const MENU_ORDER = ['continue', 'artifact', 'pin-home', 'agent', 'run-details']
 
 export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<void>
 
@@ -32,6 +41,7 @@ export const AnswerFooter = ({
   onBadAnswer,
   canFix = false,
   focusComposer,
+  onContinueTopic,
 }: {
   createdAt?: string
   copyText: string
@@ -45,6 +55,7 @@ export const AnswerFooter = ({
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
   focusComposer?: () => void
+  onContinueTopic?: () => void
 }) => {
   const next = useLookNext()
   const bubbles = useBubbleActions()
@@ -83,6 +94,16 @@ export const AnswerFooter = ({
     )
   }
   const extras = [
+    ...(onContinueTopic
+      ? [
+          {
+            id: 'continue',
+            label: 'Continue from here (new topic)',
+            icon: <MessageSquarePlus />,
+            onSelect: onContinueTopic,
+          },
+        ]
+      : []),
     ...(onRunDetails
       ? [{ id: 'run-details', label: 'Run details', icon: <Info />, onSelect: onRunDetails }]
       : []),

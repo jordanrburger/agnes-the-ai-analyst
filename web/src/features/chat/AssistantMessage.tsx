@@ -146,6 +146,7 @@ export const AssistantMessage = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  onContinueTopic,
   resultOnly = false,
   viewAsk,
   exchangeAt,
@@ -180,6 +181,7 @@ export const AssistantMessage = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  onContinueTopic?: () => void
   resultOnly?: boolean
   viewAsk?: ViewAsk
   exchangeAt?: (toolUseId: string) => ReactNode
@@ -590,6 +592,7 @@ export const AssistantMessage = ({
                 }
                 onBadAnswer={onBadAnswer}
                 canFix={canFix}
+                onContinueTopic={onContinueTopic}
                 focusComposer={decisionHandlers.focusComposer}
               />
             )

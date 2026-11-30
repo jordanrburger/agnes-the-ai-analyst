@@ -294,3 +294,33 @@ describe('scheduled result actions', () => {
     },
   )
 })
+
+describe('Continue from here', () => {
+  const renderContinue = (onContinueTopic?: () => void) =>
+    render(
+      <TooltipProvider>
+        <AnswerFooter
+          copyText=""
+          question="why?"
+          turnId="t1"
+          onFeedback={async () => undefined}
+          onAskAgain={undefined}
+          pinToHome={undefined}
+          onContinueTopic={onContinueTopic}
+        />
+      </TooltipProvider>,
+    )
+
+  it('offers Continue from here (new topic) only in an agent conversation', async () => {
+    const onContinueTopic = vi.fn()
+    renderContinue(onContinueTopic)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Continue from here (new topic)' }))
+    expect(onContinueTopic).toHaveBeenCalledTimes(1)
+  })
+
+  it('is absent without a handler', () => {
+    renderContinue(undefined)
+    expect(screen.queryByRole('button', { name: 'Continue from here (new topic)' })).toBeNull()
+  })
+})
