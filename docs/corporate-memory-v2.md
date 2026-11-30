@@ -1856,8 +1856,9 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   its terms appears as a whole word in the person's message, else on wording
   (the same cosine bar as question offers, lexical ≥ 0.3). Its terms are what
   the card is about: the definition's names for a rule against a definition,
-  and the glossary or metric names in the card's subject for two answers and
-  for a fact nobody confirmed. A name that only appears in a statement, such as
+  and, for two answers and for a fact nobody confirmed, the glossary or metric
+  names in the card's subject plus the names one of its statements defines
+  ("churn is counted from …"). A name that only appears in a statement, such as
   "customer" in a warranty rule, does not make every conversation that says it
   about the card; it still brings the owner of a metric it names into the
   card. One card per conversation, counting a

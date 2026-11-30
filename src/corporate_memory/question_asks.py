@@ -175,21 +175,24 @@ def eligible_for(
     ]
 
 
-_VECTORS: dict[str, list[float]] = {}
+_VECTORS: dict[tuple[str, str], list[float]] = {}
 _VECTORS_LOCK = threading.Lock()
 
 
 def _vectors(texts: list[str], embed: Embedder) -> list[list[float]] | None:
+    from src.ingest.embeddings import builtin_model_key
+
+    model = builtin_model_key()
     with _VECTORS_LOCK:
-        missing = [text for text in dict.fromkeys(texts) if text not in _VECTORS]
+        missing = [text for text in dict.fromkeys(texts) if (model, text) not in _VECTORS]
     if missing:
         found = embed(missing)
         if found is None or len(found) != len(missing):
             return None
         with _VECTORS_LOCK:
-            _VECTORS.update({text: list(vector) for text, vector in zip(missing, found, strict=True)})
+            _VECTORS.update({(model, text): list(vector) for text, vector in zip(missing, found, strict=True)})
     with _VECTORS_LOCK:
-        return [_VECTORS[text] for text in texts]
+        return [_VECTORS[(model, text)] for text in texts]
 
 
 def _dot(a: Sequence[float], b: Sequence[float]) -> float:

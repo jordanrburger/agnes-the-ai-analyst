@@ -199,6 +199,11 @@ def _named(text: str, definitions: Sequence[Definition]) -> tuple[str, ...]:
     return tuple(sorted({v for d in definitions for v in d.variants if names_term(text, v)}))
 
 
+def _topic(subject: str, statements: Sequence[str], definitions: Sequence[Definition]) -> tuple[str, ...]:
+    defined = {v for d in definitions for v in d.variants for s in statements if defines_term(s, v)}
+    return tuple(sorted(set(_named(subject, definitions)) | defined))
+
+
 def _support_source(item: Mapping[str, Any], support: int) -> str:
     people = "1 person" if support == 1 else f"{support} people"
     when = item.get("updated_at")
@@ -264,7 +269,7 @@ def _unconfirmed_items(
                     Reading("yes", "Yes, it's right", ""),
                     Reading("no", "No, it's wrong", ""),
                 ),
-                terms=_named(subject, definitions),
+                terms=_topic(subject, [_full(item.get("statement"))], definitions),
                 names=_named(text, definitions),
                 domain_id=(item.get("domain_ids") or [None])[0],
                 item_ids=(str(item["id"]),),
@@ -319,7 +324,7 @@ def _conflicts(
                 subject=subject,
                 question=f"Agnes has two answers about {subject}. Which is right?",
                 readings=tuple(readings),
-                terms=_named(subject, definitions),
+                terms=_topic(subject, [_full(current[0].get("statement")), newer], definitions),
                 names=_named(f"{subject}. {newer}", definitions),
                 domain_id=(payload.get("domain_ids") or [None])[0],
                 item_ids=tuple(str(i["id"]) for i in current),
@@ -394,7 +399,7 @@ def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequen
                 subject=subject,
                 question=f"A colleague taught Agnes: “{_short(statement)}” Is it right?",
                 readings=(Reading("yes", "Yes, it's right", ""), Reading("no", "No, it's wrong", "")),
-                terms=_named(subject, definitions),
+                terms=_topic(subject, [statement], definitions),
                 names=_named(f"{subject}. {statement}", definitions),
                 domain_id=(payload.get("domain_ids") or [None])[0],
                 proposal_id=str(proposal["id"]),

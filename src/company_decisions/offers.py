@@ -892,7 +892,7 @@ def _candidate_ids(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str,
 
 
 def _responsible(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str, str]]:
-    topic = item.terms[0] if item.terms else item.subject
+    topic = item.mentions[0] if item.mentions else item.subject
     try:
         from src.people.route import route
 
