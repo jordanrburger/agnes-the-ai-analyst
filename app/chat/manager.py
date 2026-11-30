@@ -11470,7 +11470,7 @@ class ChatManager:
             return ""
 
     async def _admin_tools_turn(self, live: LiveSession) -> tuple[str | None, str]:
-        if getattr(live, "channel_seat", False) or not live.agent_id:
+        if getattr(live, "channel_seat", False):
             return None, ""
         from src.agent_admin_tools import admin_tools_turn_note
 
