@@ -19,6 +19,8 @@ const DONE: Record<Action, string> = {
 
 const DELETE_ACTION_LABEL = 'Delete the agent'
 
+const refreshedApplied = new Set<string>()
+
 const deletesAgent = (row: SettingsChange) =>
   row.status === 'applied' &&
   row.changes.some((change) => change.field === 'lifecycle' && change.after === DELETE_ACTION_LABEL)
@@ -50,7 +52,7 @@ const isChangedSince = (error: unknown): boolean => {
   )
 }
 
-export function useSettingsChange(client: SettingsChangesClient, id: string) {
+export function useSettingsChange(client: SettingsChangesClient, id: string, live = false) {
   const queryClient = useQueryClient()
   const currentHost = useAgentConversationHost()
   const host = useRef(currentHost)
@@ -61,10 +63,20 @@ export function useSettingsChange(client: SettingsChangesClient, id: string) {
     queryFn: () => client.detail(id),
     retry: false,
   })
-  const appliedAgent = query.data?.status === 'applied' ? query.data.agent_id : null
+  const bornLive = useRef(live)
+  const seenStatus = useRef<string | null>(null)
+  const status = query.data?.status ?? null
+  const agentId = query.data?.agent_id ?? null
   useEffect(() => {
-    if (appliedAgent) refreshAgent(queryClient, appliedAgent, host.current)
-  }, [appliedAgent, queryClient])
+    if (!status || !agentId) return
+    const before = seenStatus.current
+    seenStatus.current = status
+    if (status !== 'applied' || before === 'applied') return
+    if (before === null && !bornLive.current) return
+    if (refreshedApplied.has(id)) return
+    refreshedApplied.add(id)
+    refreshAgent(queryClient, agentId, host.current)
+  }, [status, agentId, id, queryClient])
   const act = useMutation({
     mutationFn: (action: Action) => client[action](id),
     onSuccess: (row: SettingsChange, action) => {

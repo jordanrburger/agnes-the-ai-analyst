@@ -29102,6 +29102,7 @@ export interface components {
             memory_count?: number | null;
             new_count?: number | null;
             request_id: string;
+            requested_by_deleted?: boolean | null;
             requested_by_email?: string | null;
             requested_by_owner: boolean;
             severity?: ("high" | "review" | "low" | "blocked") | null;
@@ -30926,6 +30927,10 @@ export interface components {
             state: string;
         };
         ArtifactDataQuery: {
+            as_of?: string | null;
+            attempt?: {
+                [key: string]: unknown;
+            } | null;
             behind?: boolean | null;
             certified_query?: string | null;
             complete?: boolean | null;
@@ -31001,8 +31006,10 @@ export interface components {
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         ArtifactDataStatus: {
+            as_of_due: boolean;
             can_refresh: boolean;
             contact?: components["schemas"]["ArtifactDataContact"] | null;
+            failed_updates?: string[];
             frame: components["schemas"]["ArtifactFrameState"];
             has_fetches: boolean;
             held?: components["schemas"]["ArtifactDataHeld"] | null;
@@ -31013,6 +31020,8 @@ export interface components {
             missing_columns: components["schemas"]["ArtifactDataMissingColumn"][];
             mode: "none" | "shared" | "viewer";
             next_allowed_at?: string | null;
+            not_computed?: string[];
+            oldest_as_of?: string | null;
             oldest_refreshed_at?: string | null;
             reader: "self" | "view_as" | "non_interactive";
             readers_note?: string | null;
@@ -31024,6 +31033,7 @@ export interface components {
             stale_seconds?: number | null;
             truncated: boolean;
             version: number;
+            withheld?: string[];
         };
         ArtifactDetail: {
             chat_agent_id?: string | null;
@@ -31826,6 +31836,10 @@ export interface components {
         };
         ArtifactQueryResult: {
             artifact_id?: string | null;
+            as_of?: string | null;
+            attempt?: {
+                [key: string]: unknown;
+            } | null;
             columns: unknown[];
             complete?: boolean | null;
             completeness?: {
@@ -39774,6 +39788,7 @@ export interface components {
             skipped?: string[];
             tables_deleted: number;
             tables_kept: number;
+            trash: boolean;
         };
         GoneExtraction: {
             row: components["schemas"]["FacetRow"];
@@ -40999,6 +41014,7 @@ export interface components {
             waiting: boolean;
         };
         IssueComment: {
+            author_deleted?: boolean | null;
             author_display_name?: string | null;
             author_email?: string | null;
             author_id?: string | null;
@@ -41106,6 +41122,7 @@ export interface components {
             } | null;
             created_at: string;
             created_by: string;
+            created_by_deleted?: boolean | null;
             created_by_email?: string | null;
             created_by_name?: string | null;
             duplicate_of?: components["schemas"]["IssueDuplicateOf"] | null;
@@ -41322,6 +41339,50 @@ export interface components {
             kind: string;
             name: string;
         };
+        IssueSharedQueueEnvelope: {
+            categorizes?: boolean | null;
+            count: number;
+            data: components["schemas"]["IssueSharedQueueRow"][];
+            mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
+            responder_queue?: boolean | null;
+            truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        IssueSharedQueueRow: {
+            body?: string | null;
+            comment_count: number;
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            created_at: string;
+            created_by: string;
+            created_by_deleted?: boolean | null;
+            created_by_email?: string | null;
+            external_attempts: number;
+            external_category?: string | null;
+            external_error?: string | null;
+            external_filed_at?: string | null;
+            external_key?: string | null;
+            external_key_history: string[];
+            external_replies_closed: boolean;
+            external_updated_at?: string | null;
+            id: string;
+            kind: string;
+            last_activity_at: string;
+            next_attempt_at: string;
+            number: number;
+            page_url?: string | null;
+            removed_attachment_ids?: string[] | null;
+            resolution_note?: string | null;
+            resolved_at?: string | null;
+            resolved_by?: string | null;
+            screenshot_expected: boolean;
+            screenshot_path?: string | null;
+            source_surface: string;
+            status: string;
+            title: string;
+            updated_at: string;
+            webhook_delivered_at?: string | null;
+        };
         IssueStaffQueueEnvelope: {
             categorizes?: boolean | null;
             count: number;
@@ -41338,6 +41399,7 @@ export interface components {
             } | null;
             created_at: string;
             created_by: string;
+            created_by_deleted?: boolean | null;
             created_by_email?: string | null;
             created_by_name?: string | null;
             external_attempts: number;
@@ -43078,6 +43140,14 @@ export interface components {
             action: string;
             content?: string | null;
         };
+        MemoryAutopilotMergeOut: {
+            into: string;
+            source_gap_id: string;
+        };
+        MemoryAutopilotRepairOut: {
+            converted?: string[];
+            merged?: components["schemas"]["MemoryAutopilotMergeOut"][];
+        };
         MemoryAutopilotResultOut: {
             item_id: string | null;
             outcome: "approved" | "rejected" | "held" | "skipped" | "error";
@@ -43097,6 +43167,7 @@ export interface components {
             open: number;
             rejected: number;
             remaining: number;
+            repaired?: components["schemas"]["MemoryAutopilotRepairOut"];
             results: components["schemas"]["MemoryAutopilotResultOut"][];
             skipped: number;
         };
@@ -51091,6 +51162,7 @@ export interface components {
             member_count?: number | null;
             note?: string | null;
             requested_by: string;
+            requested_by_deleted?: boolean | null;
             requested_by_email: string;
             requested_by_name?: string | null;
             requested_group_id: string;
@@ -108964,7 +109036,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueSharedQueueEnvelope"];
                 };
             };
             401: {

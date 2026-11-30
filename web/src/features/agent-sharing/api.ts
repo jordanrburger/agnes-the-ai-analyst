@@ -4,6 +4,7 @@ import type { adminAgentsApi } from '../admin-agents/api'
 import type { SectionTab } from '../../patterns'
 import type { AdminAgentRow } from '../admin-agents/types'
 import { shareRequestsOldestFirst } from './requests'
+import { requesterDeleted } from '../admin-agents/PendingBlock'
 
 /** Shares the agents inventory's key prefix, so a decision made on the Requests
     tab, in the side panel or in the inventory refreshes all of them at once. */
@@ -80,7 +81,9 @@ export function useShareRequests(
     const requests = shareRequestsOldestFirst(rows ?? []).filter(
       ({ row, request }) =>
         (!agentId || row.id === agentId) &&
-        (!asker || (request.requested_by_email || row.owner_email || '').toLowerCase() === asker),
+        (!asker ||
+          (!requesterDeleted(row, request) &&
+            (request.requested_by_email || row.owner_email || '').toLowerCase() === asker)),
     )
     return { requests }
   }, [rows, agentId, requestedBy])

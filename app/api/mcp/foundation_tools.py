@@ -81,7 +81,6 @@ def _self_call_tls() -> ssl.SSLContext:
 
 current_tool_name: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_tool_name", default=None)
 
-ADMIN_CHANGE_WAIT_TOTAL_S = 240.0
 ADMIN_CHANGE_POLL_S = 25
 ADMIN_CHANGE_POLL_TIMEOUT_S = 35.0
 ADMIN_CHANGE_HEADER = "X-Agnes-Admin-Change"
@@ -90,7 +89,6 @@ _ADMIN_CHANGE_REFUSAL_STATES = {
     "admin_change_expired": "expired",
     "admin_change_failed": "failed",
 }
-_clock = time.monotonic
 
 
 def _is_held_body(response: httpx.Response) -> bool:
@@ -103,25 +101,40 @@ def _is_held_body(response: httpx.Response) -> bool:
     return isinstance(body, dict) and body.get("status") == "admin_change_pending"
 
 
-def _still_pending_response(request: httpx.Request, change_id: str) -> httpx.Response:
+def _waiting_on_card_id(response: httpx.Response) -> str | None:
+    if response.status_code != 409:
+        return None
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(detail, dict) or detail.get("code") != "admin_change_waiting_on_card":
+        return None
+    request_id = detail.get("request_id")
+    return request_id if isinstance(request_id, str) and request_id else None
+
+
+def _waiting_on_card_response(request: httpx.Request, change_id: str) -> httpx.Response:
     from app.chat.admin_changes import HEADER
 
     message = (
-        "Still waiting for the person's decision on the card in the chat; the change has not run. "
-        f"Call admin_change_wait with request id {change_id}."
+        "This admin change waits for the person on a card in this conversation and has not run. "
+        "Do not send it again or look for another way to make it. "
+        f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
+        f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
+        "first, a later message tells you what happened."
     )
     return httpx.Response(
         409,
-        json={"detail": {"code": "admin_change_still_pending", "message": message, "request_id": change_id}},
+        json={"detail": {"code": "admin_change_waiting_on_card", "message": message, "request_id": change_id}},
         headers={HEADER: change_id},
         request=request,
     )
 
 
-class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
-    def __init__(self, inner: httpx.AsyncBaseTransport, *, total_s: float = ADMIN_CHANGE_WAIT_TOTAL_S) -> None:
+class _AdminChangeHeldTransport(httpx.AsyncBaseTransport):
+    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
         self._inner = inner
-        self._total_s = total_s
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         from app.chat.admin_changes import HEADER
@@ -134,23 +147,7 @@ class _AdminChangeWaitTransport(httpx.AsyncBaseTransport):
         if not _is_held_body(response):
             return response
         await response.aclose()
-        auth = request.headers.get("Authorization")
-        poll_headers = {"Authorization": auth} if auth else {}
-        poll_url = request.url.copy_with(
-            path=f"/api/chat/admin-changes/{quote(change_id, safe='')}",
-            query=f"wait={ADMIN_CHANGE_POLL_S}".encode(),
-        )
-        timeout = {k: ADMIN_CHANGE_POLL_TIMEOUT_S for k in ("connect", "read", "write", "pool")}
-        deadline = _clock() + self._total_s
-        while True:
-            poll = httpx.Request("GET", poll_url, headers=poll_headers, extensions={"timeout": timeout})
-            last = await self._inner.handle_async_request(poll)
-            await last.aread()
-            if not _is_held_body(last):
-                return last
-            await last.aclose()
-            if _clock() >= deadline:
-                return _still_pending_response(request, change_id)
+        return _waiting_on_card_response(request, change_id)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -182,11 +179,11 @@ def _self_call_client() -> httpx.AsyncClient:
     )
     base = getattr(client, "_transport", None)
     if isinstance(base, httpx.AsyncBaseTransport):
-        client._transport = _AdminChangeWaitTransport(base)
+        client._transport = _AdminChangeHeldTransport(base)
     mounts = getattr(client, "_mounts", None)
     if isinstance(mounts, dict):
         client._mounts = {
-            pattern: _AdminChangeWaitTransport(transport) if transport is not None else None
+            pattern: _AdminChangeHeldTransport(transport) if transport is not None else None
             for pattern, transport in mounts.items()
         }
     return client
@@ -2853,7 +2850,6 @@ _RUNS_EXIST_CACHE: dict[str, float] = {}
 
 
 def _workflow_runs_exist() -> bool:
-    import time
 
     cached = _RUNS_EXIST_CACHE.get("until", 0.0)
     if time.monotonic() < cached:
@@ -11502,7 +11498,13 @@ def register_foundation_tools(
             state = "executed"
         else:
             state = "error"
-        return {"source": "server", "state": state, "status": r.status_code, "body": body}
+        result = {"source": "server", "state": state, "status": r.status_code, "body": body}
+        if state == "pending":
+            result["next"] = (
+                "The person has not decided yet and nothing has run. Call admin_change_wait again to keep waiting; "
+                "if you end your turn instead, a later message tells you what happened."
+            )
+        return result
 
     @tool(read_only=False)
     async def admin_register_table(
@@ -21918,7 +21920,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, title="List Or Delete Idle Apps")
-    async def admin_data_apps_gc(idle_days: int = 90, delete: bool = False, trash: bool = False) -> dict:
+    async def admin_data_apps_gc(
+        idle_days: int = 90, delete: bool = False, trash: bool = False, preview_request_id: str = ""
+    ) -> dict:
         """Preview, or delete, hosted apps nobody has used for a while (admin only).
 
         Without ``delete`` this only lists the apps that match (a dry run).
@@ -21927,29 +21931,71 @@ def register_foundation_tools(
         owner's delete would: their tables, files and credentials go too. Never pass ``delete``
         without showing the preview to the user and getting their agreement.
 
+        In a chat the preview itself can wait for the person on a card: then the answer is
+        ``{"state": "waiting_on_card", "step": "preview", "request_id"}``. Once that card has run, call
+        again with ``delete=true`` and ``preview_request_id`` to delete what the approved preview found
+        without a new preview; the delete asks on its own card.
+
         Args:
             idle_days: Apps not used for at least this many days (7 to 3650, default 90).
             delete: Delete the matches instead of listing them.
             trash: Work on the apps that stayed in trash longer than ``data_apps.trash_retention_days`` instead;
                    the data they collected is kept.
+            preview_request_id: The ``request_id`` of a preview that waited on a card and has run.
 
         Returns ``{"dry_run", "idle_days", "candidates", "deleted", "failed"}``.
-        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc [--trash]``.
+        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc [--trash] [--from-preview]``.
         """
-        scope = {"trash": True} if trash else {"idle_days": idle_days}
+        scope: dict[str, Any] = {"trash": True} if trash else {"idle_days": idle_days}
         async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/admin/data-apps/gc",
-                headers=headers_fn(),
-                json={**scope, "dry_run": True},
-                timeout=300,
-            )
+            if preview_request_id:
+                r = await c.get(
+                    f"{base_url}/api/chat/admin-changes/{_path_segment(preview_request_id)}",
+                    headers=headers_fn(),
+                    timeout=ADMIN_CHANGE_POLL_TIMEOUT_S,
+                )
+                if _waiting_on_card_id(r) == preview_request_id:
+                    return {
+                        "state": "waiting_on_card",
+                        "step": "preview",
+                        "request_id": preview_request_id,
+                        "next": "The preview has not run yet. Call admin_change_wait with this request id, "
+                        "then call again.",
+                    }
+            else:
+                r = await c.post(
+                    f"{base_url}/api/admin/data-apps/gc",
+                    headers=headers_fn(),
+                    json={**scope, "dry_run": True},
+                    timeout=300,
+                )
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
+            waiting = _waiting_on_card_id(r)
+            if waiting:
+                return {
+                    "state": "waiting_on_card",
+                    "step": "preview",
+                    "request_id": waiting,
+                    "next": (
+                        "The preview waits for the person on a card and nothing was deleted. Once it has run "
+                        "(admin_change_wait), call admin_data_apps_gc again with delete=true and "
+                        f"preview_request_id={waiting}; the delete asks on its own card."
+                        if delete
+                        else "The preview waits for the person on a card. Once it has run, admin_change_wait with "
+                        "this request id returns the preview."
+                    ),
+                }
             _raise_for_status_with_detail(r)
             preview = r.json()
             if not delete or not preview["candidates"]:
                 return preview
+            if preview_request_id:
+                scope = (
+                    {"trash": True, "trash_days": preview["idle_days"]}
+                    if preview.get("trash")
+                    else {"idle_days": preview["idle_days"]}
+                )
             r = await c.post(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),
@@ -21961,6 +22007,15 @@ def register_foundation_tools(
                 },
                 timeout=300,
             )
+            waiting = _waiting_on_card_id(r)
+            if waiting:
+                return {
+                    "state": "waiting_on_card",
+                    "step": "delete",
+                    "request_id": waiting,
+                    "next": "The delete waits for the person on its own card and nothing was deleted yet. Follow it "
+                    "with admin_change_wait; do not call admin_data_apps_gc again for it.",
+                }
             _raise_for_status_with_detail(r)
             return r.json()
 

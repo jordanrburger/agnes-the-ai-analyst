@@ -3758,6 +3758,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_cache_bytes_per_artifact": 33554432,
     "max_viewer_cache_bytes_per_reader": 33554432,
     "viewer_results_per_query": 5,
+    "viewer_result_retention_s": 259200,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
     "max_fetches_per_artifact": 10,

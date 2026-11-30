@@ -939,10 +939,11 @@ credential-shaped (a JWT, a PEM block, a URL carrying userinfo or a long
 opaque token segment) is omitted everywhere else too. The response's
 `omitted_keys` lists every dropped path — nothing is silently discarded.
 `agnes admin config export`/`apply` wrap this endpoint and the partial-patch
-POST above into a round-trip: export the overlay to a file (the CLI prints
-a comment header + stderr note listing anything `omitted_keys` reported),
-review/edit it, commit it, and `apply` it to a new or existing instance
-through the exact same validated path an admin's form save would use. A
+POST above into a round-trip: export the overlay to a file, review or edit it,
+commit it, and `apply` it to a new or existing instance through the same
+validated path an admin's form save uses. The CLI reports nonempty
+`omitted_keys`, `hidden_invalid_keys` and `hidden_unknown_keys` separately on
+stderr and in YAML comments. JSON contains only the `sections` data. A
 partial file changes only what it names: a key left out keeps its current
 value and a key set to `null` is removed (a secret-named key is never sent,
 `null` included). `apply --dry-run` previews that merge on the exported
@@ -6796,7 +6797,10 @@ admin issue triage-history`; MCP `admin_issue_triage_history`.
 assigned to the caller's responder groups, as `/api/issues/mine` does the
 caller's own; `403 not_a_responder` for anyone in none. Its rows, those of
 `GET /api/admin/issues` and a report a responder or admin opens carry
-`created_by_name`, the reporter's account name when it has one. `POST
+`created_by_name`, the reporter's account name when it has one. A report
+whose reporter account has been removed carries `created_by_deleted: true`.
+An issue comment carries `author_deleted: true` when its author account has
+been removed. The recorded email fields retain their original values. `POST
 /api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
 rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
 `version`), `POST /api/issues/{issue_id}/awaiting-reporter` marks it waiting on its
@@ -6833,7 +6837,8 @@ report through `GET /api/issues/{issue_id}`, which carries `participants`
 responders and admins only, `participant_history`; comments with
 `author_kind: participant`. `GET /api/issues/shared` lists the reports the
 caller takes part in, as `/api/issues/mine` lists their own (audited
-`issue.shared_read`). `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
+`issue.shared_read`). Shared rows carry `created_by_deleted: true` when the
+reporter account has been removed. `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
 behind the web picker, for who may add people to the report (`403
 cannot_add_participants` otherwise): `q` 2-64 characters (`422 invalid_query`),
 `limit` default and cap 10, 30 people searches a minute per user
@@ -9685,7 +9690,8 @@ Every route requires admin. `GET` lists queued requests, optionally filtered by
 (`pending`/`approved`/`rejected`/`withdrawn`; omitted returns every
 decision, newest first — the queue doubles as its own audit trail). Each row
 carries resolved display fields (`resource_name`, `requested_group_name`,
-`requested_by_email`) alongside the raw ids. `PATCH /api/admin/share-requests/{id}`
+`requested_by_email`) alongside the raw ids. A deleted requester has an empty
+email and `requested_by_deleted: true`. `PATCH /api/admin/share-requests/{id}`
 takes `{"decision": "approve" | "reject", "note"?: string}` (`note`, at most
 500 characters, is the reason the requester is shown) — the decision rides in the body
 rather than a verb path segment, the same shape as
@@ -10651,7 +10657,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_label`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time; `service=true` lists only Service apps) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `service_account` (`{id, name, active}` for a Service app, else `null`), `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage [--service]`, MCP `admin_data_apps_usage(service=)`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. The credentials are revoked before the new owner is saved: `503 credential_revocation_failed` means the owner is unchanged and the app may already be stopped, and repeating the same request finishes the cleanup. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
-- /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
+- /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`. In a chat the preview itself can wait for the person on a card (category `deletes_and_purges`): the tool then answers `{state: "waiting_on_card", step: "preview", request_id}` and the CLI exits `2`; once the card has run, `admin_data_apps_gc(delete=true, preview_request_id=<id>)` or `agnes admin apps gc --delete --from-preview <id>` reads the approved preview from `GET /api/chat/admin-changes/{id}` and sends the delete for exactly its candidates and its scope (the response carries `trash` and the resolved window in `idle_days`), which asks on its own card.
 - /api/admin/data-apps/autoscaling/passes — `POST` (Admin; fired by the scheduler on `features.data_app_autoscaling_interval_minutes`) runs one autoscaling pass over the hosted data apps and returns `{ran, reason, run_id, mode, evaluated, actions, applied, notified}`. Needs the `data_app_autoscaling` switch; with it off `ran` is `false` and nothing is read. `dry_run` and `notify_only` record and report decisions without resizing; `auto` resizes one size class and redeploys. One audit row per pass (`data_app.autoscaling_run`) and one per resize (`data_app.autoscaled`).
 - /api/admin/data-apps/autoscaling/decisions — `GET` (admin; optional `app` slug, `limit` 1-500, default 100) → `{decisions, total}`, newest first: each decision has `slug`, `run_id`, `created_at`, `mode`, `criticality`, `classification`, `action` (`none`, `scale_up`, `scale_down`, `needs_human`), `reason`, `from_size`, `to_size`, `applied` and the `signals` it used. CLI `agnes admin apps autoscaling`, MCP `admin_data_app_scaling_decisions`. The settings `PATCH /api/data-apps/{slug}` also takes `criticality` (1-3; Postgres only; author or Admin), shown on the app as `criticality`.
 - /api/data-apps/compact-tables

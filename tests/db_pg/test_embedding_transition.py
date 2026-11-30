@@ -93,6 +93,37 @@ def test_the_target_vectors_take_over_in_one_step_when_none_is_missing(world):
     assert chunks.list_missing_embeddings(after_id=None, limit=10, model="bge-m3") == []
 
 
+def _missing_query(chunks, model):
+    sent = []
+
+    def capture(conn, cursor, statement, *args):
+        if "FROM corpus_chunks c WHERE" in statement:
+            sent.append(statement)
+
+    sa.event.listen(chunks._engine, "before_cursor_execute", capture)
+    try:
+        ids = [r["id"] for r in chunks.list_missing_embeddings(after_id=None, limit=10, model=model)]
+    finally:
+        sa.event.remove(chunks._engine, "before_cursor_execute", capture)
+    (statement,) = sent
+    return ids, "cardinality(" in statement
+
+
+def test_the_legacy_model_backfill_finds_missing_chunks_without_reading_every_stored_vector(world):
+    _chunk(world, "ck1", SMALL)
+    _chunk(world, "ck2", None)
+    chunks, state = _repos()
+    assert emb.serving_model_key() == "bge-small"
+
+    assert _missing_query(chunks, "bge-small") == (["ck2"], False)
+    assert _missing_query(chunks, "bge-m3") == (["ck1", "ck2"], True)
+
+    state.set("bge-m3")
+    emb.reset_serving_cache()
+    _chunk(world, "ck3", LARGE)
+    assert _missing_query(chunks, "bge-small") == (["ck2", "ck3"], True)
+
+
 def test_a_stored_vector_of_another_model_is_not_served_as_the_serving_one(world, monkeypatch):
     _chunk(world, "ck1", SMALL)
     chunks, state = _repos()

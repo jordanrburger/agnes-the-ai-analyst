@@ -947,9 +947,20 @@ off, while the (immutable) bundle keeps saying what it said.
   `artifacts-reconcile` job.
 - **`viewer`** — every query runs as the *reader themselves*, so table
   access policies bind to that person: a per-rep report. The result is
-  never stored — only cached, per viewer, in the coordination backend, keyed
-  by `(artifact, viewer, queries-hash)` and TTL'd to the refresh cadence —
-  because a bucket object is one bug away from becoming every reader's data.
+  never written to the object store — a bucket object is one bug away from
+  becoming every reader's data. It is retained for that reader only, in the
+  coordination backend, keyed by `(artifact, reader, share generation, data
+  mode, queries-hash)`, and expires with a deadline fixed when it was
+  computed: two refresh cadences for catalog entries and queries over
+  fetches, and `artifacts.limits.viewer_result_retention_s` (72 hours by
+  default, never less than two cadences) for certified entries with MCP
+  inputs, so a returning reader's report opens with their last good numbers
+  while newer ones are fetched. Opening the report or a failed refresh never
+  moves that deadline. No route serves a retained result to anyone but the
+  reader it was computed for: there is no owner, admin or view-as override
+  and no export of it. A new artifact version, share generation, data mode or
+  manifest is a different key, so the old entry is never served and is
+  deleted when it expires.
   The per-viewer entry holds each query's metadata and result id; the rows
   live once, in that result's record, so a read of one query fetches that
   query's rows and no other's. Everything one reader of one artifact keeps
@@ -1237,8 +1248,9 @@ consumed table versions; never sent in the data response), the execution
 scope, and the bindings it was produced under: artifact, query and manifest
 hash, effective principal (reader and `share_generation`), credential scope,
 data generation and the access-policy revision of each table. Its retention
-(`expires_at`, two refresh cadences) is not verification freshness, which
-stays in the evidence (`data_as_of`, `expires_at`).
+(`expires_at`: two refresh cadences, or `viewer_result_retention_s` for a
+certified entry with MCP inputs) is not verification freshness, which stays in
+the evidence (`data_as_of`, `expires_at`).
 
 The **execution scope** says whether Agnes narrowed what the run could see:
 `{"scoped": true, "tables": [...]}` when an access policy filtered or masked a
@@ -1287,6 +1299,7 @@ instance limit lifts every query that names no limit of its own:
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, never below `max_result_bytes`, 0 disables) | 32 MiB |
+| how long a reader's last good result of a certified entry with MCP inputs stays available to that reader (`viewer_result_retention_s`, 0 to 2592000, never less than two refresh cadences; 0 turns keeping it off: a failed refresh leaves no rows and a result from an earlier UTC day is not shown) | 72 hours |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
@@ -1717,13 +1730,31 @@ An entry may also carry `"reader_filters": ["country"]` and
   between that check and the write is caught at run and at serve); publishing while the
   switch is off, an inherited bundle included, answers `422 feature_disabled`,
   and existing entries are then `unverified` `feature_disabled` with no rows.
-  The result is kept for that reader only, without a `result_id`, under a
-  binding of the reader's credential, the source and tool revisions, the UTC
-  run date, the parameters and the certification. The binding is taken before
-  the call, compared after it, and compared with the reader's admission on
-  every serve, without calling the tool. Any failed, refused or incomplete
-  input leaves no rows, not even earlier ones (unlike a query over fetches),
-  with the refusal kinds of *Live data from MCP tools*. A throttled input follows
+  The result is kept for that reader only, without a `result_id`, until
+  `viewer_result_retention_s` after it was computed, under a binding of the
+  reader's credential, the source and tool revisions, the UTC run date, the
+  parameters and the certification. The binding is taken before the call,
+  compared after it, and compared with the reader's admission on every serve,
+  without calling the tool. A result from an earlier UTC day stays shown when
+  the only difference is the day: relative dates such as `today` are shown
+  for the period they resolved to then, with their recorded values, the
+  verification reads `lapsed` `dates_moved`, and the entry is due for a
+  refresh. Any other difference (the definition, a written parameter, the
+  certification, the reader's sign-in, a source or tool revision, the
+  enforcement mode) withholds it. The status bar and `Agnes.freshness()`
+  name the oldest shown result as `oldest_as_of`, its `data_as_of` (the
+  inputs' fetch time, or the oldest table when the query also reads tables),
+  and list entries with no numbers yet (`not_computed`) apart from withheld
+  ones (`withheld`). A refresh replaces a result only when the new one
+  succeeds and fits `max_viewer_cache_bytes_per_reader`. A timeout, a
+  throttled call, an exhausted fetch budget, an incomplete input, an upstream
+  error (5xx or an Agnes-side failure) or a refused replacement keeps the
+  earlier result, which every serve re-checks as before, with the failed
+  attempt shown next to it (`stale`, `last_error`, `attempt`); its
+  completeness, timestamps, evidence and deadline stay those of the result
+  itself. Any other failure, a refused sign-in, an explicit denial from the
+  upstream, a revoked or superseded certification, leaves no rows, not even
+  earlier ones, with the refusal kinds of *Live data from MCP tools*. A throttled input follows
   the same rule as certify, the daily check and a direct run: the call is repeated
   after the wait the source names when that wait ends before the run deadline, and
   fails at once otherwise (see *Throttled calls* below). A failed entry is
@@ -2501,7 +2532,11 @@ source again) is a cache miss. A routine token refresh is not: it keeps the
 same connection, and with it the cached results. A permission
 changed in the upstream system (the reader loses access to a Linear team) is
 seen only on the next fetch, which happens at the latest when the cached
-result expires: at most two refresh intervals.
+result expires: at most two refresh intervals. For a certified entry with
+MCP inputs the bound is `viewer_result_retention_s` instead (72 hours by
+default): while refreshes keep failing for one of the transient reasons
+above, a reader can see their last retained numbers for up to that long after
+they were computed, never longer.
 
 Within one refresh for one signed-in reader, Agnes reads that reader's
 authorization rows (user row, group memberships, the Admin, Super Admin and

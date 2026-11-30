@@ -864,10 +864,18 @@ describe('FacetFilter options', () => {
     expect(onChange).toHaveBeenCalledWith({ user: ['u2'] })
   })
 
-  it('adds the id to a display text two values share, in the menu and the chip', () => {
-    const names: Record<string, string> = { u1: 'Alex Smith', u2: 'Alex Smith' }
+  it.each([false, true])('displays duplicate labels with valueInTitle=%s', async (valueInTitle) => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
     const byUser: Facet<{ user: string }>[] = [
-      { key: 'user', label: 'User', values: (r) => [r.user], display: (v) => names[v] ?? v },
+      {
+        key: 'user',
+        label: 'User',
+        values: (r) => [r.user],
+        display: () => 'Alex Smith',
+        single: valueInTitle,
+        valueInTitle,
+      },
     ]
     render(
       <>
@@ -876,17 +884,35 @@ describe('FacetFilter options', () => {
           facets={byUser}
           rows={[{ user: 'u1' }, { user: 'u2' }]}
           selection={{}}
-          onChange={() => undefined}
+          onChange={onChange}
         />
         <FacetChips facets={byUser} selection={{ user: ['u1', 'u2'] }} onChange={() => undefined} />
       </>,
     )
-    expect(
-      screen.getByRole('button', { name: /User: Alex Smith \(u1\), Alex Smith \(u2\)/ }),
-    ).toBeVisible()
+    const labels = valueInTitle
+      ? ['Alex Smith', 'Alex Smith']
+      : ['Alex Smith (u1)', 'Alex Smith (u2)']
+    const chip = screen.getByRole('button', { name: 'Edit filter — User: ' + labels.join(', ') })
+    expect(chip).toBeVisible()
+    if (valueInTitle) expect(chip).toHaveAttribute('title', 'User: Alex Smith, Alex Smith (u1, u2)')
     fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
-    expect(labels).toEqual(['Alex Smith (u1)', 'Alex Smith (u2)'])
+    const options = screen.getAllByRole(valueInTitle ? 'radio' : 'checkbox')
+    if (valueInTitle) {
+      expect(screen.getByTitle('u1')).toHaveTextContent('Alex Smith')
+      expect(screen.getByTitle('u2')).toHaveTextContent('Alex Smith')
+      expect(options[0]).toHaveAttribute('aria-description', 'u1')
+      expect(options[1]).toHaveAttribute('aria-description', 'u2')
+      const search = screen.getByRole('searchbox', { name: 'Search User options' })
+      await user.type(search, 'u2')
+      expect(screen.getByTitle('u1').closest('.fbar-menu__opt')).toHaveClass('fbar-menu__opt--miss')
+      expect(screen.getByTitle('u2').closest('.fbar-menu__opt')).not.toHaveClass(
+        'fbar-menu__opt--miss',
+      )
+      await user.click(screen.getByTitle('u2'))
+      expect(onChange).toHaveBeenCalledWith({ user: ['u2'] })
+    } else {
+      expect(options.map((c) => c.closest('label')?.textContent)).toEqual(labels)
+    }
   })
 
   it('moves focus into the menu when it opens and back to Filter when Escape closes it', async () => {

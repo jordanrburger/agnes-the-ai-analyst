@@ -324,9 +324,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Freshness for the "Data as of" line and the Refresh button:
   // { refreshed_at, stale_seconds, oldest_refreshed_at, mode, can_refresh,
   //   next_allowed_at, last_error, truncated, missing_columns, held,
-  //   disconnected, queries }
+  //   disconnected, queries, oldest_as_of, as_of_due, failed_updates,
+  //   not_computed, withheld }
   // With several queries `refreshed_at` is the newest and `stale_seconds` the
   // stalest; pair the age with `oldest_refreshed_at`, never with `refreshed_at`.
+  // Per-reader (viewer) reports: `oldest_as_of` is when the oldest numbers
+  // shown were fetched, `as_of_due` is true once they are older than one
+  // cadence or from an earlier UTC day, `failed_updates` names queries that
+  // still show their last good numbers after a failed update, `not_computed`
+  // and `withheld` name queries with no numbers yet or none shown. Each entry
+  // of `queries` may carry `as_of` and `attempt` ({at, state, reason}, set when
+  // the latest update failed and the earlier numbers are still shown).
   const f = Agnes.freshness();
 
   // Register a render function: called once the data manifest has loaded, after
