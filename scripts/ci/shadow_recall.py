@@ -50,6 +50,7 @@ DEFAULT_COVERAGE_GREEN_SAMPLE = 60
 DEFAULT_SHARED_BREAKAGE_HOURS = 24
 RESULTS_LOOKBACK = timedelta(days=1)
 PLACEHOLDER_SHA = "0" * 40
+QUEUE_EVENT = "merge_group"
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
 CLASS_FLAKY = "flaky"
@@ -234,7 +235,7 @@ def classify_miss(
 
 def pr_code_by_attempt(index: RunIndex, pr_numbers: set[str]) -> dict[tuple[str, str], str]:
     attempts = [attempt for attempt in index.attempts.values() if attempt.pr_number in pr_numbers and attempt.head_sha]
-    queued = {attempt.head_sha for attempt in attempts if attempt.event == "merge_group"}
+    queued = {attempt.head_sha for attempt in attempts if attempt.event == QUEUE_EVENT}
     fetch_missing_commits(queued)
     present = sorted(sha for sha in queued if has_commit(sha))
     pr_heads: dict[str, str] = {}
@@ -246,7 +247,7 @@ def pr_code_by_attempt(index: RunIndex, pr_numbers: set[str]) -> dict[tuple[str,
                 pr_heads[sha] = parents[1]
     codes: dict[tuple[str, str], str] = {}
     for attempt in attempts:
-        code = pr_heads.get(attempt.head_sha, "") if attempt.event == "merge_group" else attempt.head_sha
+        code = pr_heads.get(attempt.head_sha, "") if attempt.event == QUEUE_EVENT else attempt.head_sha
         if code:
             codes[attempt.key] = code
     return codes
@@ -265,8 +266,8 @@ def passed_on_same_code(
             if row.failed:
                 failed_in[row.attempt].add(test)
     by_pr: dict[str, list[Attempt]] = defaultdict(list)
-    for attempt in index.attempts.values():
-        if attempt.pr_number and attempt.key in codes:
+    for attempt in index.complete:
+        if attempt.event == QUEUE_EVENT and attempt.pr_number and attempt.key in codes:
             by_pr[attempt.pr_number].append(attempt)
     found: dict[str, set[str]] = {}
     for run in runs:

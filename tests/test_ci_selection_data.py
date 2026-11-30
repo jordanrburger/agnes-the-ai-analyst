@@ -372,23 +372,34 @@ def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evide
 
 
 def test_a_failure_another_run_of_the_same_pull_request_code_passed_is_not_counted() -> None:
-    def attempt(run_id: str, shard: str) -> flakiness_score.Attempt:
+    def attempt(run_id: str, shard: str, event: str = "merge_group", empty: bool = False) -> flakiness_score.Attempt:
+        jobs = {("test-pg", shard)}
         return flakiness_score.Attempt(
-            run_id, "1", "merge_group", run_id * 40, "b" * 40, "01", {("test-pg", shard)}, pr_number="7143"
+            run_id, "1", event, run_id * 40, "b" * 40, "01", jobs, pr_number="7143", empty_jobs=jobs if empty else set()
         )
 
     index = flakiness_score.RunIndex(
-        [attempt("1", "10"), attempt("2", "3"), attempt("3", "3"), attempt("4", "3")],
+        [
+            attempt("1", "10"),
+            attempt("2", "3"),
+            attempt("3", "3"),
+            attempt("4", "3"),
+            attempt("5", "3", event="workflow_dispatch"),
+            attempt("6", "3", empty=True),
+        ],
         {
             ("2", "1", "test-pg", "3"): {"t/test_m.py", "t/test_n.py"},
             ("3", "1", "test-pg", "3"): {"t/test_m.py", "t/test_p.py"},
             ("4", "1", "test-pg", "3"): {"t/test_o.py"},
+            ("5", "1", "test-pg", "3"): {"t/test_q.py"},
+            ("6", "1", "test-pg", "3"): {"t/test_q.py"},
         },
     )
     broken = flakiness_score.Result("4", "1", "merge_group", "4" * 40, "b" * 40, "test-pg", "3", "failed", False, "01")
-    failing = {"t/test_m.py::a", "t/test_o.py::c", "t/test_p.py::d"}
+    failing = {"t/test_m.py::a", "t/test_o.py::c", "t/test_p.py::d", "t/test_q.py::e"}
     runs = [shadow_recall.Run("1", "merge_group", "1" * 40, "b" * 40, "01", failing, "7143", "1")]
     codes = {("1", "1"): "p" * 40, ("2", "1"): "p" * 40, ("3", "1"): "q" * 40, ("4", "1"): "p" * 40}
+    codes |= {("5", "1"): "p" * 40, ("6", "1"): "p" * 40}
     by_test = {"t/test_o.py::other": [broken]}
 
     found = shadow_recall.passed_on_same_code(runs, {"1": failing}, index, by_test, codes)
