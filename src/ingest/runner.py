@@ -8,6 +8,7 @@ indexed | needs_review | rejected. Idempotent: re-ingesting a document replaces 
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Sequence
 
@@ -19,7 +20,7 @@ from src.ingest.collection_lock import (
     ensure_master_views,
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
-from src.ingest.embeddings import embedding_dimension
+from src.ingest.embeddings import embedding_dimension, embedding_model_name
 from src.ingest.formats import TABULAR_EXTS
 from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
@@ -164,6 +165,20 @@ def _ingest_error_detail(exc: Exception) -> dict[str, object]:
     return detail
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _vectors_reusing(chunks, known: dict[str, list[float]], before_slice) -> list[list[float]] | None:
+    fresh = {_digest(c.text): c for c in chunks if _digest(c.text) not in known}
+    if fresh:
+        made = embed_chunks(list(fresh.values()), before_slice)
+        if made is None:
+            return None
+        known = {**known, **dict(zip(fresh, made))}
+    return [known[_digest(c.text)] for c in chunks] if chunks else None
+
+
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
     """Chunk ``source`` (ExtractResult or str), embed best-effort, store.
 
@@ -180,6 +195,8 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
         previous = chunks_repo.list_chunk_pages(file_id)
         if [(p["ordinal"], p["text"]) for p in previous] == [(c.ordinal, c.text) for c in chunks]:
             pages = [p["page"] for p in previous]
+    model = embedding_model_name()
+    known = chunks_repo.reusable_vectors(file_id, model)
     chunks_repo.delete_for_file(file_id)
     rows = [
         {
@@ -194,10 +211,11 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     ]
     embedded = False
     try:
-        vectors = embed_chunks(chunks, lambda: _live_corpus_id(file_id))
+        vectors = _vectors_reusing(chunks, known, lambda: _live_corpus_id(file_id))
         if vectors is not None:
             for r, v in zip(rows, vectors):
                 r["embedding"] = v
+                r["embedding_model"] = model
             embedded = True
     except IngestTargetGone:
         raise
@@ -210,6 +228,10 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
         if len(r.get("embedding") or ()) not in (0, dim):
             del r["embedding"]
     n = chunks_repo.add_many(rows)
+    try:
+        chunks_repo.clear_parked_vectors(file_id)
+    except Exception:
+        logger.warning("could not clear the kept vectors of file_id=%s", file_id, exc_info=True)
     return n, embedded
 
 

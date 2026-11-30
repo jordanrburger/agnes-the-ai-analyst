@@ -476,3 +476,46 @@ def test_the_sharepoint_ingestor_keeps_writing_the_rows_it_always_wrote(repos, m
     connections.delete("conn-1")
     with pytest.raises(CollectionReleased):
         put("graph:g", "# G\n\nafter release", path="ENG/g.md")
+
+
+def test_a_changed_document_embeds_only_its_changed_chunks_and_a_model_change_embeds_all(repos, monkeypatch):
+    from src.ingest.embeddings import embedding_dimension
+
+    dim = embedding_dimension()
+    embedded: list[str] = []
+
+    def embed(texts):
+        first = len(embedded)
+        embedded.extend(texts)
+        return [[float(first + i)] + [0.0] * (dim - 1) for i in range(len(texts))]
+
+    monkeypatch.setattr("src.ingest.document.embed_texts", embed)
+    body = " ".join(f"word{n:04d}" for n in range(1500))
+    wiki = Wiki()
+    wiki.edit(_doc("p1", f"# Long page\n\n{body}"))
+    sync_documents(wiki, CORPUS_ID)
+    file_id = repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1")
+    chunks = repos.corpus_chunks_repo()
+
+    def kept() -> int:
+        with chunks._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT count(*) FROM corpus_chunk_reuse")).scalar_one()
+
+    before = {c["text"]: c["embedding"][0] for c in chunks.list_for_file(file_id)}
+    assert len(before) >= 3 and len(embedded) == len(before)
+
+    embedded.clear()
+    wiki.edit(_doc("p1", f"# Long page\n\n{body.replace('word0001', 'wordXXXX', 1)}", modified_at=EARLIER))
+    sync_documents(wiki, CORPUS_ID, "1")
+    after = {c["text"]: c["embedding"][0] for c in chunks.list_for_file(file_id)}
+    assert len(embedded) == 1 and "wordXXXX" in embedded[0]
+    assert len(after) == len(before)
+    assert sum(1 for text, mark in after.items() if before.get(text) == mark) == len(before) - 1
+    assert kept() == 0
+
+    embedded.clear()
+    monkeypatch.setattr("src.ingest.runner.embedding_model_name", lambda: "another-model")
+    wiki.edit(_doc("p1", f"# Long page\n\n{body.replace('word0001', 'wordYYYY', 1)}", modified_at=EARLIER))
+    sync_documents(wiki, CORPUS_ID, "2")
+    assert len(embedded) == len(after)
+    assert kept() == 0

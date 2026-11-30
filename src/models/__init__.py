@@ -350,7 +350,12 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.package_access_requests import PackageAccessRequest
-from src.models.embedding_serving import CorpusChunkVector, EmbeddingServing, KnowledgeRepositoryChunkVector
+from src.models.embedding_serving import (
+    CorpusChunkReuse,
+    CorpusChunkVector,
+    EmbeddingServing,
+    KnowledgeRepositoryChunkVector,
+)
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import (
     SharepointConnectionState,
@@ -824,6 +829,7 @@ __all__ = [
     "ShareRequest",
     "ConnectionAccessRequest",
     "PackageAccessRequest",
+    "CorpusChunkReuse",
     "CorpusChunkVector",
     "EmbeddingServing",
     "KnowledgeRepositoryChunkVector",

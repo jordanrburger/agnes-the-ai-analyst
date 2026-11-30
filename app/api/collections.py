@@ -1431,6 +1431,10 @@ def _purge_children_and_content(
 
     if not defer_row_purge:
         _schedule_derived_purge(collection_id, row["id"])
+    try:
+        chunks_repo.park_vectors(row["id"])
+    except Exception:
+        logger.exception("could not keep the vectors of file_id=%s for its re-ingest", row["id"])
     chunks_repo.delete_for_file(row["id"])
 
     # Claims are derived from the content too, and the content is being
