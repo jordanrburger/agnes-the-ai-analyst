@@ -39,9 +39,10 @@ function answer(key) {
 }
 
 const fetch = async (url, init) => {
-  const path = url.replace('/p/sh1/data', '') || '/';
+  const [bare, query] = url.split('?');
+  const path = bare.replace('/p/sh1/data', '') || '/';
   const key = init.method + ' ' + path;
-  calls.push({key, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials});
+  calls.push({key, query: query || null, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials});
   await new Promise(r => setImmediate(r));   // stay async, like the network
   const [status, body] = answer(key);
   if (status === 'network') { throw new TypeError('Failed to fetch'); }
@@ -265,6 +266,39 @@ const scenarios = {
     return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, lapsed, refreshes,
       reads: firstReads, laterReads: count('GET /a'), lapsedReads: count('GET /b'),
       cold: cold.rows, panel, coldReads: count('GET /d')};
+  },
+
+  async progressive_refresh_delivers_each_entry() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const first = {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+      snapshots: {a: {columns: ['v'], rows: [['a']]}}};
+    const last = {...running, status: 'done', sequence: 3, completed: ['b'], refused: {}, omitted: [],
+      snapshots: {b: {columns: ['v'], rows: [['b']]}}, refreshed: true, generation: 0};
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /refresh': [[202, running]],
+      'GET /a': [[409, {error: 'refresh_required'}]],
+      'GET /b': [[409, {error: 'refresh_required'}]],
+      'GET /refresh/r1': [[200, first], [200, last]],
+    };
+    const Agnes = load();
+    await settle();
+    const got = {};
+    let summary = null;
+    let progress = 0;
+    Agnes.onData((freshness, reason) => { if (reason === 'progress') { progress += 1; } });
+    ['a', 'b'].forEach(name => Agnes.data(name).then(r => { got[name] = r.rows; }));
+    await settle();
+    Agnes.refresh().then(s => { summary = s; });
+    await runNext();
+    const afterFirst = Object.keys(got);
+    await runNext();
+    await settle();
+    return {afterFirst, a: got.a, b: got.b, progress, status: summary && summary.status, run: summary && summary.run_id,
+      leaked: summary ? ['snapshots', 'completed'].filter(k => k in summary) : null,
+      reads: {a: count('GET /a'), b: count('GET /b')},
+      posts: calls.filter(c => c.key === 'POST /refresh').map(c => c.query),
+      polls: calls.filter(c => c.key === 'GET /refresh/r1').map(c => c.query)};
   },
 
   async announce_refetches_only_changed_data() {
@@ -603,6 +637,16 @@ def test_parallel_cold_panels_share_one_refresh():
     assert announced["synced"] == {"a": 1, "b": 2}
     assert announced["polled"] == {"a": 2, "b": 3}
     assert announced["changed"] == {"a": 3, "b": 4}
+
+
+def test_a_progressive_refresh_delivers_each_entry_when_it_is_committed():
+    result = _run("progressive_refresh_delivers_each_entry")
+    assert result["afterFirst"] == ["a"]
+    assert result["a"] == [["a"]] and result["b"] == [["b"]]
+    assert result["reads"] == {"a": 1, "b": 1}
+    assert result["posts"] == ["progressive=1"] and result["polls"] == ["after=0", "after=1"]
+    assert (result["status"], result["run"], result["leaked"]) == ("done", "r1", [])
+    assert result["progress"] == 2
 
 
 def test_the_token_is_renewed_before_it_expires():

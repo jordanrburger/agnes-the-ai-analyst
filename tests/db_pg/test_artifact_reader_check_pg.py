@@ -187,6 +187,7 @@ def test_the_reader_host_decides_per_person_and_renewal_too(world):
         ("data/revenue", "GET"),
         ("data/jobs/j1", "GET"),
         ("data/refresh", "POST"),
+        ("data/refresh/r1", "GET"),
         ("data/token", "POST"),
         ("data/asked/runs/none", "GET"),
     ):

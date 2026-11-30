@@ -1507,9 +1507,8 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     not a refresh, so the view-as refresh refusal does not apply to it (the
     renewed token stays read-only and is refused a refresh as before).
     """
-    from app.artifacts.access import at_least
     from src.artifacts.errors import ArtifactError
-    from src.repositories import artifacts_repo, users_repo
+    from src.repositories import artifacts_repo
 
     header = request.headers.get("authorization") or ""
     if not header.lower().startswith("bearer "):
@@ -1526,7 +1525,23 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
+    return _data_context(artifact, claims, request.method, renewal)
+
+
+def reverify_data_context(ctx: DataContext) -> DataContext:
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(ctx.artifact_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        raise NotFound("no such artifact")
+    return _data_context(artifact, ctx.claims, "POST", False)
+
+
+def _data_context(artifact: dict, claims: dict, method: str, renewal: bool) -> DataContext:
+    from app.artifacts.access import at_least
     from src.artifacts.code_review import reader_view
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import users_repo
 
     current_version = artifact.get("head_version")
     artifact = reader_view(artifact)
@@ -1573,7 +1588,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     if not at_least(level, "read"):
         raise NotFound("no such artifact")
     _require_password_epoch(artifact, level, claims)
-    if request.method in _MUTATING and not renewal and view_as_refresh_refused(artifact, claims):
+    if method in _MUTATING and not renewal and view_as_refresh_refused(artifact, claims):
         raise view_as_read_only_error()
 
     from src.artifacts.audience import require_audience
@@ -1843,6 +1858,7 @@ __all__ = [
     "reader_level",
     "reader_session_ended",
     "renew_data_token",
+    "reverify_data_context",
     "require_own_origin",
     "resolve_reader_context",
     "session_is_stale",

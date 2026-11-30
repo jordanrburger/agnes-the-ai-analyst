@@ -319,6 +319,7 @@ class Run:
     ttl_s: int
     enforcement_mode: str
     run_id: str = ""
+    watch: Any = None
 
     def entry(self, values: dict[str, Any], bound: Bound) -> dict[str, Any]:
         return {
@@ -383,6 +384,19 @@ def _fetching_first(due: list[Any]) -> list[int]:
 
 
 def _refresh_one(run: Run, query: Any) -> dict:
+    if run.watch is None:
+        return _refresh_entry(run, query)
+    if not run.watch.proceed():
+        return run.failed(
+            Failure(BUSY, "refresh_stopped", "this refresh stopped before these numbers were fetched; refresh again"),
+            Bound("", ""),
+        )
+    entry = _refresh_entry(run, query)
+    run.watch.committed(query.name)
+    return entry
+
+
+def _refresh_entry(run: Run, query: Any) -> dict:
     live = run.live
     key = _key(run.artifact, run.manifest, run.viewer, query.name)
     lease = f"{LEASE_PREFIX}:{fetch_live._digest(key)[:32]}"
@@ -405,7 +419,13 @@ def _refresh_one(run: Run, query: Any) -> dict:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
         if done is not None and str(done.get("committed_at") or "") >= run.attempt:
             return done
-        return _commit(run, query, key, *_execute(run, query))
+        outcome = _execute(run, query)
+        if run.watch is not None and not run.watch.holds():
+            return run.failed(
+                Failure(CHANGED, "access_changed", "your access changed while these numbers were fetched"),
+                Bound("", ""),
+            )
+        return _commit(run, query, key, *outcome)
     finally:
         live.cache.lease_release(lease, run.run_id)
         try:

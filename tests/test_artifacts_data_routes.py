@@ -15,6 +15,8 @@ anonymous or guest reader never gets one" each get their own test.
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -62,6 +64,7 @@ class FakeLive:
         self.cache = None
         self.limits: dict = {"max_result_bytes": 5242880}
         self.on_refresh = None
+        self.on_watch = None
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         return {
@@ -77,8 +80,11 @@ class FakeLive:
     def snapshot(self, artifact: dict, name: str, *, viewer: dict | None = None):
         return self.snapshots.get(name)
 
-    def viewer_snapshots(self, artifact: dict, *, viewer: dict) -> dict:
-        return dict(self.snapshots)
+    def viewer_snapshots(self, artifact: dict, *, viewer: dict, names=None) -> dict:
+        return {name: entry for name, entry in self.snapshots.items() if names is None or name in names}
+
+    def refuse_view_as_passthrough(self, artifact: dict, viewer) -> None:
+        return None
 
     def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
         return self.allowed
@@ -105,11 +111,13 @@ class FakeLive:
         self.shared_runs.append(actor_user_id)
         return {"generation": 4, "results": {}, "next_allowed_at": None, "refreshed": True}
 
-    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
+    def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request=None, watch=None) -> dict:
         self.viewer_runs.append(viewer)
         self.snapshots["revenue"] = {**self.snapshots["revenue"], "rows": [[7]], "generation": 0}
         if self.on_refresh is not None:
             self.on_refresh()
+        if watch is not None and self.on_watch is not None:
+            self.on_watch(watch)
         return {
             "generation": 0,
             "results": {"revenue": {"columns": ["n"], "rows": [[7]], "row_count": 1, "truncated": False}},
@@ -438,6 +446,122 @@ def test_a_refresh_from_the_sandboxed_document_is_accepted(data_client, reader_s
     assert response.headers["access-control-allow-origin"] == "null"
     assert "access-control-allow-credentials" not in response.headers
     assert "origin" in response.headers["vary"].lower()
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    from app.artifacts import viewer_refresh_runs
+
+    monkeypatch.setattr(viewer_refresh_runs, "_ACTIVE", {})
+    monkeypatch.setattr(viewer_refresh_runs, "_RUNS", viewer_refresh_runs.OrderedDict())
+    return viewer_refresh_runs
+
+
+def _start_run(data_client, token: str) -> str:
+    response = data_client.post(f"/p/{SHARE}/data/refresh?progressive=1", headers=_auth(token))
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "running"
+    return response.json()["run_id"]
+
+
+def _ended(runs, run_id: str):
+    deadline = time.monotonic() + 5
+    while runs._RUNS[run_id].status == "running" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return runs._RUNS[run_id]
+
+
+def test_a_progressive_viewer_refresh_serves_each_entry_once_committed(data_client, reader_state, live, runs):
+    _viewer(reader_state, live)
+    gate = threading.Event()
+
+    def committed_then_wait(watch) -> None:
+        watch.committed("revenue")
+        gate.wait(5)
+
+    live.on_watch = committed_then_wait
+    token = _token(reader_state["artifact"])
+    run_id = _start_run(data_client, token)
+    assert _start_run(data_client, token) == run_id
+    poll = f"/p/{SHARE}/data/refresh/{run_id}"
+    body = data_client.get(poll, headers=_auth(token)).json()
+    deadline = time.monotonic() + 5
+    while not body["completed"] and time.monotonic() < deadline:
+        body = data_client.get(poll, headers=_auth(token)).json()
+    assert (body["status"], body["sequence"], body["completed"]) == ("running", 1, ["revenue"])
+    assert body["snapshots"]["revenue"]["rows"] == [[7]] and body["refused"] == {} and "results" not in body
+    gate.set()
+    _ended(runs, run_id)
+    ended = data_client.get(f"{poll}?after=1", headers=_auth(token)).json()
+    assert (ended["status"], ended["sequence"], ended["completed"], ended["snapshots"]) == ("done", 2, [], {})
+    assert ended["refreshed"] is True
+    assert data_client.get(poll, headers=_auth(token)).json()["completed"] == ["revenue"]
+    assert len(live.viewer_runs) == 1
+
+
+@pytest.mark.parametrize("stranger", ["another_session", "another_reader"])
+def test_a_refresh_run_answers_only_the_page_session_that_started_it(data_client, reader_state, live, runs, stranger):
+    _viewer(reader_state, live)
+    gate = threading.Event()
+    live.on_watch = lambda watch: gate.wait(5)
+    run_id = _start_run(data_client, _token(reader_state["artifact"]))
+    if stranger == "another_session":
+        other = _token(
+            reader_state["artifact"],
+            binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": READER, "rsid": "rs-other"},
+        )
+    else:
+        other = _token(reader_state["artifact"], user_id="svc")
+    refused = data_client.get(f"/p/{SHARE}/data/refresh/{run_id}", headers=_auth(other))
+    gate.set()
+    assert (refused.status_code, refused.json()["error"]) == (404, "refresh_run_unknown")
+    assert "revenue" not in refused.text
+
+
+@pytest.mark.parametrize("change", ["session_revoked", "version_held"])
+def test_a_refresh_run_stops_and_its_poll_is_refused_once_the_reader_loses_access(
+    data_client, reader_state, live, review, runs, monkeypatch, change
+):
+    _viewer(reader_state, live)
+    gate = threading.Event()
+    seen: dict = {}
+
+    def observe(watch) -> None:
+        gate.wait(5)
+        seen["proceed"] = watch.proceed()
+
+    live.on_watch = observe
+    token = _token(reader_state["artifact"], version_number=1)
+    run_id = _start_run(data_client, token)
+    if change == "session_revoked":
+        monkeypatch.setattr("app.artifacts.reader_auth.reader_session_ended", lambda rsid: True)
+    else:
+        review.hold = _HOLDS["flagged"]
+    poll = data_client.get(f"/p/{SHARE}/data/refresh/{run_id}", headers=_auth(token))
+    gate.set()
+    run = _ended(runs, run_id)
+    expected = (403, "invalid_data_token") if change == "session_revoked" else (409, "code_review_flagged")
+    assert (poll.status_code, poll.json()["error"]) == expected
+    assert seen == {"proceed": False}
+    assert run.status == "stopped" and run.refusal["body"]["error"] == expected[1]
+
+
+def test_a_refresh_run_nobody_follows_schedules_no_more_work(data_client, reader_state, live, runs, monkeypatch):
+    _viewer(reader_state, live)
+    monkeypatch.setattr(runs, "LEASE_S", 0.05)
+    seen: dict = {}
+
+    def outlive_the_lease(watch) -> None:
+        time.sleep(0.2)
+        seen.update(proceed=watch.proceed(), holds=watch.holds())
+
+    live.on_watch = outlive_the_lease
+    token = _token(reader_state["artifact"])
+    run_id = _start_run(data_client, token)
+    run = _ended(runs, run_id)
+    assert seen == {"proceed": False, "holds": True}
+    assert run.status == "stopped" and run.refusal is None
+    assert _start_run(data_client, token) != run_id
 
 
 @pytest.mark.parametrize("path", ["/data", "/data/revenue", "/data/refresh", "/data/jobs/job_1", "/fetch-progress"])
