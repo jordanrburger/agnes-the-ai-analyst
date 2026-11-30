@@ -12646,6 +12646,78 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   outline: none;
 }
 
+.chat-transcript {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ds-text-muted) 45%, transparent) transparent;
+}
+
+.chat-transcript :where(*) {
+  scrollbar-width: thin;
+}
+
+.chat-stage__probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100px;
+  height: 0;
+  overflow-y: scroll;
+  visibility: hidden;
+  pointer-events: none;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+}
+
+.chat-stage > :not(.chat-stage__probe, .chat-stage__foot, .chat-transcript-frame) {
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+}
+
+.chat-stage__foot {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-inline: var(--chat-gutter-start, 0px) var(--chat-gutter-end, 0px);
+}
+
+.chat-stage[data-overlay] > .chat-stage__foot {
+  position: absolute;
+  right: var(--chat-gutter-end, 0px);
+  bottom: 0;
+  left: var(--chat-gutter-start, 0px);
+  z-index: 2;
+  margin-inline: 0;
+  max-height: calc(100% - 8rem);
+  padding-top: var(--space-4);
+  background: linear-gradient(to bottom, transparent, var(--ds-surface) var(--space-4));
+  pointer-events: none;
+}
+
+.chat-layout__main.chat-layout__main:has(> .chat-stage) > .chat-gutter.chat-gutter {
+  width: calc(100% - var(--chat-gutter-start, 0px) - var(--chat-gutter-end, 0px));
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+.chat-stage[data-overlay] > .chat-stage__foot > * {
+  pointer-events: auto;
+}
+
+.chat-stage[data-overlay] .chat-transcript {
+  scrollbar-gutter: stable both-edges;
+  padding-bottom: calc(var(--chat-foot-h, 0px) + var(--space-6));
+  scroll-padding-bottom: var(--chat-foot-h, 0px);
+}
+
+.chat-stage[data-overlay] .chat-jump-latest {
+  bottom: calc(var(--chat-foot-h, 0px) + var(--space-2));
+}
+
+.chat-stage[data-overlay]
+  .chat-transcript-frame:has(> .chat-transcript:focus-visible:not([data-pointer-focus]))::after {
+  bottom: var(--chat-foot-h, 0px);
+}
+
 .chat-transcript-frame:has(> .chat-transcript:focus-visible:not([data-pointer-focus]))::after {
   position: absolute;
   inset: 0;
