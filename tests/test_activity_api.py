@@ -42,15 +42,12 @@ def test_activity_timeline_returns_recent_rows(seeded_app, admin_user):
 
 
 def test_activity_timeline_supports_filters(seeded_app, admin_user):
-    from src.db import get_system_db
-    from src.repositories.audit import AuditRepository
+    from src.repositories import audit_repo
 
-    conn = get_system_db()
-    repo = AuditRepository(conn)
+    repo = audit_repo()
     prefixes = ("query.local", "query_local", "%local")
     for prefix in prefixes:
         repo.log(action=f"{prefix}.run")
-    conn.close()
 
     for prefix in prefixes:
         resp = seeded_app["client"].get(
