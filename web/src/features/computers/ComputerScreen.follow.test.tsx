@@ -36,7 +36,7 @@ const shownScreen = (node: Computer, follow?: { sessionId?: string; agentId?: st
   for (const src of [
     screenSrc({ id: 'c1', view_path: '/s/100' }, false),
     screenSrc({ id: 'c1', view_path: '/s/101' }, false),
-    screenSrc(node, Boolean(node.held)),
+    screenSrc(node, false),
   ])
     client.setQueryData(['computers', 'c1', 'screen-probe', src], true)
   render(
@@ -80,7 +80,7 @@ describe('a computer screen beside a conversation', () => {
     const client = new QueryClient()
     for (const src of [
       screenSrc({ id: 'c1', view_path: '/s/100' }, false),
-      screenSrc({ id: 'c1', view_path: '/s/101' }, true),
+      screenSrc({ id: 'c1', view_path: '/s/101' }, false),
     ])
       client.setQueryData(['computers', 'c1', 'screen-probe', src], true)
     render(
@@ -89,7 +89,7 @@ describe('a computer screen beside a conversation', () => {
       </QueryClientProvider>,
     )
     const frame = screen.getByTitle('Screen of Writer')
-    expect(frame.getAttribute('src')).not.toContain('view_only')
+    expect(frame.getAttribute('src')).toContain('view_only=0')
     expect(screenSrc({ id: 'c1', view_path: '/s/100' }, false)).toContain('view_only=1')
   })
 })

@@ -43,25 +43,23 @@ export interface ScreenFollow {
   agentId?: string | null
 }
 
-export function ComputerScreen({
-  computer,
-  follow,
-}: {
-  computer: Computer
-  follow?: ScreenFollow
-}) {
-  const client = useQueryClient()
-  const start = useStartComputer()
-  const status = computerStatus(computer, true)
-  const live = computer.status === 'running' && status.label !== COMPUTER_WORDS.starting
-  const reachable = live && status.tone !== 'unavailable'
-  const screens = computer.screens ?? []
+export interface ScreenPick {
+  picked: string
+  shown: ComputerScreenItem | undefined
+  heldDisplay: string | null
+  choose: (display: string) => void
+}
+
+type ComputerScreenItem = NonNullable<Computer['screens']>[number]
+
+export function useScreenPick(computer: Computer | undefined, follow?: ScreenFollow): ScreenPick {
+  const screens = computer?.screens ?? []
   const [choice, setChoice] = useState<string | null>(null)
   const followed =
     screens.find((screen) => follow?.sessionId && screen.session_id === follow.sessionId) ??
     screens.find((screen) => follow?.agentId && screen.agent_id === follow.agentId)
-  const heldDisplay = computer.held ? (computer.held_screen?.display ?? null) : null
-  const ownDefault = computer.held ? OWNER_SCREEN : (followed?.display ?? OWNER_SCREEN)
+  const heldDisplay = computer?.held ? (computer.held_screen?.display ?? null) : null
+  const ownDefault = computer?.held ? OWNER_SCREEN : (followed?.display ?? OWNER_SCREEN)
   const picked = choice ?? heldDisplay ?? ownDefault
   const shown = screens.find((screen) => screen.display === picked)
   const choiceGone = choice !== null && choice !== OWNER_SCREEN && !shown
@@ -71,15 +69,40 @@ export function ComputerScreen({
   useEffect(() => {
     setChoice(null)
   }, [heldDisplay])
+  return { picked, shown, heldDisplay, choose: setChoice }
+}
+
+export function ComputerScreen({
+  computer,
+  follow,
+  pick,
+}: {
+  computer: Computer
+  follow?: ScreenFollow
+  pick?: ScreenPick
+}) {
+  const client = useQueryClient()
+  const start = useStartComputer()
+  const status = computerStatus(computer, true)
+  const live = computer.status === 'running' && status.label !== COMPUTER_WORDS.starting
+  const reachable = live && status.tone !== 'unavailable'
+  const screens = computer.screens ?? []
+  const ownPick = useScreenPick(computer, follow)
+  const { picked, shown, heldDisplay, choose } = pick ?? ownPick
   const screenName = (display: string) => {
     const index = screens.findIndex((screen) => screen.display === display)
     const screen = screens[index]
     return screen?.agent_name ?? `Agent screen ${index + 1}`
   }
+  const viewPath = shown?.view_path ?? computer.view_path
   const src = shown
     ? screenSrc({ id: computer.id, view_path: shown.view_path }, heldDisplay === shown.display)
     : screenSrc(computer, Boolean(computer.held) && heldDisplay === null)
-  const serving = useScreenServing(computer, src, reachable)
+  const serving = useScreenServing(
+    computer,
+    screenSrc({ id: computer.id, view_path: viewPath }, false),
+    reachable,
+  )
   useEffect(() => {
     if (!reachable) client.removeQueries({ queryKey: screenProbeKey(computer.id) })
   }, [reachable, client, computer.id])
@@ -174,7 +197,7 @@ export function ComputerScreen({
             aria-label="Screen to watch"
             value={shown ? picked : OWNER_SCREEN}
             onValueChange={(value) => {
-              if (value) setChoice(value)
+              if (value) choose(value)
             }}
           >
             <Segmented.Item value={OWNER_SCREEN}>Your screen</Segmented.Item>

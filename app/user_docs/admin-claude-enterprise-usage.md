@@ -20,8 +20,9 @@ Two tables, refreshed on the sync schedule:
   the total and the number of requests. Products include chat, Cowork,
   Claude Code, Office and Claude in Chrome.
 - `claude_enterprise_engagement_daily`: one row per UTC day and user, with
-  counts of chat messages, Claude Code sessions, commits and pull requests,
-  Cowork sessions and messages, and Office and Design messages.
+  counts of chat messages, Claude Code sessions, commits, pull requests and
+  lines of code added and removed, Cowork sessions and messages, and Office
+  and Design messages.
 
 Usage and cost figures are revised by Anthropic until about 7 days after the
 end of the month, so each run re-pulls the last 2 days (the whole previous
@@ -94,7 +95,8 @@ the period picked there:
   `claude_enterprise_usage_daily`. Only usage attributed to a person counts;
   service account usage and unattributed usage are left out.
 - **Claude Enterprise (seat) activity**: message, session, commit and pull
-  request counts, from `claude_enterprise_engagement_daily`.
+  request counts and Claude Code lines of code added and removed, from
+  `claude_enterprise_engagement_daily`.
 
 The sections show the rows the table grant and the row rule allow, added up
 without names. With the row rule from the setup above a person sees their own
@@ -102,11 +104,13 @@ seat. Without it, everyone who has the package sees the totals of everyone. The
 heading says how many people the numbers cover.
 
 A section is left out while its table has not synced, or when a row rule
-removes a column the section adds up, such as `email`.
+removes a column the section needs, such as `email`. A rule that removes a
+lines of code column keeps the section.
 
 Claude Code appears for reference and is left out of the section's token total.
 The sections show the last successful sync of each table and which days the data
-covers. A figure the row rule hides shows as **Not available**.
+covers. A figure the row rule hides or replaces with text shows as
+**Not available**.
 
 ## Claude Code is counted twice if you add the two sources
 

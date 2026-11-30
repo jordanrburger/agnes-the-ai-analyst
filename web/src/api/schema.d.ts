@@ -43177,6 +43177,7 @@ export interface components {
         };
         MemoryItemOpenProposalOut: {
             action: string;
+            closes_on_retire?: ("approve" | "reject") | null;
             id: string;
             role: "target" | "conflict";
             statement: string;
@@ -52559,6 +52560,9 @@ export interface components {
             add?: string[];
             remove?: string[];
             tags?: string[] | null;
+        };
+        TakeControlBody: {
+            display?: string | null;
         };
         TaskContact: {
             email: string;
@@ -137435,7 +137439,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TakeControlBody"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {
