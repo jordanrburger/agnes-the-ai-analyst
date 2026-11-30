@@ -15,7 +15,13 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import BUILTIN_MODELS, embedding_dimension, vector_model_key
+from src.ingest.embeddings import (
+    BUILTIN_MODELS,
+    LEGACY_BUILTIN,
+    embedding_dimension,
+    serving_model_key,
+    vector_model_key,
+)
 from src.db_pg import exceeded_statement_bound
 from src.search import collection_mirror
 from src.search.index_mirror import mirror_safely
@@ -431,31 +437,32 @@ class CorpusChunksPgRepository:
     def list_missing_embeddings(
         self, *, after_id: str | None, limit: int, model: str | None = None
     ) -> list[dict[str, Any]]:
+        clause, params = self._missing_filter(model)
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(
                 sa.text(
-                    f"SELECT id, text FROM corpus_chunks c WHERE {self._missing_clause(model)} "
-                    "AND id > :after ORDER BY id LIMIT :limit"
+                    f"SELECT id, text FROM corpus_chunks c WHERE {clause} AND id > :after ORDER BY id LIMIT :limit"
                 ),
-                {"after": after_id or "", "limit": limit, **self._missing_params(model)},
+                {"after": after_id or "", "limit": limit, **params},
             ).all()
         return [{"id": r[0], "text": r[1]} for r in rows]
 
     def has_missing_embeddings(self, model: str) -> bool:
+        clause, params = self._missing_filter(model)
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             return bool(
-                conn.execute(
-                    sa.text(f"SELECT EXISTS (SELECT 1 FROM corpus_chunks c WHERE {self._missing_clause(model)})"),
-                    self._missing_params(model),
-                ).scalar()
+                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM corpus_chunks c WHERE {clause})"), params).scalar()
             )
 
     def stored_models(self) -> set[str]:
         found: set[str] = set()
+        legacy_first = sorted(BUILTIN_MODELS.items(), key=lambda item: item[0] != LEGACY_BUILTIN)
         with self._engine.begin() as conn:
-            for key, (_, dim) in BUILTIN_MODELS.items():
+            for key, (_, dim) in legacy_first:
+                if LEGACY_BUILTIN in found:
+                    break
                 if conn.execute(
                     sa.text(
                         "SELECT EXISTS (SELECT 1 FROM corpus_chunks WHERE cardinality(embedding) = :dim) "
@@ -502,21 +509,27 @@ class CorpusChunksPgRepository:
             )
         return removed
 
-    @staticmethod
-    def _missing_clause(model: str | None) -> str:
-        clause = "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim) AND c.text IS NOT NULL AND c.text <> ''"
-        if model is None:
-            return clause
-        return (
-            clause
-            + " AND NOT EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
-        )
+    @classmethod
+    def _missing_filter(cls, model: str | None) -> tuple[str, dict[str, Any]]:
+        dim = embedding_dimension() if model is None else BUILTIN_MODELS[model][1]
+        params: dict[str, Any] = {} if model is None else {"model": model}
+        if cls._legacy_column_may_hold_another_dimension(model, dim):
+            clause = "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim)"
+            params["dim"] = dim
+        else:
+            clause = "c.embedding IS NULL"
+        clause += " AND c.text IS NOT NULL AND c.text <> ''"
+        if model is not None:
+            clause += (
+                " AND NOT EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
+            )
+        return clause, params
 
     @staticmethod
-    def _missing_params(model: str | None) -> dict[str, Any]:
-        if model is None:
-            return {"dim": embedding_dimension()}
-        return {"dim": BUILTIN_MODELS[model][1], "model": model}
+    def _legacy_column_may_hold_another_dimension(model: str | None, dim: int) -> bool:
+        if model is None or dim != BUILTIN_MODELS[LEGACY_BUILTIN][1]:
+            return True
+        return serving_model_key() != model
 
     def set_missing_embeddings(self, vectors: dict[str, list[float]], model: str | None = None) -> int:
         dim = embedding_dimension(model)

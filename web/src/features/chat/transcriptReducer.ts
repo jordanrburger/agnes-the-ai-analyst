@@ -25,6 +25,7 @@ import {
   isReadOnlyKind,
   RESTARTING_NOTICE_ID,
   restartedCopy,
+  updatedCopy,
 } from './errorCopy'
 import type {
   AdminChangeDecisionCard,
@@ -80,6 +81,7 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
+  | { type: 'newVersion'; brand: string; reload: () => void }
   | {
       type: 'decisionSending'
       requestId: string
@@ -1275,7 +1277,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
 
 const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
   items.map((it) =>
-    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action
       ? noticeItem({
           id: RESTARTING_NOTICE_ID,
           tone: 'info',
@@ -2278,6 +2280,21 @@ export const transcriptReducer = (
         sending: action.sending,
         ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
+    case 'newVersion':
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+            ? noticeItem({
+                id: RESTARTING_NOTICE_ID,
+                tone: 'info',
+                text: updatedCopy(action.brand),
+                retry: false,
+                action: { label: 'Reload', run: action.reload },
+              })
+            : it,
+        ),
+      }
     case 'dropNotice':
       return {
         ...state,

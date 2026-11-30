@@ -2657,7 +2657,9 @@ chat_app.add_typer(admin_change_app, name="admin-change", rich_help_panel=_SECTI
 @admin_change_app.command("wait")
 def chat_admin_change_wait(
     request_id: str = typer.Argument(..., help="Id of the held admin change"),
-    timeout: float = typer.Option(100.0, "--timeout", min=1, help="Seconds to wait before giving up"),
+    timeout: float = typer.Option(
+        50.0, "--timeout", min=1, help="Seconds to wait before giving up; run it again while it is still waiting"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit the outcome as JSON"),
 ) -> None:
     """Wait for a held admin change to be run or declined."""

@@ -16,7 +16,7 @@ import shlex
 
 import typer
 
-from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put
+from cli.client import AdminChangeWaiting, AgnesTransportError, api_delete, api_get, api_post, api_put
 from cli.fixed_width import fixed_width_row
 
 admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
@@ -200,6 +200,7 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
     remaining = 0
     pending = list(dict.fromkeys(artifact_ids)) if artifact_ids else None
     after: str | None = None
+    waiting_on: str | None = None
     while True:
         body: dict = {"from_user_id": from_id, "new_owner_user_id": to_id}
         if pending is not None:
@@ -208,6 +209,9 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
             body["after"] = after
         try:
             resp = api_post(f"{_BASE}/reassign", json=body, timeout=REASSIGN_TIMEOUT_S)
+        except AdminChangeWaiting as waiting:
+            waiting_on = waiting.request_id
+            break
         except AgnesTransportError as exc:
             typer.echo(
                 f"Error: {exc}\nThe server may still be moving artifacts; run the same command again, "
@@ -235,11 +239,17 @@ def reassign_artifacts(from_id: str, to_id: str, artifact_ids: list[str] | None)
         if not after:
             break
     unattempted = len(pending or [])
-    return {"results": results, **totals, "remaining_owned": remaining, "not_attempted": unattempted}
+    return {
+        "results": results,
+        **totals,
+        "remaining_owned": remaining,
+        "not_attempted": unattempted,
+        "waiting_on_card": waiting_on,
+    }
 
 
 def reassign_succeeded(summary: dict, explicit: bool) -> bool:
-    if summary["failed"] or summary["skipped"] or summary["not_attempted"]:
+    if summary["failed"] or summary["skipped"] or summary["not_attempted"] or summary.get("waiting_on_card"):
         return False
     return explicit or not summary["remaining_owned"]
 
@@ -255,6 +265,12 @@ def print_reassign_summary(summary: dict, explicit: bool = False) -> bool:
         f"moved {summary['moved']}, already owned {summary['already_owned']}, skipped {summary['skipped']}, "
         f"failed {summary['failed']}, still owned by the source {summary['remaining_owned']}"
     )
+    if summary.get("waiting_on_card"):
+        typer.echo(
+            f"The next batch waits for the person on a card in the chat (admin change {summary['waiting_on_card']}) "
+            "and has not run. After it is run, run the same command again: it moves what the source still owns, "
+            "and artifacts already moved are not moved twice."
+        )
     return reassign_succeeded(summary, explicit)
 
 

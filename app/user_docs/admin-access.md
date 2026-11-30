@@ -375,7 +375,8 @@ formatting characters are refused).
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older
-ones as you scroll, and searching by owner email finds any of them.
+ones as you scroll, and you can search by owner email. Tokens and agents
+that still refer to a removed account show **Deleted user** as their owner.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access, Audit log access or Full data access, can be reset, deleted, deactivated or
@@ -517,7 +518,7 @@ A change that asks shows a card in the chat. It says in one sentence what will h
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
-While a card waits, the chat waits with it. If you answer after the chat has stopped waiting, it says the change is still waiting and checks again later; it never reports a change as done before you chose **Run it**. From the command line, `agnes chat admin-change wait <id>` waits for the same answer.
+While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` waits up to 50 seconds for your answer (run it again while it still waits).
 
 ### What you see when the chat acts alone
 

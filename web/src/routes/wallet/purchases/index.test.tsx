@@ -177,7 +177,7 @@ describe('Wallet purchases', () => {
     await waitForParams((p) => p.get('since') === since && !p.has('until'))
   })
 
-  it('reader filters by person', async () => {
+  it('reader filters by active and deleted people', async () => {
     renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER) })
     await screen.findByText('Research agent')
     fireEvent.change(screen.getByLabelText('Person'), { target: { value: 'ada' } })
@@ -189,8 +189,16 @@ describe('Wallet purchases', () => {
         ),
       ).toBe(true),
     )
-    fireEvent.click(await within(people).findByRole('button', { name: 'Ada Lovelace' }))
+    const active = within(people).getByRole('button', { name: 'Ada Lovelace' })
+    expect(active).not.toHaveAttribute('title')
+    fireEvent.click(active)
     await waitForParams((p) => p.get('user_id') === 'user-ada')
+    fireEvent.change(screen.getByLabelText('Person'), { target: { value: 'user-go' } })
+    const deleted = await screen.findByRole('button', { name: 'Deleted user' })
+    expect(deleted).toHaveAttribute('title', DELETED_USER.id)
+    fireEvent.click(deleted)
+    await waitForParams((p) => p.get('user_id') === DELETED_USER.id)
+    expect(screen.getByRole('button', { name: 'Remove filter Person: Deleted user' })).toBeVisible()
   })
 
   it('filters by merchant name', async () => {
@@ -255,7 +263,9 @@ describe('Wallet purchases', () => {
         json({ ...PURCHASE_PAGE, purchases: [{ ...PURCHASE, funding_user: DELETED_USER }] }),
     })
     await screen.findByText('Research agent')
-    expect(rowWith('Research agent').getByText('Deleted user · user-gone')).toBeInTheDocument()
+    const deleted = rowWith('Research agent')
+    expect(deleted.getByText('Deleted user')).toBeInTheDocument()
+    expect(deleted.queryByText(/user-gone/)).not.toBeInTheDocument()
   })
 
   it('payment state and delivery outcome are separate columns', async () => {

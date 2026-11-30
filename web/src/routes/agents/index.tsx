@@ -458,6 +458,8 @@ function AgentsRoute() {
     if (prefetchSession) void prefetchMainHistory(queryClient, api, prefetchSession)
   }, [prefetchSession, queryClient, api])
   const [historyPainted, setHistoryPainted] = useState(false)
+  const [conversationShown, setConversationShown] = useState(false)
+  const onRevealed = useCallback(() => setConversationShown(true), [])
   const onHistoryPainted = useCallback(() => {
     setHistoryPainted(true)
     releasePaint()
@@ -473,7 +475,7 @@ function AgentsRoute() {
     api,
     agentSessions,
     search.open ? mainSessionOf(search.open) : undefined,
-    historyPainted && bootstrap.user.can_chat === true,
+    conversationShown && bootstrap.user.can_chat === true,
   )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
@@ -1596,6 +1598,7 @@ function AgentsRoute() {
         }}
         coldStart={!historyPainted}
         onHistoryPainted={onHistoryPainted}
+        onRevealed={onRevealed}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -1673,6 +1676,7 @@ function AgentsRoute() {
       agentId={search.open}
       agentName=""
       onHistoryPainted={onHistoryPainted}
+      onRevealed={onRevealed}
       coldStart={!historyPainted}
       sessionId={search.session}
       question={search.ask}
