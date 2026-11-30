@@ -869,11 +869,12 @@ def test_relevance_floor_drops_weak_chunks():
     chunks = [
         {"id": "match", "file_id": "f1", "text": "sourdough starter feeding schedule", "embedding": weak},
         {"id": "weak", "file_id": "f2", "text": "what is the plan for the quarter", "embedding": weak},
+        {"id": "unembedded", "file_id": "f3", "text": "starter motor wiring diagram for the plan", "embedding": None},
     ]
     query = "what is the sourdough starter"
 
     on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert [ch["id"] for _s, ch in on] == ["match"]
+    assert [ch["id"] for _s, ch in on] == ["match", "unembedded"]
 
 
 def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(embedding_endpoint):
@@ -893,3 +894,29 @@ def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(
     served["mode"] = "ok"
     meaning, _ = retrieval.rank_chunks(chunks, "network signal")
     assert [chunk["id"] for _, chunk in meaning] == ["b", "a"]
+
+
+def test_a_hit_carries_its_page_and_null_source_change_for_an_upload(e2e_env):
+    """`page` is passed through when the index knows it; an uploaded file has
+    no source system, so who changed it and when are null, never guessed
+    from the upload time."""
+    from src.ingest.retrieval import search
+
+    cid = _seed(
+        "rs-page",
+        [
+            {"ordinal": 0, "text": "renewal term is twenty four months", "page": 3},
+            {"ordinal": 1, "text": "renewal fee schedule appendix"},
+        ],
+    )
+    hits = {h["ordinal"]: h for h in search(collection_scope([cid]), "renewal")}
+    assert hits[0]["page"] == 3
+    assert hits[1]["page"] is None
+    assert all(h["modified_at"] is None and h["modified_by"] is None for h in hits.values())
+
+
+def test_page_of_keeps_only_real_page_numbers():
+    from src.ingest.retrieval import _page_of
+
+    assert _page_of(2) == 2
+    assert [_page_of(v) for v in (None, 0, -1, True, "2", 2.0)] == [None] * 6

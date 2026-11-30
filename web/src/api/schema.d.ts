@@ -17887,6 +17887,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/stats/claude-enterprise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_claude_enterprise_activity_api_me_stats_claude_enterprise_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/stats/queries": {
         parameters: {
             query?: never;
@@ -28908,6 +28924,12 @@ export interface components {
             actions: components["schemas"]["ActionDeclaration"][];
             version?: number | null;
         };
+        ActivityClaudeAccounts: {
+            enterprise_org: number;
+            no_account: number;
+            other_account: number;
+            unknown: number;
+        };
         ActivityCount: {
             count: number;
             name: string;
@@ -28967,6 +28989,7 @@ export interface components {
         };
         ActivityStrip: {
             active_days: number;
+            claude_accounts?: components["schemas"]["ActivityClaudeAccounts"] | null;
             daily: components["schemas"]["ActivityDay"][];
             daily_available: boolean;
             days: number;
@@ -29657,6 +29680,7 @@ export interface components {
             to: string;
         };
         AgentMessageOut: {
+            agent_id: string;
             conversation_id: string;
             note: string;
             status: string;
@@ -34361,6 +34385,11 @@ export interface components {
             label: string;
             ref?: string | null;
         };
+        ClaudeEnterpriseActivityResponse: {
+            days: number;
+            engagement?: components["schemas"]["EnterpriseEngagement"] | null;
+            usage?: components["schemas"]["EnterpriseUsage"] | null;
+        };
         ClaudeMdResponse: {
             content: string;
         };
@@ -37218,6 +37247,7 @@ export interface components {
             closed_at: string | null;
             closed_by: string | null;
             confirmed_at: string | null;
+            conflict?: components["schemas"]["MemoryConflictOut"] | null;
             context: string | null;
             decided_at: string | null;
             decider_ids: string[];
@@ -38329,6 +38359,33 @@ export interface components {
             segment_started_at?: string | null;
             session_id: string;
             unread: boolean;
+        };
+        EnterpriseCount: {
+            metric: string;
+            value: number | null;
+        };
+        EnterpriseEngagement: {
+            counts: components["schemas"]["EnterpriseCount"][];
+            first_day?: string | null;
+            last_day?: string | null;
+            only_you: boolean;
+            people: number;
+            synced_at?: string | null;
+        };
+        EnterpriseProduct: {
+            counted_by_otel: boolean;
+            product?: string | null;
+            requests: number | null;
+            tokens: number | null;
+        };
+        EnterpriseUsage: {
+            first_day?: string | null;
+            last_day?: string | null;
+            only_you: boolean;
+            people: number;
+            products: components["schemas"]["EnterpriseProduct"][];
+            synced_at?: string | null;
+            tokens_outside_claude_code: number | null;
         };
         EntityDraft: {
             body: string;
@@ -42984,6 +43041,22 @@ export interface components {
             position: number;
             runs_at: string | null;
         };
+        MemoryConflictOut: {
+            current: components["schemas"]["MemoryConflictSideOut"];
+            new: components["schemas"]["MemoryConflictSideOut"];
+            question: string;
+            subject: string;
+        };
+        MemoryConflictSideOut: {
+            also?: string[];
+            choice: "new" | "current";
+            item_id?: string | null;
+            label: string;
+            said_at: string | null;
+            said_by: string[];
+            statement: string;
+            url?: string | null;
+        };
         MemoryCosignIn: {
             domain_id: string;
         };
@@ -43128,6 +43201,7 @@ export interface components {
         };
         MemoryItemOpenProposalOut: {
             action: string;
+            closes_on_retire?: ("approve" | "reject") | null;
             id: string;
             role: "target" | "conflict";
             statement: string;
@@ -52513,6 +52587,9 @@ export interface components {
             add?: string[];
             remove?: string[];
             tags?: string[] | null;
+        };
+        TakeControlBody: {
+            display?: string | null;
         };
         TaskContact: {
             email: string;
@@ -116705,6 +116782,49 @@ export interface operations {
             };
         };
     };
+    get_claude_enterprise_activity_api_me_stats_claude_enterprise_get: {
+        parameters: {
+            query?: {
+                days?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaudeEnterpriseActivityResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_self_queries_api_me_stats_queries_get: {
         parameters: {
             query?: {
@@ -137346,7 +137466,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TakeControlBody"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {

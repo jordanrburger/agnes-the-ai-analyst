@@ -560,64 +560,7 @@ class LiveDataService:
         if mode == "viewer" and viewer is not None:
             self.refuse_view_as_passthrough(artifact, viewer)
         if mode == "viewer":
-            over_fetches = getattr(manifest.get(name), "over_fetches", False)
-            over_inputs = certified_entries.reads_inputs(manifest.get(name))
-            cached = self._viewer_cached_catalog(artifact, viewer) if viewer else None
-            if over_fetches:
-                cached = self._with_fetched(artifact, viewer, cached)
-            if over_inputs:
-                cached = self._with_inputs(artifact, viewer, cached, only=name)
-            result = ((cached or {}).get("results") or {}).get(name)
-            if result is None and viewer is not None and over_fetches:
-                from src.artifacts import fetch_live
-
-                result = fetch_live.refused_entry(manifest, viewer, artifact)
-                cached = cached or {}
-            if result is None and viewer is not None and over_inputs:
-                result = certified_input_live.refused_entry(manifest.get(name), viewer)
-                cached = cached or {}
-            if cached is None or viewer is None or result is None:
-                return None
-            # Re-checked on every serve: rows cached while the viewer could
-            # read the table must not outlive their access to it.
-            stored = result
-            query = manifest.get(name)
-            if not over_inputs and query is not None:
-                held = self._certified_hold(artifact, query, stored, "viewer")
-                superseded = held is not None and held.reason in (
-                    certified_entries.CERTIFICATION_SUPERSEDED,
-                    certified_entries.DATES_MOVED,
-                )
-                if superseded and not certified_entries.current(query).frozen:
-                    return None
-            if self._failed_run_due(artifact, stored, now, over_inputs):
-                return None
-            result = self._entitled(artifact, manifest, viewer, {name: result})[name]
-            if include_rows:
-                result = self._with_rows(artifact, viewer, {name: result})[name]
-            if result is None:
-                return None
-            stamp = _viewer_refreshed_at(cached, result)
-            refreshed = _aware_iso(stamp)
-            verification = self._viewer_verification(manifest.get(name), viewer, stored, result, now)
-            withheld = verified_metrics.withholds_rows(verification)
-            connection = result.get("error_connection") if result.get("error") else None
-            from src.artifacts import fetch_live
-
-            return {
-                **fetch_live.reader_fields(result),
-                **({"error_connection": connection} if connection else {}),
-                "columns": [] if withheld else result.get("columns") or [],
-                **({"rows": [] if withheld else result.get("rows") or []} if include_rows else {}),
-                "row_count": None if withheld else result.get("row_count") or 0,
-                "truncated": False if withheld else bool(result.get("truncated")),
-                "refreshed_at": stamp,
-                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
-                "generation": 0,
-                "last_error": (result.get("error") or verification["reason"]) if withheld else result.get("error"),
-                "result_id": result.get("result_id"),
-                "verification": verification,
-            }
+            return self._viewer_snapshots(artifact, manifest, viewer, [name], include_rows, now)[name]
         self._refuse_shared_bigquery_in_passthrough(artifact)
         rows = self._current_rows(artifact, manifest)
         row = rows.get(name)
@@ -1066,6 +1009,89 @@ class LiveDataService:
             "refreshed": True,
         }
 
+    def viewer_snapshots(self, artifact: dict, *, viewer: dict) -> dict[str, dict | None]:
+        self._require_mode(artifact, "viewer")
+        self.refuse_view_as_passthrough(artifact, viewer)
+        manifest = self.manifest(artifact)
+        names = [query.name for query in manifest.queries]
+        return self._viewer_snapshots(artifact, manifest, viewer, names, True, datetime.now(UTC))
+
+    def _viewer_snapshots(
+        self,
+        artifact: dict,
+        manifest: Manifest,
+        viewer: dict | None,
+        names: list[str],
+        include_rows: bool,
+        now: datetime,
+    ) -> dict[str, dict | None]:
+        from src.artifacts import fetch_live
+
+        over_fetches = {n for n in names if getattr(manifest.get(n), "over_fetches", False)}
+        over_inputs = {n for n in names if certified_entries.reads_inputs(manifest.get(n))}
+        cached = self._viewer_cached_catalog(artifact, viewer) if viewer else None
+        if over_fetches:
+            cached = self._with_fetched(artifact, viewer, cached)
+        if over_inputs:
+            only = names[0] if len(names) == 1 else None
+            cached = self._with_inputs(artifact, viewer, cached, only=only)
+        served: dict[str, dict | None] = {name: None for name in names}
+        kept: dict[str, Any] = {}
+        stores: dict[str, tuple[dict, dict]] = {}
+        for name in names:
+            base = cached
+            result = ((base or {}).get("results") or {}).get(name)
+            if result is None and viewer is not None and name in over_fetches:
+                result = fetch_live.refused_entry(manifest, viewer, artifact)
+                base = base or {}
+            if result is None and viewer is not None and name in over_inputs:
+                result = certified_input_live.refused_entry(manifest.get(name), viewer)
+                base = base or {}
+            if base is None or viewer is None or result is None:
+                continue
+            query = manifest.get(name)
+            if name not in over_inputs and query is not None:
+                held = self._certified_hold(artifact, query, result, "viewer")
+                superseded = held is not None and held.reason in (
+                    certified_entries.CERTIFICATION_SUPERSEDED,
+                    certified_entries.DATES_MOVED,
+                )
+                if superseded and not certified_entries.current(query).frozen:
+                    continue
+            if self._failed_run_due(artifact, result, now, name in over_inputs):
+                continue
+            kept[name] = result
+            stores[name] = (base, result)
+        if not kept or viewer is None:
+            return served
+        entitled = self._entitled(artifact, manifest, viewer, kept)
+        if include_rows:
+            entitled = self._with_rows(artifact, viewer, entitled)
+        for name, result in entitled.items():
+            if result is None:
+                continue
+            base, stored = stores[name]
+            stamp = _viewer_refreshed_at(base, result)
+            refreshed = _aware_iso(stamp)
+            verification = self._viewer_verification(manifest.get(name), viewer, stored, result, now)
+            withheld = verified_metrics.withholds_rows(verification)
+            connection = result.get("error_connection") if result.get("error") else None
+            served[name] = {
+                **fetch_live.reader_fields(result),
+                **({"error_connection": connection} if connection else {}),
+                "columns": [] if withheld else result.get("columns") or [],
+                **({"rows": [] if withheld else result.get("rows") or []} if include_rows else {}),
+                "row_count": None if withheld else result.get("row_count") or 0,
+                "truncated": False if withheld else bool(result.get("truncated")),
+                "refreshed_at": stamp,
+                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+                "generation": 0,
+                "last_error": (result.get("error") or verification["reason"]) if withheld else result.get("error"),
+                "result_id": result.get("result_id"),
+                "verification": verification,
+            }
+        return served
+
     @read_fresh
     @_answered_in_fresh_scope
     def refresh_viewer(
@@ -1233,7 +1259,10 @@ class LiveDataService:
                 if include_fetches
                 else None
             )
-            entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
+            from src.refresh_auth_cache import refresh_scope
+
+            with refresh_scope(viewer):
+                entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
             ran = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
             with _viewer_cache_reachable():
                 inputs = (
@@ -1245,18 +1274,21 @@ class LiveDataService:
         if fetch_plan is not None:
             from src.artifacts import fetch_live
 
-            batch = fetch_live.run(
-                self,
-                artifact,
-                manifest,
-                viewer,
-                fetch_plan,
-                previous=prior_fetches.get("results") or {},
-                prior_refreshed_at=prior_fetches.get("refreshed_at"),
-                attempt=attempt,
-                expires_at=expires_at,
-                ttl_s=ttl_s,
-            )
+            from src.refresh_auth_cache import refresh_scope
+
+            with refresh_scope(viewer):
+                batch = fetch_live.run(
+                    self,
+                    artifact,
+                    manifest,
+                    viewer,
+                    fetch_plan,
+                    previous=prior_fetches.get("results") or {},
+                    prior_refreshed_at=prior_fetches.get("refreshed_at"),
+                    attempt=attempt,
+                    expires_at=expires_at,
+                    ttl_s=ttl_s,
+                )
         try:
             return self._commit_viewer_refresh(
                 artifact,

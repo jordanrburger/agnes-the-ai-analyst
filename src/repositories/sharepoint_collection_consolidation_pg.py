@@ -41,6 +41,9 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.search import collection_mirror
+from src.search.index_mirror import mirror_safely
+
 
 class ConsolidationConflict(RuntimeError):
     """Refused: merging ``source_ids`` into ``target_id`` would collide on
@@ -163,6 +166,12 @@ class SharePointCollectionConsolidationPgRepository:
                     {"target": target_id, "sources": source_ids},
                 ).rowcount
                 or 0
+            )
+            mirror_safely(
+                conn,
+                "the collection chunks",
+                lambda: collection_mirror.move_corpora(conn, source_ids, target_id),
+                removal=True,
             )
             sources_moved = (
                 conn.execute(

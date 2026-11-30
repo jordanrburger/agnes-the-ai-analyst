@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clockWords } from '../../patterns/cadence'
+import { SETTLED_TONES } from '../../patterns/statusWords'
+import type { WorkflowConsent } from './types'
 import {
   activationConsequences,
   activationHeadline,
@@ -9,6 +11,7 @@ import {
 import {
   canResume,
   consentRequestsFor,
+  consentStatus,
   countSteps,
   fieldOriginFacts,
   originText,
@@ -559,5 +562,15 @@ describe.each([
     const lines = activationConsequences(active, target, was)
     for (const pattern of present) expect(lines.some((line) => pattern.test(line))).toBe(true)
     for (const pattern of absent) expect(lines.some((line) => pattern.test(line))).toBe(false)
+  })
+})
+
+describe('consentStatus', () => {
+  const consent = (patch: Partial<WorkflowConsent>) =>
+    ({ revoked_at: null, live: true, reactivation_required: false, ...patch }) as WorkflowConsent
+  it('treats a given consent as settled and keeps a withdrawn or expired one marked', () => {
+    expect(SETTLED_TONES.has(consentStatus(consent({})).tone)).toBe(true)
+    expect(SETTLED_TONES.has(consentStatus(consent({ revoked_at: '2026-11-01' })).tone)).toBe(false)
+    expect(SETTLED_TONES.has(consentStatus(consent({ live: false })).tone)).toBe(false)
   })
 })

@@ -3,8 +3,9 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         ActivityFrame: {
+            emoji?: string | null;
             id?: string | null;
-            kind: "starting" | "thinking" | "compacting" | "tool_input";
+            kind: "starting" | "thinking" | "compacting" | "tool_input" | "reaction";
             seq?: number | null;
             tool?: string | null;
             tool_use_id?: string | null;

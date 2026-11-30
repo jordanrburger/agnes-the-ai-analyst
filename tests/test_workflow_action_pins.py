@@ -1,4 +1,4 @@
-"""Every third-party action in `.github/workflows/` is pinned to a commit SHA.
+"""Every third-party action in `.github/workflows/` and `.github/actions/` is pinned to a commit SHA.
 
 A tag (`@v7`) or branch (`@main`) is mutable: whoever controls the upstream
 repository can move it, and the next run executes the new code with the
@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 WORKFLOWS_DIR = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+ACTIONS_DIR = Path(__file__).resolve().parent.parent / ".github" / "actions"
 
 _PINNED_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 _USES_LINE_RE = re.compile(
@@ -44,6 +45,11 @@ def _uses_refs(workflow: object) -> Iterator[str]:
     """Yield every `uses:` value from a parsed workflow (job and step level)."""
     if not isinstance(workflow, dict):
         return
+    runs = workflow.get("runs")
+    if isinstance(runs, dict):
+        for step in runs.get("steps") or []:
+            if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                yield step["uses"]
     jobs = workflow.get("jobs") or {}
     for job in jobs.values():
         if not isinstance(job, dict):
@@ -56,7 +62,14 @@ def _uses_refs(workflow: object) -> Iterator[str]:
 
 
 def _workflow_files() -> list[Path]:
-    return sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
+    return sorted(
+        [
+            *WORKFLOWS_DIR.glob("*.yml"),
+            *WORKFLOWS_DIR.glob("*.yaml"),
+            *ACTIONS_DIR.rglob("action.yml"),
+            *ACTIONS_DIR.rglob("action.yaml"),
+        ]
+    )
 
 
 def _uses_lines(text: str) -> list[tuple[int, str, bool]]:
@@ -134,6 +147,17 @@ class TestPinViolation:
         )
         assert list(_uses_refs(workflow)) == ["./.github/workflows/x.yml", "actions/checkout@v7"]
 
+    def test_collects_composite_action_steps(self) -> None:
+        action = yaml.safe_load(
+            """
+            runs:
+              using: composite
+              steps:
+                - uses: actions/checkout@v7
+            """
+        )
+        assert list(_uses_refs(action)) == ["actions/checkout@v7"]
+
 
 _SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 
@@ -198,11 +222,11 @@ def test_workflows_exist() -> None:
     assert _workflow_files(), f"no workflows found under {WORKFLOWS_DIR}"
 
 
-@pytest.mark.parametrize("path", _workflow_files(), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", _workflow_files(), ids=lambda p: str(p.relative_to(WORKFLOWS_DIR.parent)))
 def test_third_party_actions_are_sha_pinned(path: Path) -> None:
     problems = pin_problems(path.read_text(encoding="utf-8"))
     assert not problems, (
-        f"{path.name} has unpinned or unlabeled action references:\n  "
+        f"{path.relative_to(WORKFLOWS_DIR.parent)} has unpinned or unlabeled action references:\n  "
         + "\n  ".join(problems)
         + "\nResolve the tag with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` "
         "(dereference annotated tags via `git/tags/<sha>`) and write "

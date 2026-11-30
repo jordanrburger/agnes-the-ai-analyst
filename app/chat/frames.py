@@ -138,9 +138,10 @@ class ActivityFrame(_Stamped):
     """What the engine is doing before any answer text exists."""
 
     type: Literal["activity"]
-    kind: Literal["starting", "thinking", "compacting", "tool_input"]
+    kind: Literal["starting", "thinking", "compacting", "tool_input", "reaction"]
     tool: str | None = None
     tool_use_id: str | None = None
+    emoji: str | None = None
 
 
 class AttachmentProgressFrame(_Stamped):

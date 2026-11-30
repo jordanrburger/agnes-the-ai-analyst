@@ -1120,7 +1120,7 @@ What Agnes keeps between conversations, in one store. Every memory item has a Me
 
 **Company Memory**:
 The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
-Brain lists it as Company memory, and Settings › My memory shows each person the part they get.
+Brain lists it as Company memory, and Settings › My memory shows each person the part they get. Where a person settles a contradiction, what it holds is shown as **In the Brain now** beside the **New statement**, and the question reads "Which is right about <subject>?", never naming company or corporate memory.
 _Avoid_: Corporate memory, Learned, knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
@@ -1592,6 +1592,10 @@ _Avoid_: duplicate session, combined session
 **Client OS**:
 The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
 _Avoid_: platform, device
+
+**Claude account**:
+The Claude account a Claude Code session ran under, kept on the session as `claude_account`: `enterprise_org` (the company's Claude Enterprise organization, named in `session_telemetry.enterprise_organization_ids`), `other_account` (any other Claude organization, such as a personal subscription), or `no_account` (an API key, Bedrock or Vertex). An empty value means the session is not labelled: it arrived before the label existed, came as an upload, ran in another tool, its client was signed in but reported no organization, or no Enterprise organization is set.
+_Avoid_: license type, seat type, plan
 
 **Folder Fingerprint**:
 A hash of the path of the folder a coding-agent session runs in, sent with its telemetry or computed from an uploaded transcript's working directory, so Projects can count folders without storing the path. Pseudonymous: a guessable path can be hashed and matched.
@@ -2173,7 +2177,7 @@ How a chat answer with one headline number is shown: the answer in one sentence,
 _Avoid_: KPI card, answer tile, business mode
 
 **Reaction**:
-An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. The agent learns about new and taken-back reactions at the start of its next turn and does not answer them. A 👍 or 👎 also records the answer's rating.
+An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. When the conversation is idle, a new reaction starts a short turn: the agent does what it offered when the reaction says yes, and otherwise stays silent. Reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
 _Avoid_: Like, vote, thumbs (for the reaction itself)
 
 **Reply**:
@@ -2728,6 +2732,14 @@ _Avoid_: Grant, override, extra quota
 **Connector Activity**:
 The tool calls a person makes through a Claude connector, counted on the Adoption page. A call counts when it arrives from a public address or from a Claude web or desktop client; the in-product chat's own tool calls are not counted.
 _Avoid_: Connector usage, MCP traffic
+
+**Activity Center**:
+The page at `/me/activity`, also reached as "Your activity" in the user menu: a person's own usage, plus the sections an instance adds to it, such as the leaderboard and Claude Enterprise (seat) usage. Admin pages grouped under the same name are separate pages.
+_Avoid_: usage dashboard, stats page
+
+**Claude Enterprise (seat)**:
+Usage that people have on their seats in the organization's Claude Enterprise plan, as Anthropic reports it per UTC day, person and product. It is a source of its own, never added to usage Agnes measures from session telemetry.
+_Avoid_: enterprise usage (without Claude), subscription usage, licence telemetry
 
 **Other (leaderboard team)**:
 The one row of the Activity center leaderboard's Teams panel that counts together the people of every team with fewer than 5 Agnes accounts, people in no team or not in the Directory included, leaving out anyone a listed team already counts. A group or Unit literally named Other is folded into it rather than listed on its own. It is left out while it holds fewer than 5 people, so no team total singles anyone out. It is a bucket of the leaderboard, not a group or a Unit.

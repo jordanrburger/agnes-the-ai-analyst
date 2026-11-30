@@ -27,6 +27,10 @@ _INDEX_DIMENSIONS = re.compile(r"halfvec\((\d+)\)")
 _DOC_COLUMNS = "d.id, d.kind, d.source_id, d.owner_ref, d.content, d.metadata"
 
 
+def indexable_model(model: str) -> bool:
+    return bool(_MODEL_LITERAL.fullmatch(model))
+
+
 def hnsw_index_name(model: str) -> str:
     return _HNSW_PREFIX + hashlib.sha1(model.encode()).hexdigest()[:16]
 

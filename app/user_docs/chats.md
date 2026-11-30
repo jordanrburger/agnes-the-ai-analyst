@@ -570,7 +570,7 @@ With the new look, Copy, Ask again and the answer's time stay in the row, and **
 
 Every message bubble of {{ brand }} or an agent can take a reaction or a reply, the way a messaging app does. Hover a bubble and three quiet buttons appear beside it: **React**, **Reply** and **⋯**. Right-click the bubble to open the same menu at once (select text first if you want your browser's own menu to copy it). On a touch screen the **⋯** stays in view.
 
-- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. The agent does not answer a reaction. It reads your reactions at the start of its next turn, so a 👍 tells it you agree with that message and a 👎 that you don't. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
+- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. When the agent is not busy, it considers a new reaction straight away (the chat shows **Considering your 👍…** for a moment). If the message offered or asked something, a 👍 is your yes: react 👍 to "Shall I build an artifact from this?" and the agent builds it. Any other reaction, such as a 👎, gets no reply; the agent keeps it in mind, so a 👍 tells it you agree with that message and a 👎 that you don't. A reaction you add while the agent is working reaches it at the start of its next turn. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
 - **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
 - **Copy** copies the text of that one bubble.
 
@@ -663,7 +663,7 @@ Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
   is listed under `uploads/` in that conversation's **Files** panel (on the
-  Agents page, the agent panel's **Files** tab). To use
+  Agents page, the agent panel's **Outputs** card). To use
   it in another conversation, pick it from **From another chat** instead of
   uploading it again.
 - With the Copilot engine enabled, the assistant looks at an attached image,
@@ -803,7 +803,7 @@ in two places:
   **Open comments**, **Show beside chat** where available, and the file
   actions (**Preview**, **Download**, **Save to Library**, **Publish as
   artifact**). Past six entries a filter appears at the top. On the Agents
-  page the same artifacts head the agent panel's **Files** tab, above the
+  page the same artifacts head the agent panel's **Outputs** card, above the
   conversation's files and the files from its runs.
 
 Both only ever show an artifact you are allowed to open; otherwise nothing

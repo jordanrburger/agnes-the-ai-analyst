@@ -1,8 +1,9 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatSuggestions, ChatThinking, useLookNext } from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
+import { isMessageCall } from './messageCall'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
@@ -147,6 +148,7 @@ export const AssistantMessage = ({
   canFix = false,
   resultOnly = false,
   viewAsk,
+  exchangeAt,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -180,6 +182,7 @@ export const AssistantMessage = ({
   canFix?: boolean
   resultOnly?: boolean
   viewAsk?: ViewAsk
+  exchangeAt?: (toolUseId: string) => ReactNode
 }) => {
   const next = useLookNext()
   const body = useRef<HTMLDivElement>(null)
@@ -216,7 +219,15 @@ export const AssistantMessage = ({
       true,
     )
   }, [next, live, message.id, message.parts])
-  const updates = updateKeys(segments)
+  const exchangeOnly = (segment: (typeof segments)[number]) =>
+    segment.kind === 'steps' && segment.parts.every(isMessageCall)
+  const updates = updateKeys(segments.filter((segment) => !exchangeOnly(segment)))
+  const progressSteps = segments.reduce(
+    (last, segment, index) => (segment.kind === 'steps' && !exchangeOnly(segment) ? index : last),
+    -1,
+  )
+  const firstDecision = segments.findIndex((segment) => segment.kind === 'decision')
+  const progressEnd = firstDecision === -1 ? progressSteps : Math.min(progressSteps, firstDecision)
   const held = live ? heldKeys(segments) : NOTHING_HELD
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
@@ -391,9 +402,11 @@ export const AssistantMessage = ({
     }
     if (segment.kind === 'steps') {
       const shown = extras.get(segment.key)
-      if (!shown) return null
+      const rows = index >= progressEnd ? exchanges[index] : undefined
+      if (!shown) return rows?.length ? <Fragment key={segment.key}>{rows}</Fragment> : null
       return (
         <Fragment key={segment.key}>
+          {rows}
           {shown.map((extra) => {
             if (extra.kind === 'documents')
               return (
@@ -499,11 +512,25 @@ export const AssistantMessage = ({
     )
   }
   const status = live ? liveStatus(processSteps, held.size > 0) : null
-  if (!shows && apps.length === 0) return null
+  const exchanges = exchangeAt
+    ? segments.map((segment) =>
+        segment.kind === 'steps'
+          ? segment.parts.flatMap((part) => {
+              const row = exchangeAt(part.tool_use_id)
+              return row ? [<Fragment key={`exchange-${part.tool_use_id}`}>{row}</Fragment>] : []
+            })
+          : [],
+      )
+    : []
+  if (!shows && apps.length === 0 && !exchanges.some((rows) => rows.length > 0)) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
-      {segments.map((segment) =>
-        segment.kind === 'text' && updates.has(segment.key) ? (
+      {segments.map((segment, index) =>
+        segment.kind === 'steps' ? (
+          index < progressEnd ? (
+            exchanges[index]
+          ) : null
+        ) : segment.kind === 'text' && updates.has(segment.key) ? (
           <MessageBubble key={`update-${segment.key}`} variant="assistant">
             <ReactableBubble
               target={

@@ -150,13 +150,14 @@ def carrier_group_id() -> str | None:
     ``None`` when the group is missing, which a caller must treat as "cannot
     write an everyone-grant" rather than substituting a group of its own.
     """
+    from src import refresh_auth_cache
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_groups_repo
     from src.request_memo import memoized
 
     def _lookup() -> str | None:
         try:
-            row = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+            row = refresh_auth_cache.group_by_name(user_groups_repo(), SYSTEM_EVERYONE_GROUP)
         except Exception:  # noqa: BLE001 - a missing carrier is not a crash
             return None
         return row["id"] if row else None
