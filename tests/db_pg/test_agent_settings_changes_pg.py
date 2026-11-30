@@ -603,6 +603,26 @@ def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
     assert "deleting" in _agent(world)["system_prompt"]
 
 
+def test_a_routine_waits_until_the_agents_connections_work(settings_world, monkeypatch):
+    from app.services import per_user_connections
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    _grant_tools(("list_deals", True))
+    attached = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"connections": ["src_deals"]}})
+    assert attached.status_code == 201 and attached.json()["status"] == "applied", attached.text
+    refused = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "connections_need_sign_in"
+    assert detail["connections"] == [{"source_id": "src_deals", "name": "Deals"}]
+    assert agent_schedules_repo().list_for_agent(world.agent_id) == []
+    monkeypatch.setattr(per_user_connections, "connection_state_by_source", lambda user: {"src_deals": "connected"})
+    added = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
+    assert added.status_code == 201 and added.json()["status"] == "applied", added.text
+
+
 def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_new_one(settings_world):
     world = settings_world
     _at_level(world, "everything")

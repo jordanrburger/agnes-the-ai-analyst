@@ -1,0 +1,2 @@
+### Fixed
+- **An agent made in chat gets its routine only once its connections work.** Before making the agent, Agnes checks the services the job needs and shows a sign-in or access card for each one that does not work yet. The routine waits until they do: Agnes says it adds it once you sign in, and a routine for an agent whose connections still need your sign-in is refused, so a routine that cannot reach its services no longer runs every day for nothing. Agnes also says what a connection needs in plain words instead of an internal state name.
