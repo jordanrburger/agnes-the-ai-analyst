@@ -13,6 +13,7 @@ export interface ShownSessionInput {
   lookingForMain: boolean
   threadKnown: boolean
   isTopic: boolean
+  ownThread: boolean
   conversationSettled: boolean
   readOnly: boolean
   liveSessionId: string | null
@@ -21,7 +22,7 @@ export interface ShownSessionInput {
 export const shownSession = (input: ShownSessionInput): ShownSession | null => {
   if (input.chatId === null) return input.lookingForMain ? null : { sessionId: null, pinned: false }
   if (!input.threadKnown) return null
-  if (input.isTopic) return { sessionId: input.chatId, pinned: true }
+  if (input.isTopic || !input.ownThread) return { sessionId: input.chatId, pinned: true }
   if (!input.conversationSettled) return null
   const earlier = input.liveSessionId !== null && input.liveSessionId !== input.chatId
   return { sessionId: input.chatId, pinned: input.readOnly || earlier }

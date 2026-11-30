@@ -40,6 +40,7 @@ const setup = (
   const props = {
     client: { agentRuns } as unknown as ReturnType<typeof chatApi>,
     agentRef: 'agent-1',
+    scheduleAgent: null as string | null,
     sessionId: 'chat-1',
     live: true,
     admin: false,
@@ -99,6 +100,22 @@ describe('useRunCards', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     view.unmount()
     queryClient.clear()
+  })
+
+  it('reads runs by the agent id and starts Run again by its slug', async () => {
+    const item = { ...run('run_1'), status: 'failed' }
+    const agentRuns = vi.fn(async () => ({ items: [item], live: true }))
+    const { hook, props } = setup(agentRuns)
+    const runNow = vi.fn(async () => ({}))
+    hook.rerender({
+      ...props,
+      client: { ...props.client, runNow } as unknown as ReturnType<typeof chatApi>,
+      scheduleAgent: 'close-checker',
+    })
+    await flush()
+    expect(agentRuns).toHaveBeenCalledWith('agent-1', 'chat-1')
+    await act(async () => hook.result.current.views[0]!.handlers.onRunAgain(item))
+    expect(runNow).toHaveBeenCalledWith('close-checker', 'schedule-1')
   })
 
   it('shares Stop and its pending state between a run detail and the conversation card', async () => {

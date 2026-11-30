@@ -2911,7 +2911,7 @@ def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
 
 
 @router.post("/mcp-tools", status_code=201, response_model=MCPToolCreated)
-async def create_mcp_tool(
+def create_mcp_tool(
     payload: CreateToolRequest,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -2935,7 +2935,7 @@ async def create_mcp_tool(
     if repo.get(tool_id) is not None:
         raise HTTPException(status_code=409, detail="tool_id_exists")
     try:
-        repo.upsert(
+        inserted = repo.create(
             tool_id=tool_id,
             source_id=payload.source_id,
             original_name=payload.original_name,
@@ -2955,6 +2955,8 @@ async def create_mcp_tool(
     except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         logger.warning("mcp tool create rejected by a database constraint: %s", exc)
         raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
+    if not inserted:
+        raise HTTPException(status_code=409, detail="tool_id_exists")
     from app.services.mcp_member_access import grant_new_tool
 
     grant_new_tool(payload.source_id, tool_id)

@@ -5,7 +5,7 @@ The serializer below is the ONE place that decides what leaves the server
 (spec §2.3): `build_library_model` already splits every row into a
 `LibraryRowModel(wire, page)` pair (`app/library_model.py`, Task 1) — `wire`
 holds exactly the ten spec fields and `page` the template-only vocabulary
-(search blobs, stack endpoints, facet keys) that `library.html` needs and a
+(stack endpoints, facet keys) that the Library page needs and a
 PAT/CLI caller must never see. Emitting `row.wire` verbatim, rather than
 re-projecting the row from scratch, is what keeps this an allowlist by
 construction: a new template-only field on `page` cannot leak here merely

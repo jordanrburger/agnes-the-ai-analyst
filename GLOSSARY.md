@@ -2201,12 +2201,12 @@ The isolated container an agent works in during one chat: its shell, its files a
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
 **Chat Admin Rights**:
-The admin rights a chat acts with, which can be fewer than its person's: an admin's chat acts without them unless the instance lets it use them. A chat without them says the person is an admin and the chat is not acting as one, never that the person is not an admin.
+The admin rights a chat acts with, which can be fewer than its person's: an admin's chat acts without them unless Admin Tools are on for that conversation. A chat without them says the person is an admin and the chat is not acting as one, never that the person is not an admin.
 _Avoid_: admin chat, chat role, chat is admin
 
-**Admin Reads in Chat**:
-Letting a person's own web chat read with their admin rights, through its tools and its command line alike, while it still changes nothing as an admin. It covers only a conversation the person has themselves in the web app, never a shared, delegated, agent or channel conversation. An instance turns it on; it is off by default.
-_Avoid_: admin chat mode, chat god mode, read-only admin chat
+**Admin Tools**:
+An admin's choice, per agent, to let their own web conversations with one of their agents act with their admin rights: read admin lists and settings through its tools and its command line, and make admin changes, each allowed, asked on a card or refused by the admin change policy. It applies to that admin only, never to anyone else who talks to the agent, and only an agent they own that is not narrowed can have it. A person's default agent starts with it on, every other agent off; it is turned on and off on the agent panel's Admin tools card. A shared, delegated or channel conversation never has it.
+_Avoid_: admin mode (that is Admin elevation), admin chat, chat god mode, admin reads in chat (the retired name)
 
 **Foreground Executor**:
 The execution environment handling the interactive part of a Private Conversation while separately admitted Background Runs can continue. Its readiness and verified shutdown are tracked independently of those runs.

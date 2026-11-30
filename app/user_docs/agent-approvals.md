@@ -60,6 +60,9 @@ While you are on **Always ask**, an approval card in a chat also offers **Allow 
 except critical**. It allows that action and switches you to **Everything except critical** in one click (for
 that agent only, in a chat with an agent). Cards for the actions that always ask do not offer it.
 
+The work you started continues as yours after you answer a card: once you are on **Everything except
+critical**, the rest of that answer runs without further cards, except for the actions that always ask.
+
 ## A different choice for one agent
 
 Open the agent, go to its **Unattended approvals** section, and pick **Your approvals for this

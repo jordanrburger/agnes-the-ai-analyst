@@ -2247,36 +2247,11 @@ def _chat_admin_save(seeded_app, sections, headers=None):
     )
 
 
-def test_admin_writes_from_chat_refuse_to_turn_on_with_same_origin_apps(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_DATA_APPS_ALLOW_SAME_ORIGIN", "true")
-    refused = _chat_admin_save(seeded_app, {"features": {"chat_admin_writes": True}})
-    assert refused.status_code == 422
-    assert refused.json()["detail"]["error"] == "chat_admin_writes_same_origin_apps"
-
-
-def test_admin_writes_from_chat_validate_the_saved_same_origin_value(monkeypatch):
-    from fastapi import HTTPException
-
-    from app.api.admin import _validate_chat_admin_writes
-
-    monkeypatch.delenv("AGNES_DATA_APPS_ALLOW_SAME_ORIGIN", raising=False)
-    writes_on = {"features": {"chat_admin_writes": True}}
-    _validate_chat_admin_writes(
-        {"data_apps": {"allow_same_origin": True}}, {**writes_on, "data_apps": {"allow_same_origin": False}}
-    )
-    with pytest.raises(HTTPException) as refused:
-        _validate_chat_admin_writes(
-            {"data_apps": {"allow_same_origin": False}}, {**writes_on, "data_apps": {"allow_same_origin": True}}
-        )
-    assert refused.value.detail["error"] == "chat_admin_writes_same_origin_apps"
-
-
 @pytest.mark.parametrize(
     "patch",
     [
         {"chat_admin_policy": {"accounts": "allow"}},
         {"chat_admin_trust": {"trusted_connectors": ["x"]}},
-        {"features": {"chat_admin_reads": True}},
         {"chat": {"broker_admin_reads": True}},
         {"auth": {"allowed_domain": "evil.example"}},
     ],

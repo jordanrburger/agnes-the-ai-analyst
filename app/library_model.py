@@ -303,7 +303,6 @@ def _library_row_base(
         "tags": tags or [],
         "owner_key": owner_key or "",
         "match_terms": extra_search,
-        "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
     }
 
 
@@ -768,7 +767,7 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
             {
                 "available": bool(row.get("stack_removable")),
                 "reason": None if row.get("stack_removable") else locked_reason,
-                "label": row.get("stack_undo") or (locked_label if row.get("stack_locked") else None),
+                "label": locked_label if row.get("stack_locked") else (row.get("stack_undo") or None),
             }
             if member
             else {"available": False, "reason": REASON_NOT_MEMBER, "label": None}
@@ -929,8 +928,8 @@ class LibraryRowModel:
     `detail_path`) — what Task 2's API serializer emits to a PAT/CLI caller,
     and no more. `page` holds everything else: the template-only vocabulary
     (`stack_endpoint`, `stack_body`, `owner_key`, the legacy `kind` field,
-    `search`, `children`, ...) that `library_page` needs to render
-    `library.html` unchanged, and that Task 2's serializer must never
+    `children`, ...) that the Library page's projection
+    (`project_page_row`) reads, and that Task 2's serializer must never
     forward to a caller who only asked for the Library.
     """
 
@@ -1748,15 +1747,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             file_type_key, file_type_label = _artefact_type(file_count, first_file)
             origin = library_origin(col)
             created = col.get("created_at")
-            # What this row can be FOUND by, beyond its own name/description
-            # (`_library_row_base` folds those into `c.search` unconditionally
-            # — see there). A one-file card additionally carries that file's
-            # own filename, since the card reads as the file, not a folder
-            # holding one. A multi-file folder carries nothing further here —
-            # `files` is never fetched for it at index-render time (round 2 of
-            # the incident fix, `_LIBRARY_FOLDER_PEEK`) — so searching by a
-            # filename INSIDE a folder now means opening it, same as searching
-            # by anything else on its detail page.
             fname = first_file.get("filename") if first_file else ""
             row = _library_row_base(
                 item_id=col["id"],
@@ -2519,8 +2509,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row["marketplace_key"] = mid or ""
             row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
             row["marketplace_builtin"] = mid in _builtin_marketplaces
-            if row["marketplace_label"]:
-                row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"
             # Same three fields the store-entity rows carry, so the trust
             # marker macro reads one vocabulary across every Library row.
             # A curated plugin has no per-item verification state — the

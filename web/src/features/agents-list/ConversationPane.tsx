@@ -65,7 +65,7 @@ export interface ConversationPaneProps {
   onClose: () => void
   show?: { id: string; n: number } | null
   onRunDetails?: (runId: string, inChat: boolean) => void
-  onSession?: (sessionId: string | null, pinned: boolean) => void
+  onSession?: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts?: (conversation: PanelConversation) => void
   onHistoryPainted?: () => void
   fileAction?: FileRequest | null
@@ -94,7 +94,7 @@ interface Kept {
 }
 
 interface Replay {
-  session?: { sessionId: string | null; pinned: boolean }
+  session?: { sessionId: string | null; pinned: boolean; picked?: boolean }
   artifacts?: PanelConversation
   connection?: { agentId: string; available: boolean }
 }
@@ -102,7 +102,7 @@ interface Replay {
 interface PaneLink {
   panel: (key: string, open: boolean | 'toggle') => void
   runDetails: (key: string, runId: string, inChat: boolean) => void
-  session: (key: string, sessionId: string | null, pinned: boolean) => void
+  session: (key: string, sessionId: string | null, pinned: boolean, picked?: boolean) => void
   artifacts: (key: string, conversation: PanelConversation) => void
   painted: (key: string) => void
   connectionAvailable: (key: string, agentId: string, available: boolean) => void
@@ -223,8 +223,8 @@ const KeptConversation = memo(function KeptConversation({
     () => ({
       onPanel: (open: boolean | 'toggle') => link.panel(key, open),
       onRunDetails: (runId: string, inChat: boolean) => link.runDetails(key, runId, inChat),
-      onSession: (sessionId: string | null, pinned: boolean) =>
-        link.session(key, sessionId, pinned),
+      onSession: (sessionId: string | null, pinned: boolean, picked?: boolean) =>
+        link.session(key, sessionId, pinned, picked),
       onArtifacts: (conversation: PanelConversation) => link.artifacts(key, conversation),
       onHistoryPainted: () => {
         setPainted(true)
@@ -367,13 +367,13 @@ export function ConversationPane(props: ConversationPaneProps) {
       runDetails: (key, runId, inChat) => {
         if (live(key)) latest.current.onRunDetails?.(runId, inChat)
       },
-      session: (key, sessionId, pinned) => {
+      session: (key, sessionId, pinned, picked) => {
         remember(key, { session: { sessionId, pinned } })
         if (!live(key)) return
         const now = latest.current
         identities.current.set(key, `${now.agentId}:${pinned ? (sessionId ?? '') : ''}`)
-        if (now.onSession) now.onSession(sessionId, pinned)
-        else missedSession.current = { sessionId, pinned }
+        if (now.onSession) now.onSession(sessionId, pinned, picked)
+        else missedSession.current = { sessionId, pinned, picked }
       },
       artifacts: (key, conversation) => {
         remember(key, { artifacts: conversation })
@@ -474,7 +474,7 @@ export function ConversationPane(props: ConversationPaneProps) {
     const missed = missedSession.current
     if (!onSession || !missed) return
     missedSession.current = null
-    onSession(missed.sessionId, missed.pinned)
+    onSession(missed.sessionId, missed.pinned, missed.picked)
   }, [onSession])
 
   useEffect(() => {

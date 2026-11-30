@@ -65,7 +65,7 @@ def _compute_eligible(session_id: str) -> bool:
     from app.auth.admin_gate import chat_admin_writes_session_eligible
 
     user_id = _owner_id(session_id)
-    return bool(user_id) and chat_admin_writes_session_eligible(session_id, user_id)
+    return bool(user_id) and chat_admin_writes_session_eligible(session_id, user_id, ignore_admin_tools=True)
 
 
 def _is_eligible(session_id: str) -> bool:
