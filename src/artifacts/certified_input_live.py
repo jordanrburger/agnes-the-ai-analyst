@@ -289,7 +289,7 @@ def _load(live: Any, key: str) -> dict | None:
 
 def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: Any) -> dict | None:
     entry = _load(live, _key(artifact, manifest, viewer, query.name))
-    if entry is None or not _bound_now(live, query, entry, person_id(viewer)):
+    if entry is None or live.outlived(artifact, entry) or not _bound_now(live, query, entry, person_id(viewer)):
         return None
     wrapped = {"enforcement_mode": entry.get("enforcement_mode"), "results": {query.name: entry}}
     return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
@@ -327,8 +327,6 @@ def _serve_failure(live: Any, artifact: dict, query: Any, viewer: dict, entry: d
     failure = scoped_gate(query, certified_entries.current(query), viewer)
     if failure is not None:
         return failure
-    if live.outlived(artifact, entry):
-        return Failure(CHANGED, "expired", "these numbers expired before a refresh could replace them")
     denied = live._denial(query, viewer, entry)
     return Failure(CHANGED, "access_changed", denied) if denied is not None else None
 
