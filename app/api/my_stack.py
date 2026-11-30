@@ -125,7 +125,7 @@ def _audit(
 
 
 @router.get("", response_model=MyStackResponse)
-async def get_my_stack(
+def get_my_stack(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -215,7 +215,7 @@ async def get_my_stack(
     "/curated/{marketplace_id}/{plugin_name}",
     response_model=OkResponse,
 )
-async def toggle_curated(
+def toggle_curated(
     marketplace_id: str,
     plugin_name: str,
     body: ToggleRequest,

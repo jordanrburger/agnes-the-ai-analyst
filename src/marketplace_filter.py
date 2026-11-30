@@ -430,8 +430,11 @@ def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
 
 def _granted_rows(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> List[dict]:
     group_ids = _user_group_ids(user_id, conn) if user_id else set()
+    reach = _reaches_everyone(conn, user_id)
+    if not reach and not group_ids:
+        return []
     rows = marketplace_plugins_repo().list_granted_for_groups(group_ids)
-    if _reaches_everyone(conn, user_id):
+    if reach:
         return rows
     held = {
         r["resource_id"]
