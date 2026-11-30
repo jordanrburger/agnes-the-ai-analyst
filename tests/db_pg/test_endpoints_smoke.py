@@ -2562,8 +2562,9 @@ class TestMeStatsSmoke:
         r = seeded_app_both["client"].get("/api/me/stats/queries", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
 
-    def test_stats_sync(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/api/me/stats/sync", headers=_admin_headers(seeded_app_both))
+    @pytest.mark.parametrize("tab", ["sync", "claude-enterprise"])
+    def test_stats_sync(self, seeded_app_both, tab):
+        r = seeded_app_both["client"].get(f"/api/me/stats/{tab}", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
 
 
@@ -7307,6 +7308,7 @@ class TestNotificationInboxSmoke:
             "needs_you": 0,
             "needs_you_new": 0,
             "needs_you_badge": 0,
+            "needs_fixing": 0,
             "updates_unread": 0,
             "agents_need_you": 0,
         }

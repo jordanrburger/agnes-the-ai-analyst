@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { AgentIndexRow } from '../../features/agents-list/model'
@@ -24,6 +24,10 @@ vi.mock('../../patterns/toast', async (original) => ({
 
 const conversation = (name: string) =>
   screen.findByRole('region', { name: `Conversation with ${name}` })
+
+beforeAll(async () => {
+  await import('../../features/agents-list/AgentChat')
+})
 
 beforeEach(() => {
   toastMock.mockReset()
@@ -398,20 +402,21 @@ describe('AgentsPage', () => {
   it('opens the agent panel when the conversation asks for it', async () => {
     mount({}, '/agents?open=a2', true)
     await conversation('Pipeline digest')
-    expect(screen.queryByRole('radio', { name: /Files/ })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Pipeline digest' })).toBeNull()
     await userEvent.click(
       await within(await conversation('Pipeline digest')).findByRole('button', {
         name: 'Agent panel',
       }),
     )
-    expect(await screen.findByRole('radio', { name: /Files/ })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Pipeline digest' })).toBeInTheDocument()
   })
 
   it('hands focus back into the conversation when the panel closes', async () => {
     mount({}, '/agents?open=a2', true)
     const region = await conversation('Pipeline digest')
     await userEvent.click(await within(region).findByRole('button', { name: 'Agent panel' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Close agent panel' }))
+    await screen.findByRole('dialog', { name: 'Pipeline digest' })
+    await userEvent.keyboard('{Escape}')
     await waitFor(() =>
       expect(document.activeElement).toBe(
         within(region).getByRole('button', { name: 'Agent panel' }),

@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
-import { StateView } from '../../../patterns'
+import { LoadFailed } from '../../../patterns'
 import { FormPage } from '../../../patterns/FormPage'
 import { toast } from '../../../patterns/toast'
 import { adminRecipeApi, type AdminRecipe } from '../../../features/admin-recipe-edit/api'
@@ -52,7 +52,7 @@ function AdminRecipeEditRoute() {
       sections={(recipe) => [recipeSection(recipe, deps)]}
       danger={(recipe) => [deleteAction(recipe, deps)]}
       loading="Loading recipe…"
-      failed={<StateView state="failed" message="Failed to load this recipe." />}
+      failed={<LoadFailed what="this recipe" query={query} />}
     />
   )
 }

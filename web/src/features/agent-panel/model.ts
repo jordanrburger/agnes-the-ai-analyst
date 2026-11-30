@@ -6,7 +6,6 @@ export const TAB_LABEL: Record<PanelTab, string> = {
   about: 'About',
   schedules: 'Schedules',
   instructions: 'Instructions',
-  handoffs: 'Handoffs',
 }
 
 export function relationLine(panel: AgentPanel): string {

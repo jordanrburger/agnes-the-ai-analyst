@@ -50,6 +50,7 @@ AUDIT_ACTION = {
     "resume": "agent_schedules.update",
     "delete": "agent_schedules.delete",
 }
+INVERSE_ACTION = {"create": "delete", "update": "update", "pause": "resume", "resume": "pause", "delete": "create"}
 
 _MESSAGES = {
     "not_your_agent": "Only the owner of an agent can ask it to propose a schedule, in their own chat with it.",
@@ -89,6 +90,21 @@ _MESSAGES = {
     "schedule_not_paused": "This schedule is not paused.",
     "schedule_management_disabled": "Changing existing schedules from chat is not available on this instance.",
     "timezone_lookup_failed": "The owner's time zone could not be read. Try again in a moment.",
+    "proposal_not_undoable": "Only a change that was applied can be undone.",
+}
+
+_UNDO_MESSAGES = {
+    "schedule_changed": (
+        "This schedule changed after the change was applied, so Undo changed nothing. "
+        "Change the schedule on the agent's page instead."
+    ),
+    "schedule_name_taken": (
+        "Another schedule of this agent now has this name, so Undo changed nothing. Rename one of them first."
+    ),
+    "schedule_limit": (
+        f"The agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules, so the deleted one "
+        "could not be brought back."
+    ),
 }
 
 
@@ -98,8 +114,8 @@ def _err(status: int, code: str, message: str | None = None, **extra: Any) -> HT
     )
 
 
-def _refusal(exc: ProposalRefusal) -> HTTPException:
-    return _err(exc.status, exc.code)
+def _refusal(exc: ProposalRefusal, messages: dict[str, str] | None = None) -> HTTPException:
+    return _err(exc.status, exc.code, (messages or {}).get(exc.code))
 
 
 class ProposeScheduleRequest(BaseModel):
@@ -142,6 +158,9 @@ class ScheduleProposalOut(BaseModel):
     created_at: str
     expires_at: str
     decided_at: str | None = None
+    applied_in_turn: bool = False
+    undoable: bool = False
+    undone_at: str | None = None
     next_runs: list[str] = []
     confirm_url: str | None = None
 
@@ -150,6 +169,12 @@ class ConfirmScheduleProposalOut(BaseModel):
     proposal: ScheduleProposalOut
     schedule: ScheduleOut | None = None
     applied: bool
+
+
+class UndoScheduleProposalOut(BaseModel):
+    proposal: ScheduleProposalOut
+    schedule: ScheduleOut | None = None
+    undone: bool
 
 
 class AgentScheduleListItemOut(BaseModel):
@@ -242,9 +267,13 @@ def _upcoming(schedule: str, timezone: str | None, anchor: datetime | None, now:
 
 
 def _next_runs(row: dict[str, Any], target: dict[str, Any] | None, after: dict[str, Any] | None) -> list[datetime]:
+    now = datetime.now(UTC)
+    if row["status"] == "applied":
+        if target is None or not target.get("enabled"):
+            return []
+        return _upcoming(target["schedule"], target.get("timezone") or "UTC", target.get("last_run_at"), now)
     if row["status"] != "pending" or after is None or not after["enabled"]:
         return []
-    now = datetime.now(UTC)
     anchor: datetime | None = None
     if row["action"] == "update" and target is not None:
         before = row.get("before") or {}
@@ -259,10 +288,24 @@ def _is_stale(row: dict[str, Any], target: dict[str, Any] | None) -> bool:
     return target is None or target.get("config_revision") != row.get("expected_revision")
 
 
-def _view(row: dict[str, Any], agent: dict[str, Any] | None = None) -> dict[str, Any]:
-    target = None
+def _undoable(row: dict[str, Any], target: dict[str, Any] | None) -> bool:
+    if row["status"] != "applied" or row.get("applied_revision") is None or not autonomous_agent_enabled():
+        return False
+    if row["action"] == "delete":
+        return True
+    return target is not None and target.get("config_revision") == row["applied_revision"]
+
+
+def _live_target(row: dict[str, Any]) -> dict[str, Any] | None:
     if row["status"] == "pending" and row.get("target_schedule_id"):
-        target = agent_schedules_repo().get(row["target_schedule_id"])
+        return agent_schedules_repo().get(row["target_schedule_id"])
+    if row["status"] == "applied" and row["action"] != "delete" and row.get("schedule_id"):
+        return agent_schedules_repo().get(row["schedule_id"])
+    return None
+
+
+def _view(row: dict[str, Any], agent: dict[str, Any] | None = None) -> dict[str, Any]:
+    target = _live_target(row)
     after = _after_terms(row)
     stale = _is_stale(row, target)
     upcoming = [] if stale else _next_runs(row, target, after)
@@ -289,6 +332,9 @@ def _view(row: dict[str, Any], agent: dict[str, Any] | None = None) -> dict[str,
         "created_at": row["created_at"].isoformat(),
         "expires_at": row["expires_at"].isoformat(),
         "decided_at": row["decided_at"].isoformat() if row["decided_at"] else None,
+        "applied_in_turn": bool(row.get("applied_in_turn")),
+        "undoable": _undoable(row, target),
+        "undone_at": row["undone_at"].isoformat() if row.get("undone_at") else None,
         "next_runs": [moment.isoformat() for moment in upcoming],
         "confirm_url": confirm_link(row["id"]) if row["status"] == "pending" else None,
     }
@@ -344,7 +390,11 @@ def _admit(principal: tuple[str, str, str], action: str) -> tuple[str, str, dict
         raise _err(403, exc.code) from exc
     if action != "create" and not autonomous_agent_enabled():
         raise _err(409, "schedule_management_disabled")
-    blocked = agent_schedule_proposals_repo().agent_block_reason(agent_id, str(caller_user_id), action)
+    from app.chat.schedule_home import reports_in_chat
+
+    blocked = agent_schedule_proposals_repo().agent_block_reason(
+        agent_id, str(caller_user_id), action, default_allowed=reports_in_chat(agent)
+    )
     if blocked is not None:
         raise _err(404 if blocked == "agent_not_found" else 409, blocked)
     return session_id, agent_id, agent
@@ -411,12 +461,71 @@ def _plan(body: ProposeScheduleRequest, agent_id: str, owner_id: str) -> dict[st
     }
 
 
+def _applies_at_once(owner_id: str, agent_id: str) -> bool:
+    from app.api.agent_settings_level import level_for
+    from app.chat import approval_level
+
+    if not autonomous_agent_enabled():
+        return False
+    owner = users_repo().get_by_id(owner_id)
+    if owner is None:
+        return False
+    return level_for(dict(owner), agent_id) in (approval_level.EVERYTHING, approval_level.EXCEPT_CRITICAL)
+
+
+def _settle_applied(agent: dict[str, Any] | None, row: dict[str, Any], user_id: str, extra: dict[str, Any]) -> None:
+    from app.chat.schedule_home import home_schedules
+
+    if agent is not None and row["action"] != "delete" and row["schedule_id"]:
+        home_schedules(agent, row.get("session_id"), [str(row["schedule_id"])])
+    if row["action"] == "delete" and row["schedule_id"]:
+        from app.services.agent_attention_notify import resolve_schedule_attention
+
+        resolve_schedule_attention(str(row["schedule_id"]), "Schedule deleted")
+    _audit(
+        AUDIT_ACTION[row["action"]],
+        user_id,
+        row,
+        {"created_via": "agent_proposal", "schedule_id": row["schedule_id"], "name": row["name"], **extra},
+    )
+
+
+def _apply_in_turn(
+    action: str, planned: dict[str, Any], agent: dict[str, Any], owner_id: str, session_id: str
+) -> dict[str, Any]:
+    from app.chat.schedule_home import reports_in_chat
+
+    try:
+        row = agent_schedule_proposals_repo().create_applied(
+            id=str(uuid.uuid4()),
+            agent_id=str(agent["id"]),
+            owner_user_id=owner_id,
+            session_id=session_id,
+            expires_at=datetime.now(UTC) + PROPOSAL_TTL,
+            cap=MAX_SCHEDULES_PER_AGENT,
+            schedule_id=str(uuid.uuid4()),
+            default_allowed=reports_in_chat(agent),
+            action=action,
+            **planned,
+        )
+    except ProposalRefusal as exc:
+        raise _refusal(exc) from exc
+    _audit(
+        "agent_schedule_proposals.create",
+        owner_id,
+        row,
+        {"name": row["name"], "target_schedule_id": row.get("target_schedule_id"), "applied": True},
+    )
+    _settle_applied(agent, row, owner_id, {"applied_by": "live_turn"})
+    return _view(row, agent)
+
+
 @router.post("/agent-schedule-proposals", response_model=ScheduleProposalOut, status_code=201)
 def propose_schedule(
     body: ProposeScheduleRequest,
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict:
-    """Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one."""
+    """Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: "applied"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: "pending"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`; an applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken` or `409 schedule_changed`, and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one."""
     from app.chat.browser_zone import chat_schedule_zone
 
     caller_user_id = principal[1]
@@ -425,6 +534,8 @@ def propose_schedule(
         zone = chat_schedule_zone(body.timezone, str(caller_user_id), session_id, principal[2])
         body = body if zone == body.timezone else body.model_copy(update={"timezone": zone})
     planned = _plan(body, agent_id, str(caller_user_id))
+    if _applies_at_once(str(caller_user_id), agent_id):
+        return _apply_in_turn(body.action, planned, agent, str(caller_user_id), session_id)
     try:
         row, reused = agent_schedule_proposals_repo().create(
             id=str(uuid.uuid4()),
@@ -450,7 +561,7 @@ def propose_schedule(
 
 @router.get("/agent-schedule-proposals/schedules", response_model=AgentScheduleListOut)
 def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_reporting_session)) -> dict:
-    """This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off."""
+    """This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off."""
     caller_user_id = str(principal[1])
     _session_id, agent_id, agent = _admit(principal, "list")
     owner_tz = _owner_timezone(caller_user_id)
@@ -516,7 +627,7 @@ def _owned(proposal_id: str, user: dict) -> dict[str, Any]:
 
 @router.get("/schedule-proposals/{proposal_id}", response_model=ScheduleProposalOut)
 def get_schedule_proposal(proposal_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """One schedule proposal an agent made for the caller: its `action` (`create`, `update`, `pause`, `resume`, `delete`), the exact terms before and after, the next run times after the change in its time zone, whether the schedule `stale`d since the proposal and its state (`pending`, `applied`, `declined`, `expired` or `superseded`). Anyone but the owner gets `404 proposal_not_found`."""
+    """One schedule proposal an agent made for the caller: its `action` (`create`, `update`, `pause`, `resume`, `delete`), the exact terms before and after, the next run times after the change in its time zone, whether the schedule `stale`d since the proposal and its state (`pending`, `applied`, `declined`, `expired`, `superseded` or `undone`), whether it was applied at once in the owner's turn (`applied_in_turn`) and whether Undo can still apply (`undoable`). Anyone but the owner gets `404 proposal_not_found`."""
     return _view(_owned(proposal_id, user))
 
 
@@ -530,31 +641,24 @@ def confirm_schedule_proposal(proposal_id: str, user: dict = Depends(require_hum
     existing = _owned(proposal_id, user)
     if existing["status"] == "pending" and existing["action"] != "create" and not autonomous_agent_enabled():
         raise _err(409, "schedule_management_disabled")
+    from app.chat.schedule_home import reports_in_chat
+
+    agent = agents_repo().get_by_id(str(existing["agent_id"]))
     try:
         row, applied = agent_schedule_proposals_repo().confirm(
-            proposal_id, str(user["id"]), MAX_SCHEDULES_PER_AGENT, str(uuid.uuid4())
+            proposal_id,
+            str(user["id"]),
+            MAX_SCHEDULES_PER_AGENT,
+            str(uuid.uuid4()),
+            default_allowed=reports_in_chat(agent),
         )
     except ProposalRefusal as exc:
         raise _refusal(exc) from exc
+    if applied:
+        _settle_applied(agent, row, str(user["id"]), {"confirmed_by_user_id": str(user["id"])})
     schedule = None
     if row["action"] != "delete" and row["schedule_id"]:
         schedule = agent_schedules_repo().get(row["schedule_id"])
-    if applied and row["action"] == "delete" and row["schedule_id"]:
-        from app.services.agent_attention_notify import resolve_schedule_attention
-
-        resolve_schedule_attention(str(row["schedule_id"]), "Schedule deleted")
-    if applied:
-        _audit(
-            AUDIT_ACTION[row["action"]],
-            str(user["id"]),
-            row,
-            {
-                "created_via": "agent_proposal",
-                "confirmed_by_user_id": str(user["id"]),
-                "schedule_id": row["schedule_id"],
-                "name": row["name"],
-            },
-        )
     return {"proposal": _view(row), "schedule": _serialize(schedule) if schedule else None, "applied": applied}
 
 
@@ -572,3 +676,47 @@ def decline_schedule_proposal(proposal_id: str, user: dict = Depends(require_hum
         raise _refusal(exc) from exc
     _audit("agent_schedule_proposals.decline", str(user["id"]), row)
     return _view(row)
+
+
+@router.post(
+    "/schedule-proposals/{proposal_id}/undo",
+    response_model=UndoScheduleProposalOut,
+    dependencies=[Depends(require_session_token)],
+)
+def undo_schedule_proposal(proposal_id: str, user: dict = Depends(require_human_credential)) -> dict:
+    """Undo a schedule change applied from a proposal, at once in the owner's live turn or after a confirm: a created schedule is deleted, a change gets its earlier terms back, a pause is resumed and a resume paused, a deleted schedule is created again from the terms it had (as a new schedule with a new id). It is one transaction that checks the schedule is still exactly as the change left it. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Undoing twice returns the recorded outcome and changes nothing more. `409 schedule_changed` when the schedule was edited, paused, resumed or deleted after the change, `409 proposal_not_undoable` for a proposal that was not applied, `409 schedule_name_taken`, `409 schedule_management_disabled`, `400 schedule_limit`."""
+    existing = _owned(proposal_id, user)
+    if not autonomous_agent_enabled():
+        raise _err(409, "schedule_management_disabled")
+    from app.chat.schedule_home import reports_in_chat
+
+    agent = agents_repo().get_by_id(str(existing["agent_id"]))
+    try:
+        row, undone = agent_schedule_proposals_repo().undo(
+            proposal_id,
+            str(user["id"]),
+            MAX_SCHEDULES_PER_AGENT,
+            str(uuid.uuid4()),
+            default_allowed=reports_in_chat(agent),
+        )
+    except ProposalRefusal as exc:
+        raise _refusal(exc, _UNDO_MESSAGES) from exc
+    if undone:
+        if row["action"] == "create" and row["schedule_id"]:
+            from app.services.agent_attention_notify import resolve_schedule_attention
+
+            resolve_schedule_attention(str(row["schedule_id"]), "Schedule deleted")
+        _audit(
+            "agent_schedule_proposals.undo",
+            str(user["id"]),
+            row,
+            {
+                "schedule_id": row["schedule_id"],
+                "name": row["name"],
+                "undo_action": INVERSE_ACTION[row["action"]],
+            },
+        )
+    schedule = None
+    if row["action"] != "create" and row["schedule_id"]:
+        schedule = agent_schedules_repo().get(row["schedule_id"])
+    return {"proposal": _view(row), "schedule": _serialize(schedule) if schedule else None, "undone": undone}

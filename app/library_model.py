@@ -30,6 +30,7 @@ from app.auth_context import AuthContext
 from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
+from src.collection_kinds import collection_is_file, library_origin
 from src.corporate_memory.curation import memory_review_reachable
 from src.sharepoint_access import turn_marks
 from src.marketplace import STORE_MARKETPLACE_LABEL
@@ -1622,7 +1623,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _single_ids = [
             c["id"]
             for c in _all_cols
-            if _file_counts.get(c["id"], 0) == 1
+            if collection_is_file(c, _file_counts.get(c["id"], 0))
             and (caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me)
         ]
         try:
@@ -1696,7 +1697,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             file_count = _file_counts.get(col["id"], 0)
             files: list = []
             first_file = None
-            if file_count == 1:
+            is_folder = not collection_is_file(col, file_count)
+            if not is_folder:
                 files = _single_files.get(col["id"], [])[:1]
                 if files:
                     f0 = files[0]
@@ -1744,9 +1746,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 owner_label = "You"
             visibility, visibility_label = collection_visibility(access_ctx, col["id"])
             file_type_key, file_type_label = _artefact_type(file_count, first_file)
-            origin = col.get("origin") or "uploaded"
+            origin = library_origin(col)
             created = col.get("created_at")
-            is_folder = file_count != 1
             # What this row can be FOUND by, beyond its own name/description
             # (`_library_row_base` folds those into `c.search` unconditionally
             # — see there). A one-file card additionally carries that file's

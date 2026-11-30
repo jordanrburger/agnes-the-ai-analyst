@@ -1,3 +1,4 @@
+import { splitReadable } from '../../patterns/readableText'
 import type { JsonValue } from '../../api/chatFrames'
 import {
   approvalButtons,
@@ -29,6 +30,8 @@ export interface ApprovalView {
   codeOpen: boolean
   cut: boolean
   message?: string
+  texts: [string, string][]
+  exact: string
   detailsLabel: string
 }
 
@@ -106,6 +109,11 @@ const commandText = (command: string) => {
   if (!trimmed || trimmed === '{}') return ''
   const value = parsedCommand(trimmed)
   return value === undefined ? maskSecretText(trimmed) : JSON.stringify(maskSecrets(value), null, 2)
+}
+
+const restText = (command: string, rest: Record<string, JsonValue>) => {
+  const name = /^([\w.-]+)\(/.exec(command.trim())?.[1]
+  return name ? `${name}(${JSON.stringify(rest)})` : JSON.stringify(rest, null, 2)
 }
 
 const stringArg = (args: Record<string, JsonValue> | undefined, keys: readonly string[]) => {
@@ -543,6 +551,10 @@ const detailsLabel = (
       ? 'Show command'
       : 'Show details'
 
+const showsContent = (preview: ApprovalPreview | null) =>
+  preview !== null &&
+  (preview.kind !== 'action' || !!preview.card || !!preview.markdownExport || !!preview.message)
+
 export const approvalView = (card: ApprovalCard, brand: string): ApprovalView => {
   const cut = !card.plan && card.commandCut === true
   const args = cut ? undefined : commandArgs(card.command)
@@ -569,6 +581,12 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
       : local && !buttons.danger && isDestructiveTool(card.tool)
         ? 'tool'
         : null
+  const maskedArgs = args ? maskSecrets(args) : undefined
+  const split =
+    !card.plan && !cut && !bash && !showsContent(preview) && !ownMessage && isRecord(maskedArgs)
+      ? splitReadable(maskedArgs)
+      : null
+  const texts = split?.texts ?? []
   const facts =
     card.plan || cut
       ? []
@@ -576,14 +594,21 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
         ? argFacts(card.command, ['command', 'description'])
         : preview
           ? []
-          : argFacts(card.command, ownMessage ? [ownMessage.key] : [])
+          : argFacts(card.command, [
+              ...(ownMessage ? [ownMessage.key] : []),
+              ...texts.map(([name]) => name),
+            ])
   const code = card.plan
     ? ''
     : bash
       ? maskSecretText(command.trim())
-      : preview || facts.length === 0
-        ? commandText(card.command)
-        : ''
+      : texts.length > 0 && split
+        ? facts.length === 0 && Object.keys(split.rest).length > 0
+          ? restText(card.command, split.rest)
+          : ''
+        : preview || facts.length === 0
+          ? commandText(card.command)
+          : ''
   return {
     question: questionFor(card, brand, preview, args, meaning),
     consequence: meaning?.consequence,
@@ -600,6 +625,8 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     codeOpen: meaning?.open === true,
     cut,
     message,
+    texts,
+    exact: texts.length > 0 ? commandText(card.command) : '',
     detailsLabel: detailsLabel(message, bash, preview?.kind),
   }
 }

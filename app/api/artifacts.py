@@ -1661,6 +1661,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
     from app.artifacts import pages as artifact_pages
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled
+    from app.web.artifact_page_state import artifact_sharing
     from src.repositories import users_repo
     from src.source_access.principal import is_view_as
 
@@ -1707,9 +1708,26 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "edit": _viewer_edit_entry(request, user, pub, level),
         "numbers": _viewer_numbers(seen),
         **_viewer_systems(pub, head, user),
-        "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
+        "sharing": artifact_sharing(
+            pub,
+            svc.repo,
+            manage=pub_access.at_least(level, "manage"),
+            public_links=artifacts_config().get("external_access") != "deny",
+        ),
         "status_bars": _viewer_status_bars(),
+        **_viewer_page_flags(pub),
     }
+
+
+def _viewer_page_flags(pub: dict) -> dict:
+    from app.artifacts.page_context import page_flags
+
+    if pub.get("status") != "trashed":
+        try:
+            return page_flags(pub)
+        except RequiresPostgresBackend:
+            pass
+    return {"knowledge_spaces_enabled": False, "space_reader_enabled": False, "is_space": False, "has_pages": False}
 
 
 def _is_brain_page(artifact: dict) -> bool:
@@ -1725,36 +1743,6 @@ def _viewer_status_bars() -> dict:
         "draft_mode": config.get("status_bars_draft_mode", "badge"),
         "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
     }
-
-
-def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
-    from app.auth.system_users import is_brain_artifact
-    from app.web.artifact_page_state import artifact_shared_with
-    from src.repositories import artifacts_repo
-
-    if is_brain_artifact(pub):
-        from src.brain_pages.access import brain_sharing
-
-        found = brain_sharing(str(pub["id"]))
-        return {**found, "people": 0 if manage else None} if found["level"] == "groups" else found
-    if pub_access.public_link_active(pub) and artifacts_config().get("external_access") != "deny":
-        return {"level": "public"}
-    if pub_access.everyone_column_active(pub):
-        return {"level": "everyone"}
-    try:
-        shared = [g for g in artifact_shared_with(svc.repo, pub["id"]) if not g.get("ended")]
-        groups = [g for g in shared if not g.get("is_everyone")]
-        people = sum(1 for g in artifacts_repo().user_grants_for(pub["id"]) if not g.get("ended"))
-    except RequiresPostgresBackend:
-        return None
-    except Exception:
-        log.exception("viewer sharing lookup failed for artifact=%s", pub.get("id"))
-        return None
-    if any(g.get("is_everyone") for g in shared):
-        return {"level": "everyone"}
-    if not groups and not people:
-        return {"level": "private"}
-    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
 
 
 def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:

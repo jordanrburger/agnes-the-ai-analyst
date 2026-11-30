@@ -44,7 +44,12 @@ export function useChatApprovalLevel({
   api: ApiClient
   agentId: string | null
   isDefault: boolean
-}): { level: ChatApprovalLevel | null; failed: boolean; stopAsking: StopAsking } {
+}): {
+  level: ChatApprovalLevel | null
+  failed: boolean
+  pending: boolean
+  stopAsking: StopAsking
+} {
   const queryClient = useQueryClient()
   const agent = !isDefault && agentId ? agentId : null
   const queryKey = [...APPROVAL_LEVEL_QUERY_KEY, agent ?? 'default']
@@ -109,7 +114,13 @@ export function useChatApprovalLevel({
     if (decision === 'allow' || decision === 'allow_session') mutate.current('except_critical')
   }, [])
   const data = read.data
-  if (!data) return { level: null, failed: read.isError, stopAsking: { ...NO_STOP, settle } }
+  if (!data)
+    return {
+      level: null,
+      failed: read.isError,
+      pending: read.isPending,
+      stopAsking: { ...NO_STOP, settle },
+    }
   const options = approvalLevelOptionsWithin(data.limit)
   const level: ChatApprovalLevel = {
     scope: agent ? 'agent' : 'default',
@@ -129,5 +140,5 @@ export function useChatApprovalLevel({
     request,
     settle,
   }
-  return { level, failed: false, stopAsking }
+  return { level, failed: false, pending: false, stopAsking }
 }

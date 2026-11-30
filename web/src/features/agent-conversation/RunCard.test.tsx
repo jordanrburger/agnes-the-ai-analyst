@@ -151,6 +151,13 @@ describe('RunCard', () => {
     expect(on.onRunAgain).toHaveBeenCalled()
   })
 
+  it('leaves out Run again once the run schedule is deleted', () => {
+    const gone = item({ schedule_name: null, error: { text: 'It timed out.' } })
+    render(<RunCard card={card({ type: 'failed', items: [gone] })} on={handlers()} />)
+    expect(screen.getByText('It timed out.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+  })
+
   it('shows Running instead of actions while a rerun is working', () => {
     render(
       <RunCard card={card({ type: 'failed', items: [item()], working: true })} on={handlers()} />,

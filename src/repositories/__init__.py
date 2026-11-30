@@ -58,6 +58,7 @@ frozen post-A3, so a NEW entry never carries a DuckDB backend without one).
 from __future__ import annotations
 
 import os
+import sys
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
@@ -289,6 +290,7 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "chat_message_reactions_repo",
     "past_conversations_repo",
     "agent_conversation_repo",
     "chat_channel_repo",
@@ -431,8 +433,7 @@ __all__ = [
     "agent_settings_changes_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
-    "agent_exchanges_repo",
-    "agent_handoffs_repo",
+    "sharing_rules_repo",
     "agent_connection_sign_ins_repo",
     "agent_action_policy_repo",
     "wallet_repo",
@@ -1076,6 +1077,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
     },
+    "chat_message_reactions": {
+        PG: ("src.repositories.chat_message_reactions_pg", "ChatMessageReactionsPgRepository"),
+    },
     "past_conversations": {
         PG: ("src.repositories.past_conversations_pg", "PastConversationsPgRepository"),
     },
@@ -1631,11 +1635,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "collaborative_sessions": {
         PG: ("src.repositories.collaborative_sessions_pg", "CollaborativeSessionsPgRepository"),
     },
-    "agent_exchanges": {
-        PG: ("src.repositories.agent_exchanges_pg", "AgentExchangesPgRepository"),
-    },
-    "agent_handoffs": {
-        PG: ("src.repositories.agent_handoffs_pg", "AgentHandoffsPgRepository"),
+    "sharing_rules": {
+        PG: ("src.repositories.sharing_rules_pg", "SharingRulesPgRepository"),
     },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
@@ -1797,7 +1798,15 @@ def _build(key: str) -> Any:
         raise KeyError(f"no '{backend}' repository registered for '{key}' (known: {sorted(entry)})")
     module_path, class_name = entry[backend]
     klass = getattr(import_module(module_path), class_name)
-    return klass(_ARG_PROVIDERS[backend]())
+    repo = klass(_ARG_PROVIDERS[backend]())
+    if backend == DUCKDB:
+        system = getattr(sys.modules.get("src.db"), "_system_db_conn", None)
+        if system is not None:
+            try:
+                repo._memo_backing = system
+            except AttributeError:
+                pass
+    return repo
 
 
 # ---------------------------------------------------------------------------
@@ -2552,6 +2561,10 @@ def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
 
 
+def chat_message_reactions_repo() -> Any:
+    return _build("chat_message_reactions")
+
+
 def past_conversations_repo() -> Any:
     return _build("past_conversations")
 
@@ -3070,12 +3083,8 @@ def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
 
 
-def agent_exchanges_repo() -> Any:
-    return _build("agent_exchanges")
-
-
-def agent_handoffs_repo() -> Any:
-    return _build("agent_handoffs")
+def sharing_rules_repo() -> Any:
+    return _build("sharing_rules")
 
 
 def wallet_repo() -> Any:

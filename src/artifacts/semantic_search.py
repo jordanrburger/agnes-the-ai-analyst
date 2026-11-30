@@ -11,6 +11,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.artifacts import search_mirror
 from src.artifacts.search_models import (
     SearchModelError,
     SearchModelSkipped,
@@ -118,6 +119,20 @@ def _retry_index_check() -> None:
         _next_index_check = 0.0
 
 
+MIRROR_CHECK_INTERVAL_SECONDS = 600.0
+_next_mirror_check = 0.0
+
+
+def _mirror_check_due() -> bool:
+    global _next_mirror_check
+    now = time.monotonic()
+    with _INDEX_CHECK:
+        if now < _next_mirror_check:
+            return False
+        _next_mirror_check = now + MIRROR_CHECK_INTERVAL_SECONDS
+        return True
+
+
 def refresh_stale_index(repo: Any) -> None:
     from src.artifacts.links import enqueue_index
     from src.repositories import artifact_search_sections_repo
@@ -128,8 +143,12 @@ def refresh_stale_index(repo: Any) -> None:
         if not stale and config is not None:
             sections = artifact_search_sections_repo()
             stale = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled())) or sections.vector_pending()
+        mirror_after = None
+        if not stale and _mirror_check_due():
+            mirror_after = artifact_search_sections_repo().search_index_drift_window()
+            stale = mirror_after is not None
         if stale:
-            enqueue_index(strict=True)
+            enqueue_index(strict=True, mirror_after=mirror_after)
     except Exception:
         log.exception("artifacts: the stale index check failed")
         _retry_index_check()
@@ -391,6 +410,9 @@ def _semantic(
                 memory=memory,
                 memory_deadline=deadline,
                 windows=SECTION_WINDOWS,
+                index_model=(
+                    search_mirror.serving_model(config.fingerprint, config.dimensions) if in_database else None
+                ),
                 **filters,
             )
         by_id = {c["id"]: c for c in candidates}

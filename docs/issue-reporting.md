@@ -1219,7 +1219,9 @@ null and the held responder under `answer`.
 
 The connector can add follow-up answers to a report it answered, with or
 without a body (`POST /followups`). Each is stored like the first answer and, while the hold
-is `solved`, restarts the seven working days below.
+is `solved`, restarts the seven working days below. On a report already filed with the support
+tracker it is sent there straight away, as a person's reply is, unless an older reply is still waiting
+to go; then it follows that reply.
 
 While a hold is `solved`, the reporter's or a participant's reply decides, in
 the comment's own transaction. A reply through a connector with a `verdict`
@@ -1241,7 +1243,7 @@ reopens it and routes it, unless a connector's verdict on it is `resolved` or
 The hold ends in one of these ways, each in the transaction that causes it:
 
 - **An `escalate` answer**, which routes the report.
-- **The reporter asking for a person** (`POST /api/issues/{id}/escalate`, the
+- **The reporter or a participant asking for a person** (`POST /api/issues/{id}/escalate`, the
   web **Ask for a person** button), which routes the report; while the
   connector answers, a reply alone does not end the hold.
 - **A reply or the auto-resolve after a `solved` answer**, as above.
@@ -1260,7 +1262,9 @@ The hold ends in one of these ways, each in the transaction that causes it:
   for a linked report, and queues `issue-answer-route`, which gives a group
   responder its Needs you items or sends a support tracker pick to the tracker.
 
-Each end writes an `answer_routed` history move with why it ended. While a
+Each end writes an `answer_routed` history move with why it ended. Asking
+for a person is recorded as `reporter_asked` when the reporter asks and as
+`participant_asked` when a participant does. While a
 report is held, a triaged support tracker responder does not make the tracker
 own it: nothing has been sent, so staff can resolve it here. Once routed, the
 tracker owns its status as for any other report it holds.

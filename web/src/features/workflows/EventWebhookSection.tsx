@@ -6,6 +6,7 @@ import {
   ConfirmAction,
   CopyValue,
   FactList,
+  LoadFailed,
   ResultDialog,
   StateView,
   StatusMark,
@@ -61,6 +62,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
   const fail = (error: unknown) => setProblem(workflowError(error))
 
   const save = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.setEventWebhook(id, url.trim()),
     onSuccess: (result) => {
       closeEditor()
@@ -70,6 +72,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
     onError: fail,
   })
   const rotate = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.rotateEventWebhookSecret(id),
     onSuccess: (result) => {
       setRotating(false)
@@ -180,9 +183,9 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
       }
     >
       {hook.isPending ? (
-        <StateView state="loading" size="inline" message="Loading…" />
+        <StateView state="loading" size="inline" message="Loading the run events…" />
       ) : hook.isError ? (
-        <StateView state="failed" size="inline" message={workflowError(hook.error)} />
+        <LoadFailed what="the run events" query={hook} reason={workflowError(hook.error)} />
       ) : configured ? (
         <FactList facts={facts} layout="properties" label="Run events" />
       ) : (

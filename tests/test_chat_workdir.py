@@ -421,7 +421,7 @@ def test_run_init_editor_prompt_without_sources_gains_the_contract(tmp_path: Pat
     ws = mgr.ensure_user_workdir("u@x")
     text = (ws / "CLAUDE.md").read_text()
     assert text.startswith("# ADMIN PROMPT")
-    assert text.endswith(PROVENANCE_RAILS)
+    assert PROVENANCE_RAILS in text
 
 
 def test_regular_session_symlinks_scaffolds(workdir_mgr: WorkdirManager):

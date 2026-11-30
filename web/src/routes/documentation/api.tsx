@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { ProseView } from '../../patterns/ProseView'
 import { StateView } from '../../patterns/StateView'
+import { LoadFailed } from '../../patterns/LoadFailed'
 import { documentationApi } from '../../features/documentation/api'
 import type { DocumentationPage } from '../../features/documentation/types'
 
@@ -46,7 +47,7 @@ function ApiReferenceRoute() {
       })}
       source={(doc) => doc.markdown}
       loading="Loading the API reference…"
-      failed={<StateView state="failed" message="Failed to load the API reference." />}
+      failed={<LoadFailed what="the API reference" query={reference} />}
       notFound={
         <StateView
           state="not_found"

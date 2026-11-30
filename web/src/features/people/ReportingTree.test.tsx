@@ -155,7 +155,7 @@ describe('Reporting lines with a view', () => {
     expect(screen.queryByRole('button', { name: 'Show where' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Show focus view' })).toBeNull()
     expect(screen.queryByText(/^From:/)).toBeNull()
-    const folded = screen.getByText(/more here/).closest('[data-more]')
+    const folded = screen.getByText(/^\d+ more$/).closest('[data-more]')
     expect(folded).toBeTruthy()
     expect(screen.queryByRole('treeitem', { name: /^ben/ })).toBeNull()
     expect(screen.getByRole('treeitem', { name: /^ana/ })).toBeTruthy()
@@ -374,7 +374,7 @@ describe('the Groups highlight on the chart', () => {
     )
     await screen.findByRole('tree', { name: 'Org chart' })
     const ana = screen.getByRole('treeitem', {
-      name: 'ana Groups: Platform guild, CS leads',
+      name: 'ana Groups: Platform guild, CS leads, 1 report',
     })
     expect(screen.getByRole('treeitem', { name: 'ben Group: Platform guild' })).toBeTruthy()
     expect(

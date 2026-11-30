@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { stepBudgetStatus } from './stepBudget'
+import type { ApiClient } from '../../../api/client'
+import { agentAnswerCosts, stepBudgetStatus } from './stepBudget'
 
 const opus = { usd: 2.56, model: 'Claude Opus 5.5' }
 
@@ -35,5 +36,38 @@ describe('step budget status', () => {
       beside: 'Not set, so $5.00 applies. The workflow has no budget per run',
       warning: null,
     })
+  })
+})
+
+describe('agent answer costs', () => {
+  it('finds an own agent by its id as well as its slug, a shared one by the value the picker writes', async () => {
+    const rows = [
+      {
+        id: 'a-1',
+        slug: 'finance',
+        mine: true,
+        answer_max_usd: 2.56,
+        answer_model: 'Claude Opus 5.5',
+      },
+      { id: 'b-2', slug: 'lent', mine: false, answer_max_usd: 1, answer_model: null },
+      {
+        id: 'c-3',
+        slug: 'c-3',
+        owner_slug: 'borrowed',
+        mine: false,
+        answer_max_usd: 0.5,
+        answer_model: null,
+      },
+    ]
+    const api = {
+      GET: async () => ({ data: { data: rows }, response: new Response(null, { status: 200 }) }),
+    } as unknown as ApiClient
+    const costs = await agentAnswerCosts(api)
+    expect(costs.get('a-1')).toEqual(opus)
+    expect(costs.get('finance')).toEqual(opus)
+    expect(costs.get('lent')?.usd).toBe(1)
+    expect(costs.has('b-2')).toBe(false)
+    expect(costs.get('c-3')?.usd).toBe(0.5)
+    expect(costs.has('borrowed')).toBe(false)
   })
 })

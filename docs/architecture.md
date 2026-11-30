@@ -1717,9 +1717,11 @@ and the private ranges whatever the allowlist says, which is what keeps the
 rest of the deployment out of reach.
 
 **Egress is HTTP and HTTPS — a platform constraint, not an
-oversight.** The proxy speaks `CONNECT` and absolute-form HTTP; a raw TCP
-client does not use `HTTP_PROXY` and the bridge offers no other route, so a
-database driver or an SMTP send is outside what a hosted app can do. What a
+oversight.** The proxy speaks `CONNECT` and absolute-form HTTP, and only to
+ports 443 and 80 (`EGRESS_ALLOW_PORTS=80,443`); a raw TCP client does not use
+`HTTP_PROXY`, the bridge offers no other route, and a client that tunnels
+through `CONNECT` to another port is refused, so a database driver or an SMTP
+send is outside what a hosted app can do. What a
 hosted app is for is the data Agnes already holds, reached over
 `AGNES_INTERNAL_URL`, and the warehouses worth reaching directly (BigQuery,
 Snowflake, Databricks) all speak REST. Carrying arbitrary TCP would mean a
@@ -1739,7 +1741,10 @@ unpaused and keeps the container it had. A VM replacement takes every
 container with it, so nothing survives it to keep the old bridge; an in-place
 upgrade restarts compose services only, so an app still running (or paused)
 there stays on `agnes-apps` until something recreates it (AGN-001 /
-TEAG-138).
+TEAG-138). Such a container does not use `dataapps-egress-proxy`, so neither
+its host rules nor `EGRESS_ALLOW_PORTS` apply to it. A job runs in a container
+of its own, created for each run on `agnes-dataapps-internal`, so it always
+goes through the proxy.
 
 The host firewall below predates that and still applies to `agnes-apps`, where
 those older containers live. On a cloud VM their reach includes the instance
@@ -2100,7 +2105,16 @@ sets one.
 
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
-read live by the reaper and the wake path; `criticality` (1 to 3, default 3, Postgres-only, revision `0509`) is read live by the autoscaling pass (`src/data_apps/autoscaling_run.py`, scheduled when the `data_app_autoscaling` switch is on) and decides how readily it grows the app; `files_cache_ttl_s` is read live by
+read live by the reaper and the wake path; `stop_paused_after_s` (nullable,
+Postgres-only, revision `0684`; null means `data_apps.stop_paused_after_s`,
+default 14400) is read live by the reaper's last stage, which removes the
+container of a `pause`-mode app asleep longer than that, so a paused app does
+not hold its memory until the next host restart. The sleep is timed from
+`asleep_since` (nullable, Postgres-only, revision `0685`), which `set_state`
+writes when a row turns `sleeping` and clears when it leaves that state, so
+editing a sleeping app does not restart it; a row without it, on DuckDB or
+asleep since before the upgrade, falls back to `updated_at`; the wake path already redeploys an app
+whose container is gone (`_REDEPLOY_ON_RESUME`); `criticality` (1 to 3, default 3, Postgres-only, revision `0509`) is read live by the autoscaling pass (`src/data_apps/autoscaling_run.py`, scheduled when the `data_app_autoscaling` switch is on) and decides how readily it grows the app; `files_cache_ttl_s` is read live by
 the app's own `/_files/*` route (`src/data_apps/files.py::serving_headers`)
 to set `Cache-Control` and is Postgres-only (A3, revision `0336`) like `size`
 below, so a DuckDB app-state backend refuses the write typed `501` and a row
@@ -2636,7 +2650,7 @@ load-bearing.
 
 | Concern | Where | Contract |
 |---|---|---|
-| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
+| Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` when scan OCR is on (`extraction.scan_ocr.enabled`, by default where a model credential exists) |
 | Document to text and vectors | `src/ingest/document.py` | `SourceDocument` (text or a file, plus its type) → `extract_document` → `ExtractResult`, and `embed_chunks` → one vector per chunk, in slices with a hook run before each; knows no source and no collection, so an adapter that has a document from anywhere (a Markdown or HTML page, an Office file) calls these and stores the result itself. `src/ingest/runner.py` calls the same pieces for a collection file |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |

@@ -178,6 +178,8 @@ export {
   SkeletonBlock,
   SkeletonCards,
   SkeletonRows,
+  SkeletonShape,
+  SkeletonText,
   type PageSkeletonKind,
   type PageSkeletonProps,
 } from './PageSkeleton'
@@ -389,7 +391,6 @@ export {
   type PersonAvatarUser,
 } from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
-export { AgentHandoffRoute, AgentTrail, type AgentHandoffRouteAgent } from './AgentHandoffRoute'
 export {
   AgentSteps,
   ChangedWords,
@@ -492,6 +493,7 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
+export { LoadFailed, type FailedQuery, type LoadFailedProps } from './LoadFailed'
 export {
   KeyHints,
   listKeyHints,
@@ -594,6 +596,7 @@ export {
   ChatThinking,
   ChatThreadHeader,
   chatColumn,
+  chatReading,
   type ChatDataColumn,
   type ChatStarterChip,
   type ChatSourceGroup,

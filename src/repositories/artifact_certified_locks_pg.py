@@ -5,6 +5,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+from src.request_memo import memoized_repo_read
 
 _COLUMNS = (
     "artifact_id, query_name, certified_query_id, certification_id, definition_hash, sql, parameters, inputs, "
@@ -57,6 +58,7 @@ class ArtifactCertifiedLocksPgRepository:
             )
         return dict(row) if row else None
 
+    @memoized_repo_read("artifact", "certified_quer")
     def overview(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

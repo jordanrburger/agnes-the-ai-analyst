@@ -34,6 +34,7 @@ export interface AgentConversationHost {
   onAgentCreated: () => void
   onAgentDeleted: (agentId: string) => void
   onUnsavedChange: (unsaved: boolean) => void
+  onBack?: () => void
 }
 
 export const AgentConversationHostContext = createContext<AgentConversationHost | null>(null)

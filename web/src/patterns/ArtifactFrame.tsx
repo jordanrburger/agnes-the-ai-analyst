@@ -12,6 +12,7 @@ import { ArtifactCover } from './ArtifactCover'
 import './ArtifactFrame.css'
 
 const EMBED_GATE_MESSAGE = 'agnes-artifact-embed-gate'
+const SHOWN_MESSAGE = 'pub-shown'
 
 export type ArtifactFrameState = 'loading' | 'ready' | 'blocked' | 'failed'
 
@@ -45,6 +46,7 @@ export interface ArtifactFrameProps {
   sandbox?: string
   prepared?: PreparedFrame | null
   swap?: boolean
+  fitHeight?: number | null
 }
 
 const REVEAL_DELAY_MS = 150
@@ -66,6 +68,7 @@ export function ArtifactFrame({
   sandbox = 'allow-scripts',
   prepared = null,
   swap = false,
+  fitHeight = null,
 }: ArtifactFrameProps) {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const box = useRef<HTMLDivElement | null>(null)
@@ -204,6 +207,18 @@ export function ArtifactFrame({
 
   const shown = state === 'ready'
   const stopped = state === 'blocked' || state === 'failed'
+
+  useEffect(() => {
+    if (!shown) return
+    const node = frame.current
+    if (!node) return
+    let pending = window.requestAnimationFrame(() => {
+      pending = window.requestAnimationFrame(() => {
+        node.contentWindow?.postMessage({ type: SHOWN_MESSAGE }, '*')
+      })
+    })
+    return () => window.cancelAnimationFrame(pending)
+  }, [shown, src, adopted])
   const active = next ?? src
   const docs = [src, next !== src ? next : null].filter((url): url is string => !!url)
   return (
@@ -212,7 +227,8 @@ export function ArtifactFrame({
       className={['artifact-frame', className].filter(Boolean).join(' ')}
       data-state={state}
       data-bare={bare ? '' : undefined}
-      style={style}
+      data-fit={fitHeight !== null ? '' : undefined}
+      style={fitHeight !== null ? { ...style, height: fitHeight } : style}
     >
       {prepared && !stopped && <div ref={slot} className="artifact-frame__slot" />}
       {!adopted &&

@@ -10,7 +10,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 
 export type NoteAction =
-  | { label: string; href: string; target?: string; external?: boolean; onClick?: never }
+  | { label: string; href: string; target?: '_top'; external?: boolean; onClick?: never }
   | { label: string; onClick: () => void; href?: never }
 
 export interface NoteItem {

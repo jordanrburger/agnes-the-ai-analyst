@@ -43,9 +43,10 @@ export function useEmbedFrames(
       .catch(() => ({}) satisfies Record<string, string>)
       .then((codes: Record<string, string>) => {
         if (!current) return
+        const scheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
         setSources({
-          from: embedSrc(readerUrl, from, to, codes[String(from)]),
-          to: embedSrc(readerUrl, to, from, codes[String(to)]),
+          from: embedSrc(readerUrl, from, to, codes[String(from)], scheme),
+          to: embedSrc(readerUrl, to, from, codes[String(to)], scheme),
         })
       })
     return () => {

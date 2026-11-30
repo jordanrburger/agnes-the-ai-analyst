@@ -6,7 +6,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 PROMPT_FREE_TOOLS = frozenset({"artifact_create", "artifact_update"})
+SETTINGS_TOOL = "artifact_settings"
 AGENT_HANDOFF_TOOL = "agent_ask"
+AGENT_MESSAGE_TOOL = "message_agent"
 REMEMBER_TOOL = "remember"
 ORGANIZATION_SCOPE = "organization"
 
@@ -29,6 +31,37 @@ def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
     except Exception:
         logger.debug("approval policy lookup failed; keeping the approval card", exc_info=True)
         return False
+
+
+def keeps_settings(tool: str | None, arguments: dict | None, user: Any) -> bool:
+    if tool != SETTINGS_TOOL or not isinstance(arguments, dict) or not isinstance(user, dict):
+        return False
+    try:
+        return _sends_only_the_stored_title(arguments, user)
+    except Exception:
+        logger.debug("settings approval lookup failed; keeping the approval card", exc_info=True)
+        return False
+
+
+def _sends_only_the_stored_title(arguments: dict, user: dict) -> bool:
+    from app.artifacts import access
+    from src.artifacts.refs import ArtifactRefError
+
+    sent = {name: value for name, value in arguments.items() if name != "artifact_id" and value is not None}
+    title = sent.get("title")
+    ref = arguments.get("artifact_id")
+    if set(sent) != {"title"} or not isinstance(title, str) or not isinstance(ref, str) or not ref.strip():
+        return False
+    try:
+        token = access.ref_token(ref, user)
+    except ArtifactRefError:
+        return False
+    artifact = access.resolve_agent_artifact(token)
+    if not artifact or artifact.get("status") == "trashed":
+        return False
+    if artifact.get("owner_user_id") != access.human_id(user) or _shared_with_anyone(str(artifact["id"])):
+        return False
+    return str(artifact.get("title") or "") == title.strip() != ""
 
 
 def skips_working_copy_edit(arguments: dict | None, user: Any, bound_ref: str | None) -> bool:
@@ -97,6 +130,14 @@ def _shared_with_anyone(artifact_id: str) -> bool:
     return any(g.get("resource_id") == artifact_id for g in resource_grants_repo().list_all(resource_type="artifact"))
 
 
+def agent_message_needs_ok(session_id: str, arguments: dict | None) -> bool:
+    if not isinstance(arguments, dict) or not isinstance(arguments.get("to"), str):
+        return True
+    from src.agent_messages.service import needs_owner_ok
+
+    return needs_owner_ok(session_id, arguments["to"])
+
+
 def agent_handoff_apps(
     tool: str | None, arguments: dict | None, user: Any, source_agent_id: str | None, app_slug: str | None
 ) -> list[str]:
@@ -120,7 +161,11 @@ def agent_handoff_apps(
 
 __all__ = [
     "AGENT_HANDOFF_TOOL",
+    "AGENT_MESSAGE_TOOL",
+    "agent_message_needs_ok",
     "PROMPT_FREE_TOOLS",
+    "SETTINGS_TOOL",
+    "keeps_settings",
     "agent_handoff_apps",
     "autopilot_remember",
     "skips_prompt",

@@ -3922,6 +3922,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "trash_retention_days": (0, 3650),
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
+        "stop_paused_after_s": (0, 172800),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -3933,7 +3934,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
                 "data_apps.trash_retention_days, data_apps.max_apps_per_user, data_apps.max_idle_timeout_s, "
-                "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
+                "data_apps.stop_paused_after_s, data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -5418,6 +5419,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "support",
     "issue_triage",
     "issue_answer_first",
+    "agent_messages",
     "jira",
     "group_sources",
     "mcp_edge_identity",
@@ -5456,8 +5458,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_conversations",
     "autonomous_agent",
     "chat_channels",
-    "agent_exchanges",
-    "agent_handoffs",
     "standing_instructions",
     "search",
     "service_accounts",
@@ -5482,6 +5482,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "data_apps.alerts.* (owner alert cooldown and test cap), "
         "data_apps.max_apps_per_user (apps one person may own), "
         "data_apps.max_idle_timeout_s (the longest idle timeout an owner may choose), "
+        "data_apps.stop_paused_after_s (how long a paused app keeps its memory), "
         "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
@@ -5558,6 +5559,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("trash_retention_days",),
         ("max_apps_per_user",),
         ("max_idle_timeout_s",),
+        ("stop_paused_after_s",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
@@ -5828,8 +5830,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_conversations": "live",
     "autonomous_agent": "live",
     "chat_channels": "live",
-    "agent_exchanges": "live",
-    "agent_handoffs": "live",
     "computers": "live",
     "standing_instructions": "live",
     "search": "live",
@@ -5872,6 +5872,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
     "issue_answer_first": "live",
+    "agent_messages": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -6153,6 +6154,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`agnes onboard` and `agnes update` turn session telemetry on with a personal token and "
                 "turn it back on when it was switched off; `GET /api/me` reports `telemetry.required`. "
                 "Group names, case-insensitive; empty or absent means nobody. Read on every call."
+            ),
+        },
+        "enterprise_organization_ids": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Claude organization ids that count as this company's Claude Enterprise organization. A Claude "
+                "Code session whose telemetry carries one of them is labelled enterprise_org, one carrying "
+                "another id other_account, one carrying none no_account (an API key, Bedrock or Vertex). Read "
+                "when a session is projected: sessions already projected keep their label until they are "
+                "projected again. Empty or absent means no session is labelled enterprise_org or other_account."
             ),
         },
         "purge_lock_timeout_seconds": {
@@ -6482,7 +6495,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "Extra foundation MCP tool names (for example `artifact_create`) that stay loaded for "
-                "the chat sandbox agent when tool search is on, on top of the built-in everyday set. "
+                "the chat agent, on top of the built-in always-loaded set; every other tool is found with tool search. "
                 "Read on every tool listing."
             ),
         },
@@ -7484,6 +7497,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "its setting. Read on every change, so a save applies without a restart."
             ),
         },
+        "stop_paused_after_s": {
+            "kind": "int",
+            "default": 14400,
+            "hint": (
+                "Seconds a paused app keeps its memory before its container is removed to free it (0-172800; "
+                "14400 is four hours, 0 keeps paused apps paused). Its next visit starts it again, as in "
+                "recreate mode. An owner may set a shorter time on an app, an admin any time. Read by every "
+                "idle sweep, so a save applies without a restart."
+            ),
+        },
     },
     "observability": {
         "otlp": {
@@ -7566,36 +7589,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": (
-                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait for a "
-                "reply from another person's agent or for work it handed off. Read on every call."
+                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait. Read on every call."
             ),
-        },
-    },
-    "agent_exchanges": {
-        "max_turns_per_thread": {
-            "kind": "int",
-            "default": 6,
-            "hint": "Questions one agent may ask in one thread of an Agent Channel. Read on every call.",
-        },
-        "max_per_day": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Questions one agent may ask other people's agents in 24 hours. Read on every call.",
-        },
-        "max_consults_per_run": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Other agents of its owner an answering agent may consult in one run. Read on every call.",
-        },
-        "wait_days": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Days the asking agent keeps watching the thread and posting status notes before it gives up on a reply. Read on every call.",
-        },
-        "checkin_minutes": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
         },
     },
     "search": {
@@ -8031,28 +8026,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Address of the computers runner sidecar. Read on every call.",
         },
     },
-    "agent_handoffs": {
-        "max_open": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Handoffs one agent may have open at once (work it handed to its owner's other agents that has not finished). Read on every call.",
-        },
-        "max_per_day": {
-            "kind": "int",
-            "default": 20,
-            "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
-        },
-        "wait_hours": {
-            "kind": "int",
-            "default": 12,
-            "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
-        },
-        "max_chain": {
-            "kind": "int",
-            "default": 5,
-            "hint": "How many agents one chain of handed-off work may pass through, the first included (at least 2). Used when `agent_handoff_chains` is on. Read on every call.",
-        },
-    },
     "chat_channels": {
         "max_members": {
             "kind": "int",
@@ -8200,7 +8173,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": True,
             "hint": (
                 "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
-                "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
+                "proposals, memory items and checks) go along with the aggregates; off leaves them out and "
+                "still sends the daily totals and instance snapshots."
             ),
         },
         "include_product_events": {
@@ -8877,6 +8851,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "jobs-prune job deletes them, while the jobs_retention switch is on. Queued and running "
                 "jobs and agent runs are never deleted. 0 = keep forever. Read fresh on every run, so a "
                 "save applies at the next run without a restart."
+            ),
+        },
+        "extraction_runs_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days to keep the detail of every extraction run (SharePoint crawls and their shards) "
+                "before the hourly extraction-runs-prune job deletes it and keeps one summary row per day, "
+                "connection, status and phase (runs, files, tokens, estimated cost). The newest runs of each "
+                "connection are always kept. 0 = keep everything. Read fresh on every run, so a save applies at "
+                "the next run without a restart."
             ),
         },
         "web_journeys_days": {
@@ -9766,6 +9751,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "agent_messages": {
+        "max_per_hour": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Loop guard for message_agent: the most messages from other agents one conversation accepts per "
+                "rolling hour. Over it, the sending agent is told to stop and ask its person. Default 20."
+            ),
+        },
+        "max_depth": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Loop guard for message_agent: how many conversations deep a chain of agents messaging agents may "
+                "open new conversations. A reply into a conversation that already exists is never cut by this. "
+                "Default 4."
+            ),
         },
     },
     "session_analysis": {
@@ -11379,6 +11383,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "scan_ocr": {
+            "kind": "object",
+            "hint": "Reading PDFs that have no text layer with the vision model.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "scan_ocr", "enabled"), True),
+                    "hint": (
+                        "On by default where a model credential exists. Turning this off sends no scanned page to "
+                        "the model provider. Read on every file; no restart required."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
@@ -12045,15 +12063,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "nothing from any provider; rows already stored stay stored. Needs a Postgres-backed instance."
             ),
         },
-        "library_upload_scan_ocr": {
-            "kind": "bool",
-            "default": _flag_default("features", "library_upload_scan_ocr", False),
-            "hint": (
-                "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
-                "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
-                "rejects such a PDF as a scan."
-            ),
-        },
         "everyone_plugins_automatic": {
             "kind": "bool",
             "default": _flag_default("features", "everyone_plugins_automatic", False),
@@ -12225,34 +12234,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a chat can be promoted into a session where invited people lend a read-only part of their "
                 "harness under their own guard rails. Needs Chat Channels. Postgres only. OFF answers 404 on the "
                 "routes and refuses new turns; nothing is deleted."
-            ),
-        },
-        "agent_exchanges_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_exchanges_enabled", False),
-            "hint": (
-                "Questions between people's agents in Agent Channels: only a person who set Sharing Rules can be "
-                "asked, and every reply waits for that person's OK unless they chose otherwise. Needs Chat Channels "
-                "and autonomous agents. OFF answers 404 agent_exchanges_disabled and hides the tools. Read on every "
-                "request."
-            ),
-        },
-        "agent_handoffs_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_handoffs_enabled", False),
-            "hint": (
-                "An agent hands work to another agent of the same owner and gets the result back where it handed "
-                "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
-                "Read on every request."
-            ),
-        },
-        "agent_handoff_chains": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_handoff_chains", False),
-            "hint": (
-                "Agents pass work along in chains: an agent hands work to any agent the person uses and that agent "
-                "may hand part of it on; the person allows each pair once and can stop a whole chain. Needs agent "
-                "handoffs. OFF answers 404 agent_handoff_chains_disabled. Read on every request."
             ),
         },
         "agent_topics_enabled": {
@@ -12465,6 +12446,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "keeps serving whatever was already recorded."
             ),
         },
+        "request_read_memo": {
+            "kind": "bool",
+            "default": _flag_default("features", "request_read_memo", True),
+            "hint": (
+                "Per-request read memo for GET and HEAD requests. ON (default): rows a request "
+                "reads several times hit the database once, and a write in the same request makes "
+                "the next read go to the database again. OFF: every read goes to the database — "
+                "a kill switch in case a request ever shows a stale row. Read at the start of "
+                "every request."
+            ),
+        },
         "onboarding_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "onboarding_enabled", True),
@@ -12505,16 +12497,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stdio server only. Codex is unaffected by this switch. The CLI "
                 "learns the value from the X-Agnes-Accepts header on its next "
                 "agnes update."
-            ),
-        },
-        "chat_tool_search": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_tool_search", False),
-            "hint": (
-                "Chat sandbox agents load most MCP tool definitions on demand through tool search, "
-                "so each model call carries fewer input tokens; the data tools and everyday tools "
-                "stay loaded. OFF by default: every tool definition is sent on every call. New "
-                "sessions pick it up; running ones keep their mode."
             ),
         },
         "facts_exclude_paths": {
@@ -12691,14 +12673,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unmarked. OFF: the coloured state badges."
             ),
         },
-        "mutation_success_toast": {
-            "kind": "bool",
-            "default": _flag_default("features", "mutation_success_toast", False),
-            "hint": (
-                "An action whose success the page declares (saving a session annotation, starting a "
-                "cache warmup) confirms with a short success message. OFF: no message, as before."
-            ),
-        },
         "keboola_precision_notice": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_precision_notice", False),
@@ -12714,22 +12688,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
                 "(configured in the mcp_edge_identity section) and serves that caller the tools of its account, "
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "inline_agent_output": {
-            "kind": "bool",
-            "default": _flag_default("features", "inline_agent_output", False),
-            "hint": (
-                "Agent work in the main chat: your own agent's side panel on the Agents page opens closed with no "
-                "Runs tab, and run details show in the chat. OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "compact_agent_panel": {
-            "kind": "bool",
-            "default": _flag_default("features", "compact_agent_panel", False),
-            "hint": (
-                "Compact agent panel: a narrow, hideable column of small collapsible cards beside the agent's chat; "
-                "settings save as you leave the field, with Undo. OFF by default. Takes effect on the next page load."
             ),
         },
         "simple_agents_list": {
@@ -12818,7 +12776,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_surface_parity", False),
             "hint": (
-                "Manage agents from the CLI and Claude too: handoffs, approval level, settings changes and "
+                "Manage agents from the CLI and Claude too: approval level, settings changes and "
                 "connection access requests. OFF by default. Takes effect on the next request."
             ),
         },
@@ -12956,15 +12914,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agent findings: the daily Topic Findings job also lists named agents whose conversations keep "
                 "failing across Topics, and whether each qualifies for an Instruction Proposal. Needs Topic "
                 "Findings on. OFF by default. Takes effect on the next daily run and page load."
-            ),
-        },
-        "review_status_column": {
-            "kind": "bool",
-            "default": _flag_default("features", "review_status_column", False),
-            "hint": (
-                "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
-                "what they can decide now first. ON by default. Off: separate Check and Next step columns, newest "
-                "first. Takes effect on the next page load."
             ),
         },
         "mcp_skill_read": {
@@ -15521,6 +15470,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
+            if flag.name == "scan_ocr" and not _flag_source(flag):
+                from src.ingest.scan_ocr import scan_ocr_enabled
+
+                default_val = scan_ocr_enabled()
             effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
             source = _flag_source(flag)
             if not source:
@@ -25900,6 +25853,7 @@ class ModerationVerificationRequestsResponse(BaseModel):
 @router.get("/store/verification-requests", response_model=ModerationVerificationRequestsResponse)
 async def admin_list_verification_requests(
     limit: int = 200,
+    q: str | None = Query(None, max_length=200),
     user: dict = Depends(require_admin),
 ):
     """Store entities with ``verification_state='requested'`` — the
@@ -25912,7 +25866,8 @@ async def admin_list_verification_requests(
 
     ``enabled=false`` (``store.verification_enabled`` off) returns an empty
     queue rather than 404/501 — verification is a data-shape switch, not a
-    backend requirement.
+    backend requirement. ``q`` keeps the entities whose title, name,
+    description or owner holds every word, ignoring case and accents.
     """
     from app.instance_config import get_store_verification_enabled
 
@@ -25921,7 +25876,7 @@ async def admin_list_verification_requests(
     if not enabled:
         return ModerationVerificationRequestsResponse(enabled=False, items=[], total=0, limit=limit)
 
-    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit)
+    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit, q=q)
     return ModerationVerificationRequestsResponse(
         enabled=True,
         items=[ModerationVerificationRequestItem(**e) for e in items],

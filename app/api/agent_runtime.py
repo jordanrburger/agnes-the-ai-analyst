@@ -3314,7 +3314,7 @@ async def list_agent_session_files(
     and (agent-PAT caller) a session of a different agent. Exempt from audit
     (`exempt:self`) like the job listing: filenames and sizes only.
 
-    Files of sessions this one delegated to (`delegate_to_agent`) are listed
+    Files of sessions opened from this one in another agent are listed
     too, each entry carrying the `session_id` it lives in; download or link
     such a file with that id. An entry of the session itself has no
     `session_id`. Delegated sessions are discoverable on the Postgres backend

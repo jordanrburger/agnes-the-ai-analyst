@@ -221,7 +221,9 @@ describe('Agents → Requests tab', () => {
 
   it('reports a failed load instead of the empty state', async () => {
     mount({ 'GET /api/admin/agents': () => json({ detail: 'database is down' }, 500) })
-    expect(await screen.findByText(/Failed to load: database is down/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Couldn't load the share requests\. Database is down/),
+    ).toBeInTheDocument()
     expect(screen.queryByText('Nothing is waiting for you.')).toBeNull()
   })
 

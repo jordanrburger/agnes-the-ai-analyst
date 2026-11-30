@@ -525,6 +525,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Salesforce org (an External Client App) or Snowflake account (a security
   integration) and enter it on the source page.
 
+  When a chat needs a service whose source takes a personal token, its card
+  asks the person for one. If you are an admin and the service can sign
+  people in with their own account (OAuth), the card also tells you so, with
+  **Set up sign-in**. The button opens the source to change, or another
+  source at the same address that already signs in with OAuth but still
+  needs its **Member Access**. People who are not admins, and admins who
+  paused Admin mode, don't see this.
+
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
   latest real call to it got through, how long ago that was, and the last
@@ -854,7 +862,11 @@ the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
 holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
-minute. You can restart only the workers that run one lane: `heavy` (data
+minute. When several processes run the same part, such as API replicas,
+they restart one at a time: the next one waits until the previous one
+is ready again, so the others keep answering and a restart of ten replicas
+takes about ten minutes. If a process is not back within five minutes, the
+next one restarts anyway. You can restart only the workers that run one lane: `heavy` (data
 syncs), `light` (scheduled maintenance), `agent` (background agent
 responses) or `extraction` (document extraction). On an instance that runs
 everything in one process, restarting
@@ -1695,9 +1707,14 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
   Tokens, cost and prompts are the ones each person sees on their own
   Activity page, counted on the day they happened (on an instance that keeps
-  its state in DuckDB, on the day the session started); sessions and hours
-  count sessions that started in the window. The trend charts count prompts
+  its state in DuckDB, on the day the session started), plus any of their
+  sessions recorded under their username without an account, which carry no
+  cost; sessions and hours count sessions that started in the window. The trend charts count prompts
   and tokens the same way, and everything else by the day a session started.
+  For a range of up to 92 days, `agnes admin telemetry adoption-usage --since
+  YYYY-MM-DD --until YYYY-MM-DD` lists every person's tokens, prompts,
+  sessions and cost counted the same way (`--by day` for one row per person
+  and day).
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1998,9 +2015,9 @@ is off nothing is measured. It needs a Postgres-backed instance.
   each Topic and why. `agnes admin memory proposals list --target skill`
   lists the drafts.
 
-### Hide weak search results
+### Weak search results
 
-By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.5 with the bge-m3 model and 0.58 with bge-small). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+Search returns only results that match the question; a question with no match in your documents returns an empty result with the usual hint. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.5 with the bge-m3 model and 0.58 with bge-small). A passage that has no stored vector yet (ingested before semantic search was on, or still waiting for the re-embedding after a model change) is kept when it contains any of the query's content words, the same rule as on an instance without semantic search. Question words such as "what" or "the" do not count as a match, and each result shows its own score. Offline search on a laptop (`agnes search --local`) does not apply this floor and keeps returning every candidate. Both values are under [Instance settings](/admin/server-config) (Knowledge & memory). Lower them if people miss documents they expect; raise them if unrelated results still show up. Raising them does not affect passages without a stored vector; once re-embedded, those follow both values like every other passage. Changes apply on the next search.
 
 ### Memory search without embeddings
 

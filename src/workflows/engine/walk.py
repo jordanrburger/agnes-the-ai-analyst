@@ -69,6 +69,7 @@ from src.workflows.errors import (
 )
 from src.workflows.expressions import references_in
 from src.workflows.fence import LeaseLost
+from src.workflows.task_parts import task_parts
 
 if TYPE_CHECKING:
     from src.workflows.engine.coordinator import Coordinator, RunInfo
@@ -513,6 +514,8 @@ class Walk:
             resolved = {"task": task, "input": resolve(body.get("input") or {}, scope, expansion)}
         except EvaluationError as exc:
             return self.fail_step(sr, str(exc))
+        if kind == "human":
+            resolved["task_parts"] = task_parts(body.get("task"), scope)
         if task_values is not None:
             resolved["task_values"] = task_values
             resolved["human_sources"] = sorted(

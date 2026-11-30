@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0682_agent_schedule_home_chat"
+  ],
+  "stamp": "0683_chat_message_reactions"
+}

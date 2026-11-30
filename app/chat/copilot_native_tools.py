@@ -5,18 +5,9 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-DELEGATION_SERVER = "agnes-delegation"
 WALLET_SERVER = "agnes-wallet"
-SERVERS = frozenset({DELEGATION_SERVER, WALLET_SERVER})
+SERVERS = frozenset({WALLET_SERVER})
 PREFIXES = tuple(f"{server}-" for server in sorted(SERVERS))
-_DELEGATE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "agent_slug": {"type": "string", "description": "The name, slug or id of the agent to delegate to"},
-        "message": {"type": "string", "description": "The request the delegate answers"},
-    },
-    "required": ["agent_slug", "message"],
-}
 
 
 def _current(bridge: Any, invocation: Any, canonical: str) -> None:
@@ -38,12 +29,6 @@ def _current(bridge: Any, invocation: Any, canonical: str) -> None:
         raise RuntimeError("The tool invocation is no longer authorized")
 
 
-async def _delegate(args: dict) -> dict:
-    from app.chat import runner
-
-    return await runner._call_delegation_endpoint(str(args.get("agent_slug", "")), str(args.get("message", "")))
-
-
 async def _wallet_status(args: dict) -> dict:
     from app.chat import runner
 
@@ -54,7 +39,6 @@ def specs() -> list[tuple[str, str, str, dict, Callable[[dict], Awaitable[dict]]
     from app.chat import runner
 
     return [
-        (DELEGATION_SERVER, "delegate_to_agent", runner._DELEGATE_TO_AGENT_DESCRIPTION, _DELEGATE_SCHEMA, _delegate),
         (WALLET_SERVER, "paid_fetch", runner._PAID_FETCH_DESCRIPTION, runner._PAID_FETCH_SCHEMA, runner._paid_fetch),
         (
             WALLET_SERVER,

@@ -141,16 +141,13 @@ export function channelsFlat(groups: ChannelGroup[]) {
   )
 }
 
-export const AGENT_CHANNEL_LINE = 'Your agents ask each other'
-
 export function channelLabel(channel: Channel, agentName: string): string {
   if (channel.sealed) return `${channel.name}, history hidden`
   const parts = [channel.name]
-  if (channel.agent_channel) parts.push(AGENT_CHANNEL_LINE)
-  else if (agentName) parts.push(`with ${agentName}`)
-  if (channel.blocked && !channel.agent_channel) parts.push('agent paused')
+  if (agentName) parts.push(`with ${agentName}`)
+  if (channel.blocked) parts.push('agent paused')
   if (channel.mentioned) parts.push('you were mentioned')
-  else if (channel.unread > 0 && !channel.agent_channel) parts.push('unread messages')
+  else if (channel.unread > 0) parts.push('unread messages')
   return parts.join(', ')
 }
 

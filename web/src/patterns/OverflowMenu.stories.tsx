@@ -1,3 +1,4 @@
+import { DropdownMenu } from './DropdownMenu'
 import { RepeatIcon, SparklesIcon, SplitIcon, UserIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
@@ -218,6 +219,25 @@ export const FindInASubmenu: Story = {
           },
         ],
       },
+    ],
+  },
+}
+
+export const WithHeader: Story = {
+  args: {
+    label: 'More actions',
+    header: (
+      <DropdownMenu.Group aria-label="React" className="tw:flex tw:items-center tw:gap-0.5">
+        {['❤️', '👍', '👎'].map((emoji) => (
+          <DropdownMenu.Item key={emoji} aria-label={`React with ${emoji}`} onSelect={fn()}>
+            {emoji}
+          </DropdownMenu.Item>
+        ))}
+      </DropdownMenu.Group>
+    ),
+    items: [
+      { label: 'Reply', onSelect: fn() },
+      { label: 'Copy', onSelect: fn() },
     ],
   },
 }

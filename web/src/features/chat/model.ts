@@ -7,7 +7,6 @@ export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
-export type AgentHandoff = components['schemas']['AgentHandoffCard']
 export type ConversationArtifact = components['schemas']['ConversationArtifact']
 export type MessageSources = components['schemas']['MessageSources']
 export type SourceClaim = components['schemas']['SourceClaim']
@@ -154,6 +153,7 @@ export interface ChatMessage {
   parts: MessagePart[]
   createdAt?: string
   senderEmail?: string
+  senderAgent?: { id: string; name: string }
   clientMsgId?: string
   producerRunId?: string
   attachedArtifacts?: readonly string[]
@@ -167,7 +167,6 @@ export interface ChatMessage {
   steering?: SteeringOutcome
   streaming?: boolean
   agentQuestion?: AgentQuestion
-  agentHandoff?: AgentHandoff
   standing?: readonly StoredStanding[]
   files?: readonly components['schemas']['MessageFile'][]
   sources?: MessageSources

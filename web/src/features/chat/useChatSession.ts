@@ -1476,6 +1476,9 @@ export const useChatSession = ({
         ...(context.run ? { runId: context.run.runId } : {}),
         ...(context.about ? { about: context.about.about } : {}),
         ...(copy ? { workingCopy: copy } : {}),
+        ...(context.reply
+          ? { replyTo: { turnId: context.reply.turnId, text: context.reply.text } }
+          : {}),
       })
     },
     [stream, handleAccess, notice, ensureChat, uploads],
@@ -1501,7 +1504,11 @@ export const useChatSession = ({
           text: body,
           at: new Date().toISOString(),
           artifacts: extras.artifacts.map(artifactLabel),
-          ...(context.selection ? { quote: quoteOf(context.selection) } : {}),
+          ...(context.reply
+            ? { quote: context.reply.text }
+            : context.selection
+              ? { quote: quoteOf(context.selection) }
+              : {}),
           ...(context.about ? { about: context.about.about } : {}),
         })
         deliver(clientMsgId, body, extras, context).catch(() => {})

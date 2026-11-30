@@ -203,6 +203,8 @@ export const READINESS_RED: WorkflowReadiness = {
       {
         acknowledgement_id: 'ack-1',
         pair_ids: ['pair-1', 'pair-2'],
+        destination: { kind: 'slack_channel', value: '#support-alerts' },
+        sources: [{ kind: 'linear_project', value: 'SUP', label: 'Support Desk' }],
         text: 'Support Desk comments reach #support-alerts',
       },
     ],

@@ -21,6 +21,13 @@ function reservedName(info: Info): string {
     : 'That name is reserved by the platform. Pick another name.'
 }
 
+function sentence(value: unknown): string {
+  const text = typeof value === 'string' ? value.replace(/^Value error, /, '').trim() : ''
+  if (!text) return ''
+  const capitalized = text.charAt(0).toUpperCase() + text.slice(1)
+  return /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`
+}
+
 function joined(value: unknown): string {
   return Array.isArray(value) ? value.join(', ') : ''
 }
@@ -188,6 +195,12 @@ const MESSAGES: Record<string, Message> = {
       : 'That idle time is longer than owners can set. Ask an admin to set it.'
   },
   admin_required_for_pause: 'Only an admin can set pause mode. Ask an admin to do it.',
+  stop_paused_after_above_limit: (info) => {
+    const limit = idleLimit(Number(info.stop_paused_after_s))
+    return limit
+      ? `Choose ${limit} or less, or ask an admin to keep the app's memory longer.`
+      : "Only an admin can keep a paused app's memory that long. Ask an admin to set it."
+  },
   invalid_env_name: `Variable names ${NAME_RULES}.`,
   reserved_env_name: reservedName,
   env_value_too_large: 'That value is too long. A variable value can be at most 2 KiB.',
@@ -316,6 +329,15 @@ const MESSAGES: Record<string, Message> = {
     'This capability has changed meanwhile. Reload the page to see what is current.',
   capability_evidence_not_found: 'This question is no longer open.',
   capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
+  invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
+  vault_key_invalid:
+    'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',
+  too_large: (info) =>
+    [sentence(info.message), sentence(info.hint)].filter(Boolean).join(' ') ||
+    'That is too large for the server to accept.',
+  invalid_secret: 'Use a signing secret of 16 to 512 characters.',
+  secret_not_allowed:
+    'Only GitHub, Linear and Jira signatures use your own secret. Pick one of them or let Agnes make the secret.',
   capability_evidence_choice_invalid:
     'That capability can no longer be picked. Pick another one, or answer Yes without one.',
 }
@@ -353,6 +375,11 @@ export function apiErrorCode(error: unknown): string | undefined {
   return inspect(error).code
 }
 
+function refusalCode(error: unknown): string | undefined {
+  const { code, info } = inspect(error)
+  return code ?? (typeof info.code === 'string' ? info.code : undefined)
+}
+
 export function statusMessage(status: number): string {
   if (status === 401) return 'Your session has expired. Sign in again and retry.'
   if (status === 403) return 'You do not have permission to do that. Ask the owner or an admin.'
@@ -380,10 +407,7 @@ export function validationMessage(source: unknown): string | undefined {
   const msg =
     first && typeof first === 'object' ? (first as { msg?: unknown }).msg : refusedTitleHint(detail)
   if (typeof msg !== 'string') return undefined
-  const text = msg.replace(/^Value error, /, '').trim()
-  if (!text) return undefined
-  const sentence = text.charAt(0).toUpperCase() + text.slice(1)
-  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`
+  return sentence(msg) || undefined
 }
 
 export function humanError(error: unknown): string {
@@ -393,7 +417,7 @@ export function humanError(error: unknown): string {
     return CODE_SHAPE.test(error.message) ? `Something went wrong. ${RELOAD}` : error.message
   }
   const { code, info, text } = inspect(error)
-  const named = code ?? (typeof info.code === 'string' ? info.code : undefined)
+  const named = refusalCode(error)
   if (named) {
     const known = MESSAGES[named]
     if (known) return typeof known === 'function' ? known(info) : known
@@ -408,6 +432,22 @@ export function humanError(error: unknown): string {
   return statusMessage(error.status)
 }
 
+const RELOAD_SUFFIX = ` ${RELOAD}`
+
+export function loadFailureReason(error: unknown): string {
+  const text = humanError(error)
+  const reason = text.endsWith(RELOAD_SUFFIX) ? text.slice(0, -RELOAD_SUFFIX.length) : text
+  return reason.charAt(0).toUpperCase() + reason.slice(1)
+}
+
+export function isNotFoundError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
+}
+
+export function isForbiddenError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403
+}
+
 export interface PlacedErrors {
   at: (field: string) => string | undefined
   rest: string | undefined
@@ -419,7 +459,7 @@ export function placeErrors(
 ): PlacedErrors {
   if (!error) return { at: () => undefined, rest: undefined }
   const listed = error instanceof ApiError ? error.fieldErrors : []
-  const code = apiErrorCode(error)
+  const code = refusalCode(error)
   const coded = Object.keys(fields).find(
     (field) => code !== undefined && fields[field]?.includes(code),
   )

@@ -195,7 +195,8 @@ are typing):
   reporting turned on — see
   [Reporting a problem](/documentation/reporting-a-problem).
 - **How {{ brand }} works** and [Documentation](/documentation) — this
-  getting-started guide and the rest of the user guide.
+  getting-started guide and the rest of the user guide. Type in its search box
+  to find a page; results appear as you type.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
   you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and

@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { lastCheckView } from '../../features/mcp-sources/status'
+import type { MCPSource } from '../../features/mcp-sources/types'
 import { toastShown } from '../../test-toasts'
 
 // Rendered at its real route so the recomposed page — hooks plus one
@@ -114,13 +116,13 @@ describe('MCPSourcesPage', () => {
     expect(screen.getByText('my-mcp-server --flag')).toBeInTheDocument()
     expect(screen.getByText('https://mcp.example.com')).toBeInTheDocument()
     expect(screen.getByText('3')).toHaveClass('tool-count')
-    expect(within(rowOf('Local tools')).getByText('Ready')).toBeInTheDocument()
+    expect(within(rowOf('Local tools')).queryByText('Ready')).toBeNull()
     expect(within(rowOf('Remote API')).getByText('Disabled')).toBeInTheDocument()
     expect(screen.getByText('vault')).toHaveClass('secret-pill')
   })
 
   it.each([
-    ['an enabled source with tools', {}, 'Ready'],
+    ['an enabled source with tools', {}, null],
     [
       'an enabled source with no tools and no auth',
       { tool_count: 0, enabled_tool_count: 0 },
@@ -144,7 +146,7 @@ describe('MCPSourcesPage', () => {
     [
       'a bearer source whose token comes from the environment',
       { auth_method: 'bearer', has_vault_secret: false, has_credential: true },
-      'Ready',
+      null,
     ],
     [
       'an OAuth source nobody has connected',
@@ -160,10 +162,22 @@ describe('MCPSourcesPage', () => {
   ])('derives the status label for %s', async (_name, patch, label) => {
     mount({ 'GET /api/admin/mcp-sources': () => json([{ ...STDIO_SOURCE, ...patch }]) })
     await screen.findByText('Local tools')
-    expect(within(rowOf('Local tools')).getByText(label)).toBeInTheDocument()
+    const row = rowOf('Local tools')
+    if (label === null) expect(within(row).queryByText('Ready')).toBeNull()
+    else expect(within(row).getByText(label)).toBeInTheDocument()
   })
 
   it('renders the last check and creator columns', async () => {
+    const DOCS_SEARCH = {
+      ...STDIO_SOURCE,
+      id: 's3',
+      name: 'Docs search',
+      last_check: {
+        available: true,
+        checked_at: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
+        outcome: 'reachable',
+      },
+    }
     mount({
       'GET /api/admin/mcp-sources': () =>
         json([
@@ -191,6 +205,7 @@ describe('MCPSourcesPage', () => {
             },
           },
           { ...HTTP_SOURCE, last_check: { available: false }, created_by: null },
+          DOCS_SEARCH,
         ]),
     })
     await screen.findByText('Local tools')
@@ -203,6 +218,11 @@ describe('MCPSourcesPage', () => {
     const remote = within(rowOf('Remote API'))
     expect(remote.getByText('Unavailable')).toBeInTheDocument()
     expect(remote.getByText('unknown')).toBeInTheDocument()
+    expect(
+      within(rowOf('Docs search')).getByText(
+        lastCheckView(DOCS_SEARCH as unknown as MCPSource).text,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('flags a source that shares its endpoint and says so above the table', async () => {

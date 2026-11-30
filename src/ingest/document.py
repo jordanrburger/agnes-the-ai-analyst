@@ -24,7 +24,7 @@ def extract_document(doc: SourceDocument) -> ExtractResult:
         return extract_text_content(doc.text, doc.file_type, doc.name, image_count=doc.image_count)
     if doc.path is None:
         raise UnsupportedDocument("the document has neither text nor a file")
-    return extract_text(doc.path, doc.file_type)
+    return extract_text(doc.path, doc.file_type, name=doc.name)
 
 
 def embed_chunks(chunks: Sequence[Chunk], before_slice: Callable[[], object] | None = None) -> list[list[float]] | None:

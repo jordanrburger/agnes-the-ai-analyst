@@ -1069,6 +1069,10 @@ class ConnectorAnswered(BaseModel):
     comment_id: str | None = None
     verdict: str
     replayed: bool = False
+    responder: dict[str, Any] | None = Field(
+        default=None,
+        description="The responder an `escalate` answer routed the report to, as on the feed; null with `solved` or when it cannot be read.",
+    )
 
 
 def _unknown_answer_thread() -> HTTPException:
@@ -1147,6 +1151,7 @@ async def answer_connector_report(
             raise _message_id_taken() from None
         raise
     done = await run_in_threadpool(repo.get, issue_id)
+    routed_id, routed_kind = answered.pop("routed_to") or (None, None)
     if not answered["replayed"]:
         log_safe(
             user_id=connector["service_account_id"],
@@ -1155,7 +1160,13 @@ async def answer_connector_report(
             params={"connector_id": connector["id"], "verdict": payload.verdict, "has_body": body is not None},
         )
         _notify_answer(background, done, answered)
-    return ConnectorAnswered(report=_report_ref(done, base_url), **answered)
+    responders = Responders(people=bool(connector["shares_people"]))
+    try:
+        responder = await run_in_threadpool(responders.view, routed_id, routed_kind, done)
+    except Exception:
+        logger.warning("issue %s: could not name the responder an answer routed to", issue_id, exc_info=True)
+        responder = None
+    return ConnectorAnswered(report=_report_ref(done, base_url), responder=responder, **answered)
 
 
 def _notify_answer(background: BackgroundTasks, report: dict[str, Any], answered: dict[str, Any]) -> None:
@@ -1262,6 +1273,9 @@ async def add_connector_followup(
         resource=issue_id,
         params={"connector_id": connector["id"], "comment_id": added["comment_id"]},
     )
+    from app.services.support_sender import deliver_comment_by_id
+
+    background.add_task(deliver_comment_by_id, added["comment_id"])
     background.add_task(_notify_followup, repo, issue_id, added["comment_id"])
     return ConnectorFollowupAdded(**added)
 

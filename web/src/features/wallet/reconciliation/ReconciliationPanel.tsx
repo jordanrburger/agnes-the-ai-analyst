@@ -1,7 +1,7 @@
 import { AppLink } from '../../../patterns/AppLink'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { StateView } from '../../../patterns'
+import { LoadFailed, StateView } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import {
   reconciliationApi,
@@ -9,7 +9,7 @@ import {
   type LedgerKind,
   type PeriodBounds,
 } from '../api/reconciliation'
-import { errorText, isNotFound } from '../format'
+import { isNotFound } from '../format'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { DateBridge } from './DateBridge'
 import { LedgerSection } from './LedgerSection'
@@ -47,10 +47,7 @@ export function ReconciliationPanel({ period, kind, onPeriod, onKind }: Reconcil
     ) : isNotFound(report.error) ? (
       <StateView state="empty" message="No Agent Wallet is provisioned on this instance." />
     ) : (
-      <StateView
-        state="failed"
-        message={'Failed to load the reconciliation: ' + errorText(report.error)}
-      />
+      <LoadFailed what="the reconciliation" query={report} />
     )
     return (
       <div className="tw:flex tw:flex-col tw:gap-4">

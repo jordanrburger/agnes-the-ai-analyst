@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { chatColumn, ConfirmAction, Note } from '../../patterns'
 import { agentSchedulesApi } from '../agent-schedules/api'
@@ -14,11 +14,13 @@ function Problems({
   admin,
   host,
   agent,
+  onCovered,
 }: {
   api: ApiClient
   admin: boolean
   host: AgentConversationHost
   agent: AgentIndexRow
+  onCovered?: (runs: ReadonlySet<string>) => void
 }) {
   const client = useMemo(() => agentsListApi(api), [api])
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
@@ -28,7 +30,7 @@ function Problems({
   const changed = () => host.onSchedulesChanged(agent.id)
   const runNow = useRunNow(scheduleClient, agent.slug ?? '', changed)
   const stop = useStopRun(client, changed)
-  const { items } = useAgentProblems({
+  const { items, covered } = useAgentProblems({
     agent,
     schedules,
     isAdmin: admin,
@@ -45,6 +47,11 @@ function Problems({
     },
     onStop: setStopping,
   })
+  const coveredKey = [...covered].sort().join(',')
+  useEffect(() => {
+    onCovered?.(new Set(coveredKey ? coveredKey.split(',') : []))
+  }, [coveredKey, onCovered])
+  useEffect(() => () => onCovered?.(new Set()), [onCovered])
   if (items.length === 0) return null
   return (
     <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-2" style={chatColumn}>
@@ -67,9 +74,17 @@ function Problems({
   )
 }
 
-export function AgentProblemsNote({ api, admin }: { api: ApiClient; admin: boolean }) {
+export function AgentProblemsNote({
+  api,
+  admin,
+  onCovered,
+}: {
+  api: ApiClient
+  admin: boolean
+  onCovered?: (runs: ReadonlySet<string>) => void
+}) {
   const host = useAgentConversationHost()
   const agent = host?.agent ?? null
   if (!host || !agent || isRecipient(agent)) return null
-  return <Problems api={api} admin={admin} host={host} agent={agent} />
+  return <Problems api={api} admin={admin} host={host} agent={agent} onCovered={onCovered} />
 }

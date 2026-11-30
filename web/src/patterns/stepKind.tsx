@@ -65,7 +65,6 @@ const BY_TOOL: Readonly<Record<string, StepKind>> = {
   LS: 'files',
   Task: 'agents',
   Agent: 'agents',
-  delegate_to_agent: 'agents',
   Skill: 'skills',
   paid_fetch: 'wallet',
   WebSearch: 'web',
@@ -144,13 +143,7 @@ const AGNES_DATA_COMMAND = /^\s*agnes\s+(catalog|schema|describe|query|snapshot|
 
 const CHAINED = /&&|\|\||[;|]/
 
-const AGNES_SERVERS = new Set([
-  'agnes',
-  'agnes-wallet',
-  'agnes-foundation',
-  'agnes-delegation',
-  'host',
-])
+const AGNES_SERVERS = new Set(['agnes', 'agnes-wallet', 'agnes-foundation', 'host'])
 
 const isDataCommand = (command: string) =>
   AGNES_DATA_COMMAND.test(command) &&

@@ -2,7 +2,7 @@ import { retryWhileServerIsAway } from '../../api/queryClient'
 import { readBootstrap } from '../../bootstrap'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import {
   AppLink,
@@ -19,8 +19,9 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
-import { cardDetail, cardState, cardTitle } from './copy'
+import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
 import { returnParams } from './returnParams'
+import { markSignInStarted } from './signInReturn'
 
 const FAILED = 'That didn’t work. Try again.'
 
@@ -54,6 +55,27 @@ const adminModePaused = (): boolean => {
   }
 }
 
+const liveCardQuery = (card: ConnectionCard, client: ChatConnectionsClient) => ({
+  queryKey: connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`),
+  queryFn: () =>
+    client.card(
+      card.source_id ? { sourceId: card.source_id } : { service: card.name },
+      card.session_id,
+    ),
+  initialData: card,
+  initialDataUpdatedAt: 0,
+  retry: retryWhileServerIsAway,
+  refetchOnWindowFocus: 'always' as const,
+})
+
+export function useConnectionCardsLive(
+  cards: readonly ConnectionCard[],
+  client: ChatConnectionsClient,
+): boolean {
+  const states = useQueries({ queries: cards.map((card) => liveCardQuery(card, client)) })
+  return states.every((state) => state.dataUpdatedAt > 0 || state.isError || state.failureCount > 0)
+}
+
 export const ConnectionOfferCard = ({
   card,
   client,
@@ -63,16 +85,9 @@ export const ConnectionOfferCard = ({
 }) => {
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
-  const target = card.source_id ? { sourceId: card.source_id } : { service: card.name }
-  const key = connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`)
-  const live = useQuery({
-    queryKey: key,
-    queryFn: () => client.card(target, card.session_id),
-    initialData: card,
-    initialDataUpdatedAt: 0,
-    retry: retryWhileServerIsAway,
-    refetchOnWindowFocus: 'always',
-  })
+  const query = liveCardQuery(card, client)
+  const key = query.queryKey
+  const live = useQuery(query)
   const current = live.data
   const browserDecides =
     live.dataUpdatedAt === 0 &&
@@ -87,7 +102,13 @@ export const ConnectionOfferCard = ({
 
   const liveHref = useRef(card.href ?? '')
   liveHref.current = current.href ?? liveHref.current
-  const retry = useRef<() => void>(() => openConnect(liveHref.current))
+  const liveSourceId = useRef(card.source_id)
+  liveSourceId.current = current.source_id ?? liveSourceId.current
+  const startSignIn = () => {
+    markSignInStarted(card.session_id, liveSourceId.current)
+    openConnect(liveHref.current)
+  }
+  const retry = useRef<() => void>(startSignIn)
   const liveSource = current.source_id
   useEffect(() => {
     if (!liveSource || liveSource === card.source_id) return
@@ -146,12 +167,7 @@ export const ConnectionOfferCard = ({
 
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
-      <Button
-        variant="primary"
-        size="small"
-        disabled={busy}
-        onClick={() => openConnect(current.href ?? '')}
-      >
+      <Button variant="primary" size="small" disabled={busy} onClick={startSignIn}>
         Connect {current.name}
       </Button>
     ) : current.kind === 'connect' && current.href ? (
@@ -224,6 +240,14 @@ export const ConnectionOfferCard = ({
         <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
+      {current.kind === 'connect' && current.oauth_setup_href && live.dataUpdatedAt > 0 && (
+        <Note
+          tone="neutral"
+          actions={[{ label: 'Set up sign-in', href: current.oauth_setup_href, external: true }]}
+        >
+          {oauthHint(current)}
+        </Note>
+      )}
       {error && (
         <Note
           tone="neutral"

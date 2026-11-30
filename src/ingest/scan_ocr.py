@@ -9,15 +9,6 @@ This module is the second chance: render each page to a bitmap with
 engine the text route uses, and never PyMuPDF) and hand the bitmap to the
 vision model that Agnes already uses for image ingest.
 
-**It is off by default, and that is a COST decision, not a legacy one.** A
-transcribed page costs roughly a cent at the default Haiku-class model; a
-50-page scan is therefore ~$0.2-0.5 per document, and a crawl of a thousand
-scanned documents is a bill an operator must opt into with their eyes open.
-The switch is ``extraction.scan_ocr.enabled`` (default ``false``), documented
-next to the key in ``config/instance.yaml.example``. With it off, the
-converter's behaviour is byte-identical to what it was before this module
-existed — nothing is rendered, nothing is sent, no model is contacted.
-
 Design spec: ``docs/superpowers/specs/2026-08-27-fact-graph-over-collections-
 design.md`` §7.1 ("Scan transcription") and §9.1 (the scan route). The spec's
 offline fallback (tesseract) is deliberately NOT wired here: it is not in this
@@ -124,6 +115,7 @@ from typing import Any, Callable, Optional, Sequence
 # re-used here rather than restated. A module-level import is safe in this
 # direction — ``convert`` reaches back into this module only from inside
 # ``_convert_pdf``, so there is no cycle.
+from src.pdfium_lock import PDFIUM_LOCK
 from src.ingest.convert import ENGINE_OCR, PAGE_BREAK
 
 logger = logging.getLogger(__name__)
@@ -132,9 +124,6 @@ logger = logging.getLogger(__name__)
 #: A cheap vision-capable tier: this runs over every page of every scan.
 FALLBACK_MODEL = "claude-haiku-5-5"
 
-#: Pages transcribed per document unless ``extraction.scan_ocr.max_pages``
-#: says otherwise. 50 pages is ~$0.2-0.5 at the default model — a bounded,
-#: explainable per-document bill.
 DEFAULT_MAX_PAGES = 50
 
 #: Hard ceiling on the configured ``max_pages``. A typo (``5000``) or an
@@ -346,8 +335,7 @@ def load_settings() -> ScanOcrSettings:
     OCR off must not fail (or even warn) because of a stale model name it is
     never going to use.
     """
-    enabled = _config_value("extraction", "scan_ocr", "enabled", default=False) is True
-    if not enabled:
+    if not scan_ocr_enabled():
         return ScanOcrSettings(enabled=False)
 
     max_pages = _positive_int(
@@ -431,13 +419,25 @@ def _non_negative_float(value: Any) -> float:
     return parsed if parsed > 0 else 0.0
 
 
-def scan_ocr_enabled() -> bool:
-    """``extraction.scan_ocr.enabled`` — the cost gate, default ``False``.
+def scan_ocr_default() -> bool:
+    from src.anonymization_ner import llm_credential_present
 
-    Read on every call rather than cached: a crawl is long-lived and an
-    operator who turns this off mid-run means it.
-    """
-    return _config_value("extraction", "scan_ocr", "enabled", default=False) is True
+    return llm_credential_present("extraction", "scan_ocr", "provider")
+
+
+def scan_ocr_set_on() -> bool:
+    from app.instance_config import coerce_flag_value
+
+    return coerce_flag_value(_config_value("extraction", "scan_ocr", "enabled", default=None))
+
+
+def scan_ocr_enabled() -> bool:
+    configured = _config_value("extraction", "scan_ocr", "enabled", default=None)
+    if configured is None:
+        return scan_ocr_default()
+    from app.instance_config import coerce_flag_value
+
+    return coerce_flag_value(configured)
 
 
 # --------------------------------------------------------------------------
@@ -1301,21 +1301,23 @@ class ScanTranscriber:
     def _render_page(self, pdf: Any, index: int) -> tuple[bytes, str]:
         """One page → ``(image bytes, media type)``. Raises :class:`_PageFailed`."""
         page = None
-        try:
-            page = pdf[index]
-            bitmap = page.render(scale=render_scale_for(page, self.settings.render_scale))
-            return encode_page_image(bitmap.to_pil())
-        except _PageFailed:
-            raise
-        except Exception as exc:  # noqa: BLE001 — a page pdfium cannot draw
-            raise _PageFailed(f"page {index + 1} could not be rendered ({type(exc).__name__})") from exc
-        finally:
-            close = getattr(page, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:  # noqa: BLE001 — best-effort release
-                    logger.debug("scan OCR: page close failed", exc_info=True)
+        with PDFIUM_LOCK:
+            try:
+                page = pdf[index]
+                bitmap = page.render(scale=render_scale_for(page, self.settings.render_scale))
+                image = bitmap.to_pil().copy()
+            except _PageFailed:
+                raise
+            except Exception as exc:  # noqa: BLE001 — a page pdfium cannot draw
+                raise _PageFailed(f"page {index + 1} could not be rendered ({type(exc).__name__})") from exc
+            finally:
+                close = getattr(page, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 — best-effort release
+                        logger.debug("scan OCR: page close failed", exc_info=True)
+        return encode_page_image(image)
 
     # -- page scheduling ---------------------------------------------------
 
@@ -1441,9 +1443,13 @@ class ScanTranscriber:
     def _dispatch(self, pdf: Any, limit: int, begin: int = 0) -> list[str]:
         """Sequential vs. concurrent page transcription, the one branch every
         stage (full, preview, or stage-2 continuation) shares."""
+        from src.ingest.pdf_structure import neutralize_page_breaks
+
         if self.concurrency <= 1:
-            return self._transcribe_sequentially(pdf, limit, begin=begin)
-        return self._transcribe_concurrently(pdf, limit, self.concurrency, begin=begin)
+            chunks = self._transcribe_sequentially(pdf, limit, begin=begin)
+        else:
+            chunks = self._transcribe_concurrently(pdf, limit, self.concurrency, begin=begin)
+        return [neutralize_page_breaks(chunk) for chunk in chunks]
 
     def transcribe(self, path: Path | str) -> str:
         """Transcribe a scanned PDF; pages joined by the converter's PAGE_BREAK.
@@ -1488,12 +1494,14 @@ class ScanTranscriber:
         self._ensure_client()
 
         try:
-            pdf = pdfium.PdfDocument(str(path))
+            with PDFIUM_LOCK:
+                pdf = pdfium.PdfDocument(str(path))
         except Exception as exc:  # noqa: BLE001 — not a PDF, or unreadable
             raise ScanOcrUnavailable(f"could not open the PDF for transcription ({type(exc).__name__})") from exc
 
         try:
-            total = len(pdf)
+            with PDFIUM_LOCK:
+                total = len(pdf)
             # The cap bounds what is SUBMITTED, on both paths: a 500-page scan
             # never renders — let alone sends — its 51st page.
             limit = min(total, max(1, self.settings.max_pages))
@@ -1526,7 +1534,8 @@ class ScanTranscriber:
             close = getattr(pdf, "close", None)
             if callable(close):
                 try:
-                    close()
+                    with PDFIUM_LOCK:
+                        close()
                 except Exception:  # noqa: BLE001 — best-effort release
                     logger.debug("scan OCR: document close failed", exc_info=True)
 

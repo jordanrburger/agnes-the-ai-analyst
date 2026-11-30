@@ -25,7 +25,8 @@ which image, file or chart from the conversation to include.
 ## Following up
 
 [My reports](/me/issues) shows each report and its conversation, and
-**Discussed in** with a link when the report is also discussed in a chat tool. You
+**Discussed in** with a link when the report is also discussed in a chat tool.
+Search it by words from a report's title or message, or by its number (`#42`). You
 get a notification in your [Inbox](/inbox) when your report gets a reply, is
 resolved, waits for your reply or is closed to replies.
 

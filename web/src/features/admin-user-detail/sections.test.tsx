@@ -7,7 +7,9 @@ import {
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { BudgetBody, budgetActions, relatedViewsSection } from './sections'
+import { SETTLED_TONES } from '../../patterns/statusWords'
+import { BudgetBody, budgetActions, relatedViewsSection, tokenStatus } from './sections'
+import type { UserToken } from './types'
 import type { DailyBudget } from './types'
 
 function renderInRouter(body: ReactNode) {
@@ -53,5 +55,20 @@ describe('BudgetBody', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add extra budget' }))
     expect(onEdit).toHaveBeenCalledOnce()
     expect(budgetActions(props)).toBeUndefined()
+  })
+})
+
+describe('tokenStatus', () => {
+  const now = Date.parse('2026-11-30T00:00:00Z')
+  const token = (patch: Partial<UserToken>) =>
+    ({ revoked_at: null, expires_at: null, ...patch }) as UserToken
+  it('leaves an active token unmarked and marks a revoked or expired one', () => {
+    expect(SETTLED_TONES.has(tokenStatus(token({}), now).tone)).toBe(true)
+    expect(SETTLED_TONES.has(tokenStatus(token({ revoked_at: '2026-11-01' }), now).tone)).toBe(
+      false,
+    )
+    expect(SETTLED_TONES.has(tokenStatus(token({ expires_at: '2026-11-01' }), now).tone)).toBe(
+      false,
+    )
   })
 })

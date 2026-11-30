@@ -476,6 +476,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
 _DELETES = frozenset(
     {
         "jobs-prune",
+        "extraction-runs-prune",
         "product-events-prune",
         "collections-purge",
         "private-session-batch-purge",
@@ -588,6 +589,7 @@ _ROUTINE = frozenset(
         "conversation-export",
         "corporate-memory-improve",
         "corpus-chunks-embed",
+        "corpus-chunks-pages",
         "corpus-extraction",
         "corpus-extraction-shard",
         "data-app-jobs-due",

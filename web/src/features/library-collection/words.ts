@@ -28,10 +28,11 @@ export const statusWord = (status: string): string => {
 
 export const isFileStatus = (value: string): value is FileStatus => value in STATUS_LABEL
 
-export const isSingle = (page: CollectionPage): boolean => page.files_total_all === 1
+export const isSingle = (page: CollectionPage): boolean =>
+  !page.is_folder && page.files_total_all === 1
 
-export const noun = (page: CollectionPage): 'file' | 'collection' =>
-  isSingle(page) ? 'file' : 'collection'
+export const noun = (page: CollectionPage): 'file' | 'folder' | 'collection' =>
+  page.is_folder ? 'folder' : isSingle(page) ? 'file' : 'collection'
 
 export const pageTitle = (page: CollectionPage): string =>
   page.name || page.single_file?.filename || ''
@@ -163,14 +164,12 @@ export const sameNameTwice = (files: readonly File[]): string | undefined => {
 export const uploadPath = (folder: string, name: string): string =>
   folder ? `${folder}/${name}` : name
 
-const storedPath = (file: CollectionFile): string => (file.path ?? '').replace(/^\/+/, '')
-
 export const clashes = (
   files: readonly File[],
   folder: string,
   here: readonly CollectionFile[],
 ): { replaced: string[]; copies: string[] } => {
-  const paths = new Set(here.map(storedPath))
+  const paths = new Set(here.map((file) => file.path))
   const names = new Set(here.map((file) => file.filename))
   const replaced = files.filter((f) => paths.has(uploadPath(folder, f.name))).map((f) => f.name)
   const copies = files

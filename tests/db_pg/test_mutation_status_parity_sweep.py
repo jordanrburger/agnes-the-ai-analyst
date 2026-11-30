@@ -81,6 +81,12 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "PUT /api/v1/me/agent-exchange-policy": (
+        "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
+    "DELETE /api/v1/me/agent-exchange-policy": (
+        "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
     "POST /api/cant-answer-reports": (
         "cant_answer_reports_repo() is Postgres-only (0425_cant_answer_reports, A3 ratchet); the route is refused with the typed 501 on DuckDB, before the body is validated"
     ),

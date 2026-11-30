@@ -10,14 +10,8 @@
     "src/features/admin-server-config/connections/operations.tsx": {
       "label": 1
     },
-    "src/features/artifacts-filters/columns.tsx": {
-      "a": 1
-    },
     "src/features/certified-queries/CertifyForm.tsx": {
       "label": 1
-    },
-    "src/features/issues/attachmentPlaceholders.tsx": {
-      "a": 1
     },
     "src/features/knowledge-digests/columns.tsx": {
       "button": 2

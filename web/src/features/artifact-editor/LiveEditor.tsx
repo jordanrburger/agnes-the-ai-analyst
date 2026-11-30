@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useNavigate, useRouteContext } from '@tanstack/react-router'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VIEWER_KEYS, viewerApi } from '../artifact-viewer/api'
+import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { ShareButton } from '../artifact-viewer/bar'
 import type { ArtifactPanel } from './ArtifactPanels'
 import type { ApiClient } from '../../api/client'
@@ -1414,7 +1415,7 @@ export function LiveEditor({
       }
       leave()
     },
-    meta: { errorShownInline: true },
+    meta: { success: 'Unpublished changes discarded.', errorShownInline: true },
   })
 
   const blocker = useBlocker({
@@ -1972,7 +1973,7 @@ export function LiveEditor({
         minHeight: 0,
         minWidth: 0,
         flex: embedded ? '1 1 auto' : undefined,
-        height: embedded ? undefined : height ? `${height}px` : '100dvh',
+        height: embedded ? undefined : (height ?? '100dvh'),
       }}
       onKeyDownCapture={
         embedded
@@ -2644,6 +2645,9 @@ export function LiveEditor({
             }
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
             void queryClient.invalidateQueries({ queryKey: KEYS.pages(result.artifact_id) })
+            void queryClient.invalidateQueries({
+              queryKey: DETAIL_KEYS.contentsPages(result.artifact_id),
+            })
             if (assistantTab) refreshAssistantChat(slotContext)
             void queryClient.invalidateQueries({
               queryKey: workingCopyKey(result.artifact_id),

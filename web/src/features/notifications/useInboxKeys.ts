@@ -11,6 +11,7 @@ const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"]'
 export interface InboxLeadRow {
   id: string
   href: string
+  open?: (replace?: boolean) => void
 }
 
 export interface InboxKeys {
@@ -123,12 +124,21 @@ export function useInboxKeys({
         rows.get(nextId)?.scrollIntoView?.({ block: 'nearest' })
         const next = order.find((item) => item.id === nextId)
         if (openId && next) open(next, true)
+        const nextLead = lead.find((entry) => entry.id === nextId)
+        if (openId && nextLead?.open) nextLead.open(true)
         return
       }
       const onLead = row !== null && row === target && row.dataset.inboxLead !== undefined
       if (event.key === 'Enter' && onLead) {
         const entry = lead.find((candidate) => candidate.id === row.dataset.inboxRow)
-        if (!entry || !follow) return
+        if (!entry) return
+        if (entry.open) {
+          event.preventDefault()
+          cursor.current = entry.id
+          entry.open()
+          return
+        }
+        if (!follow) return
         event.preventDefault()
         cursor.current = entry.id
         follow(entry.href)

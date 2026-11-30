@@ -8,6 +8,8 @@ import { formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
+import { boundName, useBoundNames, type BoundNames } from './boundNames'
+import { bindingEntries, bindingKindLabel } from './editor/BindingsSection'
 import { DEFAULT_MAX_FAILURES } from './editor/SettingsLine'
 import { ConsentsSection } from './ConsentsSection'
 import { DeputiesSection } from './DeputiesSection'
@@ -16,7 +18,7 @@ import { HandoverSection } from './HandoverSection'
 import { JobGrantSection } from './JobGrantSection'
 import { DEFINITION_KEY } from './keys'
 import { workflowPage } from './paths'
-import { resolve } from './present'
+import { humanize } from './present'
 import { WebhookTriggerSection } from './WebhookTriggerSection'
 import { mayOperate, type Role } from './useControls'
 import type { Definition, Viewer, WorkflowShow } from './types'
@@ -70,11 +72,17 @@ export function limitFacts(definition: Definition, instance = false): Fact[] {
   ]
 }
 
-export function bindingFacts(definition: Definition): Fact[] {
-  return Object.keys(record(definition.bindings)).map((name) => ({
-    label: name,
-    value: resolve(definition, `$bindings.${name}`),
-  }))
+const NO_NAMES: BoundNames = new Map()
+
+export function bindingFacts(definition: Definition, names: BoundNames = NO_NAMES): Fact[] {
+  return bindingEntries(definition).map((entry) => {
+    const shown = boundName(names, entry)
+    return {
+      label: humanize(entry.name),
+      value: `${bindingKindLabel(entry.kind)}: ${shown || 'not set'}`,
+      title: shown !== entry.value ? entry.value : undefined,
+    }
+  })
 }
 
 function Summary({
@@ -142,6 +150,7 @@ export function SettingsTab({
     | Definition
     | null
     | undefined
+  const names = useBoundNames(api, definition)
   const changeHref =
     canEdit && show.artifact_status !== 'trashed'
       ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings`
@@ -166,7 +175,7 @@ export function SettingsTab({
           <Summary
             id="workflow-used-values"
             title="Used values"
-            facts={bindingFacts(definition)}
+            facts={bindingFacts(definition, names)}
             empty="This workflow uses no values."
             changeHref={changeHref}
           />

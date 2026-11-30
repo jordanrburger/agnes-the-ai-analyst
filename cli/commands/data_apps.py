@@ -96,7 +96,7 @@ deploy it with ``agnes app deploy <draft_slug> --mode dev``.
 
 Settings, readiness and secrets (``app/api/data_apps_secrets.py``):
 
-  - ``set <slug> [--idle-timeout|--sleep-mode|--files-cache-ttl-s|--size|--env|--unset-env]``
+  - ``set <slug> [--idle-timeout|--sleep-mode|--stop-paused-after|--files-cache-ttl-s|--size|--env|--unset-env]``
                                        PATCH  /api/data-apps/{slug}
   - ``readiness <slug>``               GET    /api/data-apps/{slug}/readiness
   - ``secrets ls <slug>``              GET    /api/data-apps/{slug}/secrets
@@ -284,6 +284,7 @@ _ERROR_MESSAGES = {
     "invalid_sleep_mode": "--sleep-mode must be recreate or pause.",
     "idle_timeout_above_limit": "That idle timeout is longer than an owner may set. Ask an Admin to set it.",
     "admin_required_for_pause": "Only an Admin can set pause mode on this instance.",
+    "stop_paused_after_above_limit": "That pause time is longer than an owner may set. Ask an Admin to set it.",
     "invalid_deploy_mode": "--mode must be prod or dev.",
     "invalid_sha": "--sha must be a commit id of 4 to 64 hexadecimal characters.",
     "idempotency_key_conflict": "That idempotency key was already used with different rows. Use a new key.",
@@ -396,6 +397,11 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
         return (
             f"--idle-timeout may be at most {info['max_idle_timeout_s']} seconds for an owner. "
             "Ask an Admin to set a longer one."
+        )
+    if code == "stop_paused_after_above_limit" and info.get("stop_paused_after_s"):
+        return (
+            f"--stop-paused-after may be 1 to {info['stop_paused_after_s']} seconds for an owner. "
+            "Ask an Admin to set a longer one or 0."
         )
     if code == "invalid_sleep_mode" and info.get("valid"):
         return f"--sleep-mode must be one of: {_joined(info['valid'])}."
@@ -1341,12 +1347,15 @@ def _views_fail(resp, slug: str) -> None:
     if (
         resp.status_code == 409
         and isinstance(detail, dict)
-        and (str(detail.get("error", "")).startswith("agent_access_") or detail.get("error") == "app_waking")
+        and (
+            str(detail.get("error", "")).startswith("agent_access_")
+            or detail.get("error") in ("app_waking", "app_starting")
+        )
     ):
         typer.echo(f"Failed: {detail.get('message')}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 409 and isinstance(detail, dict) and detail.get("error") == "app_not_running":
-        typer.echo("Failed: the app is stopped or failed. Its owner starts it again by deploying it.", err=True)
+        typer.echo(f"Failed: {(detail or {}).get('message') or 'the app is stopped or failed.'}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 404 and detail == "action_not_found":
         typer.echo(f"Failed: no such action. Try: agnes app agent-info {slug}", err=True)
@@ -1912,12 +1921,33 @@ def _size_summary(body: dict) -> str:
     return f"{name} ({sizes.short(resources['memory'], resources.get('cpus'))})"
 
 
+def _stop_paused_after_summary(body: dict) -> str:
+    own = body.get("stop_paused_after_s")
+    value = own if own is not None else (body.get("sleep_limits") or {}).get("stop_paused_after_s")
+    if value is None:
+        return "-"
+    shown = "never (stays paused)" if value == 0 else f"{value}s"
+    return shown if own is not None else f"{shown} (instance setting)"
+
+
+def _parse_stop_paused_after(raw: str) -> int | None:
+    if raw.strip().lower() == "default":
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        typer.echo("--stop-paused-after takes seconds (0 keeps the app paused) or 'default'.", err=True)
+        raise typer.Exit(1) from None
+    return value
+
+
 def _print_settings_result(body: dict) -> None:
     if body.get("kind") == "linked":
         typer.echo(f"Description: {body.get('effective_description') or body.get('description') or ''}")
         return
     typer.echo(f"Idle timeout: {body.get('idle_timeout_s')}s")
     typer.echo(f"Sleep mode:   {body.get('sleep_mode')}")
+    typer.echo(f"Paused apps free memory after: {_stop_paused_after_summary(body)}")
     typer.echo(f"Files cache TTL: {body.get('files_cache_ttl_s') or 0}s")
     typer.echo(f"Usage tracking: {'on' if body.get('usage_tracking') else 'off'}")
     if body.get("criticality"):
@@ -1945,6 +1975,12 @@ def set_settings(
         None, "--idle-timeout", help="Seconds idle before the app sleeps (60-172800)"
     ),
     sleep_mode: str | None = typer.Option(None, "--sleep-mode", help="'recreate' or 'pause'"),
+    stop_paused_after: str | None = typer.Option(
+        None,
+        "--stop-paused-after",
+        help="Seconds a paused app keeps its memory before it is removed (60-172800, 0 keeps it paused), or "
+        "'default' for the instance setting. Postgres app-state only.",
+    ),
     files_cache_ttl_s: int | None = typer.Option(
         None,
         "--files-cache-ttl-s",
@@ -1976,7 +2012,7 @@ def set_settings(
 ):
     """Change a hosted app's settings after creation (owner/Admin).
 
-    Idle timeout and sleep mode apply live; env and size are baked into the
+    Idle timeout, sleep mode and the pause time apply live; env and size are baked into the
     container and need `agnes app deploy` to take effect. Only an Admin sets the
     size.
     """
@@ -1985,6 +2021,8 @@ def set_settings(
         body["idle_timeout_s"] = idle_timeout
     if sleep_mode is not None:
         body["sleep_mode"] = sleep_mode
+    if stop_paused_after is not None:
+        body["stop_paused_after_s"] = _parse_stop_paused_after(stop_paused_after)
     if files_cache_ttl_s is not None:
         body["files_cache_ttl_s"] = files_cache_ttl_s
     if criticality is not None:
@@ -2003,7 +2041,7 @@ def set_settings(
         body["usage_tracking"] = usage_tracking
     if not body:
         typer.echo(
-            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --files-cache-ttl-s, --criticality, --size, --env, --unset-env, --description, --usage-tracking.",
+            "Nothing to change - pass at least one of --idle-timeout, --sleep-mode, --stop-paused-after, --files-cache-ttl-s, --criticality, --size, --env, --unset-env, --description, --usage-tracking.",
             err=True,
         )
         raise typer.Exit(1)

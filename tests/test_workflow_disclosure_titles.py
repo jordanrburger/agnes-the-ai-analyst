@@ -292,6 +292,25 @@ def test_mixed_sources_read_as_one_sentence():
     )
 
 
+def test_only_a_reader_gets_the_destination_title_and_who_can_open_it(monkeypatch):
+    artifacts = {"art-1": _art("art-1")}
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo",
+        lambda: SimpleNamespace(get=artifacts.get, user_grants_for=lambda artifact_id: []),
+    )
+    monkeypatch.setattr(
+        "app.web.artifact_page_state.artifact_shared_with",
+        lambda repo, artifact_id: [{"id": "g1", "name": "Finance", "level": "read", "is_everyone": False}],
+    )
+    monkeypatch.setattr(api, "effective_level", _level({"art-1"}))
+    source = _report([_p("agnes_table", "orders", "art-1")])
+    group = api._with_artifact_titles(source, object())["disclosure"]["acknowledgements"][0]
+    assert group["destination_title"] == "Weekly report"
+    assert group["destination_sharing"] == {"level": "groups", "groups": ["Finance"], "people": None}
+    monkeypatch.setattr(api, "effective_level", _level(set()))
+    assert api._with_artifact_titles(source, object()) == source
+
+
 def test_a_reader_sees_the_title_in_the_destination_and_its_check(monkeypatch):
     _repo(monkeypatch, {"art-1": _art("art-1")})
     monkeypatch.setattr(api, "effective_level", _level({"art-1"}))

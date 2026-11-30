@@ -20,6 +20,7 @@ from src.artifacts.fetch_live import (
     UNAVAILABLE,
     Failure,
 )
+from src.refresh_auth_cache import refresh_scope
 from src.semantic import certified_query_inputs as query_inputs
 from src.semantic.certified_query import CertifiedQueryError
 from src.source_access import bq_references
@@ -116,9 +117,10 @@ def failure_of(exc: CertifiedQueryError, state: certified_entries.Current) -> Fa
 def _source_id(source: str | None) -> str | None:
     if source is None:
         return None
+    from src import refresh_auth_cache
     from src.repositories import mcp_sources_repo
 
-    row = mcp_sources_repo().get_by_name(source)
+    row = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source)
     return str(row["id"]) if row else None
 
 
@@ -347,14 +349,37 @@ def refresh(run: Run) -> dict[str, dict]:
     shown = {q.name: served(live, artifact, q, viewer, have[q.name]) for q in queries if q.name in have}
     due = [q for q in queries if due_at(live, artifact, have.get(q.name), shown.get(q.name), now) <= now]
     workers = min(len(due), live.viewer_query_workers())
-    with run_dispatch.shared_dispatch():
+    with refresh_scope(viewer), run_dispatch.shared_dispatch():
         if workers <= 1:
             ran = [_refresh_one(run, query) for query in due]
         else:
+            order = _fetching_first(due)
             contexts = [contextvars.copy_context() for _ in due]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
-                ran = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, due))
+                started = [due[index] for index in order]
+                done = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, started))
+            ran = [entry for _, entry in sorted(zip(order, done, strict=True), key=lambda pair: pair[0])]
     return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
+
+
+def _walks(query: Any) -> tuple[frozenset[str], bool]:
+    try:
+        state = certified_entries.current(query)
+        if state.lapse is not None or not state.has_inputs or state.definition is None:
+            return frozenset(), False
+        return query_inputs.walk_keys(state.definition, state.values or {})
+    except Exception:
+        return frozenset(), False
+
+
+def _fetching_first(due: list[Any]) -> list[int]:
+    claimed: set[str] = set()
+    replays: list[bool] = []
+    for query in due:
+        keys, only_walks = _walks(query)
+        replays.append(only_walks and bool(keys) and keys <= claimed)
+        claimed |= keys
+    return sorted(range(len(due)), key=replays.__getitem__)
 
 
 def _refresh_one(run: Run, query: Any) -> dict:
@@ -451,8 +476,8 @@ def _execute(run: Run, query: Any) -> tuple[dict, list[str] | None]:
     newer = certified_entries.moved(query, state.certification)
     if newer is not None:
         return run.lapsed(query, newer, bound), None
-    failure = fetch_live._without_memo(lambda: _gate(state, run.viewer))
-    if failure is None and fetch_live._without_memo(lambda: binding(state, user_id)) != bound:
+    failure = fetch_live.fresh(lambda: _gate(state, run.viewer))
+    if failure is None and fetch_live.fresh(lambda: binding(state, user_id)) != bound:
         failure = Failure(
             CHANGED,
             "binding_changed",
@@ -469,14 +494,16 @@ def _compute(
     from src.artifacts.live_data import _ViewerQueryBusy
     from src.query_inputs import input_refusal
     from src.source_access.refusals import refused_connection
+    from src.table_registry_read_scope import ensure_table_registry_read_scope
 
     live, viewer = run.live, run.viewer
     sql = str(state.sql)
     assert state.definition is not None and state.values is not None
     try:
         live._assert_executable_sql(sql)
-        dependencies = live._dependencies(sql, viewer, state.input_names)
-        live._assert_remote_allowed(run.artifact, sql, dependencies["tables"], state.input_names)
+        with ensure_table_registry_read_scope():
+            dependencies = live._dependencies(sql, viewer, state.input_names)
+            live._assert_remote_allowed(run.artifact, sql, dependencies["tables"], state.input_names)
     except ArtifactError as exc:
         return Failure("invalid", exc.code, exc.message)
     except Exception:

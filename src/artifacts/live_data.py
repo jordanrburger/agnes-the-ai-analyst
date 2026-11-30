@@ -82,6 +82,7 @@ from src.request_memo import active as request_memo_active
 from src.request_memo import memoized
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
+from src.table_registry_read_scope import ensure_table_registry_read_scope
 
 log = logging.getLogger(__name__)
 
@@ -365,7 +366,7 @@ class LiveDataService:
         bundle — immutable by design — keeps saying what it said.
         """
         key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
-        return memoized(key, lambda: self._load_manifest(artifact))
+        return memoized(key, lambda: self._load_manifest(artifact), on=self.repo)
 
     @contextlib.contextmanager
     def prefetch_manifests(self, artifacts: Sequence[dict]) -> Iterator[None]:
@@ -1244,18 +1245,21 @@ class LiveDataService:
         if fetch_plan is not None:
             from src.artifacts import fetch_live
 
-            batch = fetch_live.run(
-                self,
-                artifact,
-                manifest,
-                viewer,
-                fetch_plan,
-                previous=prior_fetches.get("results") or {},
-                prior_refreshed_at=prior_fetches.get("refreshed_at"),
-                attempt=attempt,
-                expires_at=expires_at,
-                ttl_s=ttl_s,
-            )
+            from src.refresh_auth_cache import refresh_scope
+
+            with refresh_scope(viewer):
+                batch = fetch_live.run(
+                    self,
+                    artifact,
+                    manifest,
+                    viewer,
+                    fetch_plan,
+                    previous=prior_fetches.get("results") or {},
+                    prior_refreshed_at=prior_fetches.get("refreshed_at"),
+                    attempt=attempt,
+                    expires_at=expires_at,
+                    ttl_s=ttl_s,
+                )
         try:
             return self._commit_viewer_refresh(
                 artifact,
@@ -2523,8 +2527,9 @@ class LiveDataService:
         runs: the tables it reads and the policy revision of each. Taken
         before, not after, so a policy edited while the query ran leaves the
         entry stamped with the OLD revision and the next serve refuses it."""
-        tables = self._query_tables(sql, skip_names)
-        return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
+        with ensure_table_registry_read_scope():
+            tables = self._query_tables(sql, skip_names)
+            return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
 
     def _denial(self, query: Any, viewer: dict, result: dict, *, check_expiry: bool = True) -> str | None:
         """Why ``result`` (cached for ``viewer``) may not be served now, or
@@ -2907,7 +2912,9 @@ class LiveDataService:
         if number is None:
             return None
         return memoized(
-            ("artifact_head_version", artifact["id"], number), lambda: self.repo.get_version(artifact["id"], number)
+            ("artifact_head_version", artifact["id"], number),
+            lambda: self.repo.get_version(artifact["id"], number),
+            on=self.repo,
         )
 
     def _viewer_id(self, viewer: dict | None) -> str | None:

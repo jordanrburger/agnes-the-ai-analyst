@@ -288,5 +288,400 @@
     if (ready) { message.ready = true; }
     post(message);
   }
+  var FIT_SCAN_MAX = 6000;
+  var FIT_MAX_HEIGHT = 200000;
+  var VIEWPORT_UNIT = /(^|[^a-z0-9_-])-?[0-9.]+(d|s|l)?(vh|vb|vmin|vmax)\b/i;
+  var LAYOUT_PROPS = ["height", "min-height", "max-height", "block-size", "min-block-size", "max-block-size",
+    "top", "bottom", "inset", "inset-block", "inset-block-start", "inset-block-end", "flex-basis",
+    "grid-template-rows", "grid-auto-rows"];
+  var HEIGHT_PROPS = ["height", "min-height", "max-height", "block-size", "min-block-size", "max-block-size"];
+  var ROOT_HEIGHT_PROPS = ["height", "max-height", "block-size", "max-block-size"];
+  var REPLACED = /^(IMG|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|PICTURE)$/;
+  var fitAsked = false;
+  var fitUnsafe = "";
+  var fitView = null;
+  var fitSent = "";
+  var fitFrame = 0;
+  var fitScanTimer = null;
+  var nativeScrollTo = window.scrollTo;
+  var nativeScrollBy = window.scrollBy;
+  var nativeIntoView = Element.prototype.scrollIntoView;
+
+  function agnesOwned(node) {
+    var el = node;
+    while (el && el.nodeType === 1) {
+      if (el.hasAttribute("data-agnes-chrome")) { return true; }
+      var id = String(el.id || "");
+      var cls = typeof el.className === "string" ? el.className : "";
+      if (/^(agnes|pub-|rv-)/.test(id) || /(^|\s)(agnes|pub-|rv-)/.test(cls)) { return true; }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  function anyValue(style, props, test) {
+    for (var i = 0; i < props.length; i++) {
+      if (test(String(style.getPropertyValue(props[i]) || "").trim())) { return true; }
+    }
+    return false;
+  }
+
+  function explicitHeight(value) {
+    return value !== "" && !/^(auto|none|initial|unset|revert|revert-layer)$/i.test(value);
+  }
+
+  function selectsRoot(selector) {
+    return !!attempt(function () {
+      return document.documentElement.matches(selector) || (document.body && document.body.matches(selector));
+    });
+  }
+
+  function declarationKind(style, onRoot) {
+    if (anyValue(style, LAYOUT_PROPS, function (v) { return VIEWPORT_UNIT.test(v); })) { return "viewport"; }
+    if (anyValue(style, HEIGHT_PROPS, function (v) { return v.indexOf("%") >= 0; })) { return "percent"; }
+    if (onRoot() && anyValue(style, ROOT_HEIGHT_PROPS, explicitHeight)) { return "root-height"; }
+    return "";
+  }
+
+  function rulesKind(rules) {
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (rule.media && rule.media.mediaText && !attempt(function () { return window.matchMedia(rule.media.mediaText).matches; })) { continue; }
+      var inner = rule.styleSheet ? attempt(function () { return rule.styleSheet.cssRules; }) : rule.cssRules;
+      var nested = inner && inner.length ? rulesKind(inner) : "";
+      if (nested) { return nested; }
+      if (!rule.style) { continue; }
+      var selector = String(rule.selectorText || "");
+      if (/[.#](agnes|pub-|rv-)/i.test(selector)) { continue; }
+      var kind = declarationKind(rule.style, function () { return selectsRoot(selector); });
+      if (kind) { return kind; }
+    }
+    return "";
+  }
+
+  function authorStyleKind() {
+    var sheets = Array.prototype.slice.call(document.styleSheets).concat(document.adoptedStyleSheets || []);
+    for (var i = 0; i < sheets.length; i++) {
+      var owner = sheets[i].ownerNode;
+      if (owner && owner.nodeType === 1 && owner.hasAttribute("data-agnes-chrome")) { continue; }
+      var rules = attempt(function () { return sheets[i].cssRules; });
+      var kind = rules ? rulesKind(rules) : "";
+      if (kind) { return kind; }
+    }
+    var styled = document.querySelectorAll("[style]");
+    for (var j = 0; j < styled.length; j++) {
+      var el = styled[j];
+      if (agnesOwned(el)) { continue; }
+      var inline = declarationKind(el.style, function () { return el === document.documentElement || el === document.body; });
+      if (inline) { return inline; }
+    }
+    return "";
+  }
+
+  function clipsContent(el, style) {
+    if (REPLACED.test(el.tagName) || !(el instanceof HTMLElement)) { return false; }
+    if (style.overflowX === "visible" && style.overflowY === "visible") { return false; }
+    return el.scrollHeight > el.clientHeight + 1;
+  }
+
+  function elementKind() {
+    if (!document.body) { return ""; }
+    var all = document.body.getElementsByTagName("*");
+    if (all.length > FIT_SCAN_MAX) { return "large"; }
+    var self = window.getComputedStyle(document.body);
+    if (clipsContent(document.body, self)) { return "clip"; }
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (agnesOwned(el)) { continue; }
+      if (el.tagName === "DETAILS" || el.tagName === "DIALOG") { return "details"; }
+      var style = window.getComputedStyle(el);
+      if (style.position === "fixed" || style.position === "sticky") { return style.position; }
+      if (clipsContent(el, style)) { return "clip"; }
+    }
+    return "";
+  }
+
+  function scanFit() {
+    if (fitUnsafe) { return; }
+    fitUnsafe = authorStyleKind() || elementKind();
+  }
+
+  function contentHeight() {
+    var root = document.scrollingElement || document.documentElement;
+    var box = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    var extent = root.scrollHeight;
+    if (!fitUnsafe && extent > Math.max(root.clientHeight, box) + 1 && !chromeReaches(extent)) { fitUnsafe = "outside"; }
+    return box;
+  }
+
+  function chromeReaches(extent) {
+    var chrome = document.querySelectorAll("[data-agnes-chrome]");
+    for (var i = 0; i < chrome.length; i++) {
+      var rect = chrome[i].getBoundingClientRect();
+      if (rect.height && rect.bottom + (window.pageYOffset || 0) >= extent - 1) { return true; }
+    }
+    return false;
+  }
+
+  var scrollLock = null;
+  function lockFrameScroll(on) {
+    var root = document.documentElement;
+    if (on && !scrollLock) {
+      scrollLock = [root.style.getPropertyValue("overflow-y"), root.style.getPropertyPriority("overflow-y")];
+      root.style.setProperty("overflow-y", "hidden", "important");
+      nativeScrollTo.call(window, 0, 0);
+    } else if (!on && scrollLock) {
+      if (scrollLock[0]) { root.style.setProperty("overflow-y", scrollLock[0], scrollLock[1]); }
+      else { root.style.removeProperty("overflow-y"); }
+      if (!root.getAttribute("style")) { root.removeAttribute("style"); }
+      scrollLock = null;
+    }
+  }
+
+  var followTimer = null;
+  function followAfterResize() {
+    if (followTimer !== null) { window.clearTimeout(followTimer); }
+    followTimer = null;
+    window.removeEventListener("resize", followAfterResize);
+    attempt(followTarget);
+  }
+
+  function reportFit() {
+    fitFrame = 0;
+    if (!fitAsked || !document.body) { attempt(followTarget); return; }
+    var height = attempt(contentHeight) || 0;
+    var fits = !fitUnsafe && height > 0 && height <= FIT_MAX_HEIGHT;
+    var message = { type: "pub-height", h: height, fit: fits };
+    if (!fits) { message.why = fitUnsafe || "size"; }
+    var key = JSON.stringify(message);
+    if (key === fitSent) { attempt(followTarget); return; }
+    fitSent = key;
+    post(message);
+    if (!fitView || followTimer !== null) { return; }
+    window.addEventListener("resize", followAfterResize);
+    followTimer = window.setTimeout(followAfterResize, FOLLOW_RESIZE_MS);
+  }
+
+  function scheduleFit() {
+    if (!fitAsked || fitFrame) { return; }
+    fitFrame = window.requestAnimationFrame ? window.requestAnimationFrame(reportFit) : window.setTimeout(reportFit, 16);
+  }
+
+  function recheckFit() {
+    scheduleFit();
+    rescanSoon();
+  }
+
+  function rescanSoon() {
+    if (fitUnsafe || fitScanTimer !== null) { return; }
+    fitScanTimer = window.setTimeout(function () {
+      fitScanTimer = null;
+      attempt(scanFit);
+      scheduleFit();
+    }, 500);
+  }
+
+  function watchFit() {
+    attempt(scanFit);
+    if (typeof window.ResizeObserver === "function" && document.body) {
+      var observer = new window.ResizeObserver(recheckFit);
+      observer.observe(document.body);
+      for (var i = 0; i < document.body.children.length; i++) { observer.observe(document.body.children[i]); }
+      new MutationObserver(function (records) {
+        for (var r = 0; r < records.length; r++) {
+          for (var n = 0; n < records[r].addedNodes.length; n++) {
+            var added = records[r].addedNodes[n];
+            if (added.nodeType === 1 && added.parentNode === document.body) { observer.observe(added); }
+          }
+        }
+        recheckFit();
+        if (fitView) { attempt(rebaseChrome); }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    }
+    new MutationObserver(function (records) {
+      for (var r = 0; r < records.length; r++) {
+        var target = records[r].target;
+        var ownRootStyle = target === document.documentElement && records[r].attributeName === "style";
+        if (!ownRootStyle && !agnesOwned(target)) { recheckFit(); return; }
+      }
+    }).observe(document.documentElement,
+      { attributes: true, subtree: true, attributeFilter: ["open", "hidden", "class", "style"] });
+    ["load", "transitionend", "animationend"].forEach(function (name) {
+      document.addEventListener(name, recheckFit, true);
+    });
+    if (document.fonts && document.fonts.ready) { document.fonts.ready.then(scheduleFit, function () { return null; }); }
+    scheduleFit();
+  }
+
+  function askFit() {
+    if (fitAsked) { return; }
+    fitAsked = true;
+    installFit();
+    if (document.readyState === "complete") { watchFit(); }
+    else { window.addEventListener("load", watchFit, { once: true }); }
+  }
+
+  function scrollInto(top, bottom, block, smooth) {
+    post({ type: "pub-scroll-into", top: Math.round(top), bottom: Math.round(bottom), block: block, smooth: smooth === true });
+  }
+
+  function targetTop(args) {
+    var first = args[0];
+    if (first && typeof first === "object") { return { top: Number(first.top), smooth: first.behavior === "smooth" }; }
+    return { top: Number(args[1]), smooth: false };
+  }
+
+  function fitScrollTo() {
+    if (!fitView) { return nativeScrollTo.apply(window, arguments); }
+    var to = targetTop(arguments);
+    if (isFinite(to.top)) { scrollInto(Math.max(0, to.top), Math.max(0, to.top), "start", to.smooth); }
+  }
+
+  function fitScrollBy() {
+    if (!fitView) { return nativeScrollBy.apply(window, arguments); }
+    var by = targetTop(arguments);
+    if (isFinite(by.top)) {
+      var top = Math.max(0, fitView.top + by.top);
+      scrollInto(top, top, "start", by.smooth);
+    }
+  }
+
+  var FOLLOW_MS = 3000;
+  var FOLLOW_RESIZE_MS = 400;
+  var touched = false;
+  var enteredOnce = false;
+
+  function hashTarget() {
+    var raw = String(window.location.hash || "").slice(1);
+    if (!raw || !SECTION.test(raw)) { return null; }
+    var name = attempt(function () { return decodeURIComponent(raw); }) || raw;
+    return document.getElementById(name) || document.getElementsByName(name)[0] || null;
+  }
+  var following = null;
+  function followTarget() {
+    if (!fitView || !following || Date.now() > following.until || !following.el.isConnected) { following = null; return; }
+    var box = following.el.getBoundingClientRect();
+    if (Math.abs(box.top - following.top) < 1) { return; }
+    following.top = box.top;
+    scrollInto(box.top, box.bottom, following.block, false);
+  }
+
+  ["touchstart", "pointerdown", "wheel", "keydown"].forEach(function (name) {
+    window.addEventListener(name, function () { following = null; touched = true; }, { capture: true, passive: true });
+  });
+
+  function fitIntoView(options) {
+    var result = nativeIntoView.apply(this, arguments);
+    var box = this.getBoundingClientRect();
+    var block = "start";
+    var smooth = false;
+    if (options && typeof options === "object") {
+      if (/^(start|center|end|nearest)$/.test(String(options.block || ""))) { block = options.block; }
+      smooth = options.behavior === "smooth";
+    } else if (options === false) {
+      block = "end";
+    }
+    following = { el: this, block: block, top: box.top, until: Date.now() + FOLLOW_MS };
+    if (fitView) { scrollInto(box.top, box.bottom, block, smooth); }
+    return result;
+  }
+
+  function settleAt(y) {
+    var done = false;
+    function apply() {
+      if (done || fitView) { return; }
+      nativeScrollTo.call(window, 0, y);
+    }
+    function finish() {
+      apply();
+      done = true;
+      window.removeEventListener("resize", apply);
+    }
+    apply();
+    window.addEventListener("resize", apply);
+    window.setTimeout(finish, 600);
+  }
+
+  var pinned = [];
+  function rebaseChrome() {
+    var height = window.innerHeight;
+    for (var p = 0; p < pinned.length; p++) { pinned[p].el.style.transform = pinned[p].base; }
+    pinned = [];
+    if (!fitView) { return; }
+    var chrome = document.querySelectorAll("[data-agnes-chrome]");
+    for (var i = 0; i < chrome.length; i++) {
+      var el = chrome[i];
+      if (el.parentElement !== document.body && el.parentElement !== document.documentElement) { continue; }
+      if (window.getComputedStyle(el).position !== "fixed") { continue; }
+      var rect = el.getBoundingClientRect();
+      var shift = rect.top + rect.height / 2 < height / 2 ? Math.max(0, fitView.top) : Math.min(0, fitView.bottom - height);
+      var base = el.style.transform;
+      pinned.push({ el: el, base: base });
+      el.style.transform = (base ? base + " " : "") + "translateY(" + Math.round(shift) + "px)";
+    }
+  }
+
+  function installFit() {
+    window.scrollTo = fitScrollTo;
+    window.scroll = fitScrollTo;
+    window.scrollBy = fitScrollBy;
+    Element.prototype.scrollIntoView = fitIntoView;
+  }
+
+  function handoffTarget() {
+    if (following && Date.now() <= following.until && following.el.isConnected && following.block === "start") { return following.el; }
+    return !touched && !following && !enteredOnce ? hashTarget() : null;
+  }
+
+  function handoffOffset() {
+    var y = Math.max(0, Math.round(window.pageYOffset || 0));
+    var target = enteredOnce ? (following && following.block === "start" && Date.now() <= following.until ? following.el : null) : handoffTarget();
+    if (!target) { return y; }
+    return Math.max(0, Math.round(target.getBoundingClientRect().top + (window.pageYOffset || 0)));
+  }
+
+  function setFit(message) {
+    var on = message.on === true && isFinite(message.top) && isFinite(message.bottom);
+    var entering = on && !fitView;
+    fitView = on ? { top: Number(message.top), bottom: Number(message.bottom) } : null;
+    if (entering) {
+      var target = handoffTarget();
+      enteredOnce = true;
+      if (target) {
+        var box = target.getBoundingClientRect();
+        following = { el: target, block: "start", top: box.top, until: Date.now() + FOLLOW_MS };
+        scrollInto(box.top, box.bottom, "start", false);
+      }
+    }
+    attempt(function () { lockFrameScroll(on); });
+    attempt(rebaseChrome);
+    attempt(function () {
+      document.dispatchEvent(new CustomEvent("agnes:fit-view", { detail: fitView ? { top: fitView.top, bottom: fitView.bottom } : null }));
+    });
+    if (!on && typeof message.y === "number" && isFinite(message.y) && message.y > 0) { settleAt(message.y); }
+    installFit();
+  }
+
+  window.addEventListener("click", function (event) {
+    if (!fitView || event.defaultPrevented) { return; }
+    var link = linkOf(event.target);
+    var raw = link ? String(link.getAttribute("href") || "") : "";
+    if (raw.charAt(0) !== "#" || raw.length < 2) { return; }
+    window.setTimeout(function () {
+      var name = attempt(function () { return decodeURIComponent(raw.slice(1)); }) || raw.slice(1);
+      var target = document.getElementById(name) || document.getElementsByName(name)[0] || null;
+      if (target) { attempt(function () { target.scrollIntoView({ block: "start" }); }); }
+    }, 0);
+  });
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent || event.origin !== ORIGIN) { return; }
+    var message = event.data;
+    if (!message || typeof message !== "object") { return; }
+    if (message.type === "pub-fit-ask") { askFit(); }
+    else if (message.type === "pub-fit") { setFit(message); }
+    else if (message.type === "pub-fit-prepare") { post({ type: "pub-fit-from", y: handoffOffset() }); }
+  });
+
   announce(false);
 })();

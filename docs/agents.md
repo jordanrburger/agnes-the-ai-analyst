@@ -69,7 +69,10 @@ and, per tool, fixed or allowed values for named arguments (for example a
 (owner only), which lists the tools the agent can reach
 (`GET /api/v1/agents/{agent_id}/action-tools`, `agnes agent action-policy <slug> --list-tools`)
 and offers a typed field per scalar argument. The server also refuses a value whose
-type does not match the tool's published schema. It is Postgres-only. A policy only narrows:
+type does not match the tool's published schema. A saved policy limits the agent's
+connection (passthrough) tools to the listed ones on every surface (chats, schedules
+and report actions); foundation tools are not filtered. The builder names the read
+tools the agent would lose before saving, and the CLI lists them after saving. It is Postgres-only. A policy only narrows:
 the agent's connection scope and the reader's grants still apply first.
 
 The policy is enforced where tools are listed and where they are called, on
@@ -443,34 +446,50 @@ the `/agents` builder as clients, and run one-shot with
   no memory panel yet.
 - **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
   It is a plain `/api/v1` caller with no privileged backchannel.
-- **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
-  another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
-  `POST /api/v1/agents/{slug}/delegate` (the body's `agent`, when given, overrides `{slug}` so a
-  name with a `/` still arrives), naming the agent by slug, id or name (the same matching as a
-  handoff, over the agents the caller owns or was granted; once the conversation is private,
-  candidates list only the caller's own agents and a match on a shared agent is refused as
-  `session_private`). No match or several answer `agent_not_runnable` with `candidates`
-  (`id`, `slug`, `name`) and do not use up the turn's delegation; an Agent Exchange answering
-  run's consult rules are checked against the resolved agent. `ChatManager.handle_delegation` spawns the
-  delegate as a fresh child session under the original caller's identity, never either
-  agent owner's. Row-level access policies therefore bind to the caller, so a delegation
-  cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
-  limited to one per turn. The tool exists on both chat harnesses: on Copilot it is the custom
-  tool `agnes-delegation-delegate_to_agent`, which calls the same endpoint and asks for the
-  same approval (see `docs/cloud-chat.md`). In a Channel Thread the session's
-  `channel_session` ticket reaches only the read allowlist in
-  `src/chat_channels/capabilities.py`, so the delegate route is refused on both harnesses.
-- **Handoffs and handoff chains.** `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
-  another agent a task to do in the background; the receiving agent runs as a task of the
-  person the work is for, never as either agent's owner. With `agent_handoff_chains` on, the
-  receiving agent may be any agent that person may use (owned or granted), and an agent
-  working on handed-off work may hand part of it on. The first handoff between two agents
-  waits for the person's one-time permission (`agent_handoff_permissions`); a handoff back to
-  an agent already in the chain is refused (`409 handoff_loop`); the chain is capped by
-  `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
-  task in the chain. A question to one of your own agents is a handoff whose result is the
-  answer; a question to someone else's agent is an Agent Exchange.
-  The approval card for `agent_ask` is skipped, with `chat.approval_auto_allowed` audited
+- **Messaging other agents.** `message_agent(to, message)` (foundation MCP tool, always loaded; REST
+  `POST /api/v1/agent-messages`, `app/api/agent_messages.py`) sends a message to another agent's conversation and
+  returns at once; the receiving agent replies by calling the same tool, and the reply arrives as a new message in
+  the sender's conversation. There is no CLI verb: the route is bound to a live agent session
+  (`require_posting_session`), never a durable credential.
+  - *How an agent knows whom to ask*: the workspace prompt lists the person's other agents, owned and shared
+    (up to 15, each with its role or description, `app/chat/agent_profile.py::agent_message_rails`), and tells
+    the agent to send a request that falls within another agent's role to that agent instead of doing it itself,
+    unless the person asks it to. Colleagues' agents are not listed; they are reached by the colleague's name.
+  - *Who receives it* (`src/agent_messages/service.py::resolve`, in this order). (1) A reply: the calling
+    conversation was opened by another agent's message (`chat_sessions.delegated_from`) and `to` names that
+    agent, so the message goes into the conversation that sent it. (2) An agent the person owns or was granted:
+    the receiving conversation is the one already opened from this one for that agent (`delegated_from` = the
+    caller, agent = target) or a new one, owned by the same person, with `delegation_depth + 1`. It runs as that
+    person, never as the agent owner. (3) A colleague: `to` is a person (same lookup as `colleagues_find`) or an
+    agent the person cannot use that a colleague owns. The receiving conversation belongs to the colleague, shows
+    in their chat list, runs as them under the `agent_exchange` origin, and the agent is the one their Sharing
+    Rules name as answering, or another agent of theirs the rules let consult (`consult_agent_ids`; empty means
+    any of theirs). The colleague's rules must allow the sender (`accept_from`, `allowed_emails`), else
+    `colleague_not_accepting`.
+  - *Identity and audience.* A conversation that read data as a person (private) can message only that
+    person's own agents (`session_audience.delegation_child_private`); a reply may not carry a private
+    child's content into a conversation that is not private. Pause, an owner who left and the monthly token
+    budget of the receiving agent refuse the message. A conversation bound to an artifact cannot message agents.
+  - *Cross-person approval.* In a conversation another person's message opened, the agent may message only the
+    sender and that person's `consult_agent_ids` agents. A message that leaves its person (the reply, or a message
+    to another person's agent) raises the normal approval card unless that person's Sharing Rules approval mode
+    is `when_needed` (`approval_policy.agent_message_needs_ok`, the `_agent_message_grant` hook of
+    `ChatManager._allow_without_prompt`, and the same check in the tools runtime's unattended gate). Every
+    other call runs without a prompt.
+  - *Limits.* A conversation accepts at most `agent_messages.max_per_hour` messages from agents per rolling hour
+    (default 20) and a message opens a new conversation only while `delegation_depth <
+    agent_messages.max_depth` (default 4); over either, the tool answers `agent_message_limit`. Both are
+    `instance.yaml` keys read per call.
+  - *Delivery.* See [`cloud-chat.md`](cloud-chat.md#agent-messages). The receiving conversation gets a user
+    message flagged with `chat_messages.sender_agent_id` / `sender_session_id` whose text starts with one line
+    naming the sending agent (and the person it works for when that is not the receiving person) and how to reply.
+    Brain and session analysis treat it as non-human text (`Message.by_agent`, `src/human_turn.py`), so nothing is
+    learned from it as the person's words.
+  - `agent_ask` stays for external MCP clients and for `data-app-ask` sessions; it is hidden from every other
+    chat session's tool list.
+
+- **Skipped approval card for `agent_ask`.**
+  The approval card is skipped, with `chat.approval_auto_allowed` audited
   as `app_agent_handoff:<slug>`, only in a `data-app-ask` session bound to an app
   (`profile_subject_id`) whose `allowed_agent_ids` hold both the session's agent and the
   named agent, while agent access is on and the person can open the app

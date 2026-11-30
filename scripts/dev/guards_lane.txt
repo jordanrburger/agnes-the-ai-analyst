@@ -32,6 +32,7 @@ tests/test_cli_help_panels.py
 tests/test_clients_docs.py
 tests/test_clients_registry.py
 tests/test_codex_kit.py
+tests/test_colour_system.py
 tests/test_compose_overlays_parse.py
 tests/test_config_key_env_var_agreement.py
 tests/test_config_reference_coverage.py
@@ -54,6 +55,7 @@ tests/test_page_registry.py
 tests/test_pagination_bounds_guard.py
 tests/test_platform_genericity_guard.py
 tests/test_product_copy_locale.py
+tests/test_qa_owners.py
 tests/test_repository_registry.py
 tests/test_repository_registry_pg_first_ratchet.py
 tests/test_resource_type_families.py

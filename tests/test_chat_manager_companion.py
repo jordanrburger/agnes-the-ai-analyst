@@ -545,11 +545,6 @@ def test_a_continuation_from_a_non_owner_is_refused(manager, world):
     asyncio.run(_run())
 
 
-# ---------------------------------------------------------------------------
-# B4: no unattended auto-approvals; B2: no delegation
-# ---------------------------------------------------------------------------
-
-
 def test_standing_approvals_never_auto_allow_in_a_companion(manager, world, monkeypatch):
     from app.chat import tool_approvals
 
@@ -564,28 +559,6 @@ def test_standing_approvals_never_auto_allow_in_a_companion(manager, world, monk
         # ...and the same call auto-allows for an ordinary session.
         plain = _fake_live(manager, "chat_plain", FakeWS(), profile=None)
         assert await manager._auto_allow_if_approved(plain, frame, "appr-1") is True
-
-    asyncio.run(_run())
-
-
-def test_delegation_from_a_companion_is_refused_server_side(manager, world, monkeypatch):
-    import app.chat.manager as manager_mod
-
-    audits = []
-    monkeypatch.setattr(manager_mod, "write_audit", lambda **kw: audits.append(kw))
-    create = AsyncMock(side_effect=AssertionError("no child session may be created"))
-
-    async def _run():
-        s = await _companion_session(manager)
-        _fake_live(manager, s.id, FakeWS())
-        manager.create_session = create
-        result = await manager.handle_delegation(
-            s.id, target_slug="finance-explainer", message="do it", caller_user_id="u1", caller_email="u@x"
-        )
-        assert result["status"] == "denied" and result["reason"] == "companion_session"
-        assert create.await_count == 0
-        denied = [a for a in audits if a["action"] == "chat.delegation_denied"]
-        assert denied and denied[0]["details"]["reason"] == "companion_session"
 
     asyncio.run(_run())
 

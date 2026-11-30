@@ -1,4 +1,11 @@
-import { Button, ButtonInline, FieldItem, Select, useFieldContext } from '@keboola/design'
+import {
+  Button,
+  ButtonInline,
+  FieldItem,
+  HelpBlock,
+  Select,
+  useFieldContext,
+} from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -113,6 +120,18 @@ const TYPED_HELP = 'Typed as text and checked with the rest of the workflow.'
 
 export function bindingKindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? humanize(kind)
+}
+
+export function nothingToPick(kinds: readonly string[], creatable: boolean): string {
+  const nouns = kinds.map((kind) => bindingKindLabel(kind).toLowerCase())
+  const named =
+    nouns.length === 0
+      ? 'binding this field takes'
+      : nouns.length === 1
+        ? nouns[0]!
+        : `${nouns.slice(0, -1).join(', ')} or ${nouns[nouns.length - 1]}`
+  const none = `This workflow has no ${named} yet`
+  return creatable ? `${none}. Choose Add a binding… to add one.` : `${none}.`
 }
 
 export function bindingKinds(schema: unknown): string[] {
@@ -315,21 +334,26 @@ function BindingSelect({
       }
     >
       {(control) => (
-        <Select
-          {...control}
-          className="tw:w-full"
-          items={shown.map((option) => ({
-            value: option.value,
-            label: option.label,
-            hint: option.unavailable ?? option.hint,
-            disabled: !!option.unavailable,
-          }))}
-          value={value}
-          onValueChange={(next) => {
-            if (next !== '') onChange(next)
-          }}
-          onBlur={field.handleBlur}
-        />
+        <span className="tw:flex tw:flex-col tw:gap-1">
+          <Select
+            {...control}
+            className="tw:w-full"
+            items={shown.map((option) => ({
+              value: option.value,
+              label: option.label,
+              hint: option.unavailable ?? option.hint,
+              disabled: !!option.unavailable,
+            }))}
+            value={value}
+            onValueChange={(next) => {
+              if (next !== '') onChange(next)
+            }}
+            onBlur={field.handleBlur}
+          />
+          {shown.length === 0 && (
+            <HelpBlock>{nothingToPick(kinds, creatable.length > 0)}</HelpBlock>
+          )}
+        </span>
       )}
     </FieldItem>
   )
@@ -1076,10 +1100,12 @@ export function BindingsSection({
   definition,
   tools,
   placed,
+  names,
 }: {
   definition: Definition
   tools?: BindingTools
   placed: readonly PlacedIssue[]
+  names?: ReadonlyMap<string, string>
 }) {
   const entries = bindingEntries(definition)
   const uses = bindingUses(definition)
@@ -1119,14 +1145,23 @@ export function BindingsSection({
           const count = use?.steps.length ?? 0
           const reason = removeReason(use)
           const problems = problemsOf(placed, entry.name)
-          const shown = clip(entry.value, 60)
+          const named = names?.get(`${entry.kind}:${entry.value}`)
+          const shown = clip(named ?? entry.value, 60)
           const label = humanize(entry.name)
           return (
             <ListRow
               key={entry.name}
               title={label}
               sub={`${bindingKindLabel(entry.kind)}: ${shown || 'not set'}`}
-              tooltip={shown !== entry.value ? entry.value : undefined}
+              tooltip={
+                named
+                  ? shown !== named
+                    ? `${named} (${entry.value})`
+                    : entry.value
+                  : shown !== entry.value
+                    ? entry.value
+                    : undefined
+              }
               meta={
                 count > 0
                   ? `Used by ${pluralize(count, 'step')}`

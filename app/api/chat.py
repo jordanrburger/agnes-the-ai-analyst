@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from src.repositories.chat_turns_pg import Admission
 
 from app.api.chat_models import (
+    BubbleReaction,
+    BubbleReactions,
     ChatCost,
     ChatLanding,
     ChatMessage,
@@ -1059,6 +1061,34 @@ def _default_background_run(agent_ref: str, run_id: str, user: dict) -> tuple[di
     return agent, _owned_schedule_run(agent, run_id, user), background
 
 
+def _homed_schedule_runs(agent: dict, session_id: str, user: dict) -> list[dict]:
+    from app.chat.schedule_home import reports_in_chat
+    from src.repositories import agent_runs_repo
+
+    if not reports_in_chat(agent):
+        return []
+    return agent_runs_repo().list_homed_in(str(agent["id"]), str(user["id"]), session_id)
+
+
+def _default_schedule_run(agent_ref: str, run_id: str, user: dict) -> tuple[dict, dict, str] | None:
+    from app.chat.schedule_home import reports_in_chat
+    from src.repositories import agent_runs_repo
+
+    agent = _default_background_agent(agent_ref, user)
+    if agent is None or not reports_in_chat(agent):
+        return None
+    run = agent_runs_repo().get(run_id)
+    if (
+        run is None
+        or run.get("agent_id") != agent["id"]
+        or run.get("trigger_kind") != "schedule"
+        or run.get("owner_user_id") != user["id"]
+        or not run.get("home_session_id")
+    ):
+        return None
+    return agent, run, str(run["home_session_id"])
+
+
 RUN_CARD_DETAIL_LIMIT = 30
 
 
@@ -1223,7 +1253,8 @@ async def list_agent_conversation_runs(
                 runs = await asyncio.to_thread(
                     repository().list_for_parent, session_id, user["id"], default_agent["id"]
                 )
-                items = await asyncio.to_thread(_agent_run_cards, default_agent, runs, user)
+                homed = await asyncio.to_thread(_homed_schedule_runs, default_agent, session_id, user)
+                items = await asyncio.to_thread(_agent_run_cards, default_agent, [*runs, *homed], user)
                 return {"items": items, "live": not parent.archived}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     background_rows = []
@@ -1269,6 +1300,11 @@ async def get_agent_conversation_run(
         agent, run, _binding = background
         items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
         return items[0]
+    scheduled = await asyncio.to_thread(_default_schedule_run, agent_ref, run_id, user)
+    if scheduled is not None:
+        agent, run, _home = scheduled
+        items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
+        return items[0]
     agent = await asyncio.to_thread(_conversation_agent, agent_ref, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
     items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
@@ -1288,6 +1324,9 @@ async def get_agent_run_conversation(
     default_background = await asyncio.to_thread(_default_background_run, agent_ref, run_id, user)
     if default_background is not None:
         return {"session_id": default_background[2]["parent_session_id"], "live": True}
+    default_scheduled = await asyncio.to_thread(_default_schedule_run, agent_ref, run_id, user)
+    if default_scheduled is not None:
+        return {"session_id": default_scheduled[2], "live": True}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
     from app.chat.copilot_background_runs import owned_binding
@@ -2597,6 +2636,94 @@ def submit_feedback(
     }
 
 
+class ReactionBody(BaseModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    anchor: str = Field(min_length=1, max_length=64)
+    emoji: str | None = Field(default=None, max_length=16)
+    excerpt: str = Field(default="", max_length=8000)
+
+
+def _reactions_repo() -> Any:
+    from src.repositories import chat_message_reactions_repo
+
+    return chat_message_reactions_repo()
+
+
+def _owned_session(request: Request, chat_id: str, user: dict) -> Any:
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
+    return repo
+
+
+@router.get("/sessions/{chat_id}/reactions", response_model=BubbleReactions)
+def list_reactions(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    reactions_repo: Any = Depends(_reactions_repo),
+):
+    from app.chat.reactions import ALLOWED, MORE, QUICK
+
+    _reject_restricted_principal(user, "read reactions")
+    _owned_session(request, chat_id, user)
+    rows = reactions_repo.list_for_session(chat_id, user["id"])
+    return {
+        "reactions": [
+            {"turn_id": row["turn_id"], "anchor": row["anchor"], "emoji": row["emoji"]}
+            for row in rows
+            if row["emoji"] in ALLOWED
+        ],
+        "choices": [*QUICK, *MORE],
+        "quick": list(QUICK),
+    }
+
+
+@router.put("/sessions/{chat_id}/reactions", response_model=BubbleReaction)
+def set_reaction(
+    chat_id: str,
+    body: ReactionBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    reactions_repo: Any = Depends(_reactions_repo),
+    feedback_repo: Any = Depends(_feedback_repo),
+):
+    from app.chat.reactions import ALLOWED, VERDICT, excerpt_of
+
+    _reject_restricted_principal(user, "react to a message")
+    if body.emoji is not None and body.emoji not in ALLOWED:
+        raise HTTPException(422, detail="unknown reaction")
+    repo = _owned_session(request, chat_id, user)
+    if not repo.has_turn(chat_id, body.turn_id):
+        raise HTTPException(404, detail="turn not found in this session")
+    reactions_repo.set(
+        session_id=chat_id,
+        turn_id=body.turn_id,
+        anchor=body.anchor,
+        user_id=user["id"],
+        emoji=body.emoji,
+        excerpt=excerpt_of(body.excerpt),
+    )
+    verdict = VERDICT.get(body.emoji or "")
+    if verdict is not None:
+        row = feedback_repo.set_verdict(
+            session_id=chat_id,
+            turn_id=body.turn_id,
+            user_id=user["id"],
+            verdict=verdict,
+        )
+        product_events.record(
+            "chat.answer_rated",
+            actor=user,
+            object_id=chat_id,
+            source_ref=("chat_feedback", str(row["id"])),
+            upsert=True,
+            attrs={"verdict": verdict, "turn_id": body.turn_id},
+        )
+    return {"turn_id": body.turn_id, "anchor": body.anchor, "emoji": body.emoji}
+
+
 @router.get("/sessions/{chat_id}/cost", response_model=ChatCost)
 def session_cost(
     chat_id: str,
@@ -3793,6 +3920,16 @@ MESSAGES_DEFAULT_PAGE_SIZE = 200
 MESSAGES_MAX_PAGE_SIZE = 500
 
 
+def _sender_agent(m: Any) -> dict[str, str] | None:
+    agent_id = getattr(m, "sender_agent_id", None)
+    if not agent_id:
+        return None
+    from src.agent_messages.service import sender_agent_view
+    from src.request_memo import memoized
+
+    return memoized(("agent_message.sender", str(agent_id)), lambda: sender_agent_view(str(agent_id)))
+
+
 def _own_client_msg_id(m: Any, user: dict) -> str | None:
     """The submit id the web client sent this user row under (migration
     0133) — for the caller's OWN rows only. It is what lets a tab that lost
@@ -3929,6 +4066,7 @@ def _message_row(
         # answer, which is all the old row can honestly support.
         "parts": _message_history_parts(m),
         "sender_email": m.sender_email,
+        "sender_agent": _sender_agent(m),
         # Raw datetime, not .isoformat() — the app's datetime encoder
         # (app/serialization.py) labels the naive-UTC value `+00:00`;
         # pre-stringified it went out offset-less and the browser
@@ -4012,41 +4150,9 @@ def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
             "answered_late": q["late_answer_at"] is not None,
             "for_owner": bool(q.get("for_owner")),
             "why": q.get("why"),
-            "exchange": _exchange_card(q["id"], user) if q.get("for_owner") else None,
         }
         for message_id, q in found.items()
     }
-
-
-def _handoff_cards(rows: list[Any], user: dict) -> dict[str, dict]:
-    from src.repositories import use_pg
-
-    if not use_pg():
-        return {}
-    keys = {
-        str(m.id): str(getattr(m, "client_msg_id", None) or "")
-        for m in rows
-        if getattr(m, "role", None) == "assistant" and "handoff_" in str(getattr(m, "client_msg_id", None) or "")
-    }
-    if not keys:
-        return {}
-    try:
-        from src.agent_handoffs.service import message_cards
-
-        return message_cards(keys, str(user["id"]))
-    except Exception:
-        logger.warning("agent handoff cards could not be read", exc_info=True)
-        return {}
-
-
-def _exchange_card(question_id: str, user: dict) -> dict | None:
-    try:
-        from src.agent_exchanges.service import card_view
-
-        return card_view(str(question_id), str(user["id"]))
-    except Exception:
-        logger.warning("agent exchange card for %s could not be read", question_id, exc_info=True)
-        return None
 
 
 def _message_rows(
@@ -4102,7 +4208,6 @@ def _message_rows(
     user_text: str | None = None
     instruction_events = _standing_instruction_events(rows)
     question_cards = _agent_question_cards(rows, user)
-    handoff_cards = _handoff_cards(rows, user)
     for m in rows:
         out.append(
             _message_row(
@@ -4122,8 +4227,6 @@ def _message_rows(
             out[-1]["standing_instruction_events"] = instruction_events[m.id]
         if m.id in question_cards:
             out[-1]["agent_question"] = question_cards[m.id]
-        if str(m.id) in handoff_cards:
-            out[-1]["agent_handoff"] = handoff_cards[str(m.id)]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content
@@ -4892,6 +4995,15 @@ def _text_about_run(repo: Any, chat_id: str, user_email: str, run_id: Any, text:
         return text
 
 
+def _text_replying_to(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import reply_context
+
+    parsed = reply_context.allowed(repo, chat_id, user_email, raw)
+    if parsed is None:
+        return text
+    return reply_context.compose(parsed[0], parsed[1], text)
+
+
 def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
     from app.chat import day_context
     from app.instance_config import get_home_dashboard_enabled
@@ -5414,8 +5526,20 @@ async def _admit_on_socket(
     if advertised:
         await mgr.clear_spent_designer(chat_id, sender_email=user_email)
     dispatch: dict[str, JsonValue] = {
-        key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
+        key: frame[key]
+        for key in ("artifacts", "selection", "reply_to_run_id", "about", "reply_to")
+        if frame.get(key) is not None
     }
+    reply: tuple[str, str] | None = None
+    if "reply_to" in dispatch:
+        from app.chat.reply_context import descriptor
+        from app.chat.reply_context import parse as parse_reply
+
+        reply = parse_reply(dispatch["reply_to"])
+        if reply is None:
+            del dispatch["reply_to"]
+        else:
+            dispatch["reply_to"] = descriptor(*reply)
     raw_copy = frame.get("working_copy")
     if raw_copy is not None:
         from app.chat import working_copy
@@ -5443,6 +5567,9 @@ async def _admit_on_socket(
             else None
         )
         if existing is None:
+            if reply is not None:
+                quoted = {"turn_id": reply[0], "text": reply[1]}
+                text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, quoted, text)
             if frame.get("reply_to_run_id"):
                 text = await asyncio.to_thread(
                     _text_about_run, repo, chat_id, user_email, frame["reply_to_run_id"], text
@@ -5647,6 +5774,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         )
                         continue
                     await mgr.clear_spent_designer(chat_id_v, sender_email=user_email)
+                    if frame.get("reply_to") is not None and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_replying_to,
+                            ws.app.state.chat_repo,
+                            chat_id_v,
+                            user_email,
+                            frame.get("reply_to"),
+                            text,
+                        )
                     if frame.get("reply_to_run_id") and isinstance(text, str):
                         text = await asyncio.to_thread(
                             _text_about_run,

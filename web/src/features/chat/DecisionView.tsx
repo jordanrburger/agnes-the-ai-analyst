@@ -1,3 +1,4 @@
+import { announceScroll } from './useStickToBottom'
 import { useEffect, useRef } from 'react'
 import type { ChatApi } from './api'
 import { AdminChangeCard } from './AdminChangeCard'
@@ -31,7 +32,9 @@ export const DecisionView = ({
   const ref = useRef<HTMLDivElement | null>(null)
   const waiting = card.decision === null
   useEffect(() => {
-    if (waiting) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    if (!waiting || !ref.current) return
+    announceScroll(ref.current)
+    ref.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [waiting])
   const settle = (quick = handlers.quickChoices === true) => {
     const own = ref.current

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   ConfirmAction,
+  LoadFailed,
   StateView,
   StatusMark,
   type DetailPageProps,
@@ -368,10 +369,13 @@ export function useAgentBuilderShell(
       config: null,
       chatLabel: 'Build',
       chat: null,
-      blocked:
-        builder.load.kind === 'failed'
-          ? { message: builder.load.message, action: { label: 'All agents', href: '/agents' } }
-          : undefined,
+      failed:
+        builder.load.kind === 'failed' ? (
+          <LoadFailed
+            what="this agent"
+            query={{ error: builder.load.error, refetch: builder.load.refetch }}
+          />
+        ) : undefined,
       ...(builder.load.kind === 'loading'
         ? { config: <StateView state="loading" message="Loading agent…" /> }
         : {}),

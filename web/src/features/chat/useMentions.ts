@@ -3,9 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import { chatApi } from './api'
 import {
-  agentMentions,
   artifactMentions,
   mentionCommands,
   personMentions,
@@ -18,10 +16,8 @@ const QUERY = { staleTime: 60_000, retry: false, meta: { errorShownInline: true 
 export const useMentions = (
   api: ApiClient,
   people: boolean,
-  agents: boolean,
   value: string,
   textareaRef: RefObject<HTMLTextAreaElement | null>,
-  self: string | null = null,
 ) => {
   const [wanted, setWanted] = useState(false)
   const typed =
@@ -59,23 +55,9 @@ export const useMentions = (
     enabled: wanted && people,
     placeholderData: keepPreviousData,
   })
-  const handTo = useQuery({
-    ...QUERY,
-    queryKey: ['chat', 'mentions', 'agents', self],
-    queryFn: () =>
-      chatApi(api)
-        .agents()
-        .then((rows) => agentMentions(rows, self)),
-    enabled: wanted && agents,
-  })
   const items = useMemo<MentionItem[]>(
-    () => [
-      ...(agents ? (handTo.data ?? []) : []),
-      ...(tables.data ?? []),
-      ...(artifacts.data ?? []),
-      ...(users.data ?? []),
-    ],
-    [agents, handTo.data, tables.data, artifacts.data, users.data],
+    () => [...(tables.data ?? []), ...(artifacts.data ?? []), ...(users.data ?? [])],
+    [tables.data, artifacts.data, users.data],
   )
   const commands = useMemo<PromptCommand[]>(() => mentionCommands(items, typed), [items, typed])
   return { commands, want: () => setWanted(true), loading: wanted && tables.isPending }

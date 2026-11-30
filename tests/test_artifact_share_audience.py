@@ -29,12 +29,32 @@ class _ArtifactsRepo:
 def _install(monkeypatch, row, group_ids=()):
     repo = _ArtifactsRepo(row, group_ids)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
-    monkeypatch.setattr(
-        library_sharing,
-        "share_group_ids_by_resource",
-        lambda resource_type: {"A1": set(group_ids)} if group_ids else {},
+    grants = _Grants(
+        [
+            *({"group_id": g, "resource_type": "artifact", "resource_id": "A1"} for g in group_ids),
+            {"group_id": "elsewhere", "resource_type": "artifact", "resource_id": "A2"},
+        ]
     )
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: grants)
+    monkeypatch.setattr("src.repositories.user_groups_repo", lambda: _NoGroups())
     return repo
+
+
+class _Grants:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def list_all(self, resource_type=None, resource_id=None):
+        return [
+            r
+            for r in self.rows
+            if r["resource_type"] == resource_type and (resource_id is None or r["resource_id"] == resource_id)
+        ]
+
+
+class _NoGroups:
+    def get_by_name(self, name):
+        return None
 
 
 def _stub_share_state_helpers(monkeypatch):

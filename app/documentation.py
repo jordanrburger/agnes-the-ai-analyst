@@ -389,18 +389,6 @@ def _gate_home_dashboard() -> bool:
     return get_home_dashboard_enabled()
 
 
-def _gate_agent_exchanges() -> bool:
-    from src.agent_exchanges.settings import enabled
-
-    return enabled()
-
-
-def _gate_agent_handoffs() -> bool:
-    from src.agent_handoffs.settings import enabled
-
-    return enabled()
-
-
 def _gate_company_decisions() -> bool:
     from app.web.nav_availability import company_decisions_available
 
@@ -552,8 +540,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
-    "agent_exchanges": _gate_agent_exchanges,
-    "agent_handoffs": _gate_agent_handoffs,
     "grok_bot_skills": _gate_grok_bot_skills,
     "mcp_edge_identity": _gate_mcp_edge_identity,
     "service_accounts_v2": _gate_service_accounts_v2,

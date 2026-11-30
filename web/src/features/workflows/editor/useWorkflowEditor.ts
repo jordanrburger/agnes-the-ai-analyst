@@ -46,9 +46,11 @@ export interface WorkflowEditor {
   titles: ReadonlyMap<string, string>
   lastGroup: object | null
   restored: boolean
+  ownInserts: ReadonlySet<string>
+  laterOps: readonly EditOp[]
   groupFor: (turn: string) => object | null
-  apply: (op: EditOp) => void
-  applyTogether: (run: () => void) => void
+  apply: (op: EditOp, group?: object) => void
+  applyTogether: (run: () => void, group?: object) => void
   applyGroup: (ops: readonly EditOp[], key: object, replaces?: object | null) => void
   undo: () => void
   redo: () => void
@@ -166,6 +168,25 @@ function storedOf(c: Core): StoredCopy {
           : { size: unit.size }
     }),
   }
+}
+
+function byHand(
+  ops: readonly EditOp[],
+  units: readonly Unit[],
+): { inserted: ReadonlySet<string>; later: readonly EditOp[] } {
+  const inserted = new Set<string>()
+  const later: EditOp[] = []
+  let at = 0
+  for (const unit of units) {
+    const own = ops.slice(at, at + unit.size)
+    at += unit.size
+    if (turnOf(unit.key) !== null || !own.some((op) => op.op === 'insert')) {
+      later.push(...own)
+      continue
+    }
+    for (const op of own) if (op.op === 'insert' && op.name) inserted.add(op.name)
+  }
+  return { inserted, later }
 }
 
 function named(ops: EditOp[], preview: EditPreview): EditOp[] {
@@ -286,8 +307,8 @@ export function useWorkflowEditor({
     }
   }, [client, id, core.edits, on])
 
-  const apply = useCallback((op: EditOp) => {
-    const group = together.current
+  const apply = useCallback((op: EditOp, own?: object) => {
+    const group = together.current ?? own ?? null
     setCore((c) => {
       if (group) {
         const unit = c.units[c.units.length - 1]
@@ -317,9 +338,9 @@ export function useWorkflowEditor({
       }
     })
   }, [])
-  const applyTogether = useCallback((run: () => void) => {
+  const applyTogether = useCallback((run: () => void, group?: object) => {
     const outer = together.current
-    together.current = outer ?? {}
+    together.current = outer ?? group ?? {}
     try {
       run()
     } finally {
@@ -448,6 +469,7 @@ export function useWorkflowEditor({
     })
   }, [answer])
 
+  const hand = useMemo(() => byHand(core.ops, core.units), [core.ops, core.units])
   const current = answer !== null && answer.edits === core.edits
   const failed = failure !== null && failure.edits === core.edits
   return {
@@ -468,6 +490,8 @@ export function useWorkflowEditor({
     titles: titlesRef.current,
     lastGroup: core.units[core.units.length - 1]?.key ?? null,
     restored: initial !== null,
+    ownInserts: hand.inserted,
+    laterOps: hand.later,
     groupFor,
     apply,
     applyTogether,

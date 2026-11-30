@@ -583,12 +583,20 @@ An answer that cites nothing shows no row, unless it shows a table, a chart or a
 Every answer keeps a quiet row of actions in view:
 
 - **Copy** copies the answer.
-- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+- **Ask again** stays on the latest answer.
 - **Save as artifact** opens the new artifact form with the answer, titled with your question.
 - **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
 - **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
 
-With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+With the new look, Copy, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+
+### Reacting to a message and replying to it
+
+Every message bubble of {{ brand }} or an agent can take a reaction or a reply, the way a messaging app does. Hover a bubble and three quiet buttons appear beside it: **React**, **Reply** and **⋯**. Right-click the bubble to open the same menu at once (select text first if you want your browser's own menu to copy it). On a touch screen the **⋯** stays in view.
+
+- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. The agent does not answer a reaction. It reads your reactions at the start of its next turn, so a 👍 tells it you agree with that message and a 👎 that you don't. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
+- **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
+- **Copy** copies the text of that one bubble.
 
 ### Pointing at a table, artifact or person
 
@@ -679,7 +687,7 @@ Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
   is listed under `uploads/` in that conversation's **Files** panel (on the
-  Agents page, the agent panel's **Files** tab). To use
+  Agents page, the agent panel's **Outputs** card). To use
   it in another conversation, pick it from **From another chat** instead of
   uploading it again.
 - With the Copilot engine enabled, the assistant looks at an attached image,
@@ -819,7 +827,7 @@ in two places:
   **Open comments**, **Show beside chat** where available, and the file
   actions (**Preview**, **Download**, **Save to Library**, **Publish as
   artifact**). Past six entries a filter appears at the top. On the Agents
-  page the same artifacts head the agent panel's **Files** tab, above the
+  page the same artifacts head the agent panel's **Outputs** card, above the
   conversation's files and the files from its runs.
 
 Both only ever show an artifact you are allowed to open; otherwise nothing

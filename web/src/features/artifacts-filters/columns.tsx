@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, Toggle, Tooltip } from '@keboola/design'
+import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
@@ -413,21 +414,15 @@ function TitleLine({
       ? serviceAppFlag(row)
       : []
   const opens = opensInNewTab(row, ctx)
-  const link = opens
-    ? {
-        href: opens,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        onClick: toggleWhileSelecting(row, ctx),
-      }
-    : {
-        href: inAgnesHref(row, ctx) ?? ctx.detailsHref(row),
-        onClick: toggleWhileSelecting(row, ctx),
-      }
+  const link = {
+    href: opens || (inAgnesHref(row, ctx) ?? ctx.detailsHref(row)),
+    external: Boolean(opens),
+    onClick: toggleWhileSelecting(row, ctx),
+  }
   return (
     <div className={`tw:flex tw:min-w-0 tw:gap-2 ${wrap ? 'tw:items-start' : 'tw:items-center'}`}>
       {lead}
-      <a
+      <AppLink
         {...link}
         data-row-title={row.id}
         data-card-title=""
@@ -441,8 +436,7 @@ function TitleLine({
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}
-        {opens && <span className="tw:sr-only"> (opens in a new tab)</span>}
-      </a>
+      </AppLink>
 
       {status && <span className="tw:flex tw:shrink-0 tw:items-center">{status}</span>}
       {flags.length > 0 && (
@@ -638,6 +632,7 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
         {owner}
       </span>
     )
+  const agentLine = owner === 'You' ? 'Your agent' : `${owner}’s agent`
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col">
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:text-sm">
@@ -646,8 +641,8 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
           {row.created_by_agent_name}
         </span>
       </span>
-      <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
-        {owner === 'You' ? 'Your agent' : `${owner}’s agent`}
+      <span className="tw:truncate tw:text-xs" title={agentLine} style={{ color: T.textMuted }}>
+        {agentLine}
       </span>
     </div>
   )
@@ -819,99 +814,114 @@ export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowCo
   )
 }
 
-export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (ctx.rowMenu) return <>{ctx.rowMenu(row)}</>
+export function rowMenuItems(row: ArtifactRowData, ctx: RowContext): OverflowMenuItem[] {
   const app = row.app
-  const title = row.title || 'Untitled artifact'
   const settingsInSheet = !app && ctx.viewer === true
   const canEdit = row.capabilities?.edit === true
   const trashed = row.status === 'trashed'
+  const canManage = app ? app.can_edit : canEdit
+  const select: OverflowMenuItem[] =
+    NO_HOVER && ctx.selectable !== false && ctx.checked.size === 0
+      ? [{ label: 'Select', onSelect: () => ctx.onCheck(row, true) }]
+      : []
+  const open: OverflowMenuItem[] =
+    row.url && !trashed
+      ? [
+          {
+            label: app
+              ? 'Open app'
+              : row.is_space
+                ? 'Open space page in new tab'
+                : 'Open in new tab',
+            href: row.url,
+            external: true,
+          },
+        ]
+      : []
+  const edit: OverflowMenuItem[] =
+    ctx.canWebEdit?.(row) === true
+      ? [
+          {
+            label: 'Edit',
+            onSelect: () => ctx.onWebEdit?.(row),
+          },
+        ]
+      : []
+  const details: OverflowMenuItem = {
+    label: settingsInSheet
+      ? canEdit
+        ? 'Settings…'
+        : 'Details…'
+      : canManage
+        ? 'Open settings'
+        : 'Open details',
+    href: settingsInSheet ? ctx.detailsHref(row, 'pd-sheet') : ctx.detailsHref(row),
+  }
+  const copy: OverflowMenuItem[] =
+    (app || row.url) && !trashed
+      ? [
+          {
+            label: 'Copy link',
+            onSelect: () => ctx.onCopyLink(app ? { ...row, url: app.url, share_url: null } : row),
+          },
+        ]
+      : []
+  const labels: OverflowMenuItem[] =
+    !trashed && (!app || row.my_tags != null)
+      ? [{ label: 'Edit my labels…', href: ctx.detailsHref(row, app ? 'labels' : 'pd-tags') }]
+      : []
+  const space: OverflowMenuItem[] =
+    !trashed && !app && ctx.onAddToSpace
+      ? [{ label: 'Add to space…', onSelect: () => ctx.onAddToSpace?.([row]) }]
+      : []
+  const share: OverflowMenuItem[] =
+    row.capabilities?.share === true && !trashed
+      ? [
+          (app || ctx.viewer) && ctx.onShare
+            ? { label: 'Share…', onSelect: () => ctx.onShare?.(row) }
+            : { label: 'Share…', href: ctx.detailsHref(row, 'share') },
+        ]
+      : []
+  const lifecycle: OverflowMenuItem[] =
+    canEdit && !trashed
+      ? [
+          {
+            label: row.status === 'final' ? 'Reopen as draft' : 'Mark as final',
+            onSelect: () => ctx.onSetStatus(row, row.status === 'final' ? 'draft' : 'final'),
+            separator: true,
+          },
+          { label: 'Move to trash', onSelect: () => ctx.onTrash(row) },
+        ]
+      : []
+  const restore: OverflowMenuItem[] =
+    canManage && trashed ? [{ label: 'Restore', onSelect: () => ctx.onRestore(row) }] : []
+  return [
+    ...select,
+    ...open,
+    ...edit,
+    details,
+    ...copy,
+    ...labels,
+    ...space,
+    ...share,
+    ...lifecycle,
+    ...restore,
+  ]
+}
+
+export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (ctx.rowMenu) return <>{ctx.rowMenu(row)}</>
+  const title = row.title || 'Untitled artifact'
   return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
+    <OverflowMenu
+      label={`Actions for ${title}`}
+      items={rowMenuItems(row, ctx)}
+      trigger={
         <Button type="button" variant="invisible" size="small" aria-label={`Actions for ${title}`}>
           <EllipsisIcon aria-hidden size={16} />
         </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" data-row-activate-ignore>
-        {NO_HOVER && ctx.selectable !== false && ctx.checked.size === 0 && (
-          <DropdownMenu.Item onSelect={() => ctx.onCheck(row, true)}>Select</DropdownMenu.Item>
-        )}
-        {row.url && !trashed && (
-          <DropdownMenu.Item asChild>
-            <AppLink href={row.url} external>
-              {app ? 'Open app' : row.is_space ? 'Open space page in new tab' : 'Open in new tab'}
-            </AppLink>
-          </DropdownMenu.Item>
-        )}
-        {ctx.canWebEdit?.(row) === true && (
-          <DropdownMenu.Item
-            onSelect={() => ctx.onWebEdit?.(row)}
-            title="Shift+click on the artifact opens the editor"
-          >
-            Edit
-          </DropdownMenu.Item>
-        )}
-        <DropdownMenu.Item asChild>
-          <AppLink
-            href={settingsInSheet ? ctx.detailsHref(row, 'pd-sheet') : ctx.detailsHref(row)}
-            title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
-          >
-            {settingsInSheet
-              ? canEdit
-                ? 'Settings…'
-                : 'Details…'
-              : (app ? app.can_edit : canEdit)
-                ? 'Open settings'
-                : 'Open details'}
-          </AppLink>
-        </DropdownMenu.Item>
-        {(app || row.url) && !trashed && (
-          <DropdownMenu.Item
-            onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url, share_url: null } : row)}
-          >
-            Copy link
-          </DropdownMenu.Item>
-        )}
-        {!trashed && (!app || row.my_tags != null) && (
-          <DropdownMenu.Item asChild>
-            <AppLink href={ctx.detailsHref(row, app ? 'labels' : 'pd-tags')}>
-              Edit my labels…
-            </AppLink>
-          </DropdownMenu.Item>
-        )}
-        {!trashed && !app && ctx.onAddToSpace && (
-          <DropdownMenu.Item onSelect={() => ctx.onAddToSpace?.([row])}>
-            Add to space…
-          </DropdownMenu.Item>
-        )}
-        {row.capabilities?.share === true &&
-          !trashed &&
-          ((app || ctx.viewer) && ctx.onShare ? (
-            <DropdownMenu.Item onSelect={() => ctx.onShare?.(row)}>Share…</DropdownMenu.Item>
-          ) : (
-            <DropdownMenu.Item asChild>
-              <AppLink href={ctx.detailsHref(row, 'share')}>Share…</AppLink>
-            </DropdownMenu.Item>
-          ))}
-        {canEdit && !trashed && (
-          <>
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item
-              onSelect={() => ctx.onSetStatus(row, row.status === 'final' ? 'draft' : 'final')}
-            >
-              {row.status === 'final' ? 'Reopen as draft' : 'Mark as final'}
-            </DropdownMenu.Item>
-          </>
-        )}
-        {canEdit && !trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
-        )}
-        {(app ? app.can_edit : canEdit) && trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onRestore(row)}>Restore</DropdownMenu.Item>
-        )}
-      </DropdownMenu.Content>
-    </DropdownMenu>
+      }
+    />
   )
 }
 

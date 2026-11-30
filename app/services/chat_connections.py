@@ -208,6 +208,40 @@ def connect_href(source_id: str, auth_kind: str, session_id: str) -> str:
     return connection_fix_href(source_id)
 
 
+def _is_oauth(source: dict[str, Any]) -> bool:
+    return (source.get("auth_method") or "").lower() == "oauth"
+
+
+def oauth_setup_href(context: ChatContext, source_id: str) -> str | None:
+    if not person_is_admin(context.user):
+        return None
+    if context.own_credential and not _can_approve_now(context.user):
+        return None
+    from src.mcp_catalog import match_catalog_entry, normalize_endpoint
+
+    sources = _registered_sources()
+    source = next((row for row in sources if row["id"] == source_id), None)
+    if source is None or _is_oauth(source):
+        return None
+    endpoint = normalize_endpoint(source.get("url"))
+    if not endpoint:
+        return None
+    sibling = next(
+        (
+            row
+            for row in sources
+            if row["id"] != source_id and _is_oauth(row) and normalize_endpoint(row.get("url")) == endpoint
+        ),
+        None,
+    )
+    if sibling is not None:
+        return f"{REGISTER_HREF}/{quote(sibling['id'], safe='')}"
+    entry = match_catalog_entry(source.get("url"))
+    if entry is not None and entry.get("auth_type") == "oauth":
+        return f"{REGISTER_HREF}/{quote(source_id, safe='')}"
+    return None
+
+
 def agent_display_name(agent: dict[str, Any] | None) -> str | None:
     if agent is None:
         return None
@@ -247,6 +281,9 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             "attach": context.owns_agent and not offer["attached"],
             "href": connect_href(offer["source_id"], offer["sign_in"], context.session_id),
             "redirect": offer["sign_in"] == "oauth",
+            "oauth_setup_href": (
+                oauth_setup_href(context, offer["source_id"]) if offer["sign_in"] == "secret" else None
+            ),
         }
     if offer["state"] == CONNECTED:
         if offer["attached"]:

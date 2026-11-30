@@ -324,6 +324,22 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def find_agent_message_session(self, parent_id: str, agent_id: str, user_email: str) -> Optional[ChatSession]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE delegated_from = :parent AND agent_id = :agent "
+                        "AND lower(user_email) = lower(:email) AND archived = FALSE "
+                        "ORDER BY started_at DESC LIMIT 1"
+                    ),
+                    {"parent": parent_id, "agent": agent_id, "email": user_email},
+                )
+                .mappings()
+                .first()
+            )
+        return _row_to_session(row) if row else None
+
     def list_runtime_migration_sessions(self) -> list[ChatSession]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM chat_sessions ORDER BY id")).mappings().all()

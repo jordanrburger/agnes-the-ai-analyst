@@ -388,6 +388,19 @@ export function stepTitles(definition: Definition | null | undefined): StepTitle
   return out
 }
 
+export function allStepNames(definition: Definition | null | undefined): string[] {
+  const out = new Set<string>()
+  if (!definition) return []
+  const visit = (entries: [string, Obj][]) => {
+    for (const [name, body] of entries) {
+      out.add(name)
+      for (const [, nested] of children(body)) visit(nested)
+    }
+  }
+  visit(items(definition.do))
+  return [...out]
+}
+
 const TITLE_CACHE = new WeakMap<object, StepTitles>()
 
 export function titlesOf(definition: Definition): StepTitles {
@@ -703,8 +716,8 @@ export function isLive(consent: WorkflowConsent): boolean {
 }
 
 export function consentStatus(consent: WorkflowConsent): { tone: StatusTone; label: string } {
-  if (consent.revoked_at) return { tone: 'stopped', label: 'Withdrawn' }
-  if (consent.live === false) return { tone: 'stopped', label: 'Expired' }
+  if (consent.revoked_at) return { tone: 'unavailable', label: 'Withdrawn' }
+  if (consent.live === false) return { tone: 'unavailable', label: 'Expired' }
   if (consent.reactivation_required) return { tone: 'needs-you', label: 'Needs activation again' }
   return { tone: 'ready', label: 'Given' }
 }
