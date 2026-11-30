@@ -1065,7 +1065,7 @@ describe('AgentsPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Use template' }))
     await waitFor(() =>
       expect(bodies).toEqual([
-        { name: 'Revenue digest', created_via: 'agents_plus' },
+        { name: '', created_via: 'agents_plus', template_entity_id: 't1', knowledge: [] },
         { template_id: 't1' },
       ]),
     )

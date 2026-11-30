@@ -259,6 +259,15 @@ def _agent_change(args: dict, _source: str | None) -> Described:
     return "Change an agent", s
 
 
+def _template_apply(args: dict, _source: str | None) -> Described:
+    template = _arg(args, "template_id") or ""
+    builtin = template.split(":", 1)[1] if template.startswith("builtin:") else ""
+    s = _Sentence().strong("Set the agent up from the template")
+    if builtin:
+        s.text(" ").quoted(builtin.replace("-", " ").capitalize())
+    return "Use a template", s
+
+
 def _schedule(args: dict, _source: str | None) -> Described:
     action = (_arg(args, "action") or "create").lower()
     when = _arg(args, "cadence", "cron", "schedule", "every", "when")
@@ -391,6 +400,7 @@ AGNES_WORDINGS: dict[str, Describer] = {
     "agent_creation_undo": _delete("agent"),
     "agent_builder_propose": _agent_change,
     "agent_settings_update": _agent_change,
+    "agent_template_apply": _template_apply,
     "agent_schedule_propose": _schedule,
     "agent_ask": _ask_agent,
     "agent_delete": _delete("agent"),

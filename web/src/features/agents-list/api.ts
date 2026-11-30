@@ -95,11 +95,18 @@ export function agentsListApi(api: ApiClient) {
       ),
     remove: (agentId: string) =>
       unwrap(api.DELETE('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } })),
-    create: async (name: string, opts?: { createdVia?: 'agents_plus' }): Promise<CreatedAgent> =>
+    create: async (
+      name: string,
+      opts?: { createdVia?: 'agents_plus'; templateId?: string },
+    ): Promise<CreatedAgent> =>
       createdAgent.parse(
         await unwrap(
           api.POST('/api/v1/agents', {
-            body: opts?.createdVia ? { name, created_via: opts.createdVia } : { name },
+            body: {
+              name,
+              ...(opts?.createdVia ? { created_via: opts.createdVia } : {}),
+              ...(opts?.templateId ? { template_entity_id: opts.templateId, knowledge: [] } : {}),
+            },
           }),
         ),
       ),

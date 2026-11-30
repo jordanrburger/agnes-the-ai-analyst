@@ -7,7 +7,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import _get_db, require_person_or_their_agent_surface
+from app.auth.dependencies import _get_db, get_current_user, require_person_or_their_agent_surface
 from src.audit_helpers import log_safe
 from src.repositories import agents_repo, chat_session_repo, users_repo
 
@@ -40,6 +40,17 @@ def _chat_session(request: Request) -> str | None:
     state = getattr(request, "state", None)
     payload = getattr(state, "token_payload", None) or {}
     return getattr(state, "chat_session_id", None) or payload.get("chat_session_id") or None
+
+
+def template_caller(request: Request, user: Any = Depends(get_current_user)) -> tuple[str, str | None]:
+    from app.api.agent_topics import require_posting_session
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        session_id, owner_id, _ = require_posting_session(request, user)
+        return owner_id, session_id
+    person = require_person_or_their_agent_surface(request, user)
+    return str(person["id"]), _chat_session(request)
 
 
 def apply_template(
@@ -106,15 +117,14 @@ def apply_template(
 def apply_agent_template(
     agent_id: str,
     body: ApplyTemplateRequest,
-    request: Request,
-    user: dict = Depends(require_person_or_their_agent_surface),
+    caller: tuple[str, str | None] = Depends(template_caller),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
     """Start an agent you own from a template. On an agent that has no job yet (a New agent, or one just made from the template) the template's role, instructions, tone and greeting are set at once, with its name while the agent is still called New agent (a saved check-before rule is kept); on an agent already set up they join the proposal instead. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings proposal the owner confirms with Apply change on the card in the agent's conversation. From a chat only the owner's own live turn may do this (`403 human_turn_required`), and `self` names the agent of that chat. `404 agent_not_found` for an agent you do not own, `404 template_not_found` for a template you cannot read."""
     from app.api.agent_settings_changes import _human_turn
 
-    owner = users_repo().get_by_id(str(user["id"]))
-    session_id = _chat_session(request)
+    owner_id, session_id = caller
+    owner = users_repo().get_by_id(owner_id)
     if agent_id == "self" and session_id:
         agent_id = str(getattr(chat_session_repo().get_session(session_id), "agent_id", None) or "")
     agent = agents_repo().get_by_id(agent_id) if agent_id else None

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from tests.db_pg.test_agent_placeholder_name_pg import _asking, _plus
-from tests.db_pg.test_agent_schedule_proposals_pg import _auth, _live_turn
+from tests.db_pg.test_agent_schedule_proposals_pg import OWNER, _auth, _live_turn
 from tests.db_pg.test_agent_schedule_proposals_pg import world as _schedule_world
 from tests.db_pg.test_agent_settings_changes_pg import _chat, _scheduled
 from tests.db_pg.test_agent_settings_changes_pg import settings_world as _settings_world
@@ -63,5 +63,30 @@ def test_from_a_chat_only_the_owners_live_turn_applies_a_template(settings_world
     unattended = _chat(world, _scheduled(world), "post", "/api/v1/agents/self/apply-template", json=TEMPLATE)
     assert unattended.status_code == 403, unattended.text
     live = _chat(world, _live_turn(world), "post", "/api/v1/agents/self/apply-template", json=TEMPLATE)
+    assert live.status_code == 200, live.text
+    assert live.json()["agent_id"] == world.agent_id
+
+
+def test_the_agent_of_the_chat_applies_a_template_in_its_owners_live_turn(settings_world):
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import AgentPrincipal
+
+    world = _asking(settings_world)
+    session = _live_turn(world)
+    principal = AgentPrincipal(
+        session_id=session.id,
+        agent_id=world.agent_id,
+        owner_user_id="owner1",
+        owner_email=OWNER,
+        intersection={},
+        caller_user_id="owner1",
+        caller_email=OWNER,
+    )
+    app = world.client.app
+    app.dependency_overrides[get_current_user] = lambda: principal
+    try:
+        live = world.client.post("/api/v1/agents/self/apply-template", json=TEMPLATE)
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
     assert live.status_code == 200, live.text
     assert live.json()["agent_id"] == world.agent_id

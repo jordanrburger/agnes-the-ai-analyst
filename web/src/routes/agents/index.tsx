@@ -787,7 +787,10 @@ function AgentsRoute() {
   })
   const fromTemplate = useMutation({
     mutationFn: async (template: { id: string; name: string }) => {
-      const created = await client.create(template.name, { createdVia: 'agents_plus' })
+      const created = await client.create('', {
+        createdVia: 'agents_plus',
+        templateId: template.id,
+      })
       await client.applyTemplate(created.id, template.id)
       return created
     },
