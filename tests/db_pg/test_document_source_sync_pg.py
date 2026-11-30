@@ -479,7 +479,8 @@ def test_the_sharepoint_ingestor_keeps_writing_the_rows_it_always_wrote(repos, m
 
 
 def test_a_changed_document_embeds_only_its_changed_chunks_and_a_model_change_embeds_all(repos, monkeypatch):
-    from src.ingest.embeddings import embedding_dimension
+    from src.ingest.embeddings import embedding_dimension, embedding_model_name
+    from src.ingest.runner import _chunk_embed_store
 
     dim = embedding_dimension()
     embedded: list[str] = []
@@ -491,21 +492,32 @@ def test_a_changed_document_embeds_only_its_changed_chunks_and_a_model_change_em
 
     monkeypatch.setattr("src.ingest.document.embed_texts", embed)
     body = " ".join(f"word{n:04d}" for n in range(1500))
+
+    def page(word: str) -> str:
+        return f"# Long page\n\n{body.replace('word0001', word, 1)}"
+
     wiki = Wiki()
-    wiki.edit(_doc("p1", f"# Long page\n\n{body}"))
+    wiki.edit(_doc("p1", page("word0001")))
     sync_documents(wiki, CORPUS_ID)
     file_id = repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1")
     chunks = repos.corpus_chunks_repo()
 
-    def kept() -> int:
+    def scalar(sql: str):
         with chunks._engine.connect() as conn:
-            return conn.execute(sa.text("SELECT count(*) FROM corpus_chunk_reuse")).scalar_one()
+            return conn.execute(sa.text(sql)).all()
+
+    def kept() -> int:
+        return scalar("SELECT count(*) FROM corpus_chunk_reuse")[0][0]
+
+    def models() -> set[str | None]:
+        return {row[0] for row in scalar("SELECT embedding_model FROM corpus_chunks")}
 
     before = {c["text"]: c["embedding"][0] for c in chunks.list_for_file(file_id)}
     assert len(before) >= 3 and len(embedded) == len(before)
+    assert models() == {embedding_model_name()}
 
     embedded.clear()
-    wiki.edit(_doc("p1", f"# Long page\n\n{body.replace('word0001', 'wordXXXX', 1)}", modified_at=EARLIER))
+    wiki.edit(_doc("p1", page("wordXXXX"), modified_at=EARLIER))
     sync_documents(wiki, CORPUS_ID, "1")
     after = {c["text"]: c["embedding"][0] for c in chunks.list_for_file(file_id)}
     assert len(embedded) == 1 and "wordXXXX" in embedded[0]
@@ -514,8 +526,19 @@ def test_a_changed_document_embeds_only_its_changed_chunks_and_a_model_change_em
     assert kept() == 0
 
     embedded.clear()
+    _chunk_embed_store(CORPUS_ID, file_id, page("wordXXXX"))
+    assert embedded == []
+
+    with chunks._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_chunks SET embedding_model = NULL"))
+    _chunk_embed_store(CORPUS_ID, file_id, page("wordXXXX"))
+    assert len(embedded) == len(after)
+    assert models() == {embedding_model_name()}
+
+    embedded.clear()
     monkeypatch.setattr("src.ingest.runner.embedding_model_name", lambda: "another-model")
-    wiki.edit(_doc("p1", f"# Long page\n\n{body.replace('word0001', 'wordYYYY', 1)}", modified_at=EARLIER))
+    wiki.edit(_doc("p1", page("wordYYYY"), modified_at=EARLIER))
     sync_documents(wiki, CORPUS_ID, "2")
     assert len(embedded) == len(after)
+    assert models() == {"another-model"}
     assert kept() == 0

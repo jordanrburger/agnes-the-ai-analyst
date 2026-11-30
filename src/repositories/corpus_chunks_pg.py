@@ -577,7 +577,7 @@ class CorpusChunksPgRepository:
             for chunk_id, embedding in vectors.items():
                 result = conn.execute(
                     sa.text(
-                        "UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id "
+                        "UPDATE corpus_chunks SET embedding = :embedding, embedding_model = NULL WHERE id = :id "
                         "AND (embedding IS NULL OR cardinality(embedding) <> :dim)"
                     ),
                     {"id": chunk_id, "embedding": list(embedding), "dim": dim},
