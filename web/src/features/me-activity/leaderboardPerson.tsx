@@ -16,7 +16,7 @@ export function LeaderboardPerson({
       mark={<PersonAvatar aria-hidden user={{ name, email: undefined }} size={32} />}
       title={name}
       badge={isMe ? <Badge color="blue-inverse">You</Badge> : undefined}
-      meta={team}
+      meta={<span title={team}>{team}</span>}
     />
   )
 }

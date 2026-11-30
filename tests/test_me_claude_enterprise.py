@@ -141,6 +141,9 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
         (r["rank"], r["display_name"], r["tokens"], r["claude_code_tokens"], r["is_me"]) for r in board["rows"]
     ] == [(1, "Analyst", 10, 500, True), (2, NO_AGNES_ACCOUNT, 7, 0, False)]
     assert board["top_count"] == 2
+    policy(USAGE, f"SELECT * REPLACE ('redacted' AS user_id) FROM {USAGE}")
+    assert [r["tokens"] for r in read()["usage"]["leaderboard"]["rows"]] == [10, 7]
+    policy(USAGE, None)
 
     listed = ", ".join(
         f"CAST(NULL AS BIGINT) AS {metric}" if metric == "cowork_sessions" else metric for metric in ENGAGEMENT_METRICS

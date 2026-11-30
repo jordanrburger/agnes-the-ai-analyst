@@ -47,6 +47,7 @@ NUMERIC_TYPE = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DE
 
 LEADERS_TOP_N = 10
 LEADERS_MAX_ROWS = 50
+MAX_EMAILS_PER_SEAT = 2
 LEADERBOARD_COLUMNS = frozenset({"date", "email", "actor_type", "product", "total_tokens", "requests"})
 NO_AGNES_ACCOUNT = "Seat user without an Agnes account"
 OUTSIDE_CLAUDE_CODE = f"product IS DISTINCT FROM '{OTEL_PRODUCT}'"
@@ -195,15 +196,19 @@ def _leaderboard(
         return None
     if masked & LEADERBOARD_COLUMNS or not {"total_tokens", "requests"} <= numbers:
         return None
+    window = {**bound, "since": params["since"]}
+    seat = (
+        "lower(email)" if _seat_ids_unreliable(analytics, source, window, masked) else "coalesce(user_id, lower(email))"
+    )
     measured = analytics.execute(
-        'SELECT coalesce(user_id, lower(email)), arg_max(lower(email), "date"), bool_or(lower(email) = $me), '
+        f'SELECT {seat}, arg_max(lower(email), "date"), bool_or(lower(email) = $me), '
         f"coalesce(sum(total_tokens) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
         f"coalesce(sum(requests) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
         f"coalesce(sum(total_tokens) FILTER (WHERE NOT ({OUTSIDE_CLAUDE_CODE})), 0), "
         f'count(DISTINCT "date") FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), sum(total_tokens), sum(requests), '
         "count(product) "
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
-        {**bound, "since": params["since"], "me": params["me"]},
+        {**window, "me": params["me"]},
     ).fetchall()
     if measured and (
         all(row[7] is None for row in measured)
@@ -278,6 +283,19 @@ def _leaderboard(
         "top_count": len(top),
         "teams": seat_teams,
     }
+
+
+def _seat_ids_unreliable(
+    analytics: duckdb.DuckDBPyConnection, source: str, window: dict, masked: frozenset[str]
+) -> bool:
+    if "user_id" in masked:
+        return True
+    emails_per_seat = analytics.execute(
+        "SELECT max(emails) FROM (SELECT count(DISTINCT lower(email)) AS emails "
+        f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY user_id)',
+        window,
+    ).fetchone()[0]
+    return (emails_per_seat or 0) > MAX_EMAILS_PER_SEAT
 
 
 def _person_name(person: dict | None, email: str) -> str:
