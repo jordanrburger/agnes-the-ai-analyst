@@ -75,6 +75,50 @@ class TestExport:
         assert result.exit_code == 0, result.output
         assert yaml.safe_load(out_file.read_text()) == {"instance": {"name": "Acme"}}
 
+    def test_export_reports_hidden_keys_without_changing_sections(self, tmp_path):
+        overlay = {
+            "sections": {"instance": {"name": "Acme"}},
+            "omitted_keys": ["email.smtp_password"],
+            "hidden_invalid_keys": ["email.from_address"],
+            "hidden_unknown_keys": ["mcp.source_url_runtime_enforce"],
+        }
+        for as_json, to_file in ((False, False), (True, False), (False, True), (True, True)):
+            args = ["admin", "config", "export"]
+            if as_json:
+                args.append("--json")
+            out_file = tmp_path / ("overlay.json" if as_json else "overlay.yaml")
+            if to_file:
+                args.extend(["--out", str(out_file)])
+            with patch("cli.commands.admin_config.api_get", return_value=_resp(200, overlay)):
+                result = runner.invoke(app, args)
+            assert result.exit_code == 0, result.output
+            lines = result.stderr.splitlines()
+            assert len(lines) == 3
+            assert any("potentially secret" in line and "email.smtp_password" in line for line in lines)
+            for category in ("hidden_invalid_keys", "hidden_unknown_keys"):
+                assert any(category in line and overlay[category][0] in line for line in lines)
+                if to_file:
+                    assert category not in result.stdout
+            text = out_file.read_text(encoding="utf-8") if to_file else result.stdout
+            if as_json:
+                assert json.loads(text) == overlay["sections"]
+            else:
+                assert yaml.safe_load(text) == overlay["sections"]
+                for category in ("hidden_invalid_keys", "hidden_unknown_keys"):
+                    assert f"# {category}:" in text
+                    assert f"#   - {overlay[category][0]}" in text
+
+    @pytest.mark.parametrize("metadata", [{}, {"hidden_invalid_keys": [], "hidden_unknown_keys": []}])
+    def test_export_does_not_report_absent_or_empty_hidden_keys(self, metadata):
+        overlay = {"sections": {"instance": {"name": "Acme"}}, **metadata}
+        with patch("cli.commands.admin_config.api_get", return_value=_resp(200, overlay)):
+            result = runner.invoke(app, ["admin", "config", "export"])
+        assert result.exit_code == 0, result.output
+        assert not result.stderr
+        assert "hidden_invalid_keys" not in result.stdout
+        assert "hidden_unknown_keys" not in result.stdout
+        assert yaml.safe_load(result.stdout) == overlay["sections"]
+
     def test_export_deterministic_key_order(self):
         # Insertion order deliberately NOT alphabetical.
         overlay = {

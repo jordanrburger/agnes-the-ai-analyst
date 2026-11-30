@@ -939,10 +939,11 @@ credential-shaped (a JWT, a PEM block, a URL carrying userinfo or a long
 opaque token segment) is omitted everywhere else too. The response's
 `omitted_keys` lists every dropped path — nothing is silently discarded.
 `agnes admin config export`/`apply` wrap this endpoint and the partial-patch
-POST above into a round-trip: export the overlay to a file (the CLI prints
-a comment header + stderr note listing anything `omitted_keys` reported),
-review/edit it, commit it, and `apply` it to a new or existing instance
-through the exact same validated path an admin's form save would use. A
+POST above into a round-trip: export the overlay to a file, review or edit it,
+commit it, and `apply` it to a new or existing instance through the same
+validated path an admin's form save uses. The CLI reports nonempty
+`omitted_keys`, `hidden_invalid_keys` and `hidden_unknown_keys` separately on
+stderr and in YAML comments. JSON contains only the `sections` data. A
 partial file changes only what it names: a key left out keeps its current
 value and a key set to `null` is removed (a secret-named key is never sent,
 `null` included). `apply --dry-run` previews that merge on the exported

@@ -27,6 +27,7 @@ import typer
 import yaml
 
 from cli.client import api_get, api_post
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import read_user_text
 from src.overlay_merge import deep_merge
 
@@ -167,12 +168,17 @@ def export_config(
     listed in a comment header (YAML output) and on stderr, so you know
     what to set on the target instance — in its settings editor, or as an
     allowlisted `${VAR}` reference in a credential field.
+
+    Stored values that fail validation (`hidden_invalid_keys`) and unknown
+    settings (`hidden_unknown_keys`) are also reported by path on stderr and
+    in YAML comments. JSON output contains only the exported settings.
     """
     resp = api_get("/api/admin/server-config/overlay")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     sections = body.get("sections", {})
+    header_lines: list[str] = []
     omitted_keys = body.get("omitted_keys", [])
     if omitted_keys:
         typer.echo(
@@ -181,15 +187,28 @@ def export_config(
             f"{', '.join(omitted_keys)}",
             err=True,
         )
+        header_lines = [
+            f"# agnes admin config export: {len(omitted_keys)} value(s) omitted as potentially secret.",
+            "# Set these on the target (settings editor, or an allowlisted ${VAR} in a credential field):",
+        ] + [f"#   - {key}" for key in omitted_keys]
+    for category, reason in (
+        ("hidden_invalid_keys", "stored values failed validation"),
+        ("hidden_unknown_keys", "settings are not recognized"),
+    ):
+        paths = body.get(category, [])
+        if paths:
+            display_paths = [
+                terminal_plain(path).replace("\n", r"\n").replace("\u2028", r"\u2028").replace("\u2029", r"\u2029")
+                for path in paths
+            ]
+            typer.echo(f"Note: {category} ({reason}): {', '.join(display_paths)}", err=True)
+            header_lines.append(f"# {category}: {reason}.")
+            header_lines.extend(f"#   - {path}" for path in display_paths)
     if as_json:
         text = json.dumps(sections, indent=2, sort_keys=True) + "\n"
     else:
         text = yaml.dump(sections, default_flow_style=False, sort_keys=True)
-        if omitted_keys:
-            header_lines = [
-                f"# agnes admin config export: {len(omitted_keys)} value(s) omitted as potentially secret.",
-                "# Set these on the target (settings editor, or an allowlisted ${VAR} in a credential field):",
-            ] + [f"#   - {key}" for key in omitted_keys]
+        if header_lines:
             text = "\n".join(header_lines) + "\n" + text
     if out:
         out.write_text(text, encoding="utf-8")
