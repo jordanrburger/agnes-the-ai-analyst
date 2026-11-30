@@ -741,12 +741,8 @@
       releaseSeeds();
       return null;
     }
-    if (body) {
-      var expiresAt = body.verification && body.verification.expires_at;
-      if (expiresAt && !(Date.parse(expiresAt) > Date.now())) { return null; }
-      return { body: body, at: seeded.at };
-    }
-    return refusal ? { refusal: refusal, at: seeded.at } : null;
+    var seed = body ? { body: body, at: seeded.at } : refusal ? { refusal: refusal, at: seeded.at } : null;
+    return seed && !seedLapsed(seed) ? seed : null;
   }
 
   function seedLapsed(seed) {
