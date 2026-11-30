@@ -171,7 +171,8 @@ def report(title: str, stats: dict, rows: tuple[Path, str] | None = None) -> Non
     if RERANKER:
         print(f"re-ranker fell back to the fused order for {RERANK_FALLBACKS['queries']} queries so far")
     if rows is not None:
-        append_rows(rows[0], rows[1], title, stats)
+        label = f"{rows[1]} [re-ranker fallbacks: {RERANK_FALLBACKS['queries']}]" if RERANKER else rows[1]
+        append_rows(rows[0], label, title, stats)
     print(f"\n## {title}")
     print(f"{'kind':12s} {'mode':13s} {'hit@1':>8s} {'hit@10':>8s} {'fileMRR':>7s} {'cand':>8s}  high/medium/low")
     for (kind, mode), s in sorted(stats.items(), key=lambda kv: (kv[0][0], MODES.index(kv[0][1]))):
