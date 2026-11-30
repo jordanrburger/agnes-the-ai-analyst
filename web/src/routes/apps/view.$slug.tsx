@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
-import { ViewerPage } from '../../patterns'
+import { AppLink, ViewerPage } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { humanError } from '../../api/errorMessages'
 import { KindTile } from '../../patterns/KindTile'
@@ -298,6 +298,12 @@ function DataAppViewRoute() {
     slug,
     appName: app?.name ?? slug,
     tabs: pinnableTabs(declared.filter((tab) => !inMenu.has(tab.id))),
+    listed: menuShown
+      ? {
+          label: menuSection.label,
+          tabs: declared.filter((tab) => inMenu.has(tab.id)),
+        }
+      : null,
   })
 
   const activeAskTab = activeTab
@@ -676,7 +682,7 @@ function DataAppViewRoute() {
                 ]
               : []),
             {
-              label: canManage ? 'Settings' : 'Details',
+              label: canManage ? 'App settings' : 'Details',
               href: settingsHref,
               separator: pageItems.length > 0 && !canOpenApp(entity),
             },
@@ -921,8 +927,31 @@ function DataAppViewRoute() {
             onLoadStart={setFrameLoadStart}
           />
         )
-        if (!frameTab) return withAsk(open('', entity.name))
-        return withAsk(open(frameTab.path, `${entity.name} — ${frameTab.label}`))
+        const skipToAsk = canAsk ? (
+          <AppLink
+            href="#ask-agnes"
+            className="skip-link skip-link--ask"
+            onClick={(event) => {
+              event.preventDefault()
+              if (composer.current) composer.current.focus()
+              else {
+                setPanel(ASK_PANEL)
+                focusLater(() => composer.current)
+              }
+            }}
+          >
+            {`Skip to Ask ${brand}`}
+          </AppLink>
+        ) : null
+        const canvas = frameTab
+          ? open(frameTab.path, `${entity.name} — ${frameTab.label}`)
+          : open('', entity.name)
+        return withAsk(
+          <>
+            {skipToAsk}
+            {canvas}
+          </>,
+        )
       }}
       panels={() => []}
       panel={panel}

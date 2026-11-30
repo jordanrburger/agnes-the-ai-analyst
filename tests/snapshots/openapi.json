@@ -12816,6 +12816,14 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "more": {
+            "description": "The app's other declared pages, covered ones included, in declared order.",
+            "items": {
+              "$ref": "#/components/schemas/AppMenuItem"
+            },
+            "title": "More",
+            "type": "array"
           }
         },
         "required": [

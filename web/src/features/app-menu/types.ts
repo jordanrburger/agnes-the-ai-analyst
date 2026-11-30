@@ -11,6 +11,7 @@ export interface AppMenuSection {
   label: string
   items: AppMenuItem[]
   covers?: string[]
+  more?: AppMenuItem[]
 }
 
 export interface AppMenuList {

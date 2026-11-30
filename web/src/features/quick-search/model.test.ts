@@ -6,6 +6,7 @@ import {
   askItem,
   conversationItems,
   messageItems,
+  pageItems,
   moveHighlight,
   quickGroups,
   snippet,
@@ -124,5 +125,35 @@ describe('quick search', () => {
     expect(quickGroups('nothing like this', local, [], ask).map((group) => group.kind)).toEqual([
       'ask',
     ])
+  })
+})
+
+describe('pageItems', () => {
+  it('lists every page of an app menu section, the menu name as context', () => {
+    const page = (tab: string, label: string) => ({
+      tab_id: tab,
+      label,
+      path: `/app/${tab}`,
+      href: `/apps/view/finance?tab=${tab}`,
+    })
+    const items = pageItems({
+      agents: [],
+      conversations: [],
+      pages: [
+        {
+          app_slug: 'finance',
+          app_name: 'Finance app',
+          label: 'Financial',
+          items: [page('income', 'Income statement')],
+          more: [page('adjust', 'Manual adjustments')],
+        },
+      ],
+    })
+    expect(items.map((item) => [item.title, item.sub, item.href])).toEqual([
+      ['Income statement', 'Financial · Finance app', '/apps/view/finance?tab=income'],
+      ['Manual adjustments', 'Financial · Finance app', '/apps/view/finance?tab=adjust'],
+    ])
+    const groups = quickGroups('manual', { agents: [], conversations: [], pages: items }, [])
+    expect(groups.map((group) => [group.label, group.items.length])).toEqual([['Pages', 1]])
   })
 })

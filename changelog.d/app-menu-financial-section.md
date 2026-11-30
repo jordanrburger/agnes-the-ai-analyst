@@ -13,12 +13,25 @@
   `agnes:ready` (`navigate: true`) gets `agnes:navigate {tab, path}` and switches the page
   itself, so there is no blank frame; Agnes reloads the frame only if the app doesn't report the
   new page within 1.5 seconds. Back and Forward step through the pages without reloads too.
+- **The left-menu section works in every sidebar state.** Expanded, its pages are text rows
+  under the section name and a last "More pages…" row opens the app's other pages, so no page
+  is a dead end; folding the section keeps the current page visible under its name. With the
+  sidebar collapsed, the section is one icon that opens its pages (click or keyboard), marked
+  current on any of them. On a phone the section flows with the menu, which opens at the
+  current page. `GET /api/app-menu` returns the other pages as `more`.
+- **Search (⌘K) finds an app's pages** from its left-menu section, including the ones under
+  More pages.
+- **"Skip to Ask Agnes"** jumps from the page header straight to the Ask box under an app.
 
 ### Changed
-- **"Show conversation" is a button in the Ask bar under an app** instead of a pill floating
-  over the bottom of the app.
 - **Inside an app that has a left-menu section, "Apps" no longer lights up,** even on a page the
   section doesn't list.
+- **The Left menu settings say who will actually see the section** (everyone, the shared groups,
+  or, for a private app, only its owner, collaborators and admins), that hidden pins come back
+  when the section is removed, and how many pages stay under More pages.
+- **Pin to menu explains pages already in a section** and lets you unpin an older pin the
+  section now hides. The header menu item for the app's settings is called "App settings".
+- **The Ask bar keeps the page it's about visible as a chip once you start typing.**
 
 ### Fixed
 - **A page an app declares with a query in its path (`/app/financials?lens=income`) no longer
@@ -27,5 +40,8 @@
 - **A settings form that asks before saving keeps its Save button grey until you change
   something,** like every other settings form.
 - **Escape closes the menu drawer on a phone.**
+- **The current-page highlight no longer lands on another sidebar row** when a scrolling list
+  moves the current row out of view.
+- **The Left menu settings offer Try again** when the app's pages can't be loaded.
 - **An app opened inside Agnes follows Agnes's light theme even when the computer is set to dark.**
   The paper and blue themes now count as light instead of falling back to the system setting.

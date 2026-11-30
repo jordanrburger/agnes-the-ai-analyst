@@ -1552,9 +1552,17 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'app-menu',
       icon: <PanelLeft aria-hidden size={16} />,
       title: 'Left menu',
-      meta: 'Show this app’s pages as a section of everyone’s left menu',
+      meta: 'Show this app’s pages as a section of the left menu',
       collapsible: 'closed',
-      body: <AppMenuSettings api={ctx.api} slug={app.slug} appName={app.name} form={ctx.form} />,
+      body: (
+        <AppMenuSettings
+          api={ctx.api}
+          slug={app.slug}
+          appName={app.name}
+          visibility={app.visibility}
+          form={ctx.form}
+        />
+      ),
     })
   }
   if (visible.signals) {

@@ -157,6 +157,11 @@ export function AppRail({ nav }: { nav: Nav }) {
       (navPins.data?.pins ?? []).some((pin) => pinIsActive(pin, pathname, searchStr)))
   const shortcutSections = appMenu.data?.sections ?? []
   const shortcutPins = pinsBesideSections(navPins.data?.pins ?? [], shortcutSections)
+  const pinnedTabs = new Set(
+    shortcutPins
+      .filter((pin) => pin.kind === 'app_tab')
+      .map((pin) => `${pin.app_slug}\n${pin.tab_id ?? ''}`),
+  )
   if (inShortcut) {
     on.delete('apps')
     on.delete('artifacts')
@@ -284,6 +289,11 @@ export function AppRail({ nav }: { nav: Nav }) {
 
   useEffect(() => {
     if (!navOpen) return
+    const shown = requestAnimationFrame(() => {
+      navRef.current
+        ?.querySelector('.rail-app-shortcuts [aria-current="page"]')
+        ?.scrollIntoView?.({ block: 'nearest' })
+    })
     const onClick = (e: MouseEvent) => {
       const target = e.target as Element | null
       if (navRef.current?.contains(target) || target?.closest('dialog')) return
@@ -297,6 +307,7 @@ export function AppRail({ nav }: { nav: Nav }) {
     document.addEventListener('click', onClick)
     document.addEventListener('keydown', onKey)
     return () => {
+      cancelAnimationFrame(shown)
       document.removeEventListener('click', onClick)
       document.removeEventListener('keydown', onKey)
     }
@@ -808,11 +819,13 @@ export function AppRail({ nav }: { nav: Nav }) {
               ) : null}
             </div>
             {navPinsOn && !adminMode && (shortcutSections.length > 0 || shortcutPins.length > 0) ? (
-              <RailShortcuts>
+              <RailShortcuts place={`${pathname}${searchStr}`}>
                 <RailAppMenu
                   sections={shortcutSections}
                   pathname={pathname}
                   searchStr={searchStr}
+                  iconMode={iconMode && wide}
+                  pinnedTabs={pinnedTabs}
                 />
                 <RailPinned pins={shortcutPins} pathname={pathname} searchStr={searchStr} />
               </RailShortcuts>

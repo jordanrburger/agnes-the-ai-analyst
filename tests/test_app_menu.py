@@ -109,6 +109,32 @@ class TestAppMenu:
                     },
                 ],
                 "covers": ["balance-sheet", "financials"],
+                "more": [
+                    {
+                        "tab_id": "balance-sheet",
+                        "label": "Balance sheet",
+                        "path": "/app/financials?lens=balance",
+                        "href": "/apps/view/finance?tab=balance-sheet",
+                    },
+                    {
+                        "tab_id": "entities",
+                        "label": "Entities",
+                        "path": "/app/settings/entities",
+                        "href": "/apps/view/finance?tab=entities",
+                    },
+                    {
+                        "tab_id": "financials",
+                        "label": "Financials",
+                        "path": "/app/financials",
+                        "href": "/apps/view/finance?tab=financials",
+                    },
+                    {
+                        "tab_id": "home",
+                        "label": "Home",
+                        "path": "/app/",
+                        "href": "/apps/view/finance?tab=home",
+                    },
+                ],
             }
         ]
 

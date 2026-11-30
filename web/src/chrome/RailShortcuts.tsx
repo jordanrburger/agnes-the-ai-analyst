@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-export function RailShortcuts({ children }: { children: ReactNode }) {
+export function RailShortcuts({ children, place }: { children: ReactNode; place: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const [edge, setEdge] = useState({ scrolled: false, more: false })
   const sync = useCallback(() => {
@@ -10,6 +10,15 @@ export function RailShortcuts({ children }: { children: ReactNode }) {
     const next = { scrolled: area.scrollTop > 1, more: max > 1 && area.scrollTop < max - 1 }
     setEdge((was) => (was.scrolled === next.scrolled && was.more === next.more ? was : next))
   }, [])
+  const shownFor = useRef<string | null>(null)
+  useEffect(() => {
+    const current = ref.current?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!current) return
+    const key = `${place}|${current.getAttribute('href') ?? current.textContent ?? ''}`
+    if (shownFor.current === key) return
+    shownFor.current = key
+    current.scrollIntoView?.({ block: 'nearest' })
+  })
   useEffect(() => {
     const area = ref.current
     if (!area || typeof ResizeObserver !== 'function') return

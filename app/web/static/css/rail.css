@@ -4898,8 +4898,8 @@ html[data-ui-layout="rail"] .rail-app-shortcuts {
     overscroll-behavior: contain;
 }
 @media (min-width: 1025px) {
-    html[data-ui-layout="rail"] .rail-app-shortcuts {
-        scroll-padding-top: 28px;
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode) .rail-app-shortcuts {
+        scroll-padding-top: 32px;
         scroll-padding-bottom: 16px;
     }
     html[data-ui-layout="rail"] .rail-app-shortcuts .rail-pinned-hd {
@@ -4913,9 +4913,27 @@ html[data-ui-layout="rail"] .rail-app-shortcuts {
         box-shadow: 0 1px 0 var(--ds-border);
     }
     html[data-ui-layout="rail"] .rail-app-shortcuts.has-more {
-        -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 16px), transparent 100%);
-                mask-image: linear-gradient(to bottom, black calc(100% - 16px), transparent 100%);
+        box-shadow: inset 0 -1px 0 var(--ds-border);
     }
+}
+@media (max-width: 1024px) {
+    html[data-ui-layout="rail"] .rail-app-shortcuts {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+}
+html[data-ui-layout="rail"] .rail-app-menu-indent {
+    width: var(--rail-icon);
+    flex-shrink: 0;
+}
+html[data-ui-layout="rail"] .rail-chatsec.rail-app-menu.is-collapsed .rail-chatsec-body {
+    display: block;
+}
+html[data-ui-layout="rail"] .rail .rail-app-menu-button {
+    margin-top: 12px;
+}
+html[data-ui-layout="rail"] .rail-app-menu-more .rail-i-label {
+    color: var(--ds-text-secondary, inherit);
 }
 html[data-ui-layout="rail"] .rail .rail-pinned-hd {
     padding: 0 8px 4px;

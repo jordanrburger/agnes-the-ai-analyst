@@ -45,7 +45,15 @@ function fakeApi(saved: boolean) {
 
 function Harness({ api }: { api: ApiClient }) {
   const form = useFormSections()
-  return <AppMenuSettings api={api} slug="finance" appName="Finance app" form={form} />
+  return (
+    <AppMenuSettings
+      api={api}
+      slug="finance"
+      appName="Finance app"
+      visibility="private"
+      form={form}
+    />
+  )
 }
 
 function renderSettings(api: ApiClient) {
@@ -70,6 +78,7 @@ describe('AppMenuSettings', () => {
       /Income statement.*Cash flow/,
     )
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByText(/This app is private, so the section shows only/)).toBeInTheDocument()
   })
 
   it('asks before taking the section out of everyone’s menu', async () => {

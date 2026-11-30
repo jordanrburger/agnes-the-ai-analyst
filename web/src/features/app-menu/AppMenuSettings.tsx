@@ -68,6 +68,13 @@ function PagePicker({
         empty="No pages yet. Add the pages people should reach from the menu."
       />
       {rest.length > 0 && (
+        <p className="tw:text-xs tw:text-muted-foreground">
+          {rest.length === 1
+            ? 'The one page left out stays reachable under More pages… at the end of the section and in search.'
+            : `The ${rest.length} pages left out stay reachable under More pages… at the end of the section and in search.`}
+        </p>
+      )}
+      {rest.length > 0 && (
         <div>
           <OverflowMenu
             label="Add a page"
@@ -93,15 +100,26 @@ function PagePicker({
   )
 }
 
+function audience(visibility: AppVisibility): string {
+  if (visibility === 'workspace') return 'The section shows to everyone in this workspace.'
+  if (visibility === 'shared')
+    return 'The section shows to everyone in the groups this app is shared with, plus its owner, collaborators and admins.'
+  return 'This app is private, so the section shows only to people who can already open it: its owner, collaborators and admins. Share the app under Access to show the section to more people.'
+}
+
+type AppVisibility = 'private' | 'shared' | 'workspace'
+
 export function AppMenuSettings({
   api,
   slug,
   appName,
+  visibility,
   form,
 }: {
   api: ApiClient
   slug: string
   appName: string
+  visibility: AppVisibility
   form: FormSections
 }) {
   const queryClient = useQueryClient()
@@ -121,7 +139,19 @@ export function AppMenuSettings({
       <StateView
         size="inline"
         state="failed"
-        message="Couldn't load this app's pages or the left menu. Reload the page to try again; nothing was changed."
+        message="Couldn't load this app's pages or the left menu. Nothing was changed."
+        action={
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              void access.refetch()
+              void menu.refetch()
+            }}
+          >
+            Try again
+          </Button>
+        }
       />
     )
   if (access.isPending || menu.isPending)
@@ -143,10 +173,13 @@ export function AppMenuSettings({
       title: 'Left menu',
       disableSubmitUntilDirty: true,
       intro: (
-        <p>
-          Everyone who can open this app sees the section; nobody else does. While it&apos;s on, the
-          app hides its own sidebar inside Agnes.
-        </p>
+        <>
+          <p>{audience(visibility)}</p>
+          <p>
+            While it&apos;s on, the app hides its own sidebar inside Agnes. Pins people made of
+            these pages are hidden while the section lists them, and come back if you remove it.
+          </p>
+        </>
       ),
       fields: [
         { kind: 'toggle', name: 'shown', label: 'Show in the left menu' },

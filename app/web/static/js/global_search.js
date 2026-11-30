@@ -373,6 +373,8 @@
   let chats = [];
   let libraryPages = [];
   let libraryPromise = null;
+  let appPages = [];
+  let appPagesPromise = null;
   let agents = [];
   let topics = [];
   let topicsPromise = null;
@@ -454,6 +456,37 @@
         });
     }
     return libraryPromise;
+  }
+
+  function appMenuPages(data) {
+    const out = [];
+    ((data && data.sections) || []).forEach((section) => {
+      if (!section || !section.label) return;
+      (section.items || []).concat(section.more || []).forEach((page) => {
+        if (!page || !page.label || !page.href) return;
+        out.push({
+          label: section.label + " › " + page.label,
+          href: page.href,
+          where: "Page",
+          keywords: section.app_name || "",
+          sub: "",
+        });
+      });
+    });
+    return out;
+  }
+
+  function loadAppPages() {
+    if (!appPagesPromise) {
+      appPagesPromise = getJSON("/api/app-menu")
+        .then((data) => {
+          appPages = appMenuPages(data);
+        })
+        .catch(() => {
+          appPages = [];
+        });
+    }
+    return appPagesPromise;
   }
 
   function runServerSearch(query) {
@@ -554,7 +587,7 @@
       admin: inAdmin,
       canChat: canChat,
       askLabel: askLabel,
-      pages: pages.concat(libraryPages),
+      pages: pages.concat(libraryPages, appPages),
       chats: chats,
       agents: agents,
       topics: topics,
@@ -830,7 +863,7 @@
     syncBeam();
     render();
     if (input.value.trim()) scheduleServer();
-    Promise.all([loadChats(), loadAgents(), loadLibrarySections(), loadTopics()]).then(() => {
+    Promise.all([loadChats(), loadAgents(), loadLibrarySections(), loadTopics(), loadAppPages()]).then(() => {
       if (dialog.open) render();
     });
   }

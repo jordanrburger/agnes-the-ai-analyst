@@ -30433,6 +30433,7 @@ export interface components {
             covers?: string[];
             items: components["schemas"]["AppMenuItem"][];
             label: string;
+            more?: components["schemas"]["AppMenuItem"][];
         };
         AppMenuSectionSave: {
             label: string;

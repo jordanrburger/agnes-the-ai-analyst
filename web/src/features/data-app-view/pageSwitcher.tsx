@@ -12,8 +12,13 @@ export function pageSwitchItems(
   return shown.map((tab, index) => ({
     label: tab.label,
     href: `/apps/view/${encodeURIComponent(slug)}?tab=${encodeURIComponent(tab.id)}`,
+    current: tab.id === activeTabId,
     icon:
-      tab.id === activeTabId ? <CheckIcon aria-hidden size={16} /> : <span aria-hidden="true" />,
+      tab.id === activeTabId ? (
+        <CheckIcon aria-hidden size={16} />
+      ) : (
+        <span aria-hidden="true" className="tw:size-4 tw:shrink-0" />
+      ),
     ...(index === 0 ? { heading: inMenu.size > 0 ? 'More pages' : 'Pages' } : {}),
   }))
 }

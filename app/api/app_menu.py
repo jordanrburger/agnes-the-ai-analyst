@@ -40,6 +40,10 @@ class AppMenuSection(BaseModel):
         default_factory=list,
         description="Other declared pages at the same path as an item, without its query.",
     )
+    more: list[AppMenuItem] = Field(
+        default_factory=list,
+        description="The app's other declared pages, covered ones included, in declared order.",
+    )
 
 
 class AppMenuList(BaseModel):
@@ -90,12 +94,20 @@ def _present(
         for tab_id in section["tab_ids"]
         if tab_id in tabs
     ]
+    covers = _covered(items, tabs)
+    shown = {item.tab_id for item in items}
+    more = [
+        AppMenuItem(tab_id=tab_id, label=label, path=path, href=_href(section["app_slug"], tab_id))
+        for tab_id, (label, path) in tabs.items()
+        if tab_id not in shown
+    ]
     return AppMenuSection(
         app_slug=section["app_slug"],
         app_name=row["name"],
         label=section["label"],
         items=items,
-        covers=_covered(items, tabs),
+        covers=covers,
+        more=more,
     )
 
 
