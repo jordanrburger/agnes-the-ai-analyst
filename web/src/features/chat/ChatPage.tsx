@@ -1356,8 +1356,14 @@ export const ChatPage = ({
   useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
   const signInBlocked = readOnly || paused || session.state.turnInFlight
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
-  const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
+  const signInLive = useRef({
+    chatId,
+    items: session.state.items,
+    blocked: true,
+    send: session.send,
+  })
   signInLive.current = {
+    chatId,
     items: session.state.items,
     blocked: signInBlocked,
     send: session.send,
@@ -1367,7 +1373,7 @@ export const ChatPage = ({
     let cancelSecond = () => {}
     const cancelFirst = afterNextPaint(() => {
       cancelSecond = afterNextPaint(() => {
-        if (signInLive.current.blocked || !takeSignIn(chatId, signedInSource)) return
+        if (signInLive.current.blocked) return
         void queryClient
           .fetchQuery({
             queryKey: connectionCardKey(chatId, signedInSource),
@@ -1380,9 +1386,9 @@ export const ChatPage = ({
           )
           .then((name) => {
             const live = signInLive.current
-            const text = live.blocked
-              ? null
-              : signInMessage(live.items, chatId, signedInSource, name)
+            if (live.chatId !== chatId || live.blocked || !takeSignIn(chatId, signedInSource))
+              return
+            const text = signInMessage(live.items, chatId, signedInSource, name)
             if (text) live.send(text)
           })
       })

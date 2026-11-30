@@ -1562,11 +1562,11 @@ function AgentsRoute() {
         onConnectionsChanged={() =>
           void queryClient.invalidateQueries({ queryKey: agentReachKey(openAgent.id) })
         }
-        onSession={(sessionId, pinned) => {
+        onSession={(sessionId, pinned, picked) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
           if (inUrl !== search.session)
-            void navigate({ search: (s) => ({ ...s, session: inUrl }), replace: true })
+            void navigate({ search: (s) => ({ ...s, session: inUrl }), replace: !picked })
         }}
         onSaveTemplate={
           openAgent.mine && openAgent.ownership.kind === 'mine'
