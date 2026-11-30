@@ -208,10 +208,13 @@ def start(ctx: Any, live: Any, request: Any) -> ViewerRun | None:
 
 
 def _execute(run: ViewerRun, watch: _Watch) -> None:
+    from src.request_memo import without_request_memo
+
     try:
-        answer = watch.live.refresh_viewer(
-            watch.ctx.artifact, viewer=watch.ctx.user, http_request=watch.request, watch=watch
-        )
+        with without_request_memo():
+            answer = watch.live.refresh_viewer(
+                watch.ctx.artifact, viewer=watch.ctx.user, http_request=watch.request, watch=watch
+            )
     except Exception as exc:
         run.finish("failed", error=run.refusal or error_answer(exc))
     else:

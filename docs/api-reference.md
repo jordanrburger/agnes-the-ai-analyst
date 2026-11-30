@@ -7873,7 +7873,7 @@ host, all of them for **signed-in readers only**:
   snapshot in `omitted`, so an omitted one may have fitted) — read those per name.
   `results` itself is not bounded by that limit.
   With `?progressive=1` a `viewer` refresh answers `202 {run_id, status,
-  sequence, completed, error, poll_after_ms, lease_s}` at once and runs in the
+  sequence, poll_after_ms, lease_s}` at once and runs in the
   server process as that reader; a second call from the same page while it runs
   joins it. When the process is at its limit of running refreshes the call
   answers inline as above.

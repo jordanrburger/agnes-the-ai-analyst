@@ -6295,7 +6295,9 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
             if run is not None:
                 return _data_json(
                     {
-                        **run.progress(0),
+                        "run_id": run.id,
+                        "status": "running",
+                        "sequence": 0,
                         "poll_after_ms": viewer_refresh_runs.POLL_AFTER_MS,
                         "lease_s": viewer_refresh_runs.LEASE_S,
                     },
