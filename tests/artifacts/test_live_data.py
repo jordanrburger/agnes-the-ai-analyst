@@ -600,12 +600,9 @@ def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, liv
     # Nothing shared: no object, no snapshot row.
     assert not [k for k in store.objects if "/data/" in k]
     assert repos["data"].list(pub["id"]) == []
-    # Cached for that viewer alone, for two cadences: the entry must outlive
-    # the moment the next refresh becomes due, or a failure then would have
-    # no last-good rows to carry forward.
     key = next(k for k in cache.values if k.startswith("artdata:"))
     assert key.startswith(f"artdata:{pub['id']}:u2:")
-    assert cache.ttls[key] == 7200
+    assert cache.ttls[key] == limits["viewer_result_retention_s"]
 
 
 def test_a_viewer_refresh_hands_the_request_to_every_run(svc, repos, live, runner):
@@ -2505,6 +2502,16 @@ def test_a_viewer_entry_cached_in_service_mode_is_not_served_in_passthrough(svc,
     assert live.next_allowed_at(pub, VIEWER) is None
     live.refresh_viewer(pub, viewer=VIEWER)
     assert live.snapshot(pub, "sessions", viewer=VIEWER)["rows"] == [[1]]
+
+
+def test_a_viewer_entry_cached_in_passthrough_keeps_two_cadences(svc, repos, live, cache, monkeypatch):
+    live._catalog = BigQueryCatalog()
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    _passthrough_mode(monkeypatch)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert cache.ttls[live._viewer_cache_key(pub, VIEWER)] == 7200
+    entry = json.loads(cache.values[live._viewer_cache_key(pub, VIEWER)])["results"]["sessions"]
+    assert datetime.fromisoformat(entry["expires_at"]) <= datetime.now(UTC) + timedelta(seconds=7200)
 
 
 def test_a_viewer_entry_cached_in_passthrough_stays_served_after_switching_back(svc, repos, live, monkeypatch):

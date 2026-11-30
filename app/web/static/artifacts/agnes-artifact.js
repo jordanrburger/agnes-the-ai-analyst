@@ -578,7 +578,7 @@
     if (manifest.held || !manifest.can_refresh) { return false; }
     var queries = manifest.queries || [];
     for (var i = 0; i < queries.length; i++) {
-      if (queries[i] && queries[i].own_sign_in && queries[i].refreshed_at) { return true; }
+      if (queries[i] && queries[i].refreshed_at) { return true; }
     }
     return false;
   }

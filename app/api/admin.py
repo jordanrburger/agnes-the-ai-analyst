@@ -9347,10 +9347,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 259200,
                     "hint": (
-                        "Seconds a reader's own last good result of a certified query with MCP inputs stays "
-                        "available to that reader while a newer one is fetched (0 to 2592000; never shorter than "
-                        "two refresh cadences). 0 turns this off: a failed refresh drops the result and numbers "
-                        "from an earlier day are not shown. Read per refresh."
+                        "Seconds a reader's own last good result of a certified query with MCP inputs or of a "
+                        "catalog query stays available to that reader while a newer one is fetched (0 to 2592000; "
+                        "never shorter than two refresh cadences). A catalog result over a table with a row policy "
+                        "for that reader, or in a passthrough artifact, keeps two cadences. 0 turns this off: a "
+                        "failed refresh drops the result and numbers from an earlier day are not shown. Read per "
+                        "refresh."
                     ),
                 },
                 "max_working_copies_per_user": {

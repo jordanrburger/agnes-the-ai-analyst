@@ -951,12 +951,20 @@ off, while the (immutable) bundle keeps saying what it said.
   becoming every reader's data. It is retained for that reader only, in the
   coordination backend, keyed by `(artifact, reader, share generation, data
   mode, queries-hash)`, and expires with a deadline fixed when it was
-  computed: two refresh cadences for catalog entries and queries over
-  fetches, and `artifacts.limits.viewer_result_retention_s` (72 hours by
+  computed: `artifacts.limits.viewer_result_retention_s` (72 hours by
   default, never less than two cadences) for certified entries with MCP
-  inputs, so a returning reader's report opens with their last good numbers
-  while newer ones are fetched. Opening the report or a failed refresh never
-  moves that deadline. No route serves a retained result to anyone but the
+  inputs and for catalog entries, and two refresh cadences for queries over
+  fetches, so a returning reader's report opens with their last good numbers
+  while newer ones are fetched. A catalog entry keeps two cadences instead
+  when the artifact answers per person (passthrough, which cannot re-check
+  warehouse permissions from the cache) or when any table it read has a row
+  policy for that reader (the policy revision does not cover the contents of
+  tables a policy reads). Each catalog result records the UTC day it ran
+  (`run_date`); one from an earlier day is due at once and shown labelled
+  with its day, and with the setting at 0 it is not shown. The per-reader
+  entry, its result records and the ledger live as long as the longest-lived
+  result they hold. Opening the report or a failed refresh never moves that
+  deadline. No route serves a retained result to anyone but the
   reader it was computed for: there is no owner, admin or view-as override
   and no export of it. A new artifact version, share generation, data mode or
   manifest is a different key, so the old entry is never served and is
@@ -1248,8 +1256,9 @@ consumed table versions; never sent in the data response), the execution
 scope, and the bindings it was produced under: artifact, query and manifest
 hash, effective principal (reader and `share_generation`), credential scope,
 data generation and the access-policy revision of each table. Its retention
-(`expires_at`: two refresh cadences, or `viewer_result_retention_s` for a
-certified entry with MCP inputs) is not verification freshness, which stays in
+(`expires_at`: `viewer_result_retention_s` for a certified entry with MCP
+inputs or a catalog entry with no row policy outside passthrough, two refresh
+cadences otherwise) is not verification freshness, which stays in
 the evidence (`data_as_of`, `expires_at`).
 
 The **execution scope** says whether Agnes narrowed what the run could see:
@@ -1299,7 +1308,7 @@ instance limit lifts every query that names no limit of its own:
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, never below `max_result_bytes`, 0 disables) | 32 MiB |
-| how long a reader's last good result of a certified entry with MCP inputs stays available to that reader (`viewer_result_retention_s`, 0 to 2592000, never less than two refresh cadences; 0 turns keeping it off: a failed refresh leaves no rows and a result from an earlier UTC day is not shown) | 72 hours |
+| how long a reader's last good result of a certified entry with MCP inputs or a catalog entry stays available to that reader (`viewer_result_retention_s`, 0 to 2592000, never less than two refresh cadences; a catalog entry over a table with a row policy for that reader, or in a passthrough artifact, keeps two cadences; 0 turns keeping it off: a failed refresh leaves no rows and a result from an earlier UTC day is not shown) | 72 hours |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
