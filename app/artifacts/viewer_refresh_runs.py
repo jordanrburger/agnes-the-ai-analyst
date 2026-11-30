@@ -48,8 +48,10 @@ class ViewerRun:
             return self.status == "running" and not self.stopping
 
     def touch(self) -> None:
+        if self.expired():
+            return
         with self.lock:
-            if self.status == "running" and not self.stopping:
+            if self.status == "running":
                 self.lease_until = time.monotonic() + LEASE_S
 
     def expired(self) -> bool:
