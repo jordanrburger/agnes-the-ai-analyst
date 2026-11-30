@@ -1038,3 +1038,22 @@ def test_create_sends_the_queries_file_and_never_drops_fetches(runner, api, tmp_
     result = runner.invoke(app, ["artifact", "create", "--markdown", str(page), "--queries", str(bundle)])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"]["queries"] == sent
+
+
+def test_query_repeats_a_param_into_a_list_and_list_colon_sends_an_empty_one(runner, api):
+    api.route(
+        "POST",
+        "/api/artifacts/p1/data/q1/runs",
+        httpx.Response(200, json={"status": "ready", "columns": ["n"], "rows": [[1]], "error": None}),
+    )
+    repeated = runner.invoke(
+        app,
+        ["artifact", "query", "p1", "q1", "--param", "accounts=B", "--param", "accounts=A", "--param", "ids=int:7"],
+    )
+    assert repeated.exit_code == 0, repeated.output
+    assert api.calls[-1][2]["json"] == {"params": {"accounts": ["B", "A"], "ids": 7}}
+    emptied = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "accounts=list:"])
+    assert emptied.exit_code == 0, emptied.output
+    assert api.calls[-1][2]["json"] == {"params": {"accounts": []}}
+    mixed = runner.invoke(app, ["artifact", "query", "p1", "q1", "--param", "a=list:", "--param", "a=x"])
+    assert mixed.exit_code != 0 and "list:" in mixed.output

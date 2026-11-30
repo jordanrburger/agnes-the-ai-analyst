@@ -358,6 +358,16 @@ def _with_gate(queries, **kw) -> Manifest:
         (RANGE_SQL, [{**RANGE[0], "default": {"days_ago": -1}}, RANGE[1]], "days_ago"),
         (RANGE_SQL, [{**RANGE[0], "default": "today"}, {**RANGE[1], "default": {"days_ago": 3}}], "after"),
         ("SELECT n FROM web_sessions WHERE day BETWEEN $from AND $to", RANGE, "remote table"),
+        ("SELECT n FROM orders WHERE account = $p", [{"name": "p", "type": "string[]", "default": []}], "IN ($p)"),
+        ("SELECT n FROM orders WHERE x IN ($p)", [{"name": "p", "type": "int[]", "default": [], "min": 0}], "list"),
+        ("SELECT n FROM orders WHERE x IN ($p)", [{"name": "p", "type": "string[]", "default": ["a\\b"]}], "backslash"),
+        (
+            "SELECT n FROM orders WHERE x IN ($p)",
+            [{"name": "p", "type": "string[]", "default": [], "allowed": ["ok", "a\nb"]}],
+            "control character",
+        ),
+        ("SELECT n FROM orders WHERE x = $p", [{"name": "p", "type": "string", "default": "a\\b"}], "backslash"),
+        ("SELECT n FROM orders WHERE x IN ($p)", [{"name": "p", "type": "float[]", "default": []}], "type must be"),
     ],
 )
 def test_reader_parameters_are_declared_like_a_certified_query_and_unsafe_ones_are_refused(sql, parameters, error):

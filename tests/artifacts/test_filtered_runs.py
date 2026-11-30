@@ -458,6 +458,72 @@ def test_reader_parameters_refuse_malformed_out_of_range_and_injected_values(svc
     assert runner.calls == [] and _hour_used(repos, pub["id"]) == 0
 
 
+LIST_ENTRY = {
+    "name": "orders_by_account",
+    "sql": "SELECT COUNT(*) AS n FROM subs_tbl WHERE ($accounts IS NULL OR account IN ($accounts)) "
+    "AND region IN ($regions) AND segment = $segment",
+    "parameters": [
+        {"name": "accounts", "type": "string[]", "default": []},
+        {"name": "regions", "type": "int[]", "default": [1], "allowed": [1, 2, 3]},
+        {"name": "segment", "type": "string", "default": "retail"},
+    ],
+}
+
+
+def _admit_list(runs, pub, raw):
+    return runs.admit(
+        pub, "orders_by_account", None, None, viewer=VIEWER, reader=VIEWER, requested_by="u2", raw_params=raw
+    )
+
+
+def test_a_list_parameter_runs_with_the_readers_set_and_echoes_it_sorted(svc, repos, runs, runner):
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(LIST_ENTRY)])
+    query = runs.live.manifest(pub).get("orders_by_account")
+    assert runs.live._reader_capability(query)["parameters"] == [
+        {"name": "accounts", "type": "string[]", "default": [], "all": True},
+        {"name": "regions", "type": "int[]", "default": [1], "allowed": [1, 2, 3], "all": False},
+        {"name": "segment", "type": "string", "default": "retail"},
+    ]
+    assert "(NULL IS NULL OR account IN (NULL)) AND region IN (1)" in runs.live._executable_sql(query)
+
+    status, body, plan = _admit_list(runs, pub, {"accounts": ["O'Brien", "\u017dluv", "O'Brien"], "regions": 3})
+    assert (status, body["status"]) == (200, "ready")
+    assert "account IN ('O''Brien', '\u017dluv')) AND region IN (3)" in runner.calls[-1]["sql"]
+    assert body["filters"] == {"params": {"accounts": ["O'Brien", "\u017dluv"], "regions": [3], "segment": "retail"}}
+    assert plan.param_names == ("accounts", "regions")
+    reordered = runs.plan(pub, "orders_by_account", None, None, VIEWER, {"accounts": ["\u017dluv", "O'Brien"]})
+    same = runs.plan(pub, "orders_by_account", None, None, VIEWER, {"accounts": ["O'Brien", "\u017dluv"]})
+    assert reordered.run_key == same.run_key
+    omitted = runs.plan(pub, "orders_by_account", None, None, VIEWER, {"accounts": ["A"]})
+    emptied = runs.plan(pub, "orders_by_account", None, None, VIEWER, {"accounts": ["A"], "regions": []})
+    assert omitted.run_key != emptied.run_key
+    assert "region IN (NULL)" in emptied.sql and "region IN (1)" in omitted.sql
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        ({"accounts": ["x\\", "y"]}, "invalid_parameter_value"),
+        ({"accounts": ["a\nb"]}, "invalid_parameter_value"),
+        ({"accounts": "a\\nb"}, "invalid_parameter_value"),
+        ({"segment": "a\\nb"}, "invalid_parameter_value"),
+        ({"segment": "tab\there"}, "invalid_parameter_value"),
+        ({"accounts": [str(i) for i in range(101)]}, "invalid_parameter_value"),
+        ({"accounts": [f"{i:02d}" + "x" * 48 for i in range(80)]}, "invalid_parameter_value"),
+        ({"accounts": [["a"]]}, "invalid_parameter_value"),
+        ({"accounts": [None]}, "invalid_parameter_value"),
+        ({"regions": [4]}, "parameter_not_allowed"),
+        ({"regions": [True]}, "invalid_parameter_value"),
+    ],
+)
+def test_reader_list_values_are_refused_before_any_run(svc, repos, runs, runner, raw, code):
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(LIST_ENTRY)])
+    with pytest.raises(ArtifactError) as raised:
+        _admit_list(runs, pub, raw)
+    assert (raised.value.code, raised.value.status) == (code, 422)
+    assert runner.calls == [] and _hour_used(repos, pub["id"]) == 0
+
+
 def test_a_shared_parameter_run_serves_every_reader_of_the_same_range_from_one_charged_run(svc, repos, runs, jobs):
     pub = _param_artifact(svc, repos, mode="shared")
     status, _body, _plan = runs.admit(
