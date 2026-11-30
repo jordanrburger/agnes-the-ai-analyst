@@ -37,12 +37,15 @@ that time plus a short group cache.
    The job's container receives those secrets like the app's own, so Agnes
    passes them on but never uses them for the sync. An app table is
    append-only, so a role that disappears upstream is not deleted: write each
-   sync as a full snapshot that shares one `synced_at` value, with a single
-   marker row (role empty) when the sync found no roles, and read only the
-   newest snapshot with `WHERE synced_at = (SELECT max(synced_at) FROM ...)`.
-   Do not use the per-key `QUALIFY` of `references/app-tables.md` here: it
-   would keep keys that the newest sync no longer lists. Or keep the roles in
-   the app's own database, where rows can be removed.
+   sync as a full snapshot whose rows share one `synced_at` value, possibly in
+   several appends because of the append limits. Only after the last append
+   succeeded, append one row to a second table `role_syncs` holding that
+   `synced_at` (also when the sync found no roles). Read roles with
+   `WHERE synced_at = (SELECT max(synced_at) FROM role_syncs)`, so a half
+   written snapshot is never read. Do not use the per-key `QUALIFY` of
+   `references/app-tables.md` here: it would keep keys that the newest sync no
+   longer lists. Or keep the roles in the app's own database, where rows can be
+   removed in one transaction.
 5. Give the owner a screen to review who has which role, and treat a person
    with no role as read-only or as having no access, never as an admin.
 6. Use `groups` only when the rule really is "members of this Agnes group", for
