@@ -1,4 +1,12 @@
-import { Button, FormGroup, Label, Select, Textarea, ToggleGroup } from '@keboola/design'
+import {
+  Button,
+  ButtonInline,
+  FormGroup,
+  Label,
+  Select,
+  Textarea,
+  ToggleGroup,
+} from '@keboola/design'
 import { useState } from 'react'
 import { FactList, Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -8,7 +16,7 @@ import { DomainPicker } from './DomainPicker'
 import { draftOfStatement, statementEditChanged, type StatementDraft } from './edit-statement'
 import { retiresText, showsEffects, skipsChecks } from './effects'
 import { decisionWarnings } from './format'
-import { ProposalFields } from './ProposalFields'
+import { autopilotOn } from './autopilot'
 import { StatementChangedNote } from './StatementChangedNote'
 import type { DecisionBody, Domain, ProposalSummary, ShareTarget } from './types'
 import { useReachPreview } from './useReachPreview'
@@ -36,8 +44,12 @@ function draftOf(proposal: ProposalSummary): Draft {
   }
 }
 
-function scopeItems(targets: ShareTarget[], current: string, everyoneLabel = 'Everyone') {
-  const items = [{ value: EVERYONE, label: everyoneLabel }]
+function everyoneLabel(domainIds: readonly string[]): string {
+  return domainIds.length > 0 && !autopilotOn() ? 'Everyone who receives its domains' : 'Everyone'
+}
+
+function scopeItems(targets: ShareTarget[], current: string, everyone = 'Everyone') {
+  const items = [{ value: EVERYONE, label: everyone }]
   for (const target of targets) {
     if (!target.is_everyone) items.push({ value: GROUP_PREFIX + target.id, label: target.name })
   }
@@ -46,8 +58,8 @@ function scopeItems(targets: ShareTarget[], current: string, everyoneLabel = 'Ev
   return items
 }
 
-function scopeLabel(targets: ShareTarget[], scope: string): string {
-  return scopeItems(targets, scope).find((item) => item.value === scope)?.label ?? scope
+function scopeLabel(targets: ShareTarget[], scope: string, everyone = 'Everyone'): string {
+  return scopeItems(targets, scope, everyone).find((item) => item.value === scope)?.label ?? scope
 }
 
 export function widening(proposal: ProposalSummary, scope: string): boolean {
@@ -114,6 +126,7 @@ export function DecisionDialog({
 }: DecisionDialogProps) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(proposal))
   const [seen, setSeen] = useState<StatementDraft>(() => draftOfStatement(proposal))
+  const [changingReach, setChangingReach] = useState(false)
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
   const semantic = proposal.target_kind === 'semantic_model'
   const latest = draftOfStatement(proposal)
@@ -153,7 +166,7 @@ export function DecisionDialog({
       open={open}
       title={title}
       body={lead ? <span>{lead}</span> : undefined}
-      initialFocusId={semantic ? 'imp-new-text' : 'imp-statement'}
+      initialFocusId={semantic ? 'imp-new-text' : 'imp-note'}
       onDismiss={onCancel}
       actions={
         <>
@@ -186,10 +199,19 @@ export function DecisionDialog({
       )}
       {warnings.length > 0 && <DecisionWarnings warnings={warnings} />}
       {effectNotes.length > 0 && <Note items={effectNotes} />}
-      {effects && (preview || retires) && (
+      {!semantic && (preview || retires || !changingReach) && (
         <FactList
           facts={[
-            ...(preview ? [{ label: 'Reaches', value: preview.text }] : []),
+            ...(preview || !changingReach
+              ? [
+                  {
+                    label: 'Reaches',
+                    value:
+                      preview?.text ??
+                      scopeLabel(audiences, draft.scope, everyoneLabel(draft.domainIds)),
+                  },
+                ]
+              : []),
             ...(retires ? [{ label: 'Retires', value: retires }] : []),
           ]}
         />
@@ -223,16 +245,9 @@ export function DecisionDialog({
         </FormGroup>
       ) : (
         <>
-          <ProposalFields
-            title={draft.title}
-            statement={draft.statement}
-            disabled={busy}
-            onTitleChange={(title) => set({ title })}
-            onStatementChange={(statement) => set({ statement })}
-          />
           {(proposal.team_hint_choices ?? []).length > 0 && (
             <FormGroup>
-              <Label id="imp-scope-choice">Suggested scope</Label>
+              <Label id="imp-scope-choice">Reaches</Label>
               <ToggleGroup
                 type="single"
                 aria-labelledby="imp-scope-choice"
@@ -242,7 +257,7 @@ export function DecisionDialog({
                 onValueChange={(value: string) => value && set({ scope: value })}
               >
                 <ToggleGroup.Item value={EVERYONE}>
-                  {effects ? 'No extra limit' : 'Everyone'}
+                  {everyoneLabel(draft.domainIds)}
                 </ToggleGroup.Item>
                 {(proposal.team_hint_choices ?? []).map((choice) => (
                   <ToggleGroup.Item key={choice.id} value={GROUP_PREFIX + choice.id}>
@@ -251,26 +266,34 @@ export function DecisionDialog({
                 ))}
               </ToggleGroup>
               <FormGroup.Help id="imp-scope-choice-help">
-                Hinted as one team's knowledge, and the author is in each of these groups.
+                Taught as one team's knowledge, and the author is in each of these groups.
               </FormGroup.Help>
             </FormGroup>
           )}
-          <FormGroup>
-            <Label htmlFor="imp-scope">Scope</Label>
-            <Select
-              id="imp-scope"
-              items={scopeItems(audiences, draft.scope, effects ? 'No extra limit' : 'Everyone')}
-              value={draft.scope}
-              onValueChange={(value) => set({ scope: String(value) })}
-            />
-          </FormGroup>
-          <DomainPicker
-            id="imp-domains"
-            domains={domains}
-            selected={draft.domainIds}
-            onChange={(domainIds) => set({ domainIds })}
-            disabled={busy}
-          />
+          {changingReach ? (
+            <>
+              <FormGroup>
+                <Label htmlFor="imp-scope">Reaches</Label>
+                <Select
+                  id="imp-scope"
+                  items={scopeItems(audiences, draft.scope, everyoneLabel(draft.domainIds))}
+                  value={draft.scope}
+                  onValueChange={(value) => set({ scope: String(value) })}
+                />
+              </FormGroup>
+              <DomainPicker
+                id="imp-domains"
+                domains={domains}
+                selected={draft.domainIds}
+                onChange={(domainIds) => set({ domainIds })}
+                disabled={busy}
+              />
+            </>
+          ) : (
+            <ButtonInline onClick={() => setChangingReach(true)} disabled={busy}>
+              Change who it reaches
+            </ButtonInline>
+          )}
         </>
       )}
       <FormGroup>

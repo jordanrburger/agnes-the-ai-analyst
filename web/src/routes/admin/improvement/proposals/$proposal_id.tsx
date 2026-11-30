@@ -58,6 +58,15 @@ import {
   viewSearch,
 } from '../../../../features/improvement/reviewQueue'
 import { listSearch } from '../../../../patterns/listState'
+import { useFormSections } from '../../../../patterns/FormPage'
+import { decisionRequestsApi, requestErrorText } from '../../../../features/decisions/requests'
+import {
+  type ConflictChoiceValue,
+  ConflictNotes,
+  conflictState,
+  openConflictRequestId,
+  settleSection,
+} from '../../../../features/improvement/conflict-sections'
 import type {
   Decision,
   DecisionBody,
@@ -97,6 +106,8 @@ function ProposalRoute() {
   const search = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
+  const requests = useMemo(() => decisionRequestsApi(api), [api])
+  const forms = useFormSections()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -110,6 +121,29 @@ function ProposalRoute() {
     queryFn: () => client.item(targetId ?? ''),
     enabled: targetId !== null && proposal.data?.target_kind === 'memory',
   })
+  const requestId = proposal.data ? openConflictRequestId(proposal.data) : null
+  const conflictRequest = useQuery({
+    queryKey: ['decision-requests', 'detail', requestId],
+    queryFn: () => requests.detail(requestId ?? ''),
+    enabled: requestId !== null,
+    retry: false,
+  })
+  const conflict = proposal.data
+    ? conflictState(
+        proposal.data,
+        current.data ?? null,
+        conflictRequest.data ?? null,
+        conflictRequest.isError,
+      )
+    : null
+  const requestPending = requestId !== null && conflictRequest.isPending
+  const page = {
+    data: requestPending ? undefined : proposal.data,
+    isPending: proposal.isPending || requestPending,
+    isError: proposal.isError,
+    error: proposal.error,
+    refetch: proposal.refetch,
+  }
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
   const waiting = useQuery({
@@ -213,6 +247,32 @@ function ProposalRoute() {
       failed('Could not save the decision')(error)
     },
   })
+  const settle = async (choice: ConflictChoiceValue, why: string | null) => {
+    try {
+      if (requestId && conflict?.viaRequest)
+        await requests.decide(requestId, { memory_conflict_choice: choice, rationale: why })
+      else
+        await client.decide(
+          proposal_id,
+          choice === 'new' ? { decision: 'approve', note: why } : { decision: 'reject', note: why },
+        )
+    } catch (error) {
+      throw new Error(requestErrorText(error), { cause: error })
+    }
+    toast(
+      choice === 'new'
+        ? 'Settled. The Brain now says the new statement.'
+        : 'Settled. The Brain keeps what it said.',
+      'success',
+    )
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['improvement'] }),
+      queryClient.invalidateQueries({ queryKey: ['decision-requests'] }),
+      queryClient.invalidateQueries({ queryKey: ['decisions'] }),
+    ])
+    void client.refreshRail()
+  }
+
   const requeue = useMutation({
     mutationFn: () => client.requeueChecks(proposal_id),
     onSuccess: () => {
@@ -308,13 +368,20 @@ function ProposalRoute() {
 
   return (
     <DetailPage
-      query={proposal}
-      header={(p) => proposalHeader(p, handlers, domains.data ?? [], reviewHref)}
+      query={page}
+      header={(p) => proposalHeader(p, handlers, domains.data ?? [], reviewHref, conflict)}
       notes={(p) => (
         <>
           <RetiredTargetNote proposal={p} current={current.data ?? null} />
           <SameItemNote proposal={p} current={current.data ?? null} />
-          {proposalNotes(p, domains.data ?? [], handlers)}
+          {conflict && (
+            <ConflictNotes
+              state={conflict}
+              requestFailed={conflictRequest.isError}
+              onRetry={() => void conflictRequest.refetch()}
+            />
+          )}
+          {proposalNotes(p, domains.data ?? [], handlers, conflict)}
         </>
       )}
       sections={(p) =>
@@ -323,9 +390,15 @@ function ProposalRoute() {
           current: current.data ?? null,
           isAdmin,
           skillApply: handlers.skillApply,
+          settle: conflict ? settleSection(p, conflict, forms, settle) : null,
         })
       }
-      aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
+      aside={(p) =>
+        proposalAside(p, domains.data ?? [], {
+          skillApply: handlers.skillApply,
+          showHint: teamHintOn(bootstrap),
+        })
+      }
       loading="Loading proposal"
       failed={<LoadFailed what="this proposal" query={proposal} />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}
@@ -397,6 +470,7 @@ function ProposalRoute() {
           )}
         </>
       )}
+      {forms.guard}
       <PassToOwnersDialog
         open={dialog === 'pass'}
         busy={passToOwners.isPending}
