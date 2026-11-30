@@ -34,12 +34,20 @@ that time plus a short group cache.
 4. When roles come from a third-party system (an HR tool, a finance system, a
    spreadsheet), sync them into the roles table from a scheduled job
    (`references/jobs.md`) using that system's credentials stored as app secrets.
-   Agnes never sees them.
+   The job's container receives those secrets like the app's own, so Agnes
+   passes them on but never uses them for the sync. An app table is
+   append-only, so a role that disappears upstream is not deleted: write each
+   sync as a full snapshot with a `synced_at` column and read the latest
+   snapshot (`QUALIFY` as in `references/app-tables.md`), or keep the roles in
+   the app's own database where rows can be removed.
 5. Give the owner a screen to review who has which role, and treat a person
    with no role as read-only or as having no access, never as an admin.
 6. Use `groups` only when the rule really is "members of this Agnes group", for
    example to let an Agnes group see the whole app. Match on the exact group
-   name and treat `groups_truncated` as "unknown".
+   name. The scaffold's `getViewer` does not expose `groups_truncated`, so a
+   missing group may only be omitted by the cap of 200: add the field to the
+   `Viewer` type in `server/agnesViewer.ts` and treat a truncated list as
+   "unknown" rather than "not a member".
 
 ## What to tell the person
 
