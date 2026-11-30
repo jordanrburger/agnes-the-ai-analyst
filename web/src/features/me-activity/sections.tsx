@@ -516,7 +516,7 @@ function leaderboardColumns(): Column<ActivityLeaderboard['rows'][number]>[] {
           <strong>{formatNumber(row.tokens)}</strong>
           {row.seat_tokens ? (
             <div className="tw:text-sm tw:text-muted-foreground">
-              {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise`}
+              {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise (seat)`}
             </div>
           ) : null}
         </div>
@@ -613,7 +613,7 @@ function leaderboardSections(
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise seat usage outside Claude Code (Claude Code is already in the sessions)' : ''}.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise (seat) usage outside Claude Code' : ''}.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',
