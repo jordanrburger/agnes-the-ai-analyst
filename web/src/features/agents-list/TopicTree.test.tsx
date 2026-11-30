@@ -62,6 +62,19 @@ describe('TopicTree', () => {
     expect(screen.queryByRole('button', { name: 'New topic' })).toBeNull()
   })
 
+  it('draws no empty branch item under the topics when nothing is done', async () => {
+    document.documentElement.dataset.look = 'next'
+    try {
+      mount()
+      await new Promise((r) => setTimeout(r, 0))
+      const items = document.querySelectorAll('.agents-topics .branch-list__item')
+      expect(items).toHaveLength(2)
+      items.forEach((item) => expect(item.textContent?.trim()).not.toBe(''))
+    } finally {
+      delete document.documentElement.dataset.look
+    }
+  })
+
   it('marks a topic done from its row menu', async () => {
     const { onDone } = mount()
     await userEvent.click(screen.getByRole('button', { name: 'More actions for Vendor invoices' }))

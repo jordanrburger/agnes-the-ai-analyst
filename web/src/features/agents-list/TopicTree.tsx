@@ -66,6 +66,7 @@ function TopicRow({
         <OverflowMenu
           label={`More actions for ${title}`}
           variant="invisible"
+          size="icon-sm"
           items={[
             { label: 'Rename…', onSelect: () => actions.onRename(topic) },
             done
@@ -146,9 +147,9 @@ export function TopicTree({
       actions={actions}
     />
   )
-  const actionsNode = (
-    <div className="agents-topics__actions">
-      {doneTopics.length > 0 ? (
+  const actionsNode =
+    doneTopics.length > 0 ? (
+      <div className="agents-topics__actions">
         <ButtonInline
           color="muted"
           aria-expanded={expanded}
@@ -160,9 +161,8 @@ export function TopicTree({
         >
           {expanded ? 'Hide done' : `${doneTopics.length} done`}
         </ButtonInline>
-      ) : null}
-    </div>
-  )
+      </div>
+    ) : null
   const doneNode =
     expanded && doneTopics.length > 0 ? (
       <div className="agents-topics__done" role="group" aria-label="Done topics">
@@ -202,7 +202,7 @@ export function TopicTree({
             {topicRow(t)}
           </BranchItem>
         ))}
-        <BranchItem>{actionsNode}</BranchItem>
+        {actionsNode ? <BranchItem>{actionsNode}</BranchItem> : null}
       </BranchList>
       {doneNode}
     </div>

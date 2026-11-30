@@ -2156,6 +2156,13 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   min-height: calc(2 * var(--list-row-inset) + var(--lh-13, 18px) + var(--lh-12, 16px));
 }
 
+@media (pointer: fine) {
+  .agents-simple .agents-topics .list-row:not([data-size='hero']) .list-row__main {
+    min-height: 0;
+    padding-block: 5px;
+  }
+}
+
 .agents-simple .list-row:not([data-size='hero']) .list-row__end {
   min-width: var(--agents-mark-column);
   justify-content: center;
