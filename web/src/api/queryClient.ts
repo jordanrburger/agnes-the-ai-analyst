@@ -50,7 +50,7 @@ export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
 }
 
 export const restartingMutationCopy = (brand: string) =>
-  `That didn't go through because ${brand} is restarting. Try again in a minute.`
+  `That didn't go through because ${brand} isn't answering right now. Try again in a minute.`
 
 export function createQueryClient(brand = 'Agnes'): QueryClient {
   return new QueryClient({
@@ -71,7 +71,7 @@ export function createQueryClient(brand = 'Agnes'): QueryClient {
       onError: (error, _variables, _context, mutation) => {
         if (mutation.options.onError || mutation.meta?.errorShownInline) return
         if (serverUnavailable(error)) {
-          toast.warning(restartingMutationCopy(brand), { id: 'server-restarting' })
+          toast.warning(restartingMutationCopy(brand), { id: 'server-unavailable' })
           return
         }
         toast.error(

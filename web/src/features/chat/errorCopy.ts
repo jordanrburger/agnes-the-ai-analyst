@@ -27,7 +27,7 @@ export const chatLimitOf = (error: unknown): number | null => {
 const say = (brand: string) => ({
   restarting: `${brand} is restarting… Your conversation is saved. It will continue as soon as it is back.`,
   restarted: `${brand} is back. Your conversation is saved.`,
-  updated: `${brand} has been updated. Your conversation is saved; reload to use the new version.`,
+  updated: `${brand} has been updated. Reload to use the new version. Your conversation is saved.`,
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
