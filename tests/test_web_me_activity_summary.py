@@ -71,6 +71,36 @@ def _seed_session(
     )
 
 
+def _upsert_session(session_file, username, user_id, input_tokens=0):
+    from src.repositories import usage_repo
+
+    now = datetime.now(UTC)
+    usage_repo().upsert_summary(
+        {
+            "session_file": session_file,
+            "session_id": session_file,
+            "username": username,
+            "user_id": user_id,
+            "started_at": now,
+            "ended_at": now,
+            "active_seconds": 0,
+            "wall_seconds": 0,
+            "user_messages": 0,
+            "tool_calls": 0,
+            "tool_errors": 0,
+            "mcp_calls": 0,
+            "subagent_dispatches": 0,
+            "distinct_tools": 0,
+            "primary_model": "claude-x",
+            "input_tokens": input_tokens,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+        },
+        processor_version=2,
+    )
+
+
 def _seed_group(conn, gid, name, is_system=False):
     conn.execute("INSERT INTO user_groups (id, name, is_system) VALUES (?, ?, ?)", [gid, name, is_system])
 
@@ -814,19 +844,8 @@ class TestSelfCache:
 
     @staticmethod
     def _seed(user_id="analyst1", n=1, start=0):
-        from src.db import get_system_db
-
-        conn = get_system_db()
         for i in range(start, start + n):
-            _seed_session(
-                conn,
-                session_file=f"{user_id}-{i}.jsonl",
-                username=f"{user_id}@test.com",
-                user_id=user_id,
-                started_at=datetime.now(UTC),
-                input_tokens=100,
-            )
-        conn.close()
+            _upsert_session(f"{user_id}-{i}.jsonl", f"{user_id}@test.com", user_id, input_tokens=100)
 
     def test_a_second_call_inside_the_fresh_window_is_served_from_the_store(self, seeded_app):
         client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
@@ -870,15 +889,10 @@ class TestSelfCache:
         assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 3
 
     def test_each_summary_call_still_writes_its_own_audit_row(self, seeded_app, monkeypatch):
-        from src.db import get_system_db
         from src.repositories import audit_repo
 
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        conn = get_system_db()
-        _seed_session(
-            conn, session_file="lb.jsonl", username="viewer@test.com", user_id="viewer1", started_at=datetime.now(UTC)
-        )
-        conn.close()
+        _upsert_session("lb.jsonl", "viewer@test.com", "viewer1")
         client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
         client.get("/api/me/stats/summary?days=30", headers=headers)
         client.get("/api/me/stats/summary?days=30", headers=headers)

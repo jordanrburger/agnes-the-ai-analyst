@@ -392,7 +392,8 @@ class UsagePgRepository:
                 {"cutoff": cutoff, "lim": limit},
             ).fetchall()
         return [
-            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)} for r in rows
+            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)}
+            for r in rows
         ]
 
     def summary_dau(self, start_date: date) -> dict[date, int]:
@@ -2340,6 +2341,11 @@ class UsagePgRepository:
         """
         with self._engine.begin() as conn:
             self.upsert_summary_in(conn, summary, processor_version=processor_version)
+
+    def session_owner_in(self, conn: sa.Connection, session_file: str) -> str | None:
+        return conn.execute(
+            sa.text("SELECT user_id FROM usage_session_summary WHERE session_file = :sf"), {"sf": session_file}
+        ).scalar()
 
     def upsert_summary_in(self, conn: sa.Connection, summary: dict, *, processor_version: int) -> None:
         conn.execute(sa.text(_SUMMARY_UPSERT_SQL), _summary_params(summary, processor_version))

@@ -469,7 +469,7 @@ class UserGroupMembersRepository:
     ) -> Dict[str, List[str]]:
         """Ids of the ACTIVE members of several groups in ONE query.
 
-        Deactivated accounts are left out unless ``active_only`` is False. Every requested id is present in
+        Deactivated accounts are left out. Every requested id is present in
         the result (empty list when the group has no active members).
         """
         ids = [str(g) for g in dict.fromkeys(group_ids) if g]

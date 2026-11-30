@@ -278,7 +278,6 @@ async def upload_session(
     except Exception:
         Path(tmp.name).unlink(missing_ok=True)
         raise
-    await run_in_threadpool(drop_user_activity_cache, user_id)
 
     # audit_repo() is factory-routed (honors use_pg()) and opens its own
     # backend connection — no system-DB handle needed here, and opening one on
@@ -299,6 +298,7 @@ async def upload_session(
     # False instead of raising, and the ten-minute sweep re-reads any file it
     # could not process. Re-processing is a no-op either way — both paths
     # share the `session_processor_state` hash ledger.
+    await run_in_threadpool(drop_user_activity_cache, user_id)
     background.add_task(process_single_session, user_id, filename)
 
     response: dict = {"status": "ok", "filename": filename, "size": size}

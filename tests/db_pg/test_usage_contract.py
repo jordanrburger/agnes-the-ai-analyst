@@ -166,14 +166,6 @@ def _seed_processor_state(repo, processor_name, session_file="ps/s.jsonl"):
 
 
 def test_usage_session_summary_keeps_v95_indexes_dropped(usage_repo):
-    """The 3 secondary indexes dropped by DuckDB v95 / the matching Alembic
-    revision (idx_usage_session_user, idx_usage_session_started,
-    idx_usage_session_user_id) stay absent on both engines: a corrupt DuckDB
-    ART entry, rewritten by upsert_summary's ON CONFLICT DO UPDATE on every
-    re-process tick, was invalidating the whole DuckDB connection. DuckDB keeps
-    session_file (the PRIMARY KEY) as its only index-backed constraint; the
-    corruption never touched Postgres btrees, so Postgres deliberately carries
-    idx_usage_session_started_file and idx_usage_session_user_started."""
     repo, conn, backend = usage_repo
     if backend == "duckdb":
         names = {
@@ -196,7 +188,6 @@ def test_usage_session_summary_keeps_v95_indexes_dropped(usage_repo):
 
 
 def test_adoption_user_top_tools_counts_each_event_once(usage_repo):
-    """Each event counts once across the user_id and username branches."""
     repo, _, _ = usage_repo
     now = datetime.now(UTC)
     since = now - timedelta(days=7)

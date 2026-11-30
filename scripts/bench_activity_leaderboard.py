@@ -719,15 +719,19 @@ def _explain(engine: sa.Engine, threshold_ms: float) -> None:
 
 
 def _summary_once(days: int) -> None:
+    from fastapi import Response
+
     from app.api.me_stats import get_activity_summary
 
-    get_activity_summary(str(days), {"id": HEAVY_USER, "email": "heavy@example.com"})
+    get_activity_summary(Response(), str(days), {"id": HEAVY_USER, "email": "heavy@example.com"})
 
 
 def _tokens_once(days: int) -> None:
+    from fastapi import Response
+
     from app.api.me_stats import get_tokens
 
-    get_tokens(days, {"id": HEAVY_USER, "email": "heavy@example.com"}, None)
+    get_tokens(Response(), days, {"id": HEAVY_USER, "email": "heavy@example.com"}, None)
 
 
 def _measure(args: argparse.Namespace) -> bool:

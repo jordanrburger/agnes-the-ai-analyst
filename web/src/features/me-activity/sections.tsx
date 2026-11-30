@@ -21,6 +21,7 @@ import {
   ListSearch,
   LoadFailed,
   Note,
+  SkeletonText,
   StateView,
   type NoteItem,
   ViewTabs,
@@ -173,18 +174,19 @@ function RhythmSelect({
   )
 }
 
+const PENDING_VALUE = (
+  <>
+    <SkeletonText width={50} size="title" />
+    <span className="tw:sr-only">Loading</span>
+  </>
+)
+
 function TokenTotalValue({ api, days }: { api: ApiClient; days: number }) {
   const tokens = useTokens(api, days)
   if (tokens.isError) return <>—</>
-  if (!tokens.data) return <>…</>
+  if (!tokens.data) return PENDING_VALUE
   return <>{formatCount(tokenTotal(tokens.data.totals))}</>
 }
-
-const PENDING_VALUE = (
-  <>
-    …<span className="tw:sr-only">Loading</span>
-  </>
-)
 
 function overviewTiles(ctx: ActivityContext): KpiTile[] {
   const days = ctx.summary.data?.days ?? ctx.days
