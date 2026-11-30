@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation } from '@tanstack/react-router'
 import type { ApiClient } from '../../api/client'
 import { detailBackFor, type Bootstrap } from '../../bootstrap'
 import { LoadFailed, Note, byUrgency, type DetailPageProps } from '../../patterns'
@@ -16,6 +17,7 @@ import { DEPLOYMENTS_QUERY_KEY, DETAIL_QUERY_KEY, READINESS_QUERY_KEY } from './
 import { ADMIN_APPS_PAGE } from './paths'
 import { appFacts, appStatus } from './present'
 import { failedJobItems } from './jobNotes'
+import { refreshJobs } from './refreshJobs'
 import { asideSections, mainSections } from './sections'
 import { sectionVisibility } from './sectionVisibility'
 import { useSectionSummaries } from './useSectionSummaries'
@@ -67,6 +69,7 @@ export function useDataAppDetailPage(
     if (deploying && readiness.data && readiness.data.state !== 'deploying') {
       void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) })
       void queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(slug) })
+      void refreshJobs(queryClient, slug)
     }
   }, [deploying, readiness.data, queryClient, slug])
 
@@ -84,6 +87,7 @@ export function useDataAppDetailPage(
     (query.data.can_edit ??
       (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
   const agentAccess = bootstrap.switches?.agent_data_app_access === true
+  const { searchStr } = useLocation()
   const summaries = useSectionSummaries(
     api,
     query.data,
@@ -150,7 +154,7 @@ export function useDataAppDetailPage(
               : 'Nobody can open or change it, and it is not running. Its code, files, secrets and the data it collected are kept. Restore it to bring it back as it was, or delete it permanently.'}
           </Note>
         )
-      const jobItems = failedJobItems(summaries.failedJobs, new Date())
+      const jobItems = failedJobItems(summaries.failedJobs, searchStr)
       if (jobItems.length === 0)
         return app.state_detail ? <Note tone="warn">{app.state_detail}</Note> : null
       return (

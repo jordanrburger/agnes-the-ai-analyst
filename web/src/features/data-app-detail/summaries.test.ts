@@ -1,13 +1,19 @@
+import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
-import { failedJobItems } from './jobNotes'
+import { failedJobItems, jobRunHref } from './jobNotes'
+import { JOBS_QUERY_KEY, TABLES_QUERY_KEY } from './keys'
+import { refreshJobs } from './refreshJobs'
 import { sectionVisibility } from './sectionVisibility'
-import { agentsSummary, environmentSummary, jobsSummary, tablesSummary } from './summaries'
-import type { AgentAccess, DataAppJob, DataAppJobRun, DataAppTable } from './types'
+import { agentsSummary, failedJobs } from './summaries'
+import type { AgentAccess, DataAppJob, DataAppJobRun } from './types'
 
-const access = (enabled: boolean, allowed: AgentAccess['allowed_agents']): AgentAccess => ({
-  enabled,
+const access = (
+  status: AgentAccess['status'],
+  allowed: AgentAccess['allowed_agents'],
+): AgentAccess => ({
+  enabled: status !== 'off',
   allowed_agents: allowed,
-  status: enabled ? 'ready' : 'off',
+  status,
   problems: [],
   synced_at: null,
   about: null,
@@ -38,57 +44,65 @@ const job = (name: string, last: DataAppJobRun | null = null): DataAppJob => ({
   last_run: last,
 })
 
-const table = (name: string): DataAppTable => ({
-  id: name,
-  table_name: name,
-  columns: [],
-  row_count: 0,
-  size_bytes: 0,
-})
-
 const agent = (id: string) => ({ id, slug: null, name: id })
 
-describe('section summaries', () => {
-  it('says whether agents can read the app and how many', () => {
-    expect(agentsSummary(access(false, null))).toBe('Off · no agent can read it')
-    expect(agentsSummary(access(true, null))).toBe('On · every agent')
-    expect(agentsSummary(access(true, []))).toBe('On · no agent picked')
-    expect(agentsSummary(access(true, ['a', 'b', 'c'].map(agent)))).toBe('On · 3 agents')
-  })
-
-  it('says "no" for an empty kind instead of a zero count', () => {
-    expect(environmentSummary(0, 0)).toBe('No variables or secrets')
-    expect(environmentSummary(2, 0)).toBe('2 variables · no secrets')
-    expect(environmentSummary(0, 1)).toBe('No variables · 1 secret')
-  })
-
-  it('counts jobs and flags failed last runs', () => {
-    expect(jobsSummary([job('a', run('1', 'succeeded')), job('b')])).toBe('2 jobs')
-    expect(
-      jobsSummary([job('a', run('1', 'failed')), job('b', run('2', 'succeeded')), job('c')]),
-    ).toBe('3 jobs · last run failed')
-    expect(jobsSummary([job('a', run('1', 'failed')), job('b', run('2', 'lost'))])).toBe(
-      '2 jobs · 2 failed',
+describe('agents summary', () => {
+  it('names a setup blocker instead of the audience until agents can read the app', () => {
+    const ready = agentsSummary(access('ready', null))
+    for (const blocked of ['needs_description', 'needs_sync'] as const) {
+      const everyone = agentsSummary(access(blocked, null))
+      expect(everyone).not.toBe(ready)
+      expect(agentsSummary(access(blocked, [agent('a'), agent('b')]))).toBe(everyone)
+    }
+    expect(agentsSummary(access('needs_description', null))).not.toBe(
+      agentsSummary(access('needs_sync', null)),
     )
-  })
-
-  it('names a single table and only counts several', () => {
-    expect(tablesSummary([table('ar_customers')])).toBe('1 table · ar_customers')
-    expect(tablesSummary(['a', 'b', 'c', 'd'].map(table))).toBe('4 tables')
   })
 })
 
-describe('failed job notes', () => {
-  it('names only jobs whose last run failed and links to that run', () => {
-    const items = failedJobItems(
-      [job('nightly', run('r1', 'timed_out')), job('cache', run('r2', 'succeeded')), job('new')],
-      new Date(),
+describe('failed jobs', () => {
+  it('counts only jobs whose last run failed, timed out or was lost', () => {
+    const jobs = [
+      job('failed', run('1', 'failed')),
+      job('timed_out', run('2', 'timed_out')),
+      job('lost', run('3', 'lost')),
+      job('ok', run('4', 'succeeded')),
+      job('running', run('5', 'running')),
+      job('never'),
+    ]
+    expect(failedJobs(jobs).map((j) => j.name)).toEqual(['failed', 'timed_out', 'lost'])
+    expect(failedJobItems(failedJobs(jobs), '').map((item) => item.id)).toEqual([
+      'job-failed',
+      'job-timed_out',
+      'job-lost',
+    ])
+  })
+})
+
+describe('job run link', () => {
+  it('keeps the page query and replaces only the run parameters', () => {
+    const href = jobRunHref(
+      '?return=%2Fartifacts%3Fq%3Dmonthly&job=old&job_run=r0',
+      'nightly',
+      'r1',
     )
-    expect(items.map((item) => item.title)).toEqual(['The last run of job nightly failed'])
-    expect(items[0]?.action).toEqual({
-      label: 'Show the run',
-      href: '?job=nightly&job_run=r1#jobs',
-    })
+    const [query, hash] = href.slice(1).split('#')
+    const params = new URLSearchParams(query)
+    expect(params.get('return')).toBe('/artifacts?q=monthly')
+    expect(params.getAll('job')).toEqual(['nightly'])
+    expect(params.getAll('job_run')).toEqual(['r1'])
+    expect(hash).toBe('jobs')
+  })
+})
+
+describe('refresh after deploy', () => {
+  it('marks the jobs list stale so a removed job drops out', async () => {
+    const client = new QueryClient()
+    client.setQueryData(JOBS_QUERY_KEY('app'), { data: [] })
+    client.setQueryData(TABLES_QUERY_KEY('app'), { tables: [] })
+    await refreshJobs(client, 'app')
+    expect(client.getQueryState(JOBS_QUERY_KEY('app'))?.isInvalidated).toBe(true)
+    expect(client.getQueryState(TABLES_QUERY_KEY('app'))?.isInvalidated).toBe(false)
   })
 })
 

@@ -28,6 +28,8 @@ const joined = (...parts: (string | null)[]): string =>
 
 export const agentsSummary = (access: AgentAccess): string => {
   if (!access.enabled) return 'Off · no agent can read it'
+  if (access.status === 'needs_description') return 'On · needs a description first'
+  if (access.status === 'needs_sync') return 'On · needs sync'
   const allowed = access.allowed_agents ?? null
   if (allowed === null) return 'On · every agent'
   if (allowed.length === 0) return 'On · no agent picked'

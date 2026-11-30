@@ -44,6 +44,7 @@ import {
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { StatusMark } from '../../patterns/StatusMark'
 import { DEPLOYMENT_DETAIL_QUERY_KEY, DEPLOYMENTS_QUERY_KEY, DETAIL_QUERY_KEY } from './keys'
+import { refreshJobs } from './refreshJobs'
 import type { DataAppDeployment, DataAppDeploymentDetail, DataAppDetail } from './types'
 
 const NOTE_MAX_LENGTH = 500
@@ -160,6 +161,7 @@ function useDeploymentActions(api: ApiClient, app: DataAppDetail) {
     Promise.all([
       refresh(deploymentId),
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
+      refreshJobs(queryClient, app.slug),
     ])
 
   const rollback = useMutation({

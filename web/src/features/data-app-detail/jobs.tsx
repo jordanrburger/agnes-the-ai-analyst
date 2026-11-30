@@ -1,5 +1,5 @@
 import { Button, ClipboardButton } from '@keboola/design'
-import { useLocation } from '@tanstack/react-router'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -269,7 +269,13 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const linked = jobRunLink(useLocation().searchStr)
-  const [takenRun, setTakenRun] = useState<string | null>(null)
+  const navigate = useNavigate()
+  const closeLinked = () =>
+    void navigate({
+      to: '.',
+      search: (prev) => ({ ...prev, job: undefined, job_run: undefined }),
+      replace: true,
+    })
   const [runsOf, setRunsOf] = useState<DataAppJob | null>(null)
   const [asking, setAsking] = useState<DataAppJob | null>(null)
   const list = useJobsQuery(api, app.slug)
@@ -364,13 +370,13 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         }}
       />
       {runsOf && <RunsDialog api={api} app={app} job={runsOf} onClose={() => setRunsOf(null)} />}
-      {!runsOf && linked && linked.run !== takenRun && linkedJob && (
+      {!runsOf && linked && linkedJob && (
         <RunsDialog
           api={api}
           app={app}
           job={linkedJob}
-          initialRun={linked?.run}
-          onClose={() => setTakenRun(linked.run)}
+          initialRun={linked.run}
+          onClose={closeLinked}
         />
       )}
       {asking && (
