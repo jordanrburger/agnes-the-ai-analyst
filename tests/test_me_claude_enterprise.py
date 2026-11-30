@@ -57,9 +57,11 @@ class FakeAnalytics:
 
 
 def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_app, monkeypatch):
+    from app.services.claude_enterprise_activity import read_seat_tokens_by_email
     from src.db import get_system_db
     from src.orchestrator import SyncOrchestrator
-    from src.repositories import audit_repo, sync_state_repo, table_registry_repo
+    from src.repositories import audit_repo, sync_state_repo, table_registry_repo, users_repo
+    from src.session_telemetry import cowork
     from tests.conftest import grant_table_via_package
 
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
@@ -154,15 +156,11 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert [(r["display_name"], r["tokens"], r["seat_tokens"], r["enterprise"]) for r in merged["rows"]] == [
         ("Analyst", 10, 10, True)
     ]
-    from app.services.claude_enterprise_activity import read_seat_tokens_by_email
-    from src.repositories import users_repo
-    from src.session_telemetry import cowork
-
     analyst = users_repo().get_by_id("analyst1")
     assert read_seat_tokens_by_email(analyst, 30, conn)["other@test.com"]["tokens"] == 7
     with monkeypatch.context() as scope:
         scope.setattr(cowork, "enabled", lambda: True)
-        assert read_seat_tokens_by_email(analyst, 30, conn)["other@test.com"]["tokens"] == 0
+        assert read_seat_tokens_by_email(analyst, 30, conn)["other@test.com"] == {"tokens": 0, "days": 0}
     policy(USAGE, f"SELECT * REPLACE ('redacted' AS user_id) FROM {USAGE}")
     redacted = read()["usage"]
     assert [r["tokens"] for r in redacted["leaderboard"]["rows"]] == [10, 7]
@@ -197,6 +195,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     }
     assert {(p["tokens"], p["requests"]) for p in text["usage"]["products"]} == {(None, 1), (None, 2)}
     assert text["usage"]["leaderboard"] is None
+    assert summary_board()["rows"] == []
 
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS BIGINT) AS total_tokens) FROM {USAGE}")
     masks = ", ".join(f"CAST(NULL AS BIGINT) AS {metric}" for metric in ENGAGEMENT_METRICS)
@@ -204,5 +203,6 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     masked = read()
     assert masked["usage"]["tokens_outside_claude_code"] is None
     assert masked["usage"]["leaderboard"] is None
+    assert summary_board()["rows"] == []
     assert {(p["tokens"], p["requests"]) for p in masked["usage"]["products"]} == {(None, 1), (None, 2)}
     assert {count["value"] for count in masked["engagement"]["counts"]} == {None}
