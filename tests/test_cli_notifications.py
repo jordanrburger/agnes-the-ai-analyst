@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import http.server
 import json
+import threading
 
 import httpx
 import pytest
@@ -241,8 +243,31 @@ def test_show_prints_one_item_and_its_origin(monkeypatch):
     assert runner.invoke(app, ["notifications", "show", "gone"]).exit_code == 1
 
 
-def test_a_revoked_token_gets_the_classified_credential_error(monkeypatch, capsys):
-    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _resp(401, {"detail": "Token revoked"}))
-    code, out, _ = run_agnes_main(monkeypatch, capsys, "notifications", "list", "--json")
+def test_a_revoked_token_gets_the_classified_credential_error(monkeypatch, capsys, tmp_path):
+    class _Revoked(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"detail": "Token revoked"}).encode()
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Revoked)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("AGNES_SERVER", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setenv("AGNES_TOKEN", "revoked-token")
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    try:
+        code, out, _ = run_agnes_main(monkeypatch, capsys, "notifications", "list", "--json")
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
     assert code == 1
     assert json.loads(out)["error"] == "credential_expired"

@@ -220,11 +220,7 @@ def _fetch_metric(metric_id: str) -> tuple[bool, dict]:
             )
         return False, {"id": metric_id, "error": f"Metric not found: {metric_id}", "hints": hints}
     if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except Exception:
-            detail = resp.text
-        return False, {"id": metric_id, "error": f"Failed ({metric_id}): {detail}", "hints": []}
+        return False, {"id": metric_id, "error": f"Failed ({metric_id}): {error_detail(resp)}", "hints": []}
     return True, resp.json()
 
 
