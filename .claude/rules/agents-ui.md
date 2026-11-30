@@ -62,6 +62,11 @@ has the scripts and the full audit loop.
      names or text. The first visit to an agent waits as before.
    - A fallback timer (`FIRST_PAINT_HOLD_MS`) is only a safety net, and the
      reveal must not depend on it.
+   - Work for what is not on screen (warming other agents' conversations)
+     starts after the reveal (`onRevealed`, `host.revealed`), never after a
+     paint under the veil, so it does not compete with a request the reveal
+     still waits for. The paint gate stays on the paint: the panel and the
+     topics it releases are on screen too.
    - Rounds 1, 3, 4 and 13 found: a list that reshuffled, cards that popped in
      one by one, and a card swapped after the reveal.
 4. **Switching between agents, or leaving one, shows no in-between frame.**
