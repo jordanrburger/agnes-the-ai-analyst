@@ -554,10 +554,15 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
     ttl_s = max(1, run.ttl_s)
     carry = bool(entry.get("carry")) and live.keeps_last_good()
     entry = _without_carry(entry)
+    identity = _identity(run.artifact)
+    reachable = frozenset(_key(run.artifact, run.manifest, run.viewer, q.name) for q in input_queries(run.manifest))
     with live.data_repo.engine.begin() as conn:
         live.data_repo.lock_viewer_cache(conn, key)
+        current = live.repo.get_in(conn, run.artifact["id"])
         reserve = functools.partial(
-            live.reserve_inline_result, reachable=_reachable(run, conn), release=functools.partial(_release, live)
+            live.reserve_inline_result,
+            reachable=reachable if current is not None and _identity(current) == identity else None,
+            release=functools.partial(_release, live),
         )
         newer = _load(live, key)
         if newer is not None and str(newer.get("last_attempt_at") or "") > run.attempt:
@@ -594,14 +599,12 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
     return entry
 
 
-def _reachable(run: Run, conn: Any) -> frozenset[str] | None:
-    current = run.live.repo.get_in(conn, run.artifact["id"])
-    if current is None:
-        return None
-    mine = _key(run.artifact, run.manifest, run.viewer, "")
-    if _key(current, run.live.manifest(current), run.viewer, "") != mine:
-        return None
-    return frozenset(_key(run.artifact, run.manifest, run.viewer, q.name) for q in input_queries(run.manifest))
+def _identity(artifact: dict) -> tuple[int, str, Any]:
+    return (
+        int(artifact.get("share_generation") or 0),
+        str(artifact.get("data_mode") or "none"),
+        artifact.get("head_version"),
+    )
 
 
 def _release(live: Any, key: str) -> None:

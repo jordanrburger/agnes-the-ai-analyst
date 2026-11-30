@@ -363,6 +363,23 @@ def test_a_run_of_the_old_link_finishing_late_never_deletes_the_new_links_number
     assert live.snapshot(rotated, "big", viewer=VIEWER)["rows"] == [["new"]]
 
 
+def test_a_due_entry_commits_with_a_pool_of_one_connection(live, pub, repos, cache, monkeypatch):
+    import sqlalchemy as sa
+
+    _refresh(live, pub)
+    _age(live, pub, cache, "big")
+    live._interval = lambda _artifact: 60
+    one = sa.create_engine(
+        repos["data"].engine.url.render_as_string(hide_password=False), pool_size=1, max_overflow=0, pool_timeout=5
+    )
+    monkeypatch.setattr(repos["data"], "_engine", one)
+    monkeypatch.setattr(repos["pub"], "_engine", one)
+    try:
+        assert _refresh(live, pub)["rows"] == [[1]]
+    finally:
+        one.dispose()
+
+
 def test_a_failure_after_a_new_sign_in_keeps_no_old_rows_and_waits_its_retry_floor(live, pub, upstream, registry):
     _refresh(live, pub)
     registry.tokens.delete("src-gh", "u2")
