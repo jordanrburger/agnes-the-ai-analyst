@@ -83,11 +83,17 @@ def _repair_one(gap_id: str, actor_id: str) -> tuple[str, str] | None:
         disputed = contradicted_item_ids({**gap, "payload": payload})
         joined = next((i for i in open_conflict_ids(disputed, conn=conn) if i != gap_id), None)
         if joined is not None:
-            rows = proposals.evidence_rows(gap_id, conn=conn, reader=MemoryReader.organisation())
-            authors = [str(e["user_id"]) for e in rows if e.get("user_id")]
+            reader = MemoryReader.organisation()
+            authors = [
+                str(e["user_id"]) for e in proposals.evidence_rows(gap_id, conn=conn, reader=reader) if e.get("user_id")
+            ]
+            known = {
+                str(e["user_id"]) for e in proposals.evidence_rows(joined, conn=conn, reader=reader) if e.get("user_id")
+            }
             proposals.move_evidence(gap_id, joined, conn=conn)
             proposals.mark_merged(gap_id, into=joined, decided_by=actor_id, conn=conn)
-            note_version(joined, str(payload.get("statement") or ""), authors[0] if authors else None, conn=conn)
+            if authors and authors[0] not in known:
+                note_version(joined, str(payload.get("statement") or ""), authors[0], conn=conn)
             return "merged", joined
         statement = str(payload.get("statement") or "")
         proposals.move_to_memory(

@@ -826,8 +826,11 @@ class _Run:
                 or self._withholds_owner_path(proposal_id, signal)
             ):
                 continue
+            known = {e.get("user_id") for e in proposal.get("evidence") or [] if e.get("user_id")}
             if self._attach(proposal_id, signal):
-                if note_version(proposal_id, decision.statement, signal.get("user_id")):
+                if signal.get("user_id") not in known and note_version(
+                    proposal_id, decision.statement, signal.get("user_id")
+                ):
                     self.stats["conflict_versions"] += 1
                 self.stats["joined_conflicts"] += 1
                 return True
