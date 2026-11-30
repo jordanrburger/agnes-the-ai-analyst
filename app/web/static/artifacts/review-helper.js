@@ -619,7 +619,8 @@
   }
 
   function wordChar(ch) {
-    return !!ch && /[\p{L}\p{N}\p{M}]/u.test(ch);
+    return !!ch && /[\p{L}\p{N}\p{M}]/u.test(ch) &&
+      !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(ch);
   }
 
   function shownWithin(flat, start, end, holder) {

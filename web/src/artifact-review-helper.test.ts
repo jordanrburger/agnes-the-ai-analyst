@@ -594,6 +594,16 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent).join('')).toBe('The Cafe\u0301 opens.')
   })
 
+  it('highlights a name inside a translation written without spaces', () => {
+    showOnly('ja')
+    loadWithAnchors(
+      '<p><span lang="cs">Používáme Agents denně.</span><span lang="ja">毎日Agentsを使う。</span></p>',
+      [{ tid: 't1', exact: 'Agents' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="ja"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('Agents')
+  })
+
   it('keeps the whole translation highlighted when the quote is only part of a word there', () => {
     showOnly('en')
     loadWithAnchors(
