@@ -52976,6 +52976,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Controls where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },
@@ -106874,6 +106875,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Controls where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },
@@ -146127,7 +146129,7 @@
                 "type": "null"
               }
             ],
-            "description": "The token's tag: `general`, or `telemetry` for a token that reaches only the telemetry ingest.",
+            "description": "Scope set at issuance. `general` follows the account's access. `bootstrap-analyst` lasts at most one hour. `telemetry` is limited to telemetry ingestion.",
             "title": "Scope"
           },
           "scopes": {
