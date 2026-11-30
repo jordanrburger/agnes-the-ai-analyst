@@ -1755,9 +1755,12 @@ without publishing again. When a new UTC day changes the resolved dates, the
 numbers of the earlier dates are hidden and the entry is refreshed when the
 report is opened; while an admin has metric governance turned off they can stay
 hidden until it is turned on again. A certified query that reads MCP inputs in
-a report that shows each reader their own data is the exception: your numbers
-from the earlier day stay visible, labelled with when they were fetched, until
-the new day's numbers arrive (see below).
+a report that shows each reader their own data is the exception while your
+admin keeps last numbers (72 hours by default, off when set to zero): your
+numbers from the earlier day stay visible, labelled with when they were
+fetched, until the new day's numbers arrive or that time runs out. A refusal,
+or a change to the query, its certification or your connection, hides them
+sooner (see below).
 
 To keep a report on the version that is certified today, use **Lock version** next
 to the query in the report's **Data** settings (owners and Editors). The report then keeps that
