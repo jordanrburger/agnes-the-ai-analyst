@@ -428,7 +428,7 @@ to a charter; adjust the split when one charter gets far more than the
 others. It also writes the rules it applied to
 `$RUN/coverage/owner_rules.json` (`--owner-rules-out` moves it): `version`, `fallback`, `page` and `flag`
 owners, `api` (`prefixes`, the ordered `rules` of `pattern` and `owner`, first match wins, `non_prefixed_owner`,
-`unmatched_post_without_path_parameter_owner`), `mcp.rules` and `cli` (`first_word` owners, `root_owner`). The bootstrap `routes` list per persona (`routes.<persona>.json`) is
+`unmatched_post`: the owner, `applies_to` openapi routes only, `unless_path_ends_with`), `mcp.rules` and `cli` (`first_word` owners, `root_owner`). The bootstrap `routes` list per persona (`routes.<persona>.json`) is
 C1's input for what the client is told about.
 
 ## 4. Charters
@@ -523,7 +523,7 @@ mode): one row id per line (the first word, so a must-check line works; blank an
 row no agent recorded, or recorded with an empty status, is `not-reached`, a status of its own next to `pass`,
 `fail`, `blocked`, `deferred` and `n/a`; a status an agent wrote (`deferred: cap`, `deferred: time`) is kept.
 Rows agents recorded outside the file follow the listed rows. It cannot be combined with `--patch-scope`; the
-inventory is read only for the owner column. Daily agents `D<n>` are merged like `C<n>`.
+inventory is read only for the owner column. A daily agent `D<n>` is read from its `coverage_status.csv`, or, when it has none, from the `<row> #<pr> | <status> | ...` lines of its `checklist.md` (the first line of a row wins, `-on` lines are skipped). A line's first word must contain a dash, which skips headings and instruction text.
 
 Rows left `blocked` because a check only ran `--help` or never executed get a
 second-pass agent (`C6b` for CLI rows); checks blocked because a flag was OFF

@@ -14,7 +14,11 @@ def category(status: str) -> str:
 
 def agent_dirs(run: Path) -> list[Path]:
     dirs = [
-        p for p in run.iterdir() if p.is_dir() and AGENT_DIR.match(p.name) and (p / "coverage_status.csv").is_file()
+        p
+        for p in run.iterdir()
+        if p.is_dir()
+        and AGENT_DIR.match(p.name)
+        and ((p / "coverage_status.csv").is_file() or (p.name.startswith("D") and (p / "checklist.md").is_file()))
     ]
     return sorted(dirs, key=lambda p: (bool(SECOND_PASS.match(p.name)), p.name))
 
@@ -28,16 +32,33 @@ def read_rows_file(path: Path) -> list[str]:
         line = line.strip()
         if line and not line.startswith("#"):
             row_id = line.split()[0]
-            if row_id not in rows:
+            if ROW_ID.fullmatch(row_id) and row_id not in rows:
                 rows.append(row_id)
     if not rows:
         raise SystemExit(f"--rows-file {path} names no rows")
     return rows
 
 
+CHECKLIST_ROW = re.compile(r"^\s*\|?\s*(D\d+-\d+)(?:\s+#?\w+)?\s*\|\s*([^|]*)")
+ROW_ID = re.compile(r"\S*-\S*")
+
+
+def read_checklist(path: Path) -> dict[str, str]:
+    rows: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        match = CHECKLIST_ROW.match(line)
+        if match and match.group(1) not in rows:
+            rows[match.group(1)] = match.group(2).strip()
+    return rows
+
+
 def merge(run: Path) -> dict[str, tuple[str, str]]:
     final: dict[str, tuple[str, str]] = {}
     for directory in agent_dirs(run):
+        if not (directory / "coverage_status.csv").is_file():
+            for row_id, status in read_checklist(directory / "checklist.md").items():
+                final[row_id] = (status, directory.name)
+            continue
         with (directory / "coverage_status.csv").open() as handle:
             reader = csv.DictReader(handle)
             if reader.fieldnames is None or reader.fieldnames[:2] != ["id", "status"]:
@@ -86,7 +107,7 @@ def main() -> None:
     parser.add_argument(
         "--rows-file",
         type=Path,
-        help="a file of the row ids in scope (one per line, first word of the line; blank and '#' lines ignored), "
+        help="a file of the row ids in scope (one per line, first word of the line, which must contain a dash; blank and '#' lines ignored), "
         "for a run whose rows are not the whole inventory; a listed row no agent recorded, or recorded with an "
         "empty status, is 'not-reached', separate from pass, fail, blocked, deferred and n/a; "
         "the output lists the listed rows first, then rows agents recorded outside the file",

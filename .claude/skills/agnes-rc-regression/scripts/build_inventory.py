@@ -71,7 +71,11 @@ def owner_rules() -> dict:
             "prefixes": list(API_PREFIXES),
             "non_prefixed_owner": PAGE_OWNER,
             "rules": [{"pattern": pattern, "owner": owner} for pattern, owner in API_OWNERS],
-            "unmatched_post_without_path_parameter_owner": POST_COLLECTION_OWNER,
+            "unmatched_post": {
+                "owner": POST_COLLECTION_OWNER,
+                "applies_to": "openapi routes only",
+                "unless_path_ends_with": "}",
+            },
         },
         "mcp": {"rules": [{"pattern": pattern, "owner": owner} for pattern, owner in MCP_OWNERS]},
         "cli": {
