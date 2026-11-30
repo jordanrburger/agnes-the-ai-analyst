@@ -5450,6 +5450,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="search_index_mirror",
+        purpose="rollout",
+        issue=5352,
+        introduced="2026-11-29",
+        config_keys=("features", "search_index_mirror"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Copies notes, artifact sections and Collection chunks into the one search index "
+            "(search_documents and search_vectors): on each write, in the writer's transaction, and in the "
+            "sweeps that catch up. Nothing reads the index until its own switch is on, so this one only decides "
+            "whether the copy is kept. Off: nothing new is copied and the sweeps do nothing, but a removal or a move still reaches the index, so erasing a repository or a file leaves no copy behind; rows already copied stay "
+            "as they are and a sweep fills the gap after the switch is turned on again. Collection chunks written while it is off are not caught up by a sweep. Turn it on before "
+            "`artifact_search_index` or `knowledge_repository_search_index`, which find nothing in an empty index, and turn them off before turning this off. "
+            "Postgres only. Live: read on every write."
+        ),
+    ),
+    Switch(
         name="artifact_search_index",
         purpose="rollout",
         issue=8671,
