@@ -732,7 +732,7 @@ export const ChatPage = ({
     topic.data?.agent_id ??
     (backgroundRuns ? session.toolsNote?.agent_id : undefined) ??
     undefined
-  const agentRef = pickerAgent?.slug ?? agentId ?? null
+  const agentRef = agentId ?? null
   const panelAgent = resolvePanelAgent({
     threadAgentId: agentId,
     embeddedAgentId: embeddedIdentity?.id,
@@ -861,6 +861,7 @@ export const ChatPage = ({
   const runCards = useRunCards({
     client,
     agentRef: runsAgent,
+    scheduleAgent: runsAgent ? (pickerAgent?.slug ?? null) : null,
     sessionId: chatId,
     live: !earlier,
     admin,
@@ -1189,8 +1190,13 @@ export const ChatPage = ({
   const connectionCardsLive = useConnectionCardsLive(connectionCards, chatConnectionsClient)
   const approvalLevel = useChatApprovalLevel({
     api,
-    agentId: agentId ?? landingAgent?.id ?? null,
+    agentId: agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null,
     isDefault: chatId || !landingAgent ? isDefault : landingAgent.is_default === true,
+    known:
+      embeddedAgent === null ||
+      agentId !== undefined ||
+      embeddedIdentity !== undefined ||
+      threadKnown,
   })
   const inFlight = session.state.turnInFlight
   useEffect(() => {
