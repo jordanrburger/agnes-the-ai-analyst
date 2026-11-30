@@ -31,6 +31,8 @@ const SourceLine = ({ source }: { source: OutsideSource }) => {
   )
 }
 
+const SOURCE_LIST_BOX = { maxHeight: '12rem', overflowY: 'auto' } as const
+
 const SourceList = ({ sources }: { sources: readonly OutsideSource[] }) => {
   const ref = useRef<HTMLDivElement>(null)
   const [scrollable, setScrollable] = useState(false)
@@ -46,7 +48,7 @@ const SourceList = ({ sources }: { sources: readonly OutsideSource[] }) => {
   return (
     <div
       ref={ref}
-      className="tw:max-h-48 tw:overflow-y-auto"
+      style={SOURCE_LIST_BOX}
       role="region"
       aria-label="Sources this conversation read"
       tabIndex={scrollable ? 0 : undefined}
