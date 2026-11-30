@@ -100432,6 +100432,44 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryAutopilotMergeOut": {
+        "properties": {
+          "into": {
+            "title": "Into",
+            "type": "string"
+          },
+          "source_gap_id": {
+            "title": "Source Gap Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_gap_id",
+          "into"
+        ],
+        "title": "MemoryAutopilotMergeOut",
+        "type": "object"
+      },
+      "MemoryAutopilotRepairOut": {
+        "properties": {
+          "converted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Converted",
+            "type": "array"
+          },
+          "merged": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryAutopilotMergeOut"
+            },
+            "title": "Merged",
+            "type": "array"
+          }
+        },
+        "title": "MemoryAutopilotRepairOut",
+        "type": "object"
+      },
       "MemoryAutopilotResultOut": {
         "properties": {
           "item_id": {
@@ -100528,6 +100566,9 @@
           "remaining": {
             "title": "Remaining",
             "type": "integer"
+          },
+          "repaired": {
+            "$ref": "#/components/schemas/MemoryAutopilotRepairOut"
           },
           "results": {
             "items": {
@@ -289432,7 +289473,7 @@
     },
     "/api/memory/autopilot/runs": {
       "post": {
-        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
+        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nBefore judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or\nmerged into the open contradiction about the same stored item; `repaired` lists both.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
         "operationId": "run_memory_autopilot_api_memory_autopilot_runs_post",
         "parameters": [
           {
