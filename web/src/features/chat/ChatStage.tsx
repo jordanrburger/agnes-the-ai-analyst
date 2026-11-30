@@ -23,14 +23,15 @@ export const ChatStage = ({
     const root = stage.current
     const bottom = foot.current
     if (!overlay || !root || !bottom || typeof ResizeObserver === 'undefined') return
+    const host = root.parentElement ?? root
     const scroller = () => root.querySelector<HTMLElement>('.chat-transcript')
     const both = bothEdges()
     const measure = () => {
       const el = scroller()
       const gutters = el ? el.offsetWidth - el.clientWidth : 0
-      root.style.setProperty(FOOT, `${bottom.offsetHeight}px`)
-      root.style.setProperty(GUTTER_START, `${both ? gutters / 2 : 0}px`)
-      root.style.setProperty(GUTTER_END, `${both ? gutters / 2 : gutters}px`)
+      host.style.setProperty(FOOT, `${bottom.offsetHeight}px`)
+      host.style.setProperty(GUTTER_START, `${both ? gutters / 2 : 0}px`)
+      host.style.setProperty(GUTTER_END, `${both ? gutters / 2 : gutters}px`)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -48,9 +49,9 @@ export const ChatStage = ({
     return () => {
       observer.disconnect()
       swaps.disconnect()
-      root.style.removeProperty(FOOT)
-      root.style.removeProperty(GUTTER_START)
-      root.style.removeProperty(GUTTER_END)
+      host.style.removeProperty(FOOT)
+      host.style.removeProperty(GUTTER_START)
+      host.style.removeProperty(GUTTER_END)
     }
   }, [overlay])
 

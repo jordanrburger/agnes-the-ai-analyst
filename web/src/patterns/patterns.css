@@ -12673,6 +12673,12 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   pointer-events: none;
 }
 
+.chat-layout__main:has(> .chat-stage[data-overlay]) > .chat-gutter.chat-gutter {
+  width: calc(100% - var(--chat-gutter-start, 0px) - var(--chat-gutter-end, 0px));
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
 .chat-stage[data-overlay] > .chat-stage__foot > * {
   pointer-events: auto;
 }
