@@ -3,6 +3,8 @@ import { splitViewContext } from './genui/viewContext'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
+import { claimNewVersion } from '../../api/newVersion'
+import { serverIsBack } from '../../api/reloadWhenBack'
 import { toast } from '../../patterns/toast'
 import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
 import { artifactLabel } from './artifactPick'
@@ -29,6 +31,8 @@ import {
   OFFLINE_ANSWER_COPY,
   OFFLINE_APPROVAL_COPY,
   HISTORY_RETRY_WAIT,
+  RECONNECT_FAILED_COPY,
+  RESTARTING_NOTICE_ID,
   refusalCopy,
   RESTORE_COPY,
   SESSION_EXPIRED_COPY,
@@ -283,6 +287,10 @@ const lastAnswerId = (state: TranscriptState): string | null => {
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
 
+const reloadPage = () => window.location.reload()
+
+const RELOAD_ACTION = { label: 'Reload', run: reloadPage }
+
 const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
   if (status.phase === 'readOnly') return undefined
   if (status.message)
@@ -290,6 +298,7 @@ const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
       text: status.message,
       tone: status.phase === 'failed' ? 'error' : 'info',
       ...(status.phase === 'starting' ? { origin: 'startup' as const } : {}),
+      ...(status.message === RECONNECT_FAILED_COPY ? { action: RELOAD_ACTION } : {}),
     }
   return status.phase === 'open' ? null : undefined
 }
@@ -434,6 +443,19 @@ export const useChatSession = ({
     }, delay)
     deferred.current.add(timer)
   }, [])
+
+  useEffect(
+    () =>
+      claimNewVersion(() => {
+        const restarting = live.current.state.items.some(
+          (item) => item.kind === 'notice' && item.notice.id === RESTARTING_NOTICE_ID,
+        )
+        if (!mounted.current || !restarting) return false
+        dispatch({ type: 'newVersion', brand: live.current.brand, reload: reloadPage })
+        return true
+      }),
+    [],
+  )
 
   const readHistory = useCallback(async (id: string) => {
     const request = ++historyRequest.current
@@ -907,6 +929,7 @@ export const useChatSession = ({
           preparationTimer.current = null
           setLine((previous) => (previous?.origin === 'startup' ? null : previous))
         }
+        if (status.phase === 'failed') dispatch({ type: 'dropNotice', id: RESTARTING_NOTICE_ID })
         setPhase(status.phase)
         const next =
           preparationExpired.current && status.phase === 'starting' ? null : lineFor(status)
@@ -960,6 +983,7 @@ export const useChatSession = ({
       onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),
       onConnected: (inFlight) => dispatch({ type: 'connected', inFlight }),
       onReadOnly: (text) => dispatch({ type: 'readOnly', text }),
+      waitForServer: () => serverIsBack(),
     })
     holder.stream = stream
     return { stream, watcher }

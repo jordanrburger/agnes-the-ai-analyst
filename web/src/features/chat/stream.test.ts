@@ -9,6 +9,7 @@ import {
   createChatStream,
   QUIESCE_DEADLINE_MS,
   READY_TIMEOUT_MS,
+  RESTART_RECONNECT_DEADLINE_MS,
   STOP_FALLBACK_MS,
   type OpenSocket,
   type SocketHandlers,
@@ -987,6 +988,29 @@ describe('chat stream: close codes', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(mint.mock.calls.length).toBeGreaterThan(4)
     expect(t.phase()).toBe('reconnecting')
+  })
+
+  it('outlasts a restart longer than its deadline: waits for the server, then reconnects', async () => {
+    let serverBack = () => {}
+    const waitForServer = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          serverBack = resolve
+        }),
+    )
+    const t = await connected({ waitForServer })
+    t.drop(CLOSE.serviceRestart)
+    const mint = vi.mocked(t.deps.mintTicket)
+    const ticket = mint.getMockImplementation()
+    mint.mockRejectedValue(new Error('down'))
+    await vi.advanceTimersByTimeAsync(RESTART_RECONNECT_DEADLINE_MS + 15_000)
+    expect(waitForServer).toHaveBeenCalledTimes(1)
+    expect(t.phase()).toBe('reconnecting')
+    if (ticket) mint.mockImplementation(ticket)
+    serverBack()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(t.sockets.length).toBeGreaterThan(1)
+    expect(t.phase()).not.toBe('failed')
   })
 
   it('waits out a quiescing turn (1013) and reopens with its own backoff', async () => {

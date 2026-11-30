@@ -15,6 +15,17 @@ const watch: {
   announced: false,
 }
 
+type Claim = () => boolean
+
+const claims = new Set<Claim>()
+
+export function claimNewVersion(claim: Claim): () => void {
+  claims.add(claim)
+  return () => {
+    claims.delete(claim)
+  }
+}
+
 export function watchNewVersion(loaded: string, announce: Announce): void {
   watch.loaded = loaded
   watch.announce = announce
@@ -29,7 +40,9 @@ export function noticeVersion(response: Response): void {
   const live = response.headers.get(VERSION_HEADER)
   if (!live || live === watch.loaded || response.headers.get(NOTICE_HEADER) !== 'on') return
   watch.announced = true
-  watch.announce()
+  let claimed = false
+  for (const claim of claims) if (claim()) claimed = true
+  if (!claimed) watch.announce()
 }
 
 export const newVersion: Middleware = {
