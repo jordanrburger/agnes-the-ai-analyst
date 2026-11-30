@@ -3484,7 +3484,7 @@ def _life_s(entry: dict, fallback: int) -> int:
     expires = _aware_iso(entry.get("expires_at"))
     if expires is None:
         return max(1, int(fallback))
-    return max(1, int((expires - datetime.now(UTC)).total_seconds()))
+    return max(1, math.ceil((expires - datetime.now(UTC)).total_seconds()))
 
 
 def _catalog_life_s(results: dict[str, Any], fallback: int) -> int:
