@@ -712,7 +712,7 @@
   }
 
   function seededRead(name) {
-    if (seeded.cache !== cache) { return null; }
+    if (disconnected || seeded.cache !== cache) { return null; }
     if (seeded.bodies[name]) { return Promise.resolve(copyBody(seeded.bodies[name])); }
     var refusal = seeded.refusals[name];
     if (!refusal) { return null; }
