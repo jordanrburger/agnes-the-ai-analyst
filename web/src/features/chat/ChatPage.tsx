@@ -111,7 +111,7 @@ import { artifactsApi } from './artifactsApi'
 import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
-import { chatConnectionsApi } from '../chat-connections/api'
+import { chatConnectionsApi, connectionCardKey, type ConnectionCard } from '../chat-connections/api'
 import { useConnectionCardsLive } from '../chat-connections/ConnectionOfferCard'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import { packageAccessApi } from '../package-access/api'
@@ -1340,6 +1340,7 @@ export const ChatPage = ({
       lookingForMain,
       threadKnown,
       isTopic,
+      ownThread: conversationAgent !== null,
       conversationSettled: conversation.settled,
       readOnly: conversation.readOnly,
       liveSessionId: conversation.liveSessionId,
@@ -1368,7 +1369,10 @@ export const ChatPage = ({
       cancelSecond = afterNextPaint(() => {
         const live = signInLive.current
         if (live.blocked || !takeSignIn(chatId, signedInSource)) return
-        const text = signInMessage(live.items, chatId, signedInSource)
+        const shown = queryClient.getQueryData<ConnectionCard>(
+          connectionCardKey(chatId, signedInSource),
+        )
+        const text = signInMessage(live.items, chatId, signedInSource, shown?.name)
         if (text) live.send(text)
       })
     })
@@ -1376,7 +1380,7 @@ export const ChatPage = ({
       cancelFirst()
       cancelSecond()
     }
-  }, [chatId, signedInSource])
+  }, [chatId, signedInSource, queryClient])
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,
