@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
+SAME_TOPIC_COSINE = {"bge-m3": 0.57, "bge-small": 0.70}
 LEGACY_BUILTIN = "bge-small"
 CPU_PERCENT_DEFAULT = 25
 TRANSITION_READY = True
@@ -216,6 +217,10 @@ def target_model_key() -> str:
 
 def builtin_min_cosine() -> float:
     return MIN_COSINE_DEFAULT[builtin_model_key()]
+
+
+def builtin_same_topic_cosine() -> float:
+    return SAME_TOPIC_COSINE[builtin_model_key()]
 
 
 def default_min_cosine() -> float:
