@@ -24,7 +24,7 @@ const SOURCE_TONE: Record<SourceStatusKind, StatusTone> = {
   'needs-auth': 'needs-you',
   'needs-setup': 'draft',
   'url-refused': 'failed',
-  disabled: 'stopped',
+  disabled: 'unavailable',
 }
 
 export function sourceStatusMark(source: MCPSource): { tone: StatusTone; label: string } {
@@ -102,7 +102,7 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     header: 'Status',
     cell: (s) => (
       <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:whitespace-nowrap">
-        <StatusMark {...sourceStatusMark(s)} />
+        <StatusMark {...sourceStatusMark(s)} quiet />
         {sourceStatus(s).kind === 'per-user' ? (
           <Badge variant="pill" color="gray-inverse">
             Per user
@@ -124,7 +124,7 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
       const view = lastCheckView(s)
       return (
         <span title={view.title}>
-          <StatusMark tone={lastCheckTone(s, view)} label={view.text} />
+          <StatusMark tone={lastCheckTone(s, view)} label={view.text} quiet />
         </span>
       )
     },

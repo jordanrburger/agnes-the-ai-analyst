@@ -3,7 +3,6 @@ import { useState } from 'react'
 import {
   IndexBody,
   LoadFailed,
-  StatusMark,
   Timestamp,
   type Column,
   type FailedQuery,
@@ -60,7 +59,6 @@ export function VersionsSection({
         </span>
       ),
     },
-    { id: 'state', header: 'State', cell: () => <StatusMark tone="ready" label="Live" /> },
     {
       id: 'note',
       header: 'Note',
