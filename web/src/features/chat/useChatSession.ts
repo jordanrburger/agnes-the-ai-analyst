@@ -3,7 +3,7 @@ import { splitViewContext } from './genui/viewContext'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
-import { claimNewVersion } from '../../api/newVersion'
+import { claimNewVersion, releaseNewVersion } from '../../api/newVersion'
 import { serverIsBack } from '../../api/reloadWhenBack'
 import { toast } from '../../patterns/toast'
 import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
@@ -115,6 +115,7 @@ export interface ChatSessionOptions {
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
   adminChanges?: boolean
+  pageSurface?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -326,6 +327,7 @@ export const useChatSession = ({
   conversationPrewarm = false,
   backgroundRuns = false,
   adminChanges = false,
+  pageSurface = false,
   journeys,
   onCreated,
   onLeave,
@@ -401,6 +403,7 @@ export const useChatSession = ({
     conversationPrewarm,
     backgroundRuns,
     adminChanges,
+    pageSurface,
     journeys,
     onCreated,
     onLeave,
@@ -444,18 +447,24 @@ export const useChatSession = ({
     deferred.current.add(timer)
   }, [])
 
-  useEffect(
-    () =>
-      claimNewVersion(() => {
-        const restarting = live.current.state.items.some(
-          (item) => item.kind === 'notice' && item.notice.id === RESTARTING_NOTICE_ID,
-        )
-        if (!mounted.current || !restarting) return false
-        dispatch({ type: 'newVersion', brand: live.current.brand, reload: reloadPage })
-        return true
-      }),
-    [],
-  )
+  const versionClaim = useRef<(() => boolean) | null>(null)
+  useEffect(() => {
+    if (!pageSurface) return undefined
+    const claim = () => {
+      const restarting = live.current.state.items.some(
+        (item) => item.kind === 'notice' && item.notice.id === RESTARTING_NOTICE_ID,
+      )
+      if (!mounted.current || !restarting) return false
+      dispatch({ type: 'newVersion', brand: live.current.brand, reload: reloadPage })
+      return true
+    }
+    versionClaim.current = claim
+    const release = claimNewVersion(claim)
+    return () => {
+      versionClaim.current = null
+      release()
+    }
+  }, [pageSurface])
 
   const readHistory = useCallback(async (id: string) => {
     const request = ++historyRequest.current
@@ -483,6 +492,7 @@ export const useChatSession = ({
       conversationPrewarm,
       backgroundRuns,
       adminChanges,
+      pageSurface,
       journeys,
       onCreated,
       onLeave,
@@ -929,7 +939,12 @@ export const useChatSession = ({
           preparationTimer.current = null
           setLine((previous) => (previous?.origin === 'startup' ? null : previous))
         }
-        if (status.phase === 'failed') dispatch({ type: 'dropNotice', id: RESTARTING_NOTICE_ID })
+        if (status.phase === 'failed')
+          dispatch(
+            live.current.pageSurface
+              ? { type: 'dropNotice', id: RESTARTING_NOTICE_ID }
+              : { type: 'restartFailed', text: RECONNECT_FAILED_COPY, reload: reloadPage },
+          )
         setPhase(status.phase)
         const next =
           preparationExpired.current && status.phase === 'starting' ? null : lineFor(status)
@@ -1238,6 +1253,7 @@ export const useChatSession = ({
     for (const timer of deferred.current) clearTimeout(timer)
     deferred.current.clear()
     dispatch({ type: 'reset' })
+    if (versionClaim.current) releaseNewVersion(versionClaim.current)
     stream.close()
     watcher.stop()
     fingerprint.current = ''

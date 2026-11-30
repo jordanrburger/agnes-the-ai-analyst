@@ -424,6 +424,7 @@ export const createChatStream = (deps: StreamDeps) => {
     const delay = quiesceDelay(quiesce.startedAt, now, quiesce.attempt)
     if (delay === null) {
       if (
+        reason === 'server_upgrading' &&
         !quiesce.outlasted &&
         outlastOutage(id, () => {
           quiesce = { startedAt: Date.now(), attempt: 0, outlasted: true }
