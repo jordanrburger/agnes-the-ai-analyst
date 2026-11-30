@@ -3663,6 +3663,7 @@ def my_effective_access(
     try:
         granted_files = corpus_files_repo().get_many(list(granted_file_ids)) if granted_file_ids else {}
     except Exception:
+        logger.exception("effective-access: corpus-file grant scope lookup failed")
         granted_files = {}
     for granted_file in granted_files.values():
         scope = scope.widened_by_file_grant(granted_file["corpus_id"])
