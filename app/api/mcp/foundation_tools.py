@@ -3172,10 +3172,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "connection_offer",
             )
         )
-    from app.api.agent_settings_outcomes import enabled as settings_card_outcomes_enabled
-
-    if not settings_card_outcomes_enabled():
-        hidden.add("agent_settings_withdraw")
     if chat_setup_on or feature_enabled_with_legacy(
         "data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False
     ):
@@ -13653,7 +13649,10 @@ def register_foundation_tools(
         result is the newer of two things: the newest finished run of that kind,
         whoever started it (``source`` job, with its ``job_id``), and a scheduler
         call that failed to queue it at all (``source`` scheduler, a dispatch
-        failure such as an unreachable app or an HTTP error).
+        failure such as an unreachable app or an HTTP error). A job of that kind
+        that has been due for more than an hour with no worker claiming it
+        overrides the result as failed (``source`` job, no ``job_id``, ``at``
+        when it became due), and counts as a failure at that time.
         ``reported`` is false until the scheduler has
         written its status where the app can read it; ``stale`` is true when it
         has not reported for more than 5 minutes.
@@ -13857,8 +13856,9 @@ def register_foundation_tools(
         Mirrors ``POST /api/admin/run-knowledge-packaging`` and
         ``agnes admin knowledge packaging run``. Requires an admin PAT.
         Raises on a 409 (a run is already in flight — the error body
-        carries the in-flight ``job_id``) or a 501 (this process/instance
-        has no worker role, so nothing would ever claim the job).
+        carries the in-flight ``job_id``). Any process may enqueue it; a
+        worker process claims it, so on an instance with no worker at all
+        the job stays queued.
         """
         async with _self_call_client() as c:
             r = await c.post(

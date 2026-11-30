@@ -1321,6 +1321,17 @@ const onFrame = (
         })),
       }
     case 'activity':
+      if (frame.kind === 'reaction' && !frame.emoji)
+        return state.activity?.kind === 'reaction'
+          ? {
+              ...state,
+              activity: null,
+              turnInFlight:
+                state.activeTurnId !== undefined ||
+                (state.queuedTurnIds?.length ?? 0) > 0 ||
+                hasSending(state),
+            }
+          : state
       return {
         ...state,
         turnInFlight: true,

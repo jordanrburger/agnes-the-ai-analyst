@@ -36061,7 +36061,7 @@ export interface components {
         CreateToolRequest: {
             description?: string | null;
             enabled: boolean;
-            exposed_name: string;
+            exposed_name?: string | null;
             input_schema?: {
                 [key: string]: unknown;
             } | null;
@@ -42486,6 +42486,7 @@ export interface components {
             tool_count: number;
         };
         MCPToolCreated: {
+            exposed_name: string;
             tool_id: string;
         };
         MCPToolDetail: {
@@ -43361,6 +43362,7 @@ export interface components {
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             conflict_item_ids: string[];
             conflict_items?: components["schemas"]["ConflictItemOut"][];
+            conflict_request?: components["schemas"]["ProposalConflictRequestOut"] | null;
             cosigns?: components["schemas"]["MemoryCosignOut"][];
             created_at: string | null;
             decided_at: string | null;
@@ -46553,6 +46555,10 @@ export interface components {
         };
         PromptPutRequest: {
             content: string;
+        };
+        ProposalConflictRequestOut: {
+            id: string;
+            status: string;
         };
         ProposeScheduleRequest: {
             action: "create" | "update" | "pause" | "resume" | "delete";

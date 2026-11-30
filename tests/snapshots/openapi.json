@@ -53089,8 +53089,15 @@
             "type": "boolean"
           },
           "exposed_name": {
-            "title": "Exposed Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposed Name"
           },
           "input_schema": {
             "anyOf": [
@@ -53185,7 +53192,6 @@
         "required": [
           "source_id",
           "original_name",
-          "exposed_name",
           "mode"
         ],
         "title": "CreateToolRequest",
@@ -96221,13 +96227,18 @@
       },
       "MCPToolCreated": {
         "properties": {
+          "exposed_name": {
+            "title": "Exposed Name",
+            "type": "string"
+          },
           "tool_id": {
             "title": "Tool Id",
             "type": "string"
           }
         },
         "required": [
-          "tool_id"
+          "tool_id",
+          "exposed_name"
         ],
         "title": "MCPToolCreated",
         "type": "object"
@@ -102136,6 +102147,17 @@
             },
             "title": "Conflict Items",
             "type": "array"
+          },
+          "conflict_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalConflictRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and `memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not see the request."
           },
           "cosigns": {
             "description": "Curators who co-signed this proposal for one of its domains (\"Looks right for Sales\"), one per domain, while curator review tools are on. Only co-signs of the current statement and domains are listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
@@ -123970,6 +123992,25 @@
         "title": "PromptPutRequest",
         "type": "object"
       },
+      "ProposalConflictRequestOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "The decision request's status: `open` while the people behind each version can settle it, then `decided`, or `withdrawn` once the proposal was decided in memory review.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ProposalConflictRequestOut",
+        "type": "object"
+      },
       "ProposeScheduleRequest": {
         "properties": {
           "action": {
@@ -139131,7 +139172,7 @@
             "title": "Job Id"
           },
           "source": {
-            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's.",
+            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's; or, as a failure, a job of that kind due for more than an hour that no worker has claimed (no job_id, at = when it became due).",
             "enum": [
               "scheduler",
               "job"
@@ -215519,7 +215560,7 @@
     },
     "/api/admin/run-knowledge-packaging": {
       "post": {
-        "description": "Enqueue a ``knowledge-packaging`` worker job (K3, #798).\n\nTCRD-296 synthesis C.15: this used to run the packaging pass INLINE,\nsynchronously, inside the request \u2014 the scheduler's own 600s client\ntimeout was the only bound on it, and a pass slower than that left the\nNEXT scheduler tick free to fire a second, overlapping call. Two\noverlapping in-process runs raced each other hard enough to OOM the\napp (see ``src.knowledge_packaging``'s module docstring for the exact\ncollision). This endpoint is now a thin enqueue: the actual pass runs\nas the ``knowledge-packaging`` worker job kind\n(``app/worker/kinds.py::_run_knowledge_packaging``), which supplies the\nsingle-run guarantee (idempotency-keyed enqueue below, plus a\nbelt-and-braces PG advisory lock inside the handler) and a wall-clock\ntime budget \u2014 a scheduler tick can no longer overlap a still-running\npass. Poll ``GET /api/jobs/{job_id}`` (or ``agnes admin jobs show\n<job_id>``) for the result, or use\n``GET /api/admin/knowledge-packaging/status`` for a summary of the\nlast run.\n\nReturns 202 with ``{\"status\": \"queued\", \"job_id\": ...}`` on a fresh\nenqueue. Returns 409 with the in-flight ``job_id`` when a run is\nalready ``'queued'``/``'running'`` (the scheduler's own cadence can\nlegitimately outpace a slow pass \u2014 this is expected, not an error to\npage on). Returns 501 (typed ``requires_worker_role``) when this\nprocess has no worker role: enqueueing here would leave the job\n``'queued'`` forever with nothing to claim it \u2014 see\n``docs/observability.md`` -> \"Knowledge packaging\" for the operator\nfix (give a process ``AGNES_ROLE`` including ``worker`` \u2014 the default\n``all`` role already does).",
+        "description": "Enqueue a ``knowledge-packaging`` worker job (K3, #798).\n\nTCRD-296 synthesis C.15: this used to run the packaging pass INLINE,\nsynchronously, inside the request \u2014 the scheduler's own 600s client\ntimeout was the only bound on it, and a pass slower than that left the\nNEXT scheduler tick free to fire a second, overlapping call. Two\noverlapping in-process runs raced each other hard enough to OOM the\napp (see ``src.knowledge_packaging``'s module docstring for the exact\ncollision). This endpoint is now a thin enqueue: the actual pass runs\nas the ``knowledge-packaging`` worker job kind\n(``app/worker/kinds.py::_run_knowledge_packaging``), which supplies the\nsingle-run guarantee (idempotency-keyed enqueue below, plus a\nbelt-and-braces PG advisory lock inside the handler) and a wall-clock\ntime budget \u2014 a scheduler tick can no longer overlap a still-running\npass. Poll ``GET /api/jobs/{job_id}`` (or ``agnes admin jobs show\n<job_id>``) for the result, or use\n``GET /api/admin/knowledge-packaging/status`` for a summary of the\nlast run.\n\nReturns 202 with ``{\"status\": \"queued\", \"job_id\": ...}`` on a fresh\nenqueue. Returns 409 with the in-flight ``job_id`` when a run is\nalready ``'queued'``/``'running'`` (the scheduler's own cadence can\nlegitimately outpace a slow pass \u2014 this is expected, not an error to\npage on).",
         "operationId": "run_knowledge_packaging_api_admin_run_knowledge_packaging_post",
         "parameters": [
           {
@@ -305657,7 +305698,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/withdraw": {
       "post": {
-        "description": "Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`).",
+        "description": "Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired.",
         "operationId": "withdraw_settings_change_api_v1_agent_settings_changes__change_id__withdraw_post",
         "parameters": [
           {

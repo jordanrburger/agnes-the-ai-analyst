@@ -323,7 +323,6 @@ def test_an_empty_model_falls_back_to_the_ai_model(seeded_app):
 @pytest.mark.parametrize(
     "patch",
     [
-        {"enabled": True},
         {"host": "hub.example.com"},
         {"code_review": {"enabled": False}},
         {"code_review": {"timeout_seconds": 5}},

@@ -394,7 +394,7 @@ class TestEveryoneScopeReachesAGrouplessAccount:
         rows = [{"resource_id": "pkg_everyone", "requirement": "required"}]
         r, calls = self._resolver_with_stub(monkeypatch, rows)
 
-        required, available = r._grants([], ResourceType.DATA_PACKAGE)
+        required, available = r._grants("loner", [], ResourceType.DATA_PACKAGE)
 
         assert calls, (
             "_grants short-circuited on an empty group set and never asked the "

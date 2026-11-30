@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0696_user_agent_admin_tools"
+    "0696_user_agent_admin_tools",
+    "0697_passthrough_tool_names"
   ],
-  "stamp": "0697_drop_data_app_signals"
+  "stamp": "0698_drop_data_app_signals"
 }

@@ -5496,8 +5496,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     ),
 }
 
-_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
-
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
 #: but is never sent to the form or into an export: the form posts back every
@@ -12761,14 +12759,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
             ),
         },
-        "settings_card_outcomes": {
-            "kind": "bool",
-            "default": _flag_default("features", "settings_card_outcomes", False),
-            "hint": (
-                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
-                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
-            ),
-        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -15757,6 +15747,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "settings_card_outcomes"): (
+        "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
+        "a card proposed by mistake. Send null to remove a leftover value."
+    ),
     ("features", "plain_approval_cards"): (
         "it is ignored; every approval card says in one plain sentence what the agent wants to do. "
         "Send null to remove a leftover value."
@@ -16205,11 +16199,7 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
-    _refuse_locked_switch_sections(
-        request.sections,
-        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
-        touched_only=True,
-    )
+    _refuse_locked_switch_sections(request.sections, sorted(request.sections), touched_only=True)
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -25371,28 +25361,9 @@ def run_knowledge_packaging(
     enqueue. Returns 409 with the in-flight ``job_id`` when a run is
     already ``'queued'``/``'running'`` (the scheduler's own cadence can
     legitimately outpace a slow pass — this is expected, not an error to
-    page on). Returns 501 (typed ``requires_worker_role``) when this
-    process has no worker role: enqueueing here would leave the job
-    ``'queued'`` forever with nothing to claim it — see
-    ``docs/observability.md`` -> "Knowledge packaging" for the operator
-    fix (give a process ``AGNES_ROLE`` including ``worker`` — the default
-    ``all`` role already does).
+    page on).
     """
-    from app.roles import Role, role_enabled
     from src.repositories import jobs_repo
-
-    if not role_enabled(Role.WORKER):
-        raise HTTPException(
-            status_code=501,
-            detail={
-                "error": "requires_worker_role",
-                "message": (
-                    "knowledge packaging needs the worker role — this process has no "
-                    "worker loop to claim the job. Run it on (or add) a process whose "
-                    "AGNES_ROLE includes 'worker' (the default 'all' role already does)."
-                ),
-            },
-        )
 
     job = jobs_repo().enqueue("knowledge-packaging", {}, idempotency_key="knowledge-packaging")
     already_in_progress = job["deduped"]

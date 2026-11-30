@@ -830,9 +830,10 @@ Platform-wide settings live here, including the data source connection configura
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
 rejected with 400.
-A section that belongs to a locked switch (`data_apps`, `agent_profiles`, `kai`,
-`agents.inbound_triggers`, `access`) is refused with 422 `switch_locked`, naming the field
-and the switch's `lock_reason`. A key retired from the product (today
+A section that belongs to a locked switch (`agent_profiles`, `access`), and
+the key of a locked switch in any other section (`data_apps.enabled`,
+`data_apps.allow_same_origin`, `artifacts.enabled`, `agents.inbound_triggers.enabled`),
+is refused with 422 `switch_locked`, naming the field and the switch's `lock_reason`. A key retired from the product (today
 `data_source.keboola.skip_unchanged` and `data_source.bigquery.enforcement_mode`)
 is refused with 422 `retired_key`, and `GET` leaves a leftover value out of the
 sections; sending `null` for it removes the value. A `null` leaf in a patch is "unset": the
@@ -1786,7 +1787,14 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
 change, so grants and the stored `input_schema` survive. An explicit `null`
 for `original_name`, `exposed_name`, `mode`, `mutating`, `admin_read_only` or `enabled` answers `422`;
-leave a field out to keep its value. `agnes admin mcp tool
+leave a field out to keep its value. The `exposed_name` of a passthrough tool takes only letters,
+digits, `_` and `-`, because chat models call a tool by a name in that alphabet and a name outside it never
+matches the tool's read-only mark or grants. `POST` with another name answers `400`, and so does a `PUT` that
+sets one; a `PUT` that leaves an older name alone still applies. A passthrough `POST` may omit `exposed_name`:
+the server then names the tool the way member access does (the upstream name, or `<source>_<name>` when that
+is taken, then `<source>_<name>_2` and up, with other characters as `_`) and returns the name it chose in
+`exposed_name`.
+`agnes admin mcp tool
 update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--read-only/--no-read-only`,
 `--enabled/--disabled`, `--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
 records the changed field names (`changed_fields`) and the before/after of
@@ -8670,9 +8678,8 @@ belt-and-braces Postgres advisory lock and a 20-minute wall-clock budget
 next tick rather than losing its progress). Returns 202 with `{"status":
 "queued", "job_id"}` on a fresh enqueue, 409 with the in-flight `job_id`
 when a run is already `queued`/`running` (the idempotency-keyed dedupe —
-expected under a fast scheduler cadence, not an error), and 501 (typed
-`requires_worker_role`) when this process/instance has no worker role, so
-enqueueing would leave the job unclaimed forever.
+expected under a fast scheduler cadence, not an error). A role-split `api`
+replica enqueues too; the worker plane claims the job.
 
 `GET /api/admin/knowledge-packaging/status` reports the last run's outcome
 (`{"job_id", "status", "created_at", "finished_at", "result"}`, where
@@ -15232,7 +15239,7 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 
 `GET /api/v1/agent-settings-changes?agent_id=&status=&limit=` lists the caller's own changes, newest first (`{data: [change], has_more, next_cursor}`; `status` takes `pending|applied|declined|undone|expired|failed|withdrawn`, page with `cursor`); it exists only while `agent_surface_parity` is on (`404 agent_surface_parity_disabled` otherwise). With `agent_surface_parity` on: the list, `GET /{change_id}` and `/decline` accept the person's own credential of any surface (CLI login token, personal token, Claude connector), and `/confirm` and `/undo` also accept their own full-surface personal token for a change that is not critical (an undo is critical when going back would widen what the agent may do); a critical one with that token is `403 interactive_session_required` and is decided in the web UI. Agent runs never. CLI `agnes agent settings-change list|show|confirm|decline|undo`. No MCP tool confirms a proposal.
 
-`POST /api/v1/agent-settings-changes/{change_id}/withdraw` — behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled` while off): the agent takes back a change it proposed by mistake that still waits for the owner; the change becomes `withdrawn` and nothing is applied. Only with the chat session's credential in the owner's live human turn with an agent they own (`403 human_turn_required`), and only for a change proposed in that same chat (`403 change_from_another_chat`); `409 change_applied_use_undo` once applied (the person takes it back with Undo on its card), `409 change_not_pending` once declined, undone, withdrawn or expired. MCP `agent_settings_withdraw`, CLI `agnes agent settings-change withdraw <id>` (inside that chat's turn only). Audited as `agent.settings_change.withdraw`. With the same switch, each turn of a chat starts with a note naming the cards proposed there that were decided since the agent was last told, and how.
+`POST /api/v1/agent-settings-changes/{change_id}/withdraw` — the agent takes back a change it proposed by mistake that still waits for the owner; the change becomes `withdrawn` and nothing is applied. Only with the chat session's credential in the owner's live human turn with an agent they own (`403 human_turn_required`), and only for a change proposed in that same chat (`403 change_from_another_chat`); `409 change_applied_use_undo` once applied (the person takes it back with Undo on its card), `409 change_not_pending` once declined, undone, withdrawn or expired. MCP `agent_settings_withdraw`, CLI `agnes agent settings-change withdraw <id>` (inside that chat's turn only). Audited as `agent.settings_change.withdraw`. Each turn of a chat starts with a note naming the cards proposed there that were decided since the agent was last told, and how; after the person applies or declines a card in the web chat, the chat sends the agent one message saying so, once it is not answering, so it carries on without waiting for the person to write.
 
 - /api/v1/agent-settings-changes
 - /api/v1/agent-settings-changes/current
