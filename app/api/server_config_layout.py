@@ -3354,7 +3354,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "unit": "USD",
         "help": "Most scanned-PDF reading may spend in one UTC day; 25 when unset, 0 stops it. At this "
-        "amount scanned documents wait until the next day or until you raise it.",
+        "amount scanned documents wait until the next day or until you raise it. Needs the Postgres app-state "
+        "backend: with an amount set on DuckDB, scan OCR stops.",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",

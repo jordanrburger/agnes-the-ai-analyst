@@ -11364,7 +11364,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD,
                     "hint": (
                         "Most scan OCR may spend in one UTC day, in US dollars. At the cap scanned documents wait "
-                        "until 00:00 UTC; 0 stops scan OCR. Read on every check."
+                        "until 00:00 UTC; 0 stops scan OCR. Needs the Postgres app-state backend: with an amount set on DuckDB, "
+                        "scan OCR stops. Read on every check."
                     ),
                 },
             },

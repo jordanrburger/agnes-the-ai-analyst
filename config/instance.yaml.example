@@ -2308,7 +2308,6 @@ extraction:
     max_pages: 50
     # Pages transcribed in parallel; clamped to [1, 8], 1 = one at a time.
     concurrency: 3
-    daily_spend_cap_usd: 25
     # Triage: before paying to transcribe a scan up to max_pages, transcribe
     # just a short preview and let a cheap classification call decide
     # whether the rest is worth it. ON by default once scan_ocr.enabled is
