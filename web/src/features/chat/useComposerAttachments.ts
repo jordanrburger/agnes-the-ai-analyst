@@ -19,12 +19,14 @@ import {
   keepForChat,
   readyAttachment,
   safeUploadName,
+  thumbnailable,
   type Attachment,
   type TakenAttachments,
   type UploadKind,
   type UploadRow,
 } from './attachments'
 import { requestErrorCopy } from './errorCopy'
+import { thumbHref } from './sessionFiles'
 import type { SignInExtras } from './signIn'
 import { uploadsApi, type TableRequest, type UploadResult } from './uploadsApi'
 
@@ -230,6 +232,9 @@ export const useComposerAttachments = ({
           uploadId: result.id,
           uploadChatId: chat,
           deliveryWarning: result.delivery_warning ?? null,
+          previewUrl: thumbnailable(result.filename)
+            ? thumbHref(chat, `uploads/${result.filename}`)
+            : null,
         }),
         ...itemsRef.current.filter((item) => item.id !== `att-existing-${result.id}`),
       ])

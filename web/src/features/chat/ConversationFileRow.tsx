@@ -1,7 +1,7 @@
-import { KindTile } from '../../patterns/KindTile'
 import { ListRow } from '../../patterns/ListRow'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import type { SessionFile } from './api'
+import { FileThumb } from './FileThumb'
 import { downloadFile, fileDetail, isPublishable } from './sessionFiles'
 import type { SaveState } from './useLibrarySaves'
 
@@ -39,7 +39,7 @@ export const ConversationFileRow = ({
       title={file.name}
       tooltip={file.path}
       sub={fileDetail(file)}
-      mark={<KindTile kind="doc" size={32} />}
+      mark={<FileThumb chatId={chatId} path={file.path} name={file.name} />}
       actionReveal="hover"
       note={
         saved ? (

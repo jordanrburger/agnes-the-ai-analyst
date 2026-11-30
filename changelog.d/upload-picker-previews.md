@@ -1,0 +1,2 @@
+### Changed
+- **Images in chat show what they are.** **Choose from previous uploads** shows a preview of each image (click it to open it at full size), the agent panel's **Outputs** and the chat's file list show a thumbnail instead of a generic file icon, and an image picked from another chat shows its thumbnail in the message box. Data files keep the data tile everywhere, so a screenshot can be told apart without reading its generated name.
