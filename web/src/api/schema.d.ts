@@ -30989,8 +30989,10 @@ export interface components {
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         ArtifactDataStatus: {
+            as_of_due: boolean;
             can_refresh: boolean;
             contact?: components["schemas"]["ArtifactDataContact"] | null;
+            failed_updates?: string[];
             frame: components["schemas"]["ArtifactFrameState"];
             has_fetches: boolean;
             held?: components["schemas"]["ArtifactDataHeld"] | null;
@@ -31001,6 +31003,8 @@ export interface components {
             missing_columns: components["schemas"]["ArtifactDataMissingColumn"][];
             mode: "none" | "shared" | "viewer";
             next_allowed_at?: string | null;
+            not_computed?: string[];
+            oldest_as_of?: string | null;
             oldest_refreshed_at?: string | null;
             reader: "self" | "view_as" | "non_interactive";
             readers_note?: string | null;
@@ -31012,6 +31016,7 @@ export interface components {
             stale_seconds?: number | null;
             truncated: boolean;
             version: number;
+            withheld?: string[];
         };
         ArtifactDetail: {
             chat_agent_id?: string | null;
