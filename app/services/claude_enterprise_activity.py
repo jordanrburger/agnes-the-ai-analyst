@@ -10,10 +10,11 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 from app.services.usage_stats import period_start
 from connectors.claude_enterprise.extractor import SOURCE_TABLES
 from src.access_policy import PolicyError, assert_unique_output_columns, catalog_relation_sql, policied_relation
+from src.access_policy_schema import reader_masked_columns
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
 from src.repositories import sync_state_repo, table_registry_repo
-from src.sync_state_key import resolve_sync_state_key_for_row
+from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckD
 
 def _governed_source(
     analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, columns: tuple[str, ...]
-) -> tuple[str, dict] | None:
+) -> tuple[str, dict, frozenset[str]] | None:
     relation = policied_relation(row["id"], user)
     synced = analytics.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_name = ?", [relation.view_name]
@@ -90,11 +91,15 @@ def _governed_source(
     if missing:
         logger.warning("claude enterprise section left out: %s has no %s for this reader", row["id"], missing)
         return None
-    return source, relation.params
+    masked = (
+        reader_masked_columns(row.get("access_policy_sql") or "", relation.params) if relation.policied else frozenset()
+    )
+    return source, relation.params, masked
 
 
 def _synced_at(row: dict) -> str | None:
-    moment = sync_state_repo().get_last_sync(resolve_sync_state_key_for_row(row["name"], row))
+    state = fetch_sync_state_row_for_registry_row(row, sync_state_repo().get_table_state)
+    moment = state.get("last_sync") if state else None
     if moment is None:
         return None
     return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
@@ -133,7 +138,7 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
     governed = _governed_source(analytics, row, user, USAGE_COLUMNS)
     if governed is None:
         return None
-    source, bound = governed
+    source, bound, _ = governed
     products = analytics.execute(
         "SELECT product, sum(total_tokens), sum(requests) "
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since GROUP BY product ORDER BY 2 DESC NULLS LAST, product',
@@ -155,10 +160,15 @@ def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, par
     governed = _governed_source(analytics, row, user, ENGAGEMENT_COLUMNS)
     if governed is None:
         return None
-    source, bound = governed
+    source, bound, masked = governed
     scope, totals = _scope(analytics, row, source, bound, params, "TRUE", ENGAGEMENT_METRICS)
     measured = list(zip(ENGAGEMENT_METRICS, totals, strict=True))
-    counts = [{"metric": metric, "value": value} for metric, value in measured if value]
-    if scope["people"] and all(value is None for value in totals):
-        counts = [{"metric": metric, "value": None} for metric, _ in measured]
+    hidden = set(masked)
+    if all(value is None for value in totals):
+        hidden.update(ENGAGEMENT_METRICS)
+    counts = [
+        {"metric": metric, "value": value}
+        for metric, value in measured
+        if value or (value is None and scope["people"] and metric in hidden)
+    ]
     return {**scope, "counts": counts}

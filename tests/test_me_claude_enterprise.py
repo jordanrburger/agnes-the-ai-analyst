@@ -119,6 +119,13 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert (everyone["people"], everyone["only_you"], everyone["tokens_outside_claude_code"]) == (2, False, 17)
     assert everyone["last_day"] == (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
 
+    listed = ", ".join(
+        f"CAST(NULL AS BIGINT) AS {metric}" if metric == "cowork_sessions" else metric for metric in ENGAGEMENT_METRICS
+    )
+    policy(ENGAGEMENT, f'SELECT "date", user_id, email, {listed} FROM {ENGAGEMENT}')
+    partly = {count["metric"]: count["value"] for count in read()["engagement"]["counts"]}
+    assert partly == {"chat_messages": 43, "cowork_sessions": None}
+
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS BIGINT) AS total_tokens) FROM {USAGE}")
     masks = ", ".join(f"CAST(NULL AS BIGINT) AS {metric}" for metric in ENGAGEMENT_METRICS)
     policy(ENGAGEMENT, f"SELECT * REPLACE ({masks}) FROM {ENGAGEMENT}")
