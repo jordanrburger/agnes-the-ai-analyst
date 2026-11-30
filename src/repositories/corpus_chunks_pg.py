@@ -458,8 +458,11 @@ class CorpusChunksPgRepository:
 
     def stored_models(self) -> set[str]:
         found: set[str] = set()
+        legacy_first = sorted(BUILTIN_MODELS.items(), key=lambda item: item[0] != LEGACY_BUILTIN)
         with self._engine.begin() as conn:
-            for key, (_, dim) in BUILTIN_MODELS.items():
+            for key, (_, dim) in legacy_first:
+                if LEGACY_BUILTIN in found:
+                    break
                 if conn.execute(
                     sa.text(
                         "SELECT EXISTS (SELECT 1 FROM corpus_chunks WHERE cardinality(embedding) = :dim) "
