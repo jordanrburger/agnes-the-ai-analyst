@@ -171,7 +171,7 @@ struct ArtifactReaderView: View {
     guard let bound = passageDocument else { return }
     let id = thread.id
     Task { @MainActor in
-      let shown = await reader.passages.reveal(id)
+      let shown = await reader.passages.reveal(id, anchor: thread.anchor)
       guard passageDocument == bound, commentsMatchDocument else { return }
       guard !shown else {
         comments.notePlace(nil, threadID: id)

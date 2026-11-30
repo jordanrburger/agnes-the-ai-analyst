@@ -815,7 +815,7 @@ struct ArtifactScreen: View {
   private func reveal(_ id: String) {
     guard let model = comments else { return }
     Task { @MainActor in
-      let shown = await passages.reveal(id)
+      let shown = await passages.reveal(id, anchor: model.thread(id)?.anchor)
       guard comments === model, !shown else { return }
       switch passages.places[id] {
       case .ambiguous: passageNotice = CommentText.severalInText

@@ -20,8 +20,8 @@ public struct ReaderPassageComment: Equatable, Sendable {
   public let target: ReaderCommentsTarget
 
   public func fits(_ shown: ReaderCommentsTarget?) -> Bool {
-    guard let shown, let version = target.version else { return false }
-    return ReaderCommentsModel.sameDocument(target, shown) && shown.version == version
+    guard shown?.version != nil, target.version != nil else { return false }
+    return ReaderCommentsModel.sameDocument(target, shown)
   }
 }
 

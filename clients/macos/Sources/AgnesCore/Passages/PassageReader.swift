@@ -132,10 +132,10 @@ public final class PassageReader {
     return generation == self.generation ? place : nil
   }
 
-  public func reveal(_ id: String) async -> Bool {
+  public func reveal(_ id: String, anchor: PassageAnchor? = nil) async -> Bool {
     let generation = generation
-    guard let anchor = marks.first(where: { $0.id == id })?.anchor, let (snapshot, token) = await read(.reveal),
-      !snapshot.over
+    guard let anchor = anchor ?? marks.first(where: { $0.id == id })?.anchor,
+      let (snapshot, token) = await read(.reveal), !snapshot.over
     else { return false }
     let place = await Task.detached { PassageText(snapshot.text).locate(anchor) }.value
     guard generation == self.generation else { return false }

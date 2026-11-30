@@ -92,10 +92,11 @@ mark a comment addressed, dismiss it or reopen it.
 To comment on a passage, select the text and choose **Comment on selection**
 in the toolbar or in the right-click menu. The panel opens with the quoted
 passage above the comment box; **Comment on the whole document instead**
-removes it. While the panel is open, passages with comments are highlighted
-in the artifact, and clicking one opens its comment. **Show in text** on a
-passage comment scrolls to it, or says why it cannot: the passage changed,
-is not on screen, or appears more than once.
+removes it. While the panel is open, passages with open comments are
+highlighted in the artifact, and clicking one opens its comment. **Show in
+text** on a passage comment, including an addressed or dismissed one, scrolls
+to it, or says why it cannot: the passage changed, is not on screen, or
+appears more than once.
 
 ## Several servers
 
