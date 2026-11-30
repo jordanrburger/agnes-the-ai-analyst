@@ -22,6 +22,7 @@ NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHEC
 NO_CHECKS_REASON = "no_checks"
 _TOLERANCE = 1e-9
 FAILING_CHECK_KEY = "failing_check"
+CHECKED_REVISION_KEY = "checked_revision"
 _ARMS = 2
 _OLDEST = datetime.min.replace(tzinfo=UTC)
 
@@ -101,10 +102,15 @@ def unrevised_recheck(proposal: Mapping) -> bool:
     target_id = proposal.get("target_id")
     if proposal.get("created_by") != RECHECK_ACTOR or proposal.get("action") != "update" or not target_id:
         return False
-    filed_at = proposal.get("created_at")
+    payload = proposal.get("payload") or {}
     revisions = memory_items_repo().list_revisions(str(target_id), reader=MemoryReader.organisation())
-    checked = [r for r in revisions if filed_at is None or r["created_at"] <= filed_at]
-    return bool(checked) and checked[-1]["statement"] == (proposal.get("payload") or {}).get("statement")
+    revision = payload.get(CHECKED_REVISION_KEY)
+    if revision is not None:
+        checked = [r for r in revisions if r["revision"] == revision]
+    else:
+        filed_at = proposal.get("created_at")
+        checked = [r for r in revisions if filed_at is None or r["created_at"] <= filed_at]
+    return bool(checked) and checked[-1]["statement"] == payload.get("statement")
 
 
 def flag_for_person(proposal_id: str, reason: str) -> bool:

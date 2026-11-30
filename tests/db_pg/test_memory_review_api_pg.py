@@ -1634,6 +1634,12 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     restored = api["propose"](
         action="update", target_id=item_id, created_by=RECHECK_ACTOR, extra={"statement": "Bench is the old flag."}
     )
+    pinned = api["propose"](
+        action="update",
+        target_id=item_id,
+        created_by=RECHECK_ACTOR,
+        extra={"statement": "Bench is the old flag.", "checked_revision": 2},
+    )
     listed = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["open_proposals"]
     assert {(p["id"], p["role"], p["closes_on_retire"]) for p in listed} == {
         (retire["id"], "target", "approve"),
@@ -1644,6 +1650,7 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
         (recased["id"], "target", None),
         (wider["id"], "target", None),
         (restored["id"], "target", None),
+        (pinned["id"], "target", "reject"),
     }
     assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 200
     assert _proposal_row(retire["id"])["status"] == "applied"
@@ -1653,6 +1660,7 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     assert _proposal_row(recased["id"])["status"] == "drafted"
     assert _proposal_row(wider["id"])["status"] == "drafted"
     assert _proposal_row(restored["id"])["status"] == "drafted"
+    assert _proposal_row(pinned["id"])["status"] == "rejected"
     assert _proposal_row(conflict["id"])["status"] == "drafted"
     left_open = api["propose"](action="retire", target_id=item_id)
     late_recheck = api["propose"](action="update", target_id=item_id, created_by=RECHECK_ACTOR)
