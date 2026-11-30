@@ -516,6 +516,8 @@ def test_an_expired_row_policy_result_next_to_a_kept_one_is_recomputed_not_refus
     tables = [{"id": "orders", "query_mode": "local"}, {"id": "regions", "query_mode": "local"}]
     monkeypatch.setattr(stack["catalog"], "list_all", lambda: tables)
     stack["live"]._policy_fingerprint = lambda table_id, viewer: "rev-1" if table_id == "regions" else None
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
     _publish(
         stack,
         [
@@ -523,9 +525,7 @@ def test_an_expired_row_policy_result_next_to_a_kept_one_is_recomputed_not_refus
             {"name": "regional", "sql": "SELECT 2 AS n FROM regions"},
         ],
     )
-    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
     stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
-    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
     _decide(stack, int(stack["artifact"]["head_version"]), "approve")
     share = stack["artifact"]["share_id"]
     assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
