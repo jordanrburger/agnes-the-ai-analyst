@@ -1005,10 +1005,10 @@ def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_r
 
     now[0] += runs.LEASE_S + 1
     second.set()
-    run_state = runs._RUNS[started.json()["run_id"]]
-    while run_state.status == "running" and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert run_state.status == "stopped"
+    ended = client.get(f"{poll}?after=1", headers=token).json()
+    while ended["status"] == "running" and time.monotonic() < deadline:
+        ended = client.get(f"{poll}?after=1", headers=token).json()
+    assert ended["status"] == "stopped"
     assert called == ["q0", "q1"]
     assert client.get(f"/p/{share}/data/q1", headers=token).json()["rows"] == [[2]]
     assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
