@@ -1,7 +1,11 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 const FOOT = '--chat-foot-h'
-const SCROLLBAR = '--chat-scrollbar-w'
+const GUTTER_START = '--chat-gutter-start'
+const GUTTER_END = '--chat-gutter-end'
+
+const bothEdges = () =>
+  typeof CSS !== 'undefined' && CSS.supports('scrollbar-gutter', 'stable both-edges')
 
 export const ChatStage = ({
   overlay,
@@ -20,10 +24,13 @@ export const ChatStage = ({
     const bottom = foot.current
     if (!overlay || !root || !bottom || typeof ResizeObserver === 'undefined') return
     const scroller = () => root.querySelector<HTMLElement>('.chat-transcript')
+    const both = bothEdges()
     const measure = () => {
       const el = scroller()
+      const gutters = el ? el.offsetWidth - el.clientWidth : 0
       root.style.setProperty(FOOT, `${bottom.offsetHeight}px`)
-      root.style.setProperty(SCROLLBAR, `${el ? el.offsetWidth - el.clientWidth : 0}px`)
+      root.style.setProperty(GUTTER_START, `${both ? gutters / 2 : 0}px`)
+      root.style.setProperty(GUTTER_END, `${both ? gutters / 2 : gutters}px`)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -42,7 +49,8 @@ export const ChatStage = ({
       observer.disconnect()
       swaps.disconnect()
       root.style.removeProperty(FOOT)
-      root.style.removeProperty(SCROLLBAR)
+      root.style.removeProperty(GUTTER_START)
+      root.style.removeProperty(GUTTER_END)
     }
   }, [overlay])
 

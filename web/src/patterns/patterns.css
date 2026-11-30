@@ -12655,12 +12655,19 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   scrollbar-width: thin;
 }
 
+.chat-stage__foot {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .chat-stage[data-overlay] > .chat-stage__foot {
   position: absolute;
-  right: var(--chat-scrollbar-w, 0px);
+  right: var(--chat-gutter-end, 0px);
   bottom: 0;
-  left: 0;
+  left: var(--chat-gutter-start, 0px);
   z-index: 2;
+  max-height: calc(100% - 8rem);
   padding-top: var(--space-4);
   background: linear-gradient(to bottom, transparent, var(--ds-surface) var(--space-4));
   pointer-events: none;
@@ -12671,6 +12678,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 .chat-stage[data-overlay] .chat-transcript {
+  scrollbar-gutter: stable both-edges;
   padding-bottom: calc(var(--chat-foot-h, 0px) + var(--space-6));
   scroll-padding-bottom: var(--chat-foot-h, 0px);
 }
