@@ -100,6 +100,7 @@ import { FILE_PREVIEW } from '../../deck-preview/events'
 import { useLookNext } from '../../patterns/look'
 import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
+import { ChatStage } from './ChatStage'
 import { homeDashboardApi } from '../dashboard/api'
 import { DiscussSubject } from './DiscussSubject'
 import type { PinToHome } from './pinHome'
@@ -2224,239 +2225,252 @@ export const ChatPage = ({
             )}
           </div>
         )}
-        {contentLoading && !handingOff ? (
-          <ChatLoading />
-        ) : mode === 'designer' ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-            <DesignerLanding
-              proposes={proposeEdits}
-              composer={composer}
-              starters={
-                <StarterList
-                  row={designerStarters}
-                  loading={false}
-                  failure={null}
-                  disabled={readOnly || paused}
-                  onPick={pickStarter}
-                  onRetry={null}
-                />
-              }
-            />
-          </div>
-        ) : showLanding ? (
-          <PageTitledContext.Provider value={Boolean(chatId || embeddedIdentity)}>
-            <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-              <ChatLanding
-                view={landing.view}
-                bare={discussing}
-                described={isTopic}
-                agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
-                picker={
-                  !chatId && !agentConversations ? (
-                    <AgentPicker
-                      agents={agents.data ?? []}
-                      sessions={sessions.data ?? []}
-                      brand={brand}
-                      selectedId={agentPick.id}
-                      refused={agentPick.refused}
-                      onPick={(choice) => pickAgent(choice.id, choice.key)}
-                    />
-                  ) : landingAgent && !landingAgent.is_default ? (
-                    <RecordTitle className="chat-landing__agent tw:m-0 tw:text-xl tw:font-semibold tw:text-foreground">
-                      {agent.label}
-                    </RecordTitle>
-                  ) : null
-                }
-                recent={chatId ? null : <RecentChats rows={sessions.data ?? []} />}
-                composer={composer}
-                starters={
-                  subjectStarters ??
-                  (discussing ? null : (
+        <ChatStage
+          overlay={
+            !(contentLoading && !handingOff) &&
+            mode !== 'designer' &&
+            !showLanding &&
+            !firstPromptsAgent
+          }
+          body={
+            contentLoading && !handingOff ? (
+              <ChatLoading />
+            ) : mode === 'designer' ? (
+              <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+                <DesignerLanding
+                  proposes={proposeEdits}
+                  composer={composer}
+                  starters={
                     <StarterList
-                      cards
-                      row={landing.view.starters}
-                      loading={landing.view.loading}
-                      failure={
-                        landing.view.failed ? "Couldn't load the suggested questions." : null
-                      }
+                      row={designerStarters}
+                      loading={false}
+                      failure={null}
                       disabled={readOnly || paused}
                       onPick={pickStarter}
-                      onRetry={landing.retry}
+                      onRetry={null}
                     />
-                  ))
+                  }
+                />
+              </div>
+            ) : showLanding ? (
+              <PageTitledContext.Provider value={Boolean(chatId || embeddedIdentity)}>
+                <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+                  <ChatLanding
+                    view={landing.view}
+                    bare={discussing}
+                    described={isTopic}
+                    agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
+                    picker={
+                      !chatId && !agentConversations ? (
+                        <AgentPicker
+                          agents={agents.data ?? []}
+                          sessions={sessions.data ?? []}
+                          brand={brand}
+                          selectedId={agentPick.id}
+                          refused={agentPick.refused}
+                          onPick={(choice) => pickAgent(choice.id, choice.key)}
+                        />
+                      ) : landingAgent && !landingAgent.is_default ? (
+                        <RecordTitle className="chat-landing__agent tw:m-0 tw:text-xl tw:font-semibold tw:text-foreground">
+                          {agent.label}
+                        </RecordTitle>
+                      ) : null
+                    }
+                    recent={chatId ? null : <RecentChats rows={sessions.data ?? []} />}
+                    composer={composer}
+                    starters={
+                      subjectStarters ??
+                      (discussing ? null : (
+                        <StarterList
+                          cards
+                          row={landing.view.starters}
+                          loading={landing.view.loading}
+                          failure={
+                            landing.view.failed ? "Couldn't load the suggested questions." : null
+                          }
+                          disabled={readOnly || paused}
+                          onPick={pickStarter}
+                          onRetry={landing.retry}
+                        />
+                      ))
+                    }
+                  />
+                </div>
+              </PageTitledContext.Provider>
+            ) : firstPromptsAgent ? (
+              <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+                <AgentFirstPrompts
+                  agentId={firstPromptsAgent.id}
+                  isDefault={firstPromptsAgent.is_default === true}
+                  title={firstPromptsAgent.greeting?.trim() || agent.label}
+                  sub={firstPromptsAgent.role?.trim() || null}
+                  row={landing.view.starters}
+                  loading={landing.view.loading}
+                  failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
+                  disabled={readOnly || paused}
+                  onPick={pickStarter}
+                  onRetry={landing.retry}
+                />
+              </div>
+            ) : (
+              <Transcript
+                chatKey={chatId}
+                state={handingOff && handoffState ? handoffState : shownState}
+                waitingLabel={
+                  startingComputer ? STARTING_COMPUTER_LABEL : clearing ? CLEARING_LABEL : null
                 }
+                identity={{
+                  seed: agent.seed,
+                  isDefault: agent.isDefault,
+                  name: agent.label,
+                }}
+                viewer={viewer}
+                topNotice={session.topNotice}
+                revalidating={session.revalidating}
+                hasOlder={session.hasOlder}
+                onOlder={session.loadOlder}
+                onRetry={(clientMsgId) => {
+                  session.resend(clientMsgId)
+                }}
+                onDiscard={session.discard}
+                onContinue={readOnly ? null : () => session.send('continue')}
+                onFeedback={feedback}
+                onAskAgain={askAgain}
+                onAskAgainMessage={readOnly ? null : session.askAgain}
+                notes={{ client, chatId, agentId: agentId ?? null }}
+                suggest={suggest}
+                setupChoices={agentChatSetup && !agentOpensReady}
+                citations={{ onOpen: citationPane.open }}
+                documentPreview={{
+                  open: documentPane.open,
+                  current: documentPane.id,
+                }}
+                paneErrored={appPreview.paneErrored}
+                onOpenApp={appPreview.open}
+                runCards={runCards.views}
+                runCardApi={api}
+                onRunDetails={openRunFacts}
+                pinToHome={pinToHome ? pinHome : undefined}
+                onBadAnswer={quickChoices ? badAnswer : undefined}
+                canFixAnswer={!readOnly && !paused && !busy}
+                resultOnly={proposeEdits}
+                artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
+                scheduleProposals={scheduleProposalsClient}
+                settingsChanges={settingsChangesClient}
+                conversationalAgents={conversationalAgentsClient}
+                chatConnections={chatConnectionsClient}
+                workflowRunCards={workflowRunCardClient}
+                packageAccess={packageAccessClient}
+                fileChips={
+                  chatId
+                    ? { chatId, saves, onPreview: openPreview, delivered: files.delivered }
+                    : null
+                }
+                decisionHandlers={decisionHandlers}
+              />
+            )
+          }
+        >
+          {!chatId &&
+            !memory.off &&
+            userMemory?.on &&
+            userMemory.agent_id &&
+            userMemory.auto_noted.length > 0 && (
+              <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+                <AutoNoted
+                  notes={userMemory.auto_noted}
+                  agentId={userMemory.agent_id}
+                  client={client}
+                />
+              </div>
+            )}
+          {!showLanding && gap && gap.chatKey === chatId && (
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <GapResolverCard
+                candidates={gap.candidates}
+                seed={agent.seed}
+                onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
               />
             </div>
-          </PageTitledContext.Provider>
-        ) : firstPromptsAgent ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-            <AgentFirstPrompts
-              agentId={firstPromptsAgent.id}
-              isDefault={firstPromptsAgent.is_default === true}
-              title={firstPromptsAgent.greeting?.trim() || agent.label}
-              sub={firstPromptsAgent.role?.trim() || null}
-              row={landing.view.starters}
-              loading={landing.view.loading}
-              failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
-              disabled={readOnly || paused}
-              onPick={pickStarter}
-              onRetry={landing.retry}
-            />
-          </div>
-        ) : (
-          <Transcript
-            chatKey={chatId}
-            state={handingOff && handoffState ? handoffState : shownState}
-            waitingLabel={
-              startingComputer ? STARTING_COMPUTER_LABEL : clearing ? CLEARING_LABEL : null
-            }
-            identity={{
-              seed: agent.seed,
-              isDefault: agent.isDefault,
-              name: agent.label,
-            }}
-            viewer={viewer}
-            topNotice={session.topNotice}
-            revalidating={session.revalidating}
-            hasOlder={session.hasOlder}
-            onOlder={session.loadOlder}
-            onRetry={(clientMsgId) => {
-              session.resend(clientMsgId)
-            }}
-            onDiscard={session.discard}
-            onContinue={readOnly ? null : () => session.send('continue')}
-            onFeedback={feedback}
-            onAskAgain={askAgain}
-            onAskAgainMessage={readOnly ? null : session.askAgain}
-            notes={{ client, chatId, agentId: agentId ?? null }}
-            suggest={suggest}
-            setupChoices={agentChatSetup && !agentOpensReady}
-            citations={{ onOpen: citationPane.open }}
-            documentPreview={{
-              open: documentPane.open,
-              current: documentPane.id,
-            }}
-            paneErrored={appPreview.paneErrored}
-            onOpenApp={appPreview.open}
-            runCards={runCards.views}
-            runCardApi={api}
-            onRunDetails={openRunFacts}
-            pinToHome={pinToHome ? pinHome : undefined}
-            onBadAnswer={quickChoices ? badAnswer : undefined}
-            canFixAnswer={!readOnly && !paused && !busy}
-            resultOnly={proposeEdits}
-            artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
-            scheduleProposals={scheduleProposalsClient}
-            settingsChanges={settingsChangesClient}
-            conversationalAgents={conversationalAgentsClient}
-            chatConnections={chatConnectionsClient}
-            workflowRunCards={workflowRunCardClient}
-            packageAccess={packageAccessClient}
-            fileChips={
-              chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
-            }
-            decisionHandlers={decisionHandlers}
-          />
-        )}
-        {!chatId &&
-          !memory.off &&
-          userMemory?.on &&
-          userMemory.agent_id &&
-          userMemory.auto_noted.length > 0 && (
+          )}
+          {!showLanding && chatId && questionOffer && (
             <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-              <AutoNoted
-                notes={userMemory.auto_noted}
-                agentId={userMemory.agent_id}
+              <QuestionOfferCard
+                offer={questionOffer}
+                chatId={chatId}
+                seed={agent.seed}
                 client={client}
               />
             </div>
           )}
-        {!showLanding && gap && gap.chatKey === chatId && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <GapResolverCard
-              candidates={gap.candidates}
-              seed={agent.seed}
-              onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
-            />
-          </div>
-        )}
-        {!showLanding && chatId && questionOffer && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <QuestionOfferCard
-              offer={questionOffer}
-              chatId={chatId}
-              seed={agent.seed}
-              client={client}
-            />
-          </div>
-        )}
-        {!showLanding && chatId && !questionOffer && decisionOffer?.offer && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <DecisionOfferCard
-              offer={decisionOffer.offer}
-              sentTo={decisionOffer.sent_to}
-              seed={agent.seed}
-              client={decisionClient}
-              onChange={(next) => {
-                if (next.offer) queryClient.setQueryData(decisionOfferKey(chatId), next)
-              }}
-            />
-          </div>
-        )}
-        {!showLanding && nudge && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
-          </div>
-        )}
-        {visibleLine && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <ChatNotice
-              tone={visibleLine.tone}
-              action={
-                visibleLine.action && !readOnly ? (
-                  <Button variant="secondary" size="small" onClick={visibleLine.action.run}>
-                    {visibleLine.action.label}
-                  </Button>
-                ) : undefined
-              }
+          {!showLanding && chatId && !questionOffer && decisionOffer?.offer && (
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <DecisionOfferCard
+                offer={decisionOffer.offer}
+                sentTo={decisionOffer.sent_to}
+                seed={agent.seed}
+                client={decisionClient}
+                onChange={(next) => {
+                  if (next.offer) queryClient.setQueryData(decisionOfferKey(chatId), next)
+                }}
+              />
+            </div>
+          )}
+          {!showLanding && nudge && (
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
+            </div>
+          )}
+          {visibleLine && (
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <ChatNotice
+                tone={visibleLine.tone}
+                action={
+                  visibleLine.action && !readOnly ? (
+                    <Button variant="secondary" size="small" onClick={visibleLine.action.run}>
+                      {visibleLine.action.label}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {visibleLine.text}
+              </ChatNotice>
+            </div>
+          )}
+          {earlier && (
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <EarlierConversationBar
+                onBack={
+                  conversation.liveSessionId
+                    ? () => onCreated(conversation.liveSessionId ?? '')
+                    : null
+                }
+              />
+            </div>
+          )}
+          <VoiceCallBar voice={voiceCall} />
+          {!showLanding && adminChanges && session.state.outsideContent.tainted && (
+            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+              <OutsideContentBanner
+                state={session.state.outsideContent}
+                onClear={session.clearOutsideContent}
+              />
+            </div>
+          )}
+          {!showLanding && pendingDecisions.length > 0 && (
+            <div
+              className="chat-gutter tw:mx-auto tw:flex tw:min-h-0 tw:w-full tw:flex-col tw:px-4 tw:pb-2"
+              style={chatColumn}
             >
-              {visibleLine.text}
-            </ChatNotice>
-          </div>
-        )}
-        {earlier && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <EarlierConversationBar
-              onBack={
-                conversation.liveSessionId
-                  ? () => onCreated(conversation.liveSessionId ?? '')
-                  : null
-              }
-            />
-          </div>
-        )}
-        <VoiceCallBar voice={voiceCall} />
-        {!showLanding && adminChanges && session.state.outsideContent.tainted && (
-          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <OutsideContentBanner
-              state={session.state.outsideContent}
-              onClear={session.clearOutsideContent}
-            />
-          </div>
-        )}
-        {!showLanding && pendingDecisions.length > 0 && (
-          <div
-            className="chat-gutter tw:mx-auto tw:flex tw:min-h-0 tw:w-full tw:flex-col tw:px-4 tw:pb-2"
-            style={chatColumn}
-          >
-            <ChatDock label="Waiting for your answer">
-              {pendingDecisions.map((card) => (
-                <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />
-              ))}
-            </ChatDock>
-          </div>
-        )}
-        {(contentLoading || !showLanding) && composer}
+              <ChatDock label="Waiting for your answer">
+                {pendingDecisions.map((card) => (
+                  <DecisionView key={card.requestId} card={card} handlers={decisionHandlers} />
+                ))}
+              </ChatDock>
+            </div>
+          )}
+          {(contentLoading || !showLanding) && composer}
+        </ChatStage>
         {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
         {renaming && (
           <RenameTopicDialog
