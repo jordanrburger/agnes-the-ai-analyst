@@ -890,13 +890,15 @@ def _paged_refresh(svc, repos, live, joined, registry, monkeypatch, *, fail_firs
 def test_entries_that_fetch_new_data_start_before_entries_that_replay_a_shared_walk(
     svc, repos, live, joined, registry, runner, monkeypatch
 ):
+    from collections import OrderedDict
+
     from src.artifacts import entry_timings
 
-    learned: list[str] = []
-    monkeypatch.setattr(entry_timings, "key", lambda _artifact, name, *_a: name)
-    monkeypatch.setattr(entry_timings, "record", lambda timing, _seconds: learned.append(timing))
+    monkeypatch.setattr(entry_timings, "_estimates", OrderedDict())
     results, sent, overlapped = _paged_refresh(svc, repos, live, joined, registry, monkeypatch, fail_first=False)
-    assert sorted(learned) == ["a1", "b"]
+    learned = list(entry_timings._estimates)
+    assert len(learned) == 2
+    assert all(entry_timings.estimate(timing) >= entry_timings.STEP_S for timing in learned)
     assert overlapped == [True]
     assert all(results[name]["rows"] == [[1]] for name in ("a1", "a2", "b", "a3"))
     assert sorted(sent) == ["search_issues"] * 2 + ["search_prs"] * 2

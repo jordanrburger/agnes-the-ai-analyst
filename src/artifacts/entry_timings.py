@@ -43,6 +43,7 @@ def estimate(timing: str | None) -> float | None:
         if time.monotonic() - found[1] > TTL_S:
             del _estimates[timing]
             return None
+        _estimates.move_to_end(timing)
         return found[0]
 
 

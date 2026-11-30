@@ -16,6 +16,7 @@ from src.artifacts import (
     error_text,
     fetch_live,
     provenance,
+    reader_params,
     result_records,
     run_dispatch,
 )
@@ -360,15 +361,15 @@ def refresh(run: Run) -> dict[str, dict]:
     workers = min(len(due), live.viewer_query_workers())
     with refresh_scope(viewer), run_dispatch.shared_dispatch():
         plans = [_plan(artifact["id"], query) for query in due]
-        order = _order(plans)
-        started = [(due[index], plans[index].timing) for index in order]
         if workers <= 1:
-            done = [_refresh_one(run, query, timing) for query, timing in started]
+            ran = [_refresh_one(run, query, plan.timing) for query, plan in zip(due, plans, strict=True)]
         else:
+            order = _order(plans)
+            started = [(due[index], plans[index].timing) for index in order]
             contexts = [contextvars.copy_context() for _ in due]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
                 done = list(pool.map(lambda ctx, item: ctx.run(_refresh_one, run, *item), contexts, started))
-        ran = [entry for _, entry in sorted(zip(order, done, strict=True), key=lambda pair: pair[0])]
+            ran = [entry for _, entry in sorted(zip(order, done, strict=True), key=lambda pair: pair[0])]
     return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
 
 
@@ -397,7 +398,13 @@ def _plan(artifact_id: Any, query: Any) -> Plan:
         fetches = query_inputs.bound_inputs(state.definition, values)
         walks, only_walks = query_inputs.walk_keys(state.definition, values)
         limits = fetch_limits()
-        timing = entry_timings.key(artifact_id, query.name, state.definition, state.certification, fetches)
+        authored = {
+            name: {"relative": value}
+            for name, value in (state.stored or {}).items()
+            if reader_params.is_relative(value)
+        }
+        keyed = query_inputs.bound_inputs(state.definition, {**values, **authored})
+        timing = entry_timings.key(artifact_id, query.name, state.definition, state.certification, keyed)
         hint = entry_timings.hint_s(max((_pages(fetch, limits) for fetch in fetches), default=1))
         return Plan(walks, only_walks, timing, hint)
     except Exception:
