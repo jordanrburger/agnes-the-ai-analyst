@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1026,8 +1026,16 @@ def retire_item(
     return retired
 
 
-def settled_by_retiring(proposal: dict[str, Any], item_id: str) -> str | None:
-    if proposal.get("target_id") != item_id:
+def _curator_may_close(proposal: dict[str, Any], curated: Collection[str] | None) -> bool:
+    if curated is None:
+        return True
+    payload = proposal.get("payload") or {}
+    domains = set(payload.get("domain_ids") or [])
+    return payload.get("admin_only") is not True and bool(domains) and domains <= set(curated)
+
+
+def settled_by_retiring(proposal: dict[str, Any], item_id: str, curated: Collection[str] | None = None) -> str | None:
+    if proposal.get("target_id") != item_id or not _curator_may_close(proposal, curated):
         return None
     if proposal["action"] == "retire":
         return "approve"
@@ -1040,7 +1048,7 @@ def close_retire_proposals(item_id: str, *, actor_id: str | None, curated: set[s
     settled = [
         (proposal["id"], decision)
         for proposal in improvement_proposals_repo().open_for_item(item_id, reader=MemoryReader.organisation())
-        if (decision := settled_by_retiring(proposal, item_id)) is not None
+        if (decision := settled_by_retiring(proposal, item_id, curated)) is not None
     ]
     closed: list[str] = []
     for proposal_id, decision in settled:

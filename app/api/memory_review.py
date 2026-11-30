@@ -711,7 +711,8 @@ class MemoryItemOpenProposalOut(BaseModel):
     closes_on_retire: Literal["approve", "reject"] | None = Field(
         None,
         description="How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an "
-        "unchanged proposal filed because the item's check stopped passing; null when it stays in Review.",
+        "unedited proposal filed because the item's check stopped passing; null when it stays in Review, including "
+        "when the reader may not decide it.",
     )
 
 
@@ -1824,7 +1825,7 @@ def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenPro
             title=str((row.get("payload") or {}).get("title") or row["subject"]),
             statement=str((row.get("payload") or {}).get("statement") or ""),
             role="target" if row.get("target_id") == item_id else "conflict",
-            closes_on_retire=settled_by_retiring(row, item_id),
+            closes_on_retire=settled_by_retiring(row, item_id, reviewer.curated),
         )
         for row in rows
         if reviewer.sees_proposal(row)

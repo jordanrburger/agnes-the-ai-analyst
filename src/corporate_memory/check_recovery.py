@@ -96,11 +96,14 @@ def same_as_item(action: str | None, target_id: str | None, statement: str | Non
 
 def unrevised_recheck(proposal: Mapping) -> bool:
     from src.corporate_memory.recheck_runner import RECHECK_ACTOR
+    from src.repositories import memory_items_repo
 
-    payload = proposal.get("payload") or {}
-    return proposal.get("created_by") == RECHECK_ACTOR and same_as_item(
-        proposal.get("action"), proposal.get("target_id"), payload.get("statement")
-    )
+    target_id = proposal.get("target_id")
+    if proposal.get("created_by") != RECHECK_ACTOR or proposal.get("action") != "update" or not target_id:
+        return False
+    statement = (proposal.get("payload") or {}).get("statement")
+    revisions = memory_items_repo().list_revisions(str(target_id), reader=MemoryReader.organisation())
+    return any(revision.get("statement") == statement for revision in revisions)
 
 
 def flag_for_person(proposal_id: str, reason: str) -> bool:

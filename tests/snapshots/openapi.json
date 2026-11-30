@@ -100568,7 +100568,7 @@
                 "type": "null"
               }
             ],
-            "description": "How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an unchanged proposal filed because the item's check stopped passing; null when it stays in Review.",
+            "description": "How retiring this item closes the proposal: `approve` for a retire proposal, `reject` for an unedited proposal filed because the item's check stopped passing; null when it stays in Review, including when the reader may not decide it.",
             "title": "Closes On Retire"
           },
           "id": {
