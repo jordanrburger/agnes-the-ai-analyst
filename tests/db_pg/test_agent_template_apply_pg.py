@@ -90,3 +90,15 @@ def test_the_agent_of_the_chat_applies_a_template_in_its_owners_live_turn(settin
         app.dependency_overrides.pop(get_current_user, None)
     assert live.status_code == 200, live.text
     assert live.json()["agent_id"] == world.agent_id
+
+
+def test_a_template_is_found_by_its_name(settings_world):
+    world = _asking(settings_world)
+    created = _plus(world)
+    applied = world.client.post(
+        f"/api/v1/agents/{created['id']}/apply-template",
+        headers=_auth(world.owner),
+        json={"template_id": "weekly kpi DIGEST"},
+    )
+    assert applied.status_code == 200, applied.text
+    assert "instructions" in applied.json()["applied"]

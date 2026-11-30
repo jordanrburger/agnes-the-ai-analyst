@@ -6113,7 +6113,7 @@ def register_foundation_tools(
         """Start an agent from a template, when the person picks a template for it ("Start from the Weekly KPI digest template"): the agent gets the template's role, instructions, tone and greeting, and its name while it is still called New agent. What the template suggests beyond that (data it works with, a schedule) is never applied: it becomes one settings card the person confirms with Apply change. Works only for an agent the person owns, in their own live turn.
 
         Args:
-            template_id: The template's id, from ``agent_templates_list`` (a built-in one starts with ``builtin:``).
+            template_id: The template's exact name as the person said it ("Weekly KPI digest"), or its id (a built-in one starts with ``builtin:``).
             agent_id: The agent to give the template; empty means the agent of this chat.
 
         Returns ``{agent_id, applied, proposals}``: the fields set and the proposals (``id``, ``fields``) waiting for the person. Tell the person what was set and that the card holds the rest.

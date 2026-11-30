@@ -519,7 +519,7 @@ def save_agent_template(
 @agent_app.command("apply-template", rich_help_panel=_SECTION_TEMPLATES)
 def apply_agent_template(
     slug: str = typer.Argument(..., help="Agent slug or id"),
-    template_id: str = typer.Argument(..., help="Template id (see `agnes agent templates`)"),
+    template_id: str = typer.Argument(..., help="Template id or exact name (see `agnes agent templates`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Give an agent you own a template's role, instructions, tone and greeting.

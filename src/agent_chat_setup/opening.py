@@ -170,8 +170,8 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
     offered = (
         "[Your opening offered these templates: "
         + "; ".join(f"“{name}” (id `{template_id}`)" for template_id, name in starters)
-        + ". When the person picks one, or names another template, call `agent_template_apply` with its id "
-        "(`agent_templates_list` finds other ids), then tell them what was set and that a card holds the rest.]"
+        + ". When the person picks one, call `agent_template_apply` with its id; for another template they name, "
+        "pass its exact name. Then tell them what was set and that a card holds the rest.]"
         if starters
         else ""
     )
