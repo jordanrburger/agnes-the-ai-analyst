@@ -33,6 +33,9 @@ class TestTableDescriptions:
         for t in INTERNAL_TABLES:
             if t.filter_kind == "admin_only":
                 continue
+            if t.filter_kind == "people":
+                assert "people page" in t.description.lower(), f"{t.registry_id}: must say it follows People"
+                continue
             assert "your own" in t.description.lower() or "own rows" in t.description.lower(), (
                 f"{t.registry_id}: description must state the own-rows scoping"
             )

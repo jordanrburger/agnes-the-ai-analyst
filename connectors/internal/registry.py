@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import datetime
 
 from connectors.internal.access import (
     INTERNAL_TABLES,
@@ -58,6 +59,7 @@ PG_ONLY_INTERNAL_TABLE_IDS: frozenset[str] = frozenset(
         "agnes_llm_calls",
         "agnes_issues",
         "agnes_issue_comments",
+        "agnes_absences",
     }
 )
 
@@ -147,7 +149,10 @@ USAGE_PACKAGE_EXAMPLE_QUESTIONS = [
 ]
 USAGE_PACKAGE_TAGS = ["usage", "tokens", "telemetry", "audit", "extraction", "facts", "issues"]
 
-SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG,)
+PEOPLE_PACKAGE_SLUG = "agnes-people"
+PEOPLE_TABLE_IDS: frozenset[str] = frozenset({"agnes_absences"})
+
+SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG, PEOPLE_PACKAGE_SLUG)
 
 
 @dataclass(frozen=True)
@@ -160,6 +165,7 @@ class _PackageSpec:
     when_not_to_use: list[str]
     example_questions: list[str]
     tags: list[str]
+    grant_everyone: bool = False
 
 
 USAGE_PACKAGE = _PackageSpec(
@@ -171,6 +177,33 @@ USAGE_PACKAGE = _PackageSpec(
     when_not_to_use=USAGE_PACKAGE_WHEN_NOT_TO_USE,
     example_questions=USAGE_PACKAGE_EXAMPLE_QUESTIONS,
     tags=USAGE_PACKAGE_TAGS,
+)
+
+PEOPLE_PACKAGE = _PackageSpec(
+    slug=PEOPLE_PACKAGE_SLUG,
+    name="Agnes People",
+    description="Who is away and when: every approved absence from the directory, as the People page shows it.",
+    long_description=(
+        "Live, read-only tables over Agnes's own directory. `agnes_absences` lists each approved absence with "
+        "the person's email and name, the first and last day and the half-day flags. Rows are read from the "
+        "directory on every query, so there is nothing to refresh. People hidden from the People page or "
+        "departed are left out, and the table is empty while the People section is switched off. Agnes "
+        "grants this package to Everyone when it creates it; narrow it on the Access page if you need to."
+    ),
+    when_to_use=[
+        "Listing everyone who is away in a date range, for example to fill a shared calendar.",
+        "Checking who is out before planning a meeting or a release.",
+    ],
+    when_not_to_use=[
+        "Reasons, notes or leave balances: the directory does not keep them.",
+        "Org structure or reporting lines: use the directory tools.",
+    ],
+    example_questions=[
+        "Who is away next week?",
+        "List every absence in December with names and dates.",
+    ],
+    tags=["people", "absences", "directory"],
+    grant_everyone=True,
 )
 
 
@@ -246,7 +279,8 @@ def ensure_internal_tables_registered() -> set[str]:
         # refresh (it even resets `registered_at`). "Did the row exist?" is
         # the only durable first-seen signal available without new schema.
         try:
-            existed = repo.get(table.registry_id) is not None
+            prior = repo.get(table.registry_id)
+            existed = prior is not None
         except Exception:
             # Can't tell — assume it existed. Being wrong this way skips a
             # package member; being wrong the other way would re-add one an
@@ -256,6 +290,8 @@ def ensure_internal_tables_registered() -> set[str]:
                 table.registry_id,
             )
             existed = True
+            prior = None
+        stamp = (prior or {}).get("registered_at")
         try:
             repo.register(
                 id=table.registry_id,
@@ -275,6 +311,7 @@ def ensure_internal_tables_registered() -> set[str]:
                 query_mode="internal",
                 profile_after_sync=False,
                 registered_by="system_seed",
+                registered_at=stamp if isinstance(stamp, datetime) else None,
             )
         except Exception:
             # Logged but not fatal — startup must continue even if the
@@ -347,7 +384,10 @@ def ensure_internal_package_seeded(*, newly_registered: Collection[str] | None =
     """
     fresh = set(newly_registered or ())
     registrable = registrable_internal_tables()
-    _seed_package(USAGE_PACKAGE, registrable, fresh)
+    _seed_package(USAGE_PACKAGE, tuple(t for t in registrable if t.registry_id not in PEOPLE_TABLE_IDS), fresh)
+    people = tuple(t for t in registrable if t.registry_id in PEOPLE_TABLE_IDS)
+    if people:
+        _seed_package(PEOPLE_PACKAGE, people, fresh)
 
 
 def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: set[str]) -> str | None:
@@ -362,9 +402,11 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
             if pkg_id is None:
                 return None
             member_ids = [t.registry_id for t in tables]
+            created = True
         else:
             pkg_id = pkg["id"]
             member_ids = [t.registry_id for t in tables if t.registry_id in fresh]
+            created = False
         for table_id in member_ids:
             try:
                 repo.add_table(pkg_id, table_id, added_by="system_seed")
@@ -375,6 +417,8 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
                     table_id,
                     spec.slug,
                 )
+        if created and spec.grant_everyone:
+            _grant_everyone(pkg_id, spec.slug)
         return pkg_id
     except Exception:
         logger.exception(
@@ -382,6 +426,32 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
             spec.slug,
         )
         return None
+
+
+def _grant_everyone(pkg_id: str, slug: str) -> None:
+    from app.resource_types import ResourceType
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.grant_sources import SYSTEM_PACKAGE_SEED
+    from src.repositories import resource_grants_repo
+
+    group_id = carrier_group_id()
+    if group_id is None:
+        logger.warning("ensure_internal_package_seeded: no Everyone group; '%s' is not granted to anyone", slug)
+        return
+    try:
+        resource_grants_repo().ensure_grant(
+            group_id=group_id,
+            resource_type=ResourceType.DATA_PACKAGE.value,
+            resource_id=pkg_id,
+            assigned_by="system_seed",
+            source=SYSTEM_PACKAGE_SEED,
+            scope=EVERYONE,
+        )
+    except Exception:
+        logger.exception(
+            "ensure_internal_package_seeded: could not grant '%s' to Everyone; grant it from /admin/access",
+            slug,
+        )
 
 
 def _create_package(repo, spec: _PackageSpec) -> str | None:
