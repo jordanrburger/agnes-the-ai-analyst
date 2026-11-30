@@ -717,7 +717,8 @@ small cards. A card shows only once it has something in it:
 - **In progress**: work handed between this agent and your other agents that
   is still running or waiting for you.
 - **Outputs**: files from this conversation and from the agent's runs. An
-  image shows a small preview; click a file to open it.
+  image from this conversation shows a small preview; click a file to open
+  it.
 - **Schedule**: when the agent runs on its own. For your own agent, each
   schedule's **⋯** menu has **Run now** (also for a paused schedule: it runs
   once and stays paused), **Pause** or **Resume** and **Delete…** (it asks
