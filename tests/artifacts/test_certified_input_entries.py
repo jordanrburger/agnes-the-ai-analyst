@@ -356,8 +356,6 @@ def test_a_run_of_the_old_link_finishing_late_never_deletes_the_new_links_number
     assert live.refresh_viewer(rotated, viewer=VIEWER)["results"]["big"]["rows"] == [["new"]]
     newer = certified_input_live._key(rotated, live.manifest(rotated), VIEWER, "big")
     stored = json.loads(cache.kv_get(newer))
-    _age(live, pub, cache, "big")
-    live._interval = lambda _artifact: 60
     runner.default.rows = [["late"]]
     assert _refresh(live, pub)["rows"] == [["late"]]
     assert cache.kv_get(certified_input_live._rows_key(newer, stored["run_id"])) is not None
