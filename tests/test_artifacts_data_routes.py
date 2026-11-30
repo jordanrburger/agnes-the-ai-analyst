@@ -338,7 +338,7 @@ def test_an_approved_viewer_version_serves_rows(data_client, reader_state, live,
     manifest = data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
     assert manifest["held"] is None and manifest["viewer_id"] == READER
     response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
-    assert response.status_code == 200 and response.json()["results"]["revenue"]["rows"] == [[7]]
+    assert response.status_code == 200 and response.json()["snapshots"]["revenue"]["rows"] == [[7]]
 
 
 @pytest.mark.parametrize("refusal", ["held", "closed"])
@@ -375,7 +375,8 @@ def test_a_viewer_refresh_keeps_the_whole_answer_within_the_size_bound(data_clie
     assert len(response.content) <= cap
     assert sorted(body["snapshots"]) == ["medium", "revenue", "tiny"] and body["omitted"] == ["big", "wide"]
     assert body["snapshots"]["medium"] == medium and body["snapshots"]["revenue"]["rows"] == [[7]]
-    assert body["results"]["revenue"]["rows"] == [[7]]
+    assert body["results"]["revenue"]["row_count"] == 1 and "rows" not in body["results"]["revenue"]
+    assert response.text.count('"rows":[[7]]') == 1
 
 
 def test_shared_mode_never_consults_the_viewer_gate(data_client, reader_state, live, review):
@@ -430,7 +431,7 @@ def test_a_viewer_refresh_runs_as_the_caller_and_returns_the_rows(data_client, r
     token = _token(reader_state["artifact"])
     response = data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(token))
     assert response.status_code == 200, response.text
-    assert response.json()["results"]["revenue"]["rows"] == [[7]]
+    assert response.json()["snapshots"]["revenue"]["rows"] == [[7]]
     assert [v["id"] for v in live.viewer_runs] == [READER]
 
 

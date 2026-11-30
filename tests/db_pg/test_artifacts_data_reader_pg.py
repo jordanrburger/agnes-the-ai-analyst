@@ -420,7 +420,7 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
 
     refreshed = client.post(f"/p/{share}/data/refresh", headers=_auth(stack))
     assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.json()["results"]["revenue"]["rows"] == [[1]]
+    assert refreshed.json()["snapshots"]["revenue"]["rows"] == [[1]]
     # As the reader, never as the owner or a service account.
     assert stack["runner"].calls[-1]["user"]["id"] == READER
     # Cached for that reader alone: nothing reached the object store or the
@@ -577,7 +577,7 @@ def test_readers_stay_on_the_approved_version_while_the_current_one_is_held(clie
     assert cr.as_seen_at(pub, "manage")["head_version"] == 2
     token = _page_token(stack, 1)
     refreshed = client.post(f"/p/{share}/data/refresh", headers=token)
-    assert refreshed.status_code == 200 and refreshed.json()["results"]["revenue"]["rows"] == [[1]]
+    assert refreshed.status_code == 200 and refreshed.json()["snapshots"]["revenue"]["rows"] == [[1]]
     status = cr.status(pub, repo=stack["repo"])
     assert status["reader_version"] == 1
     assert status["readers_message"] == "Readers see version 1 until this version passes the security check."
@@ -706,7 +706,9 @@ def _rows_reaching(client, share: str, frame) -> list:
     rows: list = []
     refreshed = client.post(f"/p/{share}/data/refresh", headers=auth)
     if refreshed.status_code == 200:
-        rows += refreshed.json()["results"]["revenue"]["rows"]
+        body = refreshed.json()
+        rows += (body.get("results") or {}).get("revenue", {}).get("rows") or []
+        rows += (body.get("snapshots") or {}).get("revenue", {}).get("rows") or []
     served = client.get(f"/p/{share}/data/revenue", headers=auth)
     if served.status_code == 200:
         rows += served.json()["rows"]
@@ -865,7 +867,9 @@ def test_an_admins_rows_follow_the_credential_that_opened_the_page(client, stack
     refreshed = client.post(f"/p/{share}/data/refresh", headers={"Authorization": f"Bearer {renewed.json()['token']}"})
     assert refreshed.status_code == 200, refreshed.text
     full = origin == "session" or (origin != "view_as" and surface == "all")
-    assert bool(refreshed.json()["results"]["revenue"].get("rows")) is full
+    body = refreshed.json()
+    shown = (body.get("snapshots") or {}).get("revenue") or body["results"]["revenue"]
+    assert bool(shown.get("rows")) is full
 
 
 def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credential(stack, monkeypatch):

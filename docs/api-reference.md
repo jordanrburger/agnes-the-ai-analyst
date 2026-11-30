@@ -7871,7 +7871,10 @@ host, all of them for **signed-in readers only**:
   too; `omitted` lists the snapshots left out to keep the answer within
   `artifacts.limits.max_result_bytes` (the budget reserves room to name every
   snapshot in `omitted`, so an omitted one may have fitted) — read those per name.
-  `results` itself is not bounded by that limit.
+  A name served in `snapshots` keeps its `results` entry without `rows` (its
+  status, error, row count and stamps stay), so rows are sent once; a name in
+  `omitted` keeps its rows in `results`. `results` itself is not bounded by
+  that limit.
   With `?progressive=1` a `viewer` refresh answers `202 {run_id, status,
   sequence, poll_after_ms, lease_s}` at once and runs in the
   server process as that reader; a second call from the same page while it runs

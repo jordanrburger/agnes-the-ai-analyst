@@ -6198,10 +6198,20 @@ def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer
     if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
         live.require_person_session(ctx.artifact, ctx.user, request)
     served, refused = _served_split(ctx, live, None)
-    results = _encoded_object(
-        [(name, _encoded_entry(entry, None) or []) for name, entry in raw.items() if name not in refused]
-    )
-    return _bounded_seed(live, [*meta, ("results", results)], served, refused)
+    kept = {name: entry for name, entry in raw.items() if name not in refused}
+    return _bounded_seed(live, meta, served, refused, kept)
+
+
+def _without_rows(entry: Any) -> Any:
+    return {key: value for key, value in entry.items() if key != "rows"} if isinstance(entry, dict) else entry
+
+
+def _results_member(results: dict[str, Any], seeded: set[str]) -> tuple[str, list[bytes]]:
+    members = [
+        (name, _encoded_entry(_without_rows(entry) if name in seeded else entry, None) or [])
+        for name, entry in results.items()
+    ]
+    return ("results", _encoded_object(members))
 
 
 def _served_split(ctx: DataContext, live: Any, names: list[str] | None) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -6217,8 +6227,14 @@ def _served_split(ctx: DataContext, live: Any, names: list[str] | None) -> tuple
 
 
 def _bounded_seed(
-    live: Any, head: list[tuple[str, list[bytes]]], served: dict[str, dict], refused: dict[str, dict]
+    live: Any,
+    head: list[tuple[str, list[bytes]]],
+    served: dict[str, dict],
+    refused: dict[str, dict],
+    results: dict[str, Any] | None = None,
 ) -> list[bytes]:
+    if results is not None:
+        head = [*head, _results_member(results, set(results))]
     tail = [("refused", [_compact(refused)])]
     reserved = _encoded_object([*head, ("snapshots", [b"{}"]), *tail, ("omitted", [_compact(sorted(served))])])
     room = int(live.limits.get("max_result_bytes") or 0) - _wire_size(reserved)
@@ -6233,6 +6249,8 @@ def _bounded_seed(
         room -= len(key) + _wire_size(pieces)
         snapshots += [key, *pieces]
     omitted.sort()
+    if results is not None:
+        head = [*head[:-1], _results_member(results, set(served) - set(omitted))]
     members = [*head, ("snapshots", [b"{", *snapshots, b"}"]), *tail, ("omitted", [_compact(omitted)])]
     return _encoded_object(members)
 
