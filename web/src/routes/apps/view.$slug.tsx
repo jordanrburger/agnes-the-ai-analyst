@@ -54,7 +54,6 @@ import {
   askedTab,
   starterQuestions,
   canTypeAnswer,
-  lastAsked,
   typedAnswer,
   waitingOn,
 } from '../../features/data-app-view/askModel'
@@ -221,7 +220,7 @@ function DataAppViewRoute() {
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
   const askWaitingOn = waitingOn(Object.values(ask.session.state.decisions))
   const askTypeable = canTypeAnswer(Object.values(ask.session.state.decisions))
-  const askAgainText = lastAsked(lastUserText(ask.session.state))
+  const askAgainText = lastUserText(ask.session.state).at(-1)?.trim() || null
   const askWaiting = Object.values(ask.session.state.decisions).some(
     (card) => card.decision === null,
   )
@@ -654,7 +653,7 @@ function DataAppViewRoute() {
               composer.current?.focus()
             }}
             onSend={submit}
-            onAskAgain={askAgainText ? () => submit(askAgainText) : null}
+            onAskAgain={askAgainText ? () => ask.session.send(askAgainText) : null}
             unavailable={availability.enabled ? null : availability.reason}
             onNew={() => {
               ask.openChat(null)

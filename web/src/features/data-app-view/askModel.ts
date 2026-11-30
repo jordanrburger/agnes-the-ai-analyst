@@ -1,7 +1,6 @@
 import type { AskContext } from '../../patterns/askContext'
 import type { DecisionCard } from '../chat/model'
 import { ROOT_TAB } from './model'
-import { splitAskContext } from '../chat/askContextBlock'
 
 export interface AskTab {
   id: string
@@ -114,13 +113,6 @@ export const WAITING_PLACEHOLDER: Record<Exclude<Waiting, null>, string> = {
 }
 
 export const QUESTIONS_PLACEHOLDER = 'Answer the questions above…'
-
-export function lastAsked(questions: readonly string[]): string | null {
-  const last = questions.at(-1)
-  if (!last) return null
-  const asked = (splitAskContext(last)?.question ?? last).trim()
-  return asked ? asked : null
-}
 
 export function starterQuestions(appName: string, tabs: readonly AskTab[]): string[] {
   const pages = tabs.filter((tab) => tab.id !== ROOT_TAB).slice(0, 2)

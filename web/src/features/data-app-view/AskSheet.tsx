@@ -299,7 +299,6 @@ export function conversationMenu({
             description: "Couldn't load earlier conversations",
             heading: 'Recent in this app',
             icon: <RotateCw aria-hidden size={14} />,
-            keepFocus: true,
             onSelect: () => onRetryHistory?.(),
           },
         ]

@@ -9,7 +9,6 @@ import {
   askPlaceholder,
   askTabId,
   canTypeAnswer,
-  lastAsked,
   starterQuestions,
   typedAnswer,
   waitingOn,
@@ -134,17 +133,6 @@ describe('waiting cards', () => {
     expect(canTypeAnswer([question])).toBe(true)
     expect(canTypeAnswer([several])).toBe(false)
     expect(typedAnswer([several], 'Finance')).toBeNull()
-  })
-})
-
-describe('lastAsked', () => {
-  it('asks again the last question of the shown conversation, without its page line', () => {
-    const context = appAskContext('finance', 'Finance Overview', { id: 'cash', label: 'Cash' })
-    expect(lastAsked(['Revenue?', withAskContext('Why is cash down?', context)])).toBe(
-      'Why is cash down?',
-    )
-    expect(lastAsked(['Plain question'])).toBe('Plain question')
-    expect(lastAsked([])).toBeNull()
   })
 })
 
