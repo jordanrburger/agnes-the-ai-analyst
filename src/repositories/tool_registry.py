@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -12,6 +13,8 @@ import duckdb
 MATERIALIZE = "materialize"
 PASSTHROUGH = "passthrough"
 _VALID_MODES = {MATERIALIZE, PASSTHROUGH}
+_CREATE_ATTEMPTS = 5
+_CREATE_RETRY_SECONDS = 0.02
 
 
 def _check_mode(mode: str, schedule: Optional[str]) -> None:
@@ -131,34 +134,41 @@ class ToolRegistryRepository:
     ) -> bool:
         _check_mode(mode, schedule)
         now = datetime.now(timezone.utc)
-        inserted = self.conn.execute(
-            """INSERT INTO tool_registry
-               (tool_id, source_id, original_name, exposed_name, mode, table_id,
-                input_schema, description, mutating, pii_fields, rate_limit_pm, schedule,
-                enabled, projection_map, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT (tool_id) DO NOTHING
-               RETURNING tool_id""",
-            [
-                tool_id,
-                source_id,
-                original_name,
-                exposed_name,
-                mode,
-                table_id,
-                json.dumps(input_schema) if input_schema is not None else None,
-                description,
-                mutating,
-                json.dumps(pii_fields) if pii_fields is not None else None,
-                rate_limit_pm,
-                schedule,
-                enabled,
-                json.dumps(projection_map) if projection_map is not None else None,
-                now,
-                now,
-            ],
-        ).fetchone()
-        return inserted is not None
+        sql = """INSERT INTO tool_registry
+           (tool_id, source_id, original_name, exposed_name, mode, table_id,
+            input_schema, description, mutating, pii_fields, rate_limit_pm, schedule,
+            enabled, projection_map, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (tool_id) DO NOTHING
+   RETURNING tool_id"""
+        params = [
+            tool_id,
+            source_id,
+            original_name,
+            exposed_name,
+            mode,
+            table_id,
+            json.dumps(input_schema) if input_schema is not None else None,
+            description,
+            mutating,
+            json.dumps(pii_fields) if pii_fields is not None else None,
+            rate_limit_pm,
+            schedule,
+            enabled,
+            json.dumps(projection_map) if projection_map is not None else None,
+            now,
+            now,
+        ]
+        for attempt in range(_CREATE_ATTEMPTS):
+            try:
+                return self.conn.execute(sql, params).fetchone() is not None
+            except (duckdb.ConstraintException, duckdb.TransactionException):
+                if self.get(tool_id) is not None:
+                    return False
+                if attempt == _CREATE_ATTEMPTS - 1:
+                    raise
+                time.sleep(_CREATE_RETRY_SECONDS * (attempt + 1))
+        return False
 
     def set_projection_map(self, tool_id: str, projection_map: Optional[Dict[str, str]]) -> None:
         """Set (or clear, with ``None``) which columns the projection reads.
