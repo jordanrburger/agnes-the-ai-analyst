@@ -1,6 +1,6 @@
 import { bareName } from './artifactResult'
 import type { ChatMessage, MessagePart, ToolPart, TranscriptItem } from './model'
-import { messageText } from './segments'
+import { messageText, segmentsOf } from './segments'
 import { unwrapped } from './toolText'
 
 export interface ExchangeAgent {
@@ -204,18 +204,40 @@ export const exchangePlan = (items: readonly TranscriptItem[]): ExchangeStep[] =
         last: false,
       })
     })
-    const lastAnswer = pieces.reduce((last, piece, at) => (piece.kind === 'answer' ? at : last), -1)
+    const spoken = (piece: ExchangePiece) =>
+      piece.kind === 'answer' &&
+      segmentsOf(piece.message.parts).some((segment) => segment.kind !== 'steps')
+    const lastAnswer = pieces.reduce(
+      (last, piece, at) => (piece.kind === 'answer' && (spoken(piece) || last < 0) ? at : last),
+      -1,
+    )
     const final = pieces[lastAnswer]
-    if (final?.kind === 'answer')
-      pieces[lastAnswer] = {
-        kind: 'answer',
-        message: { ...message, parts: final.message.parts },
-        whole: {
-          ...message,
-          parts: pieces.flatMap((piece) => (piece.kind === 'answer' ? piece.message.parts : [])),
+    if (final?.kind === 'answer') {
+      const trailing = pieces.slice(lastAnswer + 1)
+      const kept = [
+        ...final.message.parts,
+        ...trailing.flatMap((piece) => (piece.kind === 'answer' ? piece.message.parts : [])),
+      ]
+      pieces.splice(
+        lastAnswer,
+        pieces.length - lastAnswer,
+        {
+          kind: 'answer',
+          message: { ...message, parts: kept },
+          whole: {
+            ...message,
+            parts: [
+              ...pieces
+                .slice(0, lastAnswer)
+                .flatMap((piece) => (piece.kind === 'answer' ? piece.message.parts : [])),
+              ...kept,
+            ],
+          },
+          last: true,
         },
-        last: true,
-      }
+        ...trailing.filter((piece) => piece.kind === 'row'),
+      )
+    }
     step.pieces = pieces
   })
   return plan

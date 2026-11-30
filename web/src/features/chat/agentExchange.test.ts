@@ -123,6 +123,21 @@ describe('exchangePlan', () => {
     )
   })
 
+  it('keeps the footer on the spoken part when only a silent step follows the last send', () => {
+    const whoami: MessagePart = {
+      type: 'tool',
+      tool: 'mcp__agnes__whoami',
+      tool_use_id: 'w',
+      state: 'output-available',
+      args: {},
+    }
+    const plan = exchangePlan([
+      user('u1', 'total, then tell Billing'),
+      assistant('m1', [{ type: 'text', text: 'Total is 3.' }, sent('t1', 'Total is 3.'), whoami]),
+    ])
+    expect(shape(plan[1])).toEqual(['answer(last):Total is 3.|tool', 'row:out'])
+  })
+
   it('leaves a refused message as an ordinary step', () => {
     const refused: ToolPart = {
       ...sent('t1', 'Hi'),
