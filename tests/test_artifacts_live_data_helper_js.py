@@ -233,10 +233,10 @@ const scenarios = {
     await settle();
     await Agnes.refresh();
     const [a, b, bad] = await Promise.all([Agnes.data('a'), Agnes.data('b'), Agnes.data('bad')]);
-    let c = null;
-    try { await Agnes.data('c'); } catch (e) { c = e.code; }
     const firstReads = {a: count('GET /a'), b: count('GET /b'), bad: count('GET /bad'), c: count('GET /c')};
     const a2 = await Agnes.data('a');
+    let c = null;
+    try { await Agnes.data('c'); } catch (e) { c = e.code; }
     routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [],
       results: {a: {columns: ['v'], rows: [['a']], verification: {status: 'verified'}}}, refused: {}}]];
     routes['GET /a'] = [[409, {error: 'code_review_flagged'}]];
