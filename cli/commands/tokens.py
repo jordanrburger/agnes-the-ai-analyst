@@ -152,9 +152,9 @@ def list_setup_bundles(as_json: bool = typer.Option(False, "--json", help="Print
         typer.echo(_json.dumps({"data": rows, "origin": "server"}, indent=2))
         return
     if rows:
-        typer.echo(f"{'ID':36s}  {'CREATED':26s}  EXPIRES")
+        typer.echo(f"{'ID':36s}  {'CREATED':32s}  EXPIRES")
         for bundle in rows:
-            typer.echo(f"{bundle['id']:36s}  {bundle['created_at']:26s}  {bundle['expires_at']}")
+            typer.echo(f"{bundle['id']:36s}  {bundle['created_at']:32s}  {bundle['expires_at']}")
     else:
         typer.echo("No Cowork setup bundles are waiting to be exchanged.")
     typer.echo("source: server")
@@ -174,3 +174,7 @@ def revoke_setup_bundle(bundle_id: UUID = typer.Argument(..., help="Full bundle 
         typer.echo(f"Could not revoke the Cowork setup bundle: {error_detail(resp)}", err=True)
         raise typer.Exit(1)
     typer.echo(f"Revoked Cowork setup bundle {bundle_id}")
+    typer.echo(
+        "If this bundle was already exchanged, use `agnes auth token list` to find and revoke "
+        f"the Agnes Cowork (bundle {bundle_id.hex[:8]}) token."
+    )

@@ -292,7 +292,8 @@ export function apiSections({
     {
       id: 'cowork-setup-bundles',
       title: 'Cowork setup bundles',
-      description: 'Bundles appear here until they are exchanged, expire, or are revoked.',
+      description:
+        'A bundle appears here until it is exchanged, revoked, or expires. Match its prefix to its Agnes Cowork Setup (auto-generated) token above.',
       body: <SetupBundlesBody api={api} />,
     },
     profile.is_admin || profile.debug_auth_enabled
