@@ -524,9 +524,9 @@ class CorpusChunksPgRepository:
 
     @staticmethod
     def _legacy_column_may_hold_another_dimension(model: str | None, dim: int) -> bool:
-        if dim != BUILTIN_MODELS[LEGACY_BUILTIN][1]:
+        if model is None or dim != BUILTIN_MODELS[LEGACY_BUILTIN][1]:
             return True
-        return model is not None and serving_model_key() != model
+        return serving_model_key() != model
 
     def set_missing_embeddings(self, vectors: dict[str, list[float]], model: str | None = None) -> int:
         dim = embedding_dimension(model)
