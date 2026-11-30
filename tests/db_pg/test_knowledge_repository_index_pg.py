@@ -735,6 +735,27 @@ def test_a_direct_delete_move_and_clear_reach_the_mirror_without_the_sync(vault)
     assert _mirrored_paths() == {}
 
 
+def test_a_move_a_delete_and_a_clear_leave_no_copy_while_the_mirror_is_off(vault):
+    from app import instance_config
+    from app.secrets import _state_dir
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    standup, daily = "knowledge-base/topics/standup.md", "knowledge-base/topics/daily.md"
+    (_state_dir() / "instance.yaml").write_text("features:\n  search_index_mirror: false\n")
+    instance_config.reset_cache()
+
+    index.move_file("analyst1", standup, daily, vault.head)
+    index.delete_files("analyst1", [daily])
+    paths = {
+        r.p for r in _mirror("SELECT DISTINCT metadata ->> 'path' AS p FROM search_documents WHERE kind = 'note_chunk'")
+    }
+    assert standup not in paths and daily not in paths
+
+    index.clear("analyst1")
+    assert _mirrored_paths() == {}
+
+
 def _a_backend_waits_on_a_lock(blocked_by: int) -> bool:
     import time
 

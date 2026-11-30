@@ -271,3 +271,11 @@ def test_a_removal_still_reaches_the_index_while_the_switch_is_off(pg_app):
     repo.delete_for_file("cf_1")
     assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_a"}
     assert len(_docs(pg_app)) == 1
+
+    assert repo.reassign_file_corpus("cf_2", "col_b", expected_corpus_id="col_a") == 1
+    assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_b"}
+
+    from src.repositories import sharepoint_collection_consolidation_repo
+
+    sharepoint_collection_consolidation_repo().consolidate(source_ids=["col_b"], target_id="col_a")
+    assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_a"}

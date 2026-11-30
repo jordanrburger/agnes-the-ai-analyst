@@ -174,7 +174,8 @@ class KnowledgeRepositoryIndexPgRepository:
                 ),
                 params,
             )
-            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [old_path, new_path]))
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [old_path]), removal=True)
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [new_path]))
 
     def delete_files(self, user_id: str, paths: list[str]) -> None:
         if not paths:
