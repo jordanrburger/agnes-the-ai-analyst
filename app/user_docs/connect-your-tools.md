@@ -210,7 +210,8 @@ Google account, connect yours once. See
 - **A Cowork setup bundle** is exchanged for a token named
   "Agnes Cowork (bundle a1b2c3d4)" when Cowork setup reaches {{ brand }},
   where `a1b2c3d4` is the prefix of the bundle's "Agnes Cowork Setup
-  (auto-generated)" token. When setup cannot reach {{ brand }}, it uses the
+  (auto-generated)" token. Find this prefix in the bundle's `README.txt`.
+  When setup cannot reach {{ brand }}, it uses the
   "Agnes Cowork Setup (auto-generated)" token instead, and the bundle can
   still be exchanged by anyone who holds it until it expires, 24 hours after
   it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token

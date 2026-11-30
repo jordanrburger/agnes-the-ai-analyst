@@ -1317,6 +1317,7 @@ def _build_bundle_zip(
     expires_at: datetime,
     folder_name: str,
     *,
+    setup_token_prefix: str,
     marketplace_skills: list[tuple[str, bytes]] | None = None,
     marketplace_agents: list[tuple[str, bytes]] | None = None,
 ) -> bytes:
@@ -1368,6 +1369,21 @@ def _build_bundle_zip(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{folder_name}/agnes-bundle.json", bundle_json)
+        zf.writestr(
+            f"{folder_name}/README.txt",
+            textwrap.dedent(f"""\
+                Agnes Cowork setup bundle
+                Setup token prefix: {setup_token_prefix}
+
+                To find this bundle's active setup token, call GET /api/user/setup-tokens
+                while signed in as the bundle owner. Look for the ID starting with
+                {setup_token_prefix}.
+
+                In Agnes, open API & CLI > Personal access tokens and find
+                "Agnes Cowork Setup (auto-generated)" with the same prefix. After exchange,
+                look for "Agnes Cowork (bundle {setup_token_prefix})" in the same list.
+            """),
+        )
         zf.writestr(f"{folder_name}/setup.py", _bundle_setup_py(server_url))
         zf.writestr(f"{folder_name}/mcp_server.py", _bundle_mcp_server_py())
         zf.writestr(f"{folder_name}/agnes.py", _bundle_agnes_py())
@@ -1459,6 +1475,7 @@ def generate_bundle(
     raw_token = _generate_setup_token()
     token_hash = _hash_token(raw_token)
     token_id = str(uuid.uuid4())
+    setup_token_prefix = token_id.replace("-", "")[:8]
     expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
     server_url = (os.environ.get("AGNES_BASE_URL") or str(request.base_url)).rstrip("/")
 
@@ -1482,7 +1499,7 @@ def generate_bundle(
         user_id=user["id"],
         name="Agnes Cowork Setup (auto-generated)",
         token_hash=_hl.sha256(pat_jwt.encode()).hexdigest(),
-        prefix=pat_id.replace("-", "")[:8],
+        prefix=setup_token_prefix,
         expires_at=expires_at,
         # v106: Cowork onboarding is an analyst surface — stack default.
         surface="stack",
@@ -1525,6 +1542,7 @@ def generate_bundle(
         user_email=user.get("email", ""),
         expires_at=expires_at,
         folder_name=folder_name,
+        setup_token_prefix=setup_token_prefix,
         marketplace_skills=mkt_skills,
         marketplace_agents=mkt_agents,
     )
