@@ -60,7 +60,7 @@
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
   var rowReads = Object.create(null);
-  var seeded = { cache: null, bodies: Object.create(null), refusals: Object.create(null) };
+  var seeded = { cache: null, at: 0, bodies: Object.create(null), refusals: Object.create(null) };
   var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
@@ -703,7 +703,7 @@
         refusals[name] = refusal;
       }
     }
-    seeded = { cache: cache, bodies: bodies, refusals: refusals };
+    seeded = { cache: cache, at: Date.now(), bodies: bodies, refusals: refusals };
   }
 
   function forgetSeed(name) {
@@ -711,22 +711,26 @@
     delete seeded.refusals[name];
   }
 
-  function seededRead(name) {
-    if (disconnected || seeded.cache !== cache) { return null; }
-    if (seeded.bodies[name]) { return Promise.resolve(copyBody(seeded.bodies[name])); }
+  function takeSeed(name) {
+    var body = seeded.bodies[name];
     var refusal = seeded.refusals[name];
+    forgetSeed(name);
+    if (disconnected || seeded.cache !== cache || Date.now() - seeded.at >= VERIFICATION_TTL_MS) { return null; }
+    if (body) { return { promise: Promise.resolve(copyBody(body)), at: seeded.at }; }
     if (!refusal) { return null; }
     var error = new Error(refusal.body.error);
     error.status = refusal.status;
     error.code = refusal.body.error;
     error.detail = copyBody(refusal.body);
     dropRowsIfRefused(error);
-    return Promise.reject(error);
+    return { promise: Promise.reject(error), at: seeded.at };
+  }
+
+  function readOnce(name) {
+    return takeSeed(name) || { promise: readRows(name), at: 0 };
   }
 
   function readRows(name) {
-    var seed = seededRead(name);
-    if (seed) { return seed; }
     var shared = rowReads[name];
     if (shared && shared.cache === cache && shared.manifest === manifest) { return shared.promise.then(copyBody); }
     var promise = call("/" + encodeURIComponent(name), { method: "GET" });
@@ -754,10 +758,16 @@
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
       var epoch = disclosureEpoch;
-      return readRows(name)
+      var read = readOnce(name);
+      var at = read.at;
+      return read.promise
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
-            return Agnes.refresh().then(function () { return readRows(name); });
+            return Agnes.refresh().then(function () {
+              var again = readOnce(name);
+              at = again.at;
+              return again.promise;
+            });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
           throw error;
@@ -766,7 +776,7 @@
           var late = refusedSince(epoch);
           if (late) { throw late; }
           cache[name] = body;
-          fetchedAt[name] = Date.now();
+          fetchedAt[name] = at || Date.now();
           return body;
         });
     },

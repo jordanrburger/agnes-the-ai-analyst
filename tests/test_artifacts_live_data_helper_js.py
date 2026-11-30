@@ -235,8 +235,17 @@ const scenarios = {
     const [a, b, bad] = await Promise.all([Agnes.data('a'), Agnes.data('b'), Agnes.data('bad')]);
     let c = null;
     try { await Agnes.data('c'); } catch (e) { c = e.code; }
-    return {a: a.rows, b: b.rows, bad: bad.rows, c, refreshes: count('POST /refresh'),
-      reads: {a: count('GET /a'), b: count('GET /b'), bad: count('GET /bad'), c: count('GET /c')}};
+    const firstReads = {a: count('GET /a'), b: count('GET /b'), bad: count('GET /bad'), c: count('GET /c')};
+    const a2 = await Agnes.data('a');
+    routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [],
+      results: {a: {columns: ['v'], rows: [['a']], verification: {status: 'verified'}}}, refused: {}}]];
+    routes['GET /a'] = [[409, {error: 'code_review_flagged'}]];
+    await Agnes.refresh();
+    clock += 120000;
+    let late = null;
+    try { await Agnes.data('a'); late = 'served'; } catch (e) { late = e.code; }
+    return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, refreshes: count('POST /refresh'),
+      reads: firstReads, laterReads: count('GET /a')};
   },
 
   async announce_refetches_only_changed_data() {
@@ -564,8 +573,9 @@ def test_parallel_cold_panels_share_one_refresh():
 
     seeded = _run("refresh_seeds_rows")
     assert seeded["a"] == [["a"]] and seeded["b"] == [["b"]] and seeded["bad"] == [["bad"]]
-    assert seeded["c"] == "refresh_required" and seeded["refreshes"] == 2
+    assert seeded["c"] == "refresh_required" and seeded["refreshes"] == 3
     assert seeded["reads"] == {"a": 0, "b": 1, "bad": 1, "c": 0}
+    assert seeded["a2"] == [["old"]] and seeded["late"] == "code_review_flagged" and seeded["laterReads"] == 2
 
     announced = _run("announce_refetches_only_changed_data")
     assert announced["initial"] == {"a": 1, "b": 1}
