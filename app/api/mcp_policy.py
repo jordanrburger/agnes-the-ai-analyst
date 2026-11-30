@@ -1299,17 +1299,12 @@ def bounded_file_text(embedded: str) -> str:
     return _TERMINAL_CONTROL.sub("", embedded[: max(0, cap - len(note))]) + note
 
 
-def passthrough_text(
-    result: Any, pii_fields: Optional[List[str]], *, bounded: bool = False
-) -> Tuple[str, Optional[Any]]:
+def passthrough_text(result: Any, pii_fields: Optional[List[str]]) -> Tuple[str, Optional[Any]]:
     text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     embedded = getattr(result, "resource_text", "")
     if not isinstance(embedded, str) or not embedded:
         return text, data
-    if pii_fields:
-        addition = EMBEDDED_FILE_WITHHELD
-    else:
-        addition = bounded_file_text(embedded) if bounded else embedded
+    addition = EMBEDDED_FILE_WITHHELD if pii_fields else bounded_file_text(embedded)
     return (f"{text}\n{addition}" if text else addition), data
 
 
