@@ -2933,12 +2933,20 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     refuse_undeletable(row)
     computer = await run_in_threadpool(_own_computer, row, user)
+    await end_runners_or_refuse(str(row["id"]))
+    await run_in_threadpool(delete_agent_profile, row, user)
+    from src.computers import service as computers_service
+
+    await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
+
+
+async def end_runners_or_refuse(agent_id: str) -> None:
     from app.api.chat import forward_kill_to_owner
     from app.chat.manager import AGENT_DELETED_KILL_REASON, end_agent_runners, get_current_chat_manager
     from src.repositories import chat_session_repo
 
     unconfirmed = await end_agent_runners(
-        str(row["id"]),
+        agent_id,
         repo=await run_in_threadpool(chat_session_repo),
         forward_kill=functools.partial(forward_kill_to_owner, reason=AGENT_DELETED_KILL_REASON, confirm=True),
         manager=get_current_chat_manager(),
@@ -2949,10 +2957,6 @@ async def delete_agent(
             "agent_conversation_still_running",
             "The agent's conversation is still being stopped on another server; try deleting it again in a moment.",
         )
-    await run_in_threadpool(delete_agent_profile, row, user)
-    from src.computers import service as computers_service
-
-    await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
 
 
 @contextmanager

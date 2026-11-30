@@ -14613,7 +14613,8 @@ class ChatManager:
         elif not live.fenced:
             self._repo.clear_sandbox_ref(chat_id)
         await self._durable.release_chat(chat_id)
-        write_audit(
+        await asyncio.to_thread(
+            write_audit,
             user_email=live.user_email,
             action="chat.session_killed",
             details={"session_id": chat_id, "reason": reason},
@@ -14623,7 +14624,7 @@ class ChatManager:
         if reason == PERMANENT_DELETE_KILL_REASON:
             return
         try:
-            export_chat_session_jsonl(chat_id)
+            await asyncio.to_thread(export_chat_session_jsonl, chat_id)
         except Exception:
             logger.warning("chat session export failed for %s on kill (non-fatal)", chat_id, exc_info=True)
 

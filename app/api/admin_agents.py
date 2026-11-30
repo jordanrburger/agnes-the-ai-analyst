@@ -239,7 +239,9 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     """The owner's delete, performed by an admin — same cascade, own audit action."""
     # The cascade helper is the owner route's own, imported so the two deletes
     # can never drift apart in what they clean up.
-    from app.api.agents_admin import _cascade_delete_agent_resources
+    import anyio
+
+    from app.api.agents_admin import _cascade_delete_agent_resources, end_runners_or_refuse
 
     row = _load_agent_for_delete(agent_id)
     if row.get("is_default"):
@@ -265,6 +267,7 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
                 "message": "this agent is part of the platform, not a person's",
             },
         )
+    anyio.from_thread.run(end_runners_or_refuse, agent_id)
     # Soft-delete FIRST, as the owner route does: the PAT resolver refuses a
     # token whose agent row is soft-deleted, so from this line on no credential
     # of this agent authenticates whatever happens below. On a retry of a
