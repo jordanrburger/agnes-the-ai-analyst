@@ -1080,7 +1080,7 @@ class LiveDataService:
             verification = self._viewer_verification(manifest.get(name), viewer, stored, result, now)
             withheld = verified_metrics.withholds_rows(verification)
             connection = result.get("error_connection") if result.get("error") else None
-            due = refreshed is not None and (_earlier_day(result) or now - refreshed > interval)
+            due = _result_due(result, refreshed, now, interval)
             served[name] = {
                 **({"run_date": result["run_date"]} if result.get("run_date") else {}),
                 **({"due": due} if refreshed is not None else {}),
@@ -2816,6 +2816,8 @@ class LiveDataService:
             if not result.get("rows") and not result.get("result_id") and result.get("refreshed_at") is None:
                 checked[name] = result_records.public_entry(result)
                 continue
+            if _expired(result):
+                continue
             if _earlier_day(result) and not self.keeps_last_good():
                 if result.get("error") and _attempted_today(result):
                     checked[name] = _viewer_carry_forward(None, None, result["error"], result.get("last_attempt_at"))
@@ -3145,6 +3147,7 @@ class LiveDataService:
         filled = self._with_rows(artifact, viewer, self._entitled(artifact, manifest, viewer, results))
         now = datetime.now(UTC)
         served: dict[str, Any] = {}
+        interval = timedelta(seconds=self._interval(artifact))
         for name, entry in filled.items():
             stored = results.get(name) or {}
             if entry is None:
@@ -3152,6 +3155,9 @@ class LiveDataService:
             query = manifest.get(name)
             if certified_entries.reads_inputs(query):
                 entry = {**entry, "verification": self._viewer_verification(query, viewer, stored, entry, now)}
+            refreshed = _aware_iso(entry.get("refreshed_at"))
+            if refreshed is not None:
+                entry = {**entry, "due": _result_due(entry, refreshed, now, interval)}
             served[name] = entry
         return served
 
@@ -3483,6 +3489,20 @@ def _earlier_day(entry: Any) -> bool:
         return False
     day = entry.get("run_date")
     return isinstance(day, str) and day < reader_params.today().isoformat()
+
+
+def _expired(entry: dict) -> bool:
+    if entry.get("expires_at") is None:
+        return False
+    expires = _aware_iso(entry.get("expires_at"))
+    return expires is not None and expires <= datetime.now(UTC)
+
+
+def _result_due(entry: dict, refreshed: datetime | None, now: datetime, interval: timedelta) -> bool:
+    shown = _aware_iso(entry.get("as_of")) or refreshed
+    if shown is None:
+        return False
+    return _earlier_day(entry) or now - shown > interval
 
 
 def _attempted_today(entry: dict) -> bool:

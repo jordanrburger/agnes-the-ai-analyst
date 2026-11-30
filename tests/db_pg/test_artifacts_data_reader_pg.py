@@ -494,6 +494,61 @@ def test_with_retention_off_an_earlier_day_result_asks_for_a_refresh(client, sta
     assert {q["name"]: q["refreshed_at"] for q in manifest["queries"]}["revenue"] is None
 
 
+def _age_viewer_entries(cache, seconds: int) -> None:
+    for key, raw in list(cache.values.items()):
+        if not key.startswith("artdata:"):
+            continue
+        payload = json.loads(raw)
+        for entry in payload["results"].values():
+            for field_name in ("refreshed_at", "last_attempt_at", "expires_at"):
+                if entry.get(field_name):
+                    stamp = datetime.fromisoformat(entry[field_name]) - timedelta(seconds=seconds)
+                    entry[field_name] = stamp.isoformat()
+        payload["refreshed_at"] = (
+            datetime.fromisoformat(payload["refreshed_at"]) - timedelta(seconds=seconds)
+        ).isoformat()
+        cache.values[key] = json.dumps(payload)
+
+
+def test_an_expired_row_policy_result_next_to_a_kept_one_is_recomputed_not_refused(client, stack, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    tables = [{"id": "orders", "query_mode": "local"}, {"id": "regions", "query_mode": "local"}]
+    monkeypatch.setattr(stack["catalog"], "list_all", lambda: tables)
+    stack["live"]._policy_fingerprint = lambda table_id, viewer: "rev-1" if table_id == "regions" else None
+    _publish(
+        stack,
+        [
+            {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+            {"name": "regional", "sql": "SELECT 2 AS n FROM regions"},
+        ],
+    )
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    _decide(stack, int(stack["artifact"]["head_version"]), "approve")
+    share = stack["artifact"]["share_id"]
+    assert client.post(f"/p/{share}/data/refresh", headers=_auth(stack)).status_code == 200
+
+    _age_viewer_entries(stack["live"].cache, 3 * 3600)
+    expired = client.get(f"/p/{share}/data/regional", headers=_auth(stack))
+    assert expired.status_code == 409 and expired.json()["error"] == "refresh_required"
+    kept = client.get(f"/p/{share}/data/revenue", headers=_auth(stack))
+    assert kept.status_code == 200 and kept.json()["rows"] == [[1]] and kept.json()["due"] is True
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    runs_before = len(stack["runner"].calls)
+    api = TestClient(client.app).get(
+        f"/api/artifacts/{stack['artifact']['id']}/data/regional",
+        headers={"Authorization": f"Bearer {create_access_token(READER, 'r@example.com')}"},
+    )
+    assert api.status_code == 200, api.text
+    body = api.json()
+    assert body["rows"] == [[1]] and not body.get("error") and body["due"] is False and body["as_of"]
+    assert "SELECT 2 AS n FROM regions" in [c["sql"] for c in stack["runner"].calls[runs_before:]]
+    assert client.get(f"/p/{share}/data/regional", headers=_auth(stack)).status_code == 200
+
+
 EDITOR = "artdata-editor"
 NEW_QUERIES = [{"name": "revenue", "sql": "SELECT 2 AS n FROM orders", "description": "money"}]
 

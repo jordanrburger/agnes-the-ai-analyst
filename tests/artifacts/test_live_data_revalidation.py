@@ -517,7 +517,7 @@ def test_a_transient_failure_keeps_rows_only_until_their_original_expiry(world):
         assert _rows(live) == [[100000]]
 
     _age(world["cache"], 259200)
-    assert _rows(live) == []
+    assert _rows(live) is None
     live.refresh_viewer(ARTIFACT, viewer=VIEWER)
     assert world["cache"].payload()["results"]["payroll"]["rows"] == []
 
