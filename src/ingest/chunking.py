@@ -90,11 +90,6 @@ def _flat_text(text: str) -> str:
 
 
 def _moved_page_starts(raw: str, starts: PageStarts, clean: Callable[[str], str]) -> PageStarts:
-    """Move page offsets from ``raw`` onto ``clean(raw)``.
-
-    Each offset becomes the length of the cleaned text before it. Cleans once
-    per page gap: linear in the text.
-    """
     out: PageStarts = []
     previous = 0
     shifted = 0
@@ -132,8 +127,8 @@ def chunk_text(
             for section_path, text in source.elements
         ]
         clean = _flat_text if elements else _sanitize_control_chars
-        full = clean(source.full_text)
         page_starts = source.page_starts
+        full = clean(source.full_text) if page_starts or not elements else ""
         if page_starts and full != source.full_text:
             page_starts = _moved_page_starts(source.full_text, page_starts, clean)
 
