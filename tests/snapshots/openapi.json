@@ -40043,6 +40043,7 @@
                   "discriminator": {
                     "mapping": {
                       "context_cleared": "#/components/schemas/MessageContextClearedPart",
+                      "continued_from": "#/components/schemas/MessageContinuedFromPart",
                       "text": "#/components/schemas/MessageTextPart",
                       "tool": "#/components/schemas/MessageToolPart"
                     },
@@ -40057,6 +40058,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/MessageContextClearedPart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessageContinuedFromPart"
                     }
                   ]
                 },
@@ -49010,6 +49014,138 @@
         "title": "ContextPolicyOut",
         "type": "object"
       },
+      "ContinueBody": {
+        "properties": {
+          "through_turn_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Through Turn Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "through_turn_id"
+        ],
+        "title": "ContinueBody",
+        "type": "object"
+      },
+      "ContinueOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_post_seq": {
+            "title": "Agent Post Seq",
+            "type": "integer"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "copied": {
+            "title": "Copied",
+            "type": "integer"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "message_count": {
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "read_seq": {
+            "title": "Read Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "kind",
+          "agent_id",
+          "message_count",
+          "agent_post_seq",
+          "read_seq",
+          "unread",
+          "copied"
+        ],
+        "title": "ContinueOut",
+        "type": "object"
+      },
       "ContinueTaskBody": {
         "properties": {
           "label": {
@@ -53143,15 +53279,18 @@
       "CreateTopicBody": {
         "properties": {
           "title": {
-            "maxLength": 400,
-            "minLength": 1,
-            "title": "Title",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
-        "required": [
-          "title"
-        ],
         "title": "CreateTopicBody",
         "type": "object"
       },
@@ -105348,6 +105487,42 @@
           "type"
         ],
         "title": "MessageContextClearedPart",
+        "type": "object"
+      },
+      "MessageContinuedFromPart": {
+        "additionalProperties": true,
+        "description": "The line a topic started with Continue from here opens with, pointing at the answer it continues.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "source_message_id": {
+            "title": "Source Message Id",
+            "type": "string"
+          },
+          "source_session_id": {
+            "title": "Source Session Id",
+            "type": "string"
+          },
+          "source_title": {
+            "title": "Source Title",
+            "type": "string"
+          },
+          "type": {
+            "const": "continued_from",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "source_session_id",
+          "source_message_id",
+          "source_title",
+          "at"
+        ],
+        "title": "MessageContinuedFromPart",
         "type": "object"
       },
       "MessageEdit": {
@@ -306416,6 +306591,62 @@
       }
     },
     "/api/v1/agent-threads/{session_id}": {
+      "delete": {
+        "description": "Delete a topic and its messages for good: `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (mark it done instead).",
+        "operationId": "delete_agent_thread_api_v1_agent_threads__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      },
       "get": {
         "description": "One of the caller's own threads by id, main conversation or topic; `404 thread_not_found` for any thread that is not theirs.",
         "operationId": "get_agent_thread_api_v1_agent_threads__session_id__get",
@@ -306548,6 +306779,81 @@
           }
         },
         "summary": "Update Agent Thread",
+        "tags": [
+          "agent-topics"
+        ]
+      }
+    },
+    "/api/v1/agent-threads/{session_id}/continue": {
+      "post": {
+        "description": "Start a topic holding this conversation up to and including the answer of `through_turn_id`: `404 turn_not_found` when the turn is not in it, `409 turn_running` while that answer is being written, `409 session_restricted` for a conversation held as sensitive, `409 topic_limit_reached` at the open-topic limit.",
+        "operationId": "continue_agent_thread_api_v1_agent_threads__session_id__continue_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Agent Thread",
         "tags": [
           "agent-topics"
         ]
