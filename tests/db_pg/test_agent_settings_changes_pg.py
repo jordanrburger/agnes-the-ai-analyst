@@ -646,6 +646,33 @@ def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monk
     assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
 
 
+def test_a_connection_added_meanwhile_keeps_a_proposed_connection_confirmable(settings_world):
+    from src.repositories import agents_repo, mcp_sources_repo
+
+    world = settings_world
+    _grant_tools(("list_deals", True))
+    mcp_sources_repo().upsert(
+        id="src_mail", name="Mail", transport="http", url="https://mail.example.com/mcp", scope="per_user"
+    )
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"connections": ["src_deals"]}}).json()
+    assert proposed["status"] == "pending", proposed
+    agents_repo().add_scope_item(world.agent_id, "connection", "src_mail", granted_by="owner1")
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied", confirmed.text
+    assert _connections(world) == {"src_deals", "src_mail"}
+    agents_repo().remove_scope_item(world.agent_id, "connection", "src_mail")
+    undone = world.client.post(f"{PATH}/{proposed['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert _connections(world) == set()
+
+
+def _connections(world) -> set[str]:
+    from src.repositories import agents_repo
+
+    return {r["item_id"] for r in agents_repo().get_scope(world.agent_id) if r.get("item_type") == "connection"}
+
+
 def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_new_one(settings_world):
     world = settings_world
     _at_level(world, "everything")

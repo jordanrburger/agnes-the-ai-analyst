@@ -1389,6 +1389,20 @@ def _unchanged_since(row: dict[str, Any], current: dict[str, Any], expected: dic
     return all(current.get(field) == "selected" for field in modes)
 
 
+def _rebased_lists(
+    base: dict[str, Any], target: dict[str, Any], current: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    base, target = dict(base), dict(target)
+    for field in LIST_FIELDS:
+        if field not in base or field not in target or _same(field, current.get(field), base[field]):
+            continue
+        was, wanted, now = base[field] or [], target[field] or [], current.get(field) or []
+        kept = [item for item in now if item in wanted or item not in was]
+        target[field] = kept + [item for item in wanted if item not in was and item not in now]
+        base[field] = list(now)
+    return base, target
+
+
 def _undo(change_id: str, user_id: str, ctx: Ctx, reach: Any = None) -> dict[str, Any]:
     row = _owned_change(change_id, user_id)
     with _agent_lock(str(row["agent_id"])):
@@ -1406,15 +1420,16 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
         raise _err(409, "change_not_undoable")
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
+    values, before = _rebased_lists(values, row["before"], current)
     if not _unchanged_since(row, current, values):
         raise _err(409, "changed_since")
     if reach is not None:
-        reach(_restorable(row["before"]), current)
+        reach(_restorable(before), current)
     repo = agent_settings_changes_repo()
     if repo.transition(change_id, "applied", "applying", user_id) is None:
         raise _err(409, "change_not_applied")
     try:
-        apply_or_restore(agent, _restoring(row["before"]), values, ctx, f"undo-{change_id}")
+        apply_or_restore(agent, _restoring(before), values, ctx, f"undo-{change_id}")
     except Exception:
         repo.restore_status(change_id, "applied")
         raise
@@ -1680,9 +1695,10 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
         raise _err(409, "change_not_pending")
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
-    if not _unchanged_since(row, current, row["before"]):
+    before, proposed = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
+    row = {**row, "before": before, "patch": {**row["patch"], "values": proposed}}
+    if not _unchanged_since(row, current, before):
         raise _err(409, "changed_since")
-    proposed = row["patch"].get("values", {})
     proposed_level = proposed.get("my_approval_level")
     if proposed_level is not None and not approval_level.within_limit(proposed_level):
         raise _err(400, "approval_level_above_instance_limit", limit=approval_level.instance_limit())
@@ -1694,7 +1710,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     critical = bool(row["critical"]) or is_critical(row["patch"].get("values", {}), current)
     _require_session_if_critical(ctx.request, ctx.owner, critical)
     repo = agent_settings_changes_repo()
-    claimed = repo.transition(change_id, "pending", "applying", user_id)
+    claimed = repo.transition(change_id, "pending", "applying", user_id, patch=row["patch"], before=before)
     if claimed is None:
         raise _err(409, "change_not_pending")
     values = claimed["patch"].get("values", {})
