@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from app.services.claude_enterprise_activity import ENGAGEMENT_METRICS
+from app.services.claude_enterprise_activity import ENGAGEMENT_METRICS, NO_AGNES_ACCOUNT
 from connectors.claude_enterprise import extractor
 
 USAGE = "claude_enterprise_usage_daily"
@@ -139,7 +139,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     board = everyone["leaderboard"]
     assert [
         (r["rank"], r["display_name"], r["tokens"], r["claude_code_tokens"], r["is_me"]) for r in board["rows"]
-    ] == [(1, "Analyst", 10, 500, True), (2, "other", 7, 0, False), (3, "coder", 0, 40, False)]
+    ] == [(1, "Analyst", 10, 500, True), (2, NO_AGNES_ACCOUNT, 7, 0, False), (3, NO_AGNES_ACCOUNT, 0, 40, False)]
     assert board["top_count"] == 3
 
     listed = ", ".join(

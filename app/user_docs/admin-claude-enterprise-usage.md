@@ -111,7 +111,7 @@ than their own row, two more sections follow the leaderboard:
   their name, team, requests, Claude Code tokens for reference and active days,
   plus the reader's own row when they are not in the top 10. A seat user with
   an Agnes account shows under their Agnes name and team; one without shows
-  under the first part of their email address.
+  as "Seat user without an Agnes account", with no name.
 - **Claude Enterprise (seat) by team**: each team's tokens outside Claude Code
   and requests, and how many seat users it has. Teams are the same as on the
   leaderboard, and teams under five people are pooled into Other. A seat user

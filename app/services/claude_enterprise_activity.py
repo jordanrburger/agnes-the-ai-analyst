@@ -46,6 +46,8 @@ NUMERIC_TYPE = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DE
 
 
 LEADERS_TOP_N = 10
+LEADERBOARD_COLUMNS = frozenset({"date", "email", "actor_type", "product", "total_tokens", "requests"})
+NO_AGNES_ACCOUNT = "Seat user without an Agnes account"
 OUTSIDE_CLAUDE_CODE = f"product IS DISTINCT FROM '{OTEL_PRODUCT}'"
 
 
@@ -190,18 +192,20 @@ def _leaderboard(
 
     if not switch_value("activity_leaderboard"):
         return None
-    if "email" in masked or not {"total_tokens", "requests"} <= numbers:
+    if masked & LEADERBOARD_COLUMNS or not {"total_tokens", "requests"} <= numbers:
         return None
     measured = analytics.execute(
         "SELECT lower(email), "
         f"coalesce(sum(total_tokens) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
         f"coalesce(sum(requests) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
         f"coalesce(sum(total_tokens) FILTER (WHERE NOT ({OUTSIDE_CLAUDE_CODE})), 0), "
-        'count(DISTINCT "date"), sum(total_tokens), sum(requests) '
+        f'count(DISTINCT "date") FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), sum(total_tokens), sum(requests) '
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
         {**bound, "since": params["since"]},
     ).fetchall()
-    if any(tokens is None or requests is None for *_, tokens, requests in measured):
+    if measured and (
+        all(tokens is None for *_, tokens, _ in measured) or all(requests is None for *_, requests in measured)
+    ):
         return None
     people = [row[:5] for row in measured]
     if people and all(email == params["me"] for email, *_ in people):
@@ -271,7 +275,9 @@ def _leaderboard(
 
 
 def _person_name(person: dict | None, email: str) -> str:
-    name = str((person or {}).get("name") or "").strip()
+    if person is None:
+        return NO_AGNES_ACCOUNT
+    name = str(person.get("name") or "").strip()
     return name or email.split("@")[0]
 
 

@@ -614,7 +614,11 @@ def get_claude_enterprise_activity(
             user_id=str(user["id"]),
             action="usage.claude_enterprise_view",
             resource="claude_enterprise_usage",
-            params={"days": period_days, "tables": found["table_ids"]},
+            params={
+                "days": period_days,
+                "tables": found["table_ids"],
+                "leaderboard_rows": len(((found["usage"] or {}).get("leaderboard") or {}).get("rows") or []),
+            },
             result="success",
         )
     return {"days": period_days, "usage": found["usage"], "engagement": found["engagement"]}
