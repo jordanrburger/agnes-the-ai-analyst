@@ -21,6 +21,7 @@ MAX_ACTIVE_PER_READER = 3
 RETAIN_S = 300
 MAX_RETAINED = 256
 POLL_AFTER_MS = 750
+AUTHORITY_RECHECK_S = 5.0
 
 _META = ("generation", "refreshed", "refreshed_at", "next_allowed_at")
 
@@ -125,6 +126,9 @@ class _Watch:
         self.ctx = ctx
         self.live = live
         self.request = request
+        self._lock = threading.Lock()
+        self._checked_at: float | None = None
+        self._refusal: dict | None = None
 
     def proceed(self) -> bool:
         return not self.run.expired() and self.holds()
@@ -133,12 +137,31 @@ class _Watch:
         return self.run.expired()
 
     def holds(self) -> bool:
-        refusal = _expired_token() if self.run.token_expired() else None
-        refusal = refusal or authority_refusal(self.ctx, self.live, self.request)
+        return self._verdict(fresh=False)
+
+    def confirm(self) -> bool:
+        return self._verdict(fresh=True)
+
+    def _verdict(self, *, fresh: bool) -> bool:
+        refusal = _expired_token() if self.run.token_expired() else self._authority(fresh)
         if refusal is None:
             return True
         self.run.refused(refusal)
         return False
+
+    def _authority(self, fresh: bool) -> dict | None:
+        with self._lock:
+            if self._refusal is not None:
+                return self._refusal
+            checked = self._checked_at
+            if not fresh and checked is not None and time.monotonic() - checked < AUTHORITY_RECHECK_S:
+                return None
+        refusal = authority_refusal(self.ctx, self.live, self.request)
+        with self._lock:
+            self._checked_at = time.monotonic()
+            if refusal is not None and self._refusal is None:
+                self._refusal = refusal
+            return self._refusal
 
     def committed(self, name: str) -> None:
         self.run.committed(name)

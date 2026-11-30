@@ -365,7 +365,7 @@ def refresh(run: Run) -> dict[str, dict]:
         if workers <= 1:
             ran = [_refresh_one(run, query, plan.timing) for query, plan in zip(due, plans, strict=True)]
         else:
-            order = _order(plans)
+            order = _order(plans, workers)
             started = [(due[index], plans[index].timing) for index in order]
             contexts = [contextvars.copy_context() for _ in due]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
@@ -412,7 +412,7 @@ def _plan(artifact_id: Any, query: Any) -> Plan:
         return Plan()
 
 
-def _order(plans: list[Plan]) -> list[int]:
+def _order(plans: list[Plan], workers: int) -> list[int]:
     expected = [entry_timings.estimate(plan.timing) or plan.hint_s for plan in plans]
     ranked = sorted(range(len(plans)), key=lambda index: -expected[index])
     claimed: set[str] = set()
@@ -421,7 +421,20 @@ def _order(plans: list[Plan]) -> list[int]:
         plan = plans[index]
         replays[index] = plan.only_walks and bool(plan.walks) and plan.walks <= claimed
         claimed |= plan.walks
-    return sorted(ranked, key=replays.__getitem__)
+    leaders = [index for index in ranked if not replays[index]]
+    long_run = max(1, workers - 1)
+    mixed: list[int] = []
+    low, high = 0, len(leaders) - 1
+    while low <= high:
+        for _ in range(long_run):
+            if low > high:
+                break
+            mixed.append(leaders[low])
+            low += 1
+        if low <= high:
+            mixed.append(leaders[high])
+            high -= 1
+    return mixed + [index for index in ranked if replays[index]]
 
 
 STOPPED = "refresh_stopped"

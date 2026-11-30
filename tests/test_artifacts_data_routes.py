@@ -608,17 +608,48 @@ def test_a_refresh_run_stops_when_group_access_ends_even_inside_the_refresh_cach
     )
     _viewer(reader_state, live)
     seen: dict = {}
+    from types import SimpleNamespace
+
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
     def certified_phase(watch) -> None:
         with refresh_scope(watch.ctx.user):
             seen["before"] = watch.proceed()
             members.groups[READER] = set()
-            seen["after"] = watch.proceed()
+            seen["within"] = watch.proceed()
+            seen["final"] = watch.confirm()
+            members.groups[READER] = {"g-sales"}
+            now[0] += runs.AUTHORITY_RECHECK_S + 1
+            seen["later"] = watch.proceed()
 
     live.on_watch = certified_phase
     run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
-    assert seen == {"before": True, "after": False}
+    assert seen == {"before": True, "within": True, "final": False, "later": False}
     assert run.status == "stopped" and run.refusal["status"] == 404
+
+
+def test_a_refresh_run_sees_lost_access_once_its_recheck_window_has_passed(
+    data_client, reader_state, live, runs, monkeypatch
+):
+    from types import SimpleNamespace
+
+    _viewer(reader_state, live)
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    seen: dict = {}
+
+    def certified_phase(watch) -> None:
+        seen["before"] = watch.proceed()
+        monkeypatch.setattr("app.artifacts.reader_auth.reader_session_ended", lambda rsid: True)
+        seen["within"] = watch.proceed()
+        now[0] += runs.AUTHORITY_RECHECK_S + 1
+        seen["after"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    assert seen == {"before": True, "within": True, "after": False}
+    assert run.refusal["body"]["error"] == "invalid_data_token"
 
 
 @pytest.mark.parametrize("path", ["/data", "/data/revenue", "/data/refresh", "/data/jobs/job_1", "/fetch-progress"])

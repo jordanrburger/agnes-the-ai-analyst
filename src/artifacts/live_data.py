@@ -1324,7 +1324,7 @@ class LiveDataService:
                     watch=watch,
                 )
         try:
-            if watch is not None and not watch.holds():
+            if watch is not None and not watch.confirm():
                 raise _refresh_stopped()
             return self._commit_viewer_refresh(
                 artifact,
