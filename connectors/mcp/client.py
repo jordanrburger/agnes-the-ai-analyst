@@ -242,7 +242,9 @@ def _to_call_result(
     for block in content_blocks:
         block_types.append(str(getattr(block, "type", None) or type(block).__name__))
         t = getattr(block, "text", None)
-        if t is not None:
+        if t is None:
+            t = getattr(getattr(block, "resource", None), "text", None)
+        if isinstance(t, str):
             text_parts.append(t)
     text = "\n".join(text_parts)
     images, image_omissions, image_bytes = _collect_images(content_blocks)
