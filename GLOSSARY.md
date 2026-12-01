@@ -1014,6 +1014,10 @@ _Avoid_: Job permission, job scope, job role
 The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Who opened it is recorded only while Usage tracking is on, which the owner, a Collaborator or an Admin switches on per App, and only they see it. How many times it was opened, without names, is its Open count. Not Access analytics, which is the Artifact equivalent.
 _Avoid_: Telemetry, readership, views, hits, page views
 
+**App screenshot**:
+The picture of an App's first screen that Agnes takes once after a new deployment reaches running and shows on the App's card, unless its owner uploaded a cover image, which always wins. Agnes opens the App as a neutral visitor with no name, email or groups, and only for an App that reads data as its owner or a Service account. The picture stops showing when the App changes owner or the identity it reads data as.
+_Avoid_: Thumbnail, preview image (alone), snapshot (that is a stored copy of data)
+
 **App criticality**:
 How much an App matters to the people who use it, 1 (most critical), 2 or 3 (the default). The owner or an Admin sets it in the App's settings. Autoscaling grows a more critical App sooner and lets it reach a larger size.
 _Avoid_: Priority, importance, tier, SLA

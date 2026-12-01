@@ -2350,6 +2350,69 @@ generation), and the metrics `agnes_artifact_preview_queue_depth`,
 `agnes_artifact_preview_outcomes_total` and
 `agnes_artifact_preview_recycles_total` (no artifact ids as labels).
 
+#### App screenshots
+
+The same preview container also takes the card picture of a hosted data app
+(cover source `rendered` on `GET /api/data-apps`), while the kill switch
+`data_app_screenshots`, `render.previews.enabled` and `data_apps.enabled` are
+on (`app_screenshot_grants.screenshots_enabled()`, read before every claim and
+again at store time). It does not need `artifact_static_previews`.
+
+**Queue.** Postgres only (`data_app_screenshots`, one row per app and
+deployment, repository `data_app_screenshots_repo()`). `_finish_deployment`
+adds a row when a `prod` deployment is recorded `succeeded` and its trigger is
+not `wake-redeploy` (a wake records its own deployment of the same code);
+resizes record no deployment and add nothing. A newer row supersedes the app's
+pending one. Every row has a deadline 15 minutes after it was queued. The
+`render-sweep` job also queues running, eligible apps with no row for their
+current deployment and no stored picture of the same `deployed_sha`, within
+`render.previews.backfill_per_hour`. Eligible means hosted, not trashed, not a
+draft, deployed, data identity `owner` or a Service account (never `viewer`),
+no uploaded `_cover.*` file, and an instance with `data_apps.subdomain_base`;
+it is checked when a row is queued, when it is claimed and in the store
+transaction. Claims share the advisory lock of `artifact_previews` and wait
+while a row of either table holds a lease, so one browser job runs at a time.
+
+**Worker.** `app/render/app_screenshots.py`, a daemon thread per process like
+the artifact worker. A row whose deployment is no longer current closes
+`superseded` and queues the current one; an app still `deploying`, `starting`
+or `reloading` goes back to the queue without spending a try; a sleeping,
+stopped or failed app closes without being woken. Otherwise it mints a
+job-bound grant (`app/render/app_screenshot_grants.py`, token prefix `as.`,
+kept in coordination KV and bound to the app, host, deployment, lease and the
+app's data authority) and sends it to the runner as the browser's own
+`__Host-agnes_app_shot` cookie for `https://<slug>.<subdomain_base>/`, with an
+egress plan of exactly that host and port (`plan_for_app`) and
+`ready_marker: true` (the driver waits for `window.__agnesReady === true` or
+`<meta name="agnes-ready">` in the top document, else for network idle). The
+grant is revoked when the job ends. A runner that does not echo
+`accepted.cookies` (one older than the server) or refuses the new fields sends
+the row back without spending a try. A usable picture (same checks as above) is
+normalised to the same 1200x900 JPEG and stored in the data-app files object
+store at `data-apps/{app_id}/screenshots/{deployment}-{lease}.jpg`; one
+transaction then takes the app's advisory lock and the row lock, re-checks the
+switch, eligibility, the current deployment and the data authority (identity,
+owner, Service account, deployed sha), and records it; any change deletes the
+file and closes the row. Up to three tries per deployment (30 s, then 2 min);
+a failure never replaces a stored picture. One `data_app.screenshot` audit row
+(system actor) per job outcome.
+
+**Proxy.** The app proxy accepts the cookie only on the app's own subdomain and
+only as a screenshot request: it never falls back to another credential, never
+wakes, resumes or restarts the app (`503 app_not_running`), writes no
+`data_app.access` row and no idle touch, forwards a neutral viewer assertion
+(subject `agnes:screenshot`, no email, name or groups) and drops any
+`Set-Cookie` the app sends for a `__Host-agnes_*` name. A WebSocket opened with
+the grant closes when it is revoked or stops holding.
+
+**Serving.** `GET /api/data-apps/{slug}/screenshot` serves the picture to
+anyone who may open the app, `private, no-cache` with an `ETag`, only while
+the switch is on, the app has no uploaded cover, is eligible and still has the
+data identity, owner and Service account it had when the picture was taken.
+`cover_url` prefers an uploaded cover, then the picture, then nothing, and
+`cover_source` says which (`author`, `rendered` or `null`). Deleting an app
+removes its pictures; a replaced picture's file is deleted after the commit.
+
 ---
 
 ## Background Jobs
