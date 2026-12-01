@@ -146863,6 +146863,13 @@
             },
             "title": "Settings",
             "type": "array"
+          },
+          "stored_issues": {
+            "items": {
+              "$ref": "#/components/schemas/StoredConfigIssue"
+            },
+            "title": "Stored Issues",
+            "type": "array"
           }
         },
         "required": [
@@ -162695,6 +162702,31 @@
           "submitter_id"
         ],
         "title": "StoreSubmitterItem",
+        "type": "object"
+      },
+      "StoredConfigIssue": {
+        "properties": {
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "problem": {
+            "enum": [
+              "unknown",
+              "invalid"
+            ],
+            "title": "Problem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "problem"
+        ],
+        "title": "StoredConfigIssue",
         "type": "object"
       },
       "StoredExecutionProfile": {

@@ -431,21 +431,22 @@ class TestApplyPosts:
         assert "totally_bogus_section" not in posted_sections
         assert posted_sections == {"instance": {"name": "New Name"}}
 
-    def test_apply_strips_literal_secret_keeps_env_name_and_env_ref(self, tmp_path):
+    def test_apply_strips_literal_secrets_and_null_credentials(self, tmp_path):
         f = tmp_path / "overlay.yaml"
         f.write_text(
             yaml.dump(
                 {
+                    "ai": {"model": "sonnet", "api_key": None},
                     "email": {
                         "smtp_host": "smtp.example.com",
                         "smtp_password": "literal-cleartext-secret",
                         "token_env": "SOME_TOKEN_ENV",
                         "smtp_password_ref": "${SMTP_PASSWORD}",
-                    }
+                    },
                 }
             )
         )
-        meta = dict(_SERVER_CONFIG_META, editable_sections=["email"])
+        meta = dict(_SERVER_CONFIG_META, editable_sections=["ai", "email"])
         current_overlay = {"sections": {}, "editable_sections": ["email"]}
 
         def get_side_effect(path, **kwargs):
@@ -464,12 +465,15 @@ class TestApplyPosts:
         ):
             result = runner.invoke(app, ["admin", "config", "apply", str(f)])
         assert result.exit_code == 0, result.output
-        posted_email = post.call_args.kwargs["json"]["sections"]["email"]
+        posted = post.call_args.kwargs["json"]["sections"]
+        assert posted["ai"] == {"model": "sonnet"}
+        posted_email = posted["email"]
         assert posted_email["smtp_host"] == "smtp.example.com"
         assert "smtp_password" not in posted_email
         assert posted_email["token_env"] == "SOME_TOKEN_ENV"
         assert posted_email["smtp_password_ref"] == "${SMTP_PASSWORD}"
-        assert "smtp_password" in result.output  # warned about the stripped field
+        assert "smtp_password" in result.output
+        assert "api_key" in result.output
 
     def test_apply_keeps_boolean_field_with_secret_shaped_name(self, tmp_path):
         """Regression: `mcp.allow_query_param_token` (and similar switches)
