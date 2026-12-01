@@ -150,6 +150,7 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Instance defaults | Data-app runtime `data-app-python-js:1.6.5_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
 | Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
 | CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
+| CI | Moving `:daily` and `:standard` on GHCR, and reading the promoted image's build tag and commit for the daily regression's record | `.github/workflows/promote-daily.yml` | GHCR |
 | CI | Layer cache of the app image and of its `web` stage (`:stable`, `:web-cache`) imported by the `docker-build` job | `.github/workflows/ci.yml`, `.github/workflows/release.yml` | GHCR |
 | CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |
 | CI | Authenticated Docker Hub pre-pull of every `FROM` and compose image | `.github/workflows/release.yml`, `.github/workflows/ci.yml` | Docker Hub |

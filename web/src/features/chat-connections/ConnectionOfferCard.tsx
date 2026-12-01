@@ -145,7 +145,6 @@ export const ConnectionOfferCard = ({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
   const [undoable, setUndoable] = useState(() => justConnected(card.source_id))
-  const [acted, setActed] = useState(false)
 
   const liveHref = useRef(card.href ?? '')
   liveHref.current = current.href ?? liveHref.current
@@ -273,7 +272,6 @@ export const ConnectionOfferCard = ({
         <SkeletonBlock label={`Checking ${current.name}`} lines={3} />
       </ChatCard>
     )
-  if (!acted && (undoable || error || (known && current.kind !== 'ready'))) setActed(true)
   const cardView = (
     <ChatCard label={`Connection: ${current.name}`}>
       {current.agent_id ? (
@@ -319,7 +317,7 @@ export const ConnectionOfferCard = ({
       )}
     </ChatCard>
   )
-  if (!known || current.kind !== 'ready' || acted || undoable || error) return cardView
+  if (!known || current.kind !== 'ready') return cardView
   return (
     <ChatFold
       summary={
