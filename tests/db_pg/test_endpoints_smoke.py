@@ -1899,6 +1899,36 @@ class TestMemoryReceivedSmoke:
         assert [r.status_code for r in responses[1:]] == [404] * 3, [r.text for r in responses]
 
 
+class TestBrainScoreSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/admin/brain-score/summary", headers=h),
+            c.get("/api/admin/brain-score/sets", headers=h),
+            c.get("/api/admin/brain-score/definitions?q=rev", headers=h),
+            c.post("/api/admin/brain-score/sets", json={"title": "Smoke"}, headers=h),
+            c.get("/api/admin/brain-score/sets/bss_missing", headers=h),
+            c.delete("/api/admin/brain-score/personas/bsp_missing", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 6, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert [r.status_code for r in responses] == [200, 200, 200, 201, 404, 404], [r.text for r in responses]
+        assert responses[0].json() is None
+        assert responses[1].json() == {"data": [], "has_more": False, "next_cursor": None}
+
+    def test_requires_an_admin(self, seeded_app_both):
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("the Brain Score API answers the typed 501 on DuckDB")
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = [
+            c.get("/api/admin/brain-score/sets", headers=h),
+            c.post("/api/admin/brain-score/sets", json={"title": "A"}, headers=h),
+        ]
+        assert [r.status_code for r in responses] == [403, 403]
+
+
 @pytest.mark.usefixtures("corporate_memory_on")
 class TestMemoryChecksSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):

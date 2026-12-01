@@ -259,6 +259,15 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
+from src.models.brain_score import (
+    BrainScoreAttempt,
+    BrainScoreExpectation,
+    BrainScoreExpectationHistory,
+    BrainScorePersona,
+    BrainScoreQuestion,
+    BrainScoreRun,
+    BrainScoreSet,
+)
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.memory_items import (
@@ -743,6 +752,13 @@ __all__ = [
     "MarketplacePluginHistory",
     "MarketplacePluginVersionEvent",
     "MarketplaceRegistry",
+    "BrainScoreAttempt",
+    "BrainScoreExpectation",
+    "BrainScoreExpectationHistory",
+    "BrainScorePersona",
+    "BrainScoreQuestion",
+    "BrainScoreRun",
+    "BrainScoreSet",
     "MemoryCheck",
     "MemoryCheckAttempt",
     "MemoryCheckEvaluation",

@@ -2445,6 +2445,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
+        BRAIN_SCORE_BUDGET_BOUNDS,
+        BRAIN_SCORE_PARALLEL_BOUNDS,
+        BRAIN_SCORE_TIMEOUT_BOUNDS,
+        BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
@@ -2549,6 +2553,11 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    rules[("brain_score", "default_budget_usd")] = (float, BRAIN_SCORE_BUDGET_BOUNDS[1], BRAIN_SCORE_BUDGET_BOUNDS[2])
+    rules[("brain_score", "parallel_attempts")] = (int, BRAIN_SCORE_PARALLEL_BOUNDS[1], BRAIN_SCORE_PARALLEL_BOUNDS[2])
+    rules[("brain_score", "attempt_timeout_s")] = (int, BRAIN_SCORE_TIMEOUT_BOUNDS[1], BRAIN_SCORE_TIMEOUT_BOUNDS[2])
+    for key in BRAIN_SCORE_WEIGHT_DEFAULTS:
+        rules[("brain_score", "weights", key)] = (float, 0.0, 1.0)
     for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
         rules[("chat_channels", key)] = (int, 1, None)
     for key in ("max_count", "max_chars"):
@@ -5758,6 +5767,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "instance",
+    "brain_score",
     "session_telemetry",
     "data_source",
     "email",
@@ -6229,6 +6239,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "collections": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "brain_score": "live",
     "company_decisions": "live",
     "memory": "live",
     "semantic_layer": "live",
@@ -6515,6 +6526,49 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "brain_score": {
+        "weights": {
+            "kind": "object",
+            "hint": "Points a Brain Score answer earns, by how it was reached. Each between 0 and 1.",
+            "fields": {
+                "trusted": {
+                    "kind": "float",
+                    "default": 1.0,
+                    "hint": "Points for an answer a trusted path gives, as a share of the question's points. Between 0 and 1. Read on every call.",
+                },
+                "sourced": {
+                    "kind": "float",
+                    "default": 0.75,
+                    "hint": "Points for a right answer found by a source the assistant cites but does not trust yet. Between 0 and 1. Read on every call.",
+                },
+                "improvised": {
+                    "kind": "float",
+                    "default": 0.5,
+                    "hint": "Points for a right answer that rests on nothing stored. Between 0 and 1. Read on every call.",
+                },
+                "wrong": {
+                    "kind": "float",
+                    "default": 0.0,
+                    "hint": "Points for a wrong answer. Between 0 and 1. Read on every call.",
+                },
+            },
+        },
+        "default_budget_usd": {
+            "kind": "float",
+            "default": 15.0,
+            "hint": "How many US dollars one Brain Score run may spend by default. Between 0 and 1000. Read on every call.",
+        },
+        "parallel_attempts": {
+            "kind": "int",
+            "default": 2,
+            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+        },
+        "attempt_timeout_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Seconds one Brain Score question may take before it is given up. Between 60 and 3600. Read on every call.",
+        },
+    },
     "session_telemetry": {
         "required_for_groups": {
             "kind": "array",

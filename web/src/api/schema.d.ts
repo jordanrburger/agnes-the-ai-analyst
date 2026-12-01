@@ -1279,6 +1279,310 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/brain-score/attempts/{attempt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_attempt_api_admin_brain_score_attempts__attempt_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/attempts/{attempt_id}/drift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide_drift_api_admin_brain_score_attempts__attempt_id__drift_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["compare_runs_api_admin_brain_score_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["find_definitions_api_admin_brain_score_definitions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["find_people_api_admin_brain_score_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/personas/{persona_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_persona_api_admin_brain_score_personas__persona_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_question_api_admin_brain_score_questions__question_id__delete"];
+        options?: never;
+        head?: never;
+        patch: operations["edit_question_api_admin_brain_score_questions__question_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/brain-score/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_run_api_admin_brain_score_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancel_run_api_admin_brain_score_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_sets_api_admin_brain_score_sets_get"];
+        put?: never;
+        post: operations["create_set_api_admin_brain_score_sets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_set_api_admin_brain_score_sets__set_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["rename_set_api_admin_brain_score_sets__set_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive_set_api_admin_brain_score_sets__set_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_persona_api_admin_brain_score_sets__set_id__personas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pin_set_api_admin_brain_score_sets__set_id__pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_question_api_admin_brain_score_sets__set_id__questions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/questions/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reorder_questions_api_admin_brain_score_sets__set_id__questions_reorder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_runs_api_admin_brain_score_sets__set_id__runs_get"];
+        put?: never;
+        post: operations["start_run_api_admin_brain_score_sets__set_id__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["unarchive_set_api_admin_brain_score_sets__set_id__unarchive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_summary_api_admin_brain_score_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/cache-warmup/run": {
         parameters: {
             query?: never;
@@ -33199,6 +33503,305 @@ export interface components {
         BrainPageSuggestionsOut: {
             suggestions: components["schemas"]["BrainPageSuggestionOut"][];
         };
+        BrainScoreAttemptOut: {
+            answer?: string | null;
+            answer_grade: string | null;
+            content_hidden?: boolean | null;
+            cost_usd: number | null;
+            diagnosis?: components["schemas"]["BrainScoreDiagnosisOut"] | null;
+            drift?: {
+                [key: string]: unknown;
+            } | null;
+            drift_decided_at: string | null;
+            drift_decided_by: string | null;
+            drift_state: ("open" | "confirmed" | "rejected") | null;
+            error: string | null;
+            expectation_version: number | null;
+            expected_text?: string | null;
+            finished_at: string | null;
+            id: string;
+            leak: boolean;
+            leaked?: string[] | null;
+            original_answer_grade: string | null;
+            path_grade: string | null;
+            persona_id: string;
+            points: number | null;
+            question_id: string;
+            repeat_index: number;
+            review_proposal_id: string | null;
+            run_id: string;
+            started_at: string | null;
+            status: string;
+            steps: number | null;
+            tools?: {
+                [key: string]: unknown;
+            }[] | null;
+            transcript?: {
+                [key: string]: unknown;
+            }[] | null;
+        };
+        BrainScoreAttentionOut: {
+            leaks: number;
+            open_drifts: number;
+        };
+        BrainScoreBlockedPersonaOut: {
+            code: "may_not_view" | "agent_narrowed" | "persona_inactive";
+            label: string;
+            persona_id: string;
+            reason: string;
+        };
+        BrainScoreBreakdownOut: {
+            access: number[];
+            change: number | null;
+            comparable_to: string | null;
+            complete: boolean;
+            cost_per_answer_usd: number | null;
+            cost_usd: number;
+            coverage: number[];
+            fixes: string[][];
+            leaks: number;
+            median_steps: number | null;
+            regressions: string[][];
+            right: number[];
+            score: number | null;
+            trusted: number[];
+        };
+        BrainScoreCompareChangeOut: {
+            content_hidden?: boolean | null;
+            from: string;
+            from_answer?: string | null;
+            persona_id: string;
+            question_id: string;
+            to: string;
+            to_answer?: string | null;
+        };
+        BrainScoreCompareOut: {
+            against: components["schemas"]["BrainScoreRunOut"] | null;
+            changes: components["schemas"]["BrainScoreCompareChangeOut"][];
+            comparable: boolean;
+            run: components["schemas"]["BrainScoreRunOut"];
+        };
+        BrainScoreCostOut: {
+            budget_usd: number;
+            last_run_usd: number | null;
+            month_usd: number | null;
+            next_answers: number | null;
+            next_estimate_usd: number | null;
+            per_answer_usd: number | null;
+        };
+        BrainScoreCoverageOut: {
+            done: number;
+            planned: number;
+        };
+        BrainScoreDefinitionListOut: {
+            data: components["schemas"]["BrainScoreDefinitionOut"][];
+            has_more: boolean;
+            next_cursor: string | null;
+        };
+        BrainScoreDefinitionOut: {
+            id: string;
+            kind: "certified_query" | "metric";
+            name: string;
+        };
+        BrainScoreDiagnosisOut: {
+            confidence: string;
+            explanation: string;
+            gap_kind: string;
+            suggested_fix: string;
+        };
+        BrainScoreDriftDecisionIn: {
+            action: "confirm" | "reject";
+            expectation_version: number;
+        };
+        BrainScoreDriftDecisionOut: {
+            answer_grade: string | null;
+            attempt_id: string;
+            drift_state: "open" | "confirmed" | "rejected";
+        };
+        BrainScoreExpectationOut: {
+            checks_summary?: string | null;
+            content_hidden?: boolean | null;
+            expected_text?: string | null;
+            persona_id: string;
+            version: number;
+        };
+        BrainScoreGridCellOut: {
+            attempt_id: string | null;
+            change: ("worse" | "better") | null;
+            grade: string | null;
+            leak: boolean;
+            path: string | null;
+            persona_id: string;
+            question_id: string;
+            status: "waiting" | "running" | "done" | "error" | "skipped";
+        };
+        BrainScorePeopleListOut: {
+            data: components["schemas"]["BrainScorePersonOut"][];
+            has_more: boolean;
+            next_cursor: string | null;
+        };
+        BrainScorePersonOut: {
+            email: string | null;
+            name: string | null;
+            user_id: string;
+        };
+        BrainScorePersonaIn: {
+            label?: string | null;
+            user_id: string;
+        };
+        BrainScorePersonaOut: {
+            id: string;
+            label: string | null;
+            may_view: boolean;
+            reach_note: string | null;
+            run_blocked_reason: string | null;
+            user_id: string;
+        };
+        BrainScoreQuestionCreateIn: {
+            expected_text?: string | null;
+            per_persona?: {
+                [key: string]: string;
+            };
+            persona_ids: string[];
+            question: string;
+            repeats: number;
+            trusted_path?: components["schemas"]["BrainScoreTrustedPathIn"] | null;
+        };
+        BrainScoreQuestionEditIn: {
+            expected_text?: string | null;
+            per_persona?: {
+                [key: string]: string;
+            };
+            persona_ids: string[];
+            question: string;
+            repeats?: number | null;
+            trusted_path?: components["schemas"]["BrainScoreTrustedPathIn"] | null;
+            versions?: {
+                [key: string]: number;
+            };
+        };
+        BrainScoreQuestionOut: {
+            expectations: components["schemas"]["BrainScoreExpectationOut"][];
+            id: string;
+            position: number;
+            question: string;
+            repeats: number;
+            trusted_path: components["schemas"]["BrainScoreTrustedPathOut"] | null;
+        };
+        BrainScoreReorderIn: {
+            ids: string[];
+        };
+        BrainScoreRunCancelOut: {
+            cancelled: boolean;
+            run_id: string;
+            status: string;
+        };
+        BrainScoreRunDetailOut: {
+            breakdown: components["schemas"]["BrainScoreBreakdownOut"] | null;
+            grid: components["schemas"]["BrainScoreGridCellOut"][];
+            run: components["schemas"]["BrainScoreRunOut"];
+        };
+        BrainScoreRunListOut: {
+            data: components["schemas"]["BrainScoreRunOut"][];
+            has_more: boolean;
+            next_cursor: string | null;
+        };
+        BrainScoreRunOut: {
+            budget_usd: number | null;
+            change: number | null;
+            complete: boolean;
+            cost_usd: number | null;
+            coverage: components["schemas"]["BrainScoreCoverageOut"];
+            estimate_usd: number | null;
+            finished_at: string | null;
+            id: string;
+            leaks: number;
+            open_drifts: number;
+            score: number | null;
+            set_id: string;
+            started_at: string | null;
+            started_by: string;
+            started_by_name: string | null;
+            status: string;
+            stop_reason: string | null;
+        };
+        BrainScoreRunPlanOut: {
+            answers: number;
+            blocked_personas: components["schemas"]["BrainScoreBlockedPersonaOut"][];
+            budget_usd: number;
+            estimate_usd: number;
+            people: number;
+            per_answer_usd: number;
+            questions: number;
+        };
+        BrainScoreRunStartedOut: {
+            deduped: boolean;
+            job_id: string;
+            run_id: string;
+        };
+        BrainScoreSetAttentionOut: {
+            incomplete: boolean;
+            leaks: number;
+            open_drifts: number;
+        };
+        BrainScoreSetCreateIn: {
+            title: string;
+        };
+        BrainScoreSetDetailOut: {
+            cost: components["schemas"]["BrainScoreCostOut"];
+            personas: components["schemas"]["BrainScorePersonaOut"][];
+            questions: components["schemas"]["BrainScoreQuestionOut"][];
+            runs: components["schemas"]["BrainScoreRunOut"][];
+            set: components["schemas"]["BrainScoreSetOut"];
+        };
+        BrainScoreSetListOut: {
+            data: components["schemas"]["BrainScoreSetRowOut"][];
+            has_more: boolean;
+            next_cursor: string | null;
+        };
+        BrainScoreSetOut: {
+            archived_at: string | null;
+            created_at: string;
+            created_by: string;
+            id: string;
+            pinned: boolean;
+            title: string;
+            updated_at: string;
+        };
+        BrainScoreSetRenameIn: {
+            title?: string | null;
+        };
+        BrainScoreSetRowOut: {
+            access: number[] | null;
+            archived_at: string | null;
+            change: number | null;
+            complete: boolean;
+            id: string;
+            last_run_at: string | null;
+            last_run_cost_usd: number | null;
+            needs_attention: components["schemas"]["BrainScoreSetAttentionOut"];
+            persona_count: number;
+            pinned: boolean;
+            question_count: number;
+            score: number | null;
+            title: string;
+        };
+        BrainScoreSummaryOut: {
+            change: number | null;
+            needs_attention: components["schemas"]["BrainScoreAttentionOut"];
+            score: number | null;
+            set_id: string;
+            title: string;
+        };
+        BrainScoreTrustedPathIn: {
+            id: string;
+            kind: "certified_query" | "metric";
+        };
+        BrainScoreTrustedPathOut: {
+            id: string;
+            kind: "certified_query" | "metric";
+            name: string;
+        };
         BrainSentenceOut: {
             id: string;
             text: string;
@@ -48901,6 +49504,12 @@ export interface components {
             expected_activation_id?: string | null;
             idempotency_key?: string | null;
         };
+        RunStartBody: {
+            budget_usd?: number | null;
+            confirm: boolean;
+            idempotency_key?: string | null;
+            persona_ids?: string[] | null;
+        };
         RunTranscriptMessageOut: {
             created_at?: string | null;
             id: string;
@@ -60281,6 +60890,1029 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BigQueryTestConnectionResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_attempt_api_admin_brain_score_attempts__attempt_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreAttemptOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_drift_api_admin_brain_score_attempts__attempt_id__drift_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreDriftDecisionIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreDriftDecisionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_runs_api_admin_brain_score_compare_get: {
+        parameters: {
+            query: {
+                run: string;
+                against?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreCompareOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    find_definitions_api_admin_brain_score_definitions_get: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreDefinitionListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    find_people_api_admin_brain_score_people_get: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScorePeopleListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_persona_api_admin_brain_score_personas__persona_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                persona_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_question_api_admin_brain_score_questions__question_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_question_api_admin_brain_score_questions__question_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreQuestionEditIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreQuestionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_admin_brain_score_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreRunDetailOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_run_api_admin_brain_score_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreRunCancelOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sets_api_admin_brain_score_sets_get: {
+        parameters: {
+            query?: {
+                archived?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSetListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_set_api_admin_brain_score_sets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreSetCreateIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_set_api_admin_brain_score_sets__set_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSetDetailOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_set_api_admin_brain_score_sets__set_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreSetRenameIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_set_api_admin_brain_score_sets__set_id__archive_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_persona_api_admin_brain_score_sets__set_id__personas_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScorePersonaIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScorePersonaOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pin_set_api_admin_brain_score_sets__set_id__pin_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_question_api_admin_brain_score_sets__set_id__questions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreQuestionCreateIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreQuestionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reorder_questions_api_admin_brain_score_sets__set_id__questions_reorder_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreReorderIn"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_admin_brain_score_sets__set_id__runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreRunListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_run_api_admin_brain_score_sets__set_id__runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunStartBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreRunPlanOut"] | components["schemas"]["BrainScoreRunStartedOut"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreRunStartedOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unarchive_set_api_admin_brain_score_sets__set_id__unarchive_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_summary_api_admin_brain_score_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreSummaryOut"] | null;
                 };
             };
             401: {

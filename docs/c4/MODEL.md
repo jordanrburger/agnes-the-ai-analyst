@@ -1110,6 +1110,15 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 - Used by:
   - ← `apiMcp` MCP server — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
 
+##### Brain Score API — `apiBrainScore`
+
+*Component · FastAPI*
+
+/api/admin/brain-score: admin authoring of Brain Score sets, their questions with the Expected answer per Persona, and the Personas they run as, behind the brain_score switch. Every route is admin-only and Postgres-only; an Expected answer is shown only to admins who may view as that Persona.
+
+- Uses:
+  - → `appState` App state — Brain Score sets, questions, Expected answers and Personas [SQL]
+
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
 *Component · FastAPI*
@@ -3801,6 +3810,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiDirectory` Directory API — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
   - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
+  - ← `apiBrainScore` Brain Score API — Brain Score sets, questions, Expected answers and Personas [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]

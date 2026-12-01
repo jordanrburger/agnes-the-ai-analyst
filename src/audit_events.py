@@ -6520,6 +6520,96 @@ CATALOG: dict[str, AuditEvent] = {
         "admin allowed to view as that person, the person is gone or deactivated, the attempt's conversation "
         "is closed, or the credential no longer matches the attempt it was issued for.",
     ),
+    "brain_score_set.create": AuditEvent(
+        "brain_score_set.create",
+        "mutation",
+        "An admin created a Brain Score set.",
+    ),
+    "brain_score_set.update": AuditEvent(
+        "brain_score_set.update",
+        "mutation",
+        "An admin renamed a Brain Score set.",
+    ),
+    "brain_score_set.archive": AuditEvent(
+        "brain_score_set.archive",
+        "mutation",
+        "An admin archived a Brain Score set.",
+    ),
+    "brain_score_set.unarchive": AuditEvent(
+        "brain_score_set.unarchive",
+        "mutation",
+        "An admin brought an archived Brain Score set back.",
+    ),
+    "brain_score_set.pin": AuditEvent(
+        "brain_score_set.pin",
+        "mutation",
+        "An admin pinned a Brain Score set, so the Brain menu shows its score.",
+    ),
+    "brain_score_set.read": AuditEvent(
+        "brain_score_set.read",
+        "read",
+        "An admin read a Brain Score set with the expected answers they may see.",
+    ),
+    "brain_score_question.create": AuditEvent(
+        "brain_score_question.create",
+        "mutation",
+        "An admin added a question with its expected answers to a Brain Score set.",
+    ),
+    "brain_score_question.update": AuditEvent(
+        "brain_score_question.update",
+        "mutation",
+        "An admin changed a Brain Score question or its expected answers.",
+    ),
+    "brain_score_question.archive": AuditEvent(
+        "brain_score_question.archive",
+        "mutation",
+        "An admin removed a question from a Brain Score set.",
+    ),
+    "brain_score_question.reorder": AuditEvent(
+        "brain_score_question.reorder",
+        "mutation",
+        "An admin put the questions of a Brain Score set in a new order.",
+    ),
+    "brain_score_persona.add": AuditEvent(
+        "brain_score_persona.add",
+        "mutation",
+        "An admin added a person whose access Brain Score runs use to a set.",
+    ),
+    "brain_score_persona.remove": AuditEvent(
+        "brain_score_persona.remove",
+        "mutation",
+        "An admin removed a persona from a Brain Score set.",
+    ),
+    "brain_score.run.start": AuditEvent(
+        "brain_score.run.start",
+        "mutation",
+        "An admin priced a Brain Score run, or confirmed it as a paid run.",
+    ),
+    "brain_score.run.cancel": AuditEvent(
+        "brain_score.run.cancel",
+        "mutation",
+        "An admin cancelled a Brain Score run.",
+    ),
+    "brain_score.run.read": AuditEvent(
+        "brain_score.run.read",
+        "read",
+        "An admin read a finished Brain Score run and its grid.",
+    ),
+    "brain_score.attempt.read": AuditEvent(
+        "brain_score.attempt.read",
+        "read",
+        "An admin read one Brain Score answer, with its content when allowed to view as that person.",
+    ),
+    "brain_score.run.compare": AuditEvent(
+        "brain_score.run.compare",
+        "read",
+        "An admin compared two Brain Score runs.",
+    ),
+    "brain_score.drift.decide": AuditEvent(
+        "brain_score.drift.decide",
+        "mutation",
+        "An admin confirmed or rejected a changed Brain Score answer.",
+    ),
 }
 
 

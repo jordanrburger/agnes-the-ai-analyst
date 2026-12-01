@@ -15,6 +15,7 @@ from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.query_inputs import InputRelation, input_refusal
 from src.rbac import get_accessible_tables, table_not_in_stack_message
 from src.repositories import (
     certified_queries_repo,
@@ -25,13 +26,11 @@ from src.repositories import (
 )
 from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
 from src.semantic import certified_query as binder
-from src.semantic import certified_query_inputs as query_inputs
 from src.semantic import certified_query_checks as checks
+from src.semantic import certified_query_inputs as query_inputs
 from src.semantic import certified_result as results
-from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.semantic.certified_query import CertifiedQueryError
-from src.query_inputs import InputRelation
-from src.query_inputs import input_refusal
+from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 
 logger = logging.getLogger(__name__)
 
@@ -619,6 +618,31 @@ def _encode_cursor(query: dict[str, Any]) -> str:
     return base64.urlsafe_b64encode(raw.encode()).decode()
 
 
+def readable_certified_queries(
+    user: Any,
+    conn: duckdb.DuckDBPyConnection | None,
+    *,
+    q: str | None,
+    state: str,
+    after: tuple[datetime, str] | None = None,
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    reach = _Reach(user, conn)
+    repo = certified_queries_repo()
+    rows = sorted(repo.list_active(), key=lambda row: (row["created_at"], row["id"]))
+    if after is not None:
+        rows = [row for row in rows if (row["created_at"], row["id"]) > after]
+    rows = [row for row in rows if reach.readable(row["sql"], query_inputs.names(row.get("inputs")))]
+    needle = (q or "").strip().casefold()
+    if needle:
+        rows = [row for row in rows if needle in _search_text(row)]
+    certs = repo.newest_active_certifications([row["id"] for row in rows])
+    people = _people(rows, certs)
+    pairs = [(row, _summary(row, certs.get(row["id"]), people, user)) for row in rows]
+    if state != "all":
+        pairs = [(row, s) for row, s in pairs if s["certification"]["state"] == state]
+    return pairs
+
+
 def _decode_cursor(cursor: str) -> tuple[datetime, str]:
     try:
         stamp, query_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|", 1)
@@ -646,27 +670,14 @@ def list_certified_queries(
     Metadata only: the SQL and the reference result are on the detail route.
     Pages follow `next_cursor` while `has_more` is true.
     """
-    reach = _Reach(user, conn)
-    repo = certified_queries_repo()
     after = _decode_cursor(cursor) if cursor else None
-    rows = sorted(repo.list_active(), key=lambda q: (q["created_at"], q["id"]))
-    if after is not None:
-        rows = [q for q in rows if (q["created_at"], q["id"]) > after]
-    rows = [q for q in rows if reach.readable(q["sql"], query_inputs.names(q.get("inputs")))]
+    pairs = readable_certified_queries(user, conn, q=q, state=state, after=after)
     if owner == "mine":
-        rows = [row for row in rows if isinstance(user, dict) and row.get("owner_user_id") == user.get("id")]
+        pairs = [(row, s) for row, s in pairs if isinstance(user, dict) and row.get("owner_user_id") == user.get("id")]
     if metric_id:
         coupled = metric_reference_links_repo().get(metric_id)
         coupled_id = coupled["certified_query_id"] if coupled else None
-        rows = [row for row in rows if row.get("metric_id") == metric_id or row["id"] == coupled_id]
-    needle = (q or "").strip().casefold()
-    if needle:
-        rows = [row for row in rows if needle in _search_text(row)]
-    certs = repo.newest_active_certifications([q["id"] for q in rows])
-    people = _people(rows, certs)
-    pairs = [(q, _summary(q, certs.get(q["id"]), people, user)) for q in rows]
-    if state != "all":
-        pairs = [(q, s) for q, s in pairs if s["certification"]["state"] == state]
+        pairs = [(row, s) for row, s in pairs if row.get("metric_id") == metric_id or row["id"] == coupled_id]
     page = pairs[:limit]
     has_more = len(pairs) > limit
     last = page[-1][0] if page else None

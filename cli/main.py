@@ -114,6 +114,7 @@ from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
 from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
+from cli.commands.brain_score import brain_score_app
 from cli.commands.catalog import catalog_app
 from cli.commands.certification_request import certification_request_app
 from cli.commands.report import report_app
@@ -647,6 +648,7 @@ app.add_typer(directory_app, name="directory", rich_help_panel=_PANEL_SEMANTICS_
 app.add_typer(help_records_app, name="help-records", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(capabilities_app, name="capabilities", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(brain_score_app, name="brain-score", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
