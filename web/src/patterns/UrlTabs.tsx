@@ -18,7 +18,6 @@ export interface UrlTabsProps {
   rememberKey?: string
   keepMounted?: boolean
   resetParams?: string[]
-  aside?: ReactNode
 }
 
 function readRemembered(key: string | undefined): string | null {
@@ -64,7 +63,6 @@ export function UrlTabs({
   rememberKey,
   keepMounted = false,
   resetParams = [],
-  aside,
 }: UrlTabsProps) {
   const router = useRouter()
   const location = useRouterState({ select: (state) => state.location })
@@ -108,7 +106,7 @@ export function UrlTabs({
   }
 
   if (tabs.length === 0) return null
-  const strip = (
+  return (
     <Tabs
       aria-label={label}
       triggers={tabs.map((tab) => ({ value: tab.id, title: tab.title }))}
@@ -128,12 +126,5 @@ export function UrlTabs({
         </TabsContent>
       ))}
     </Tabs>
-  )
-  if (aside === undefined) return strip
-  return (
-    <div className="url-tabs" data-aside="">
-      <div className="url-tabs__aside">{aside}</div>
-      {strip}
-    </div>
   )
 }

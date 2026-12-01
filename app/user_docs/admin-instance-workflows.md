@@ -126,7 +126,7 @@ name under **Started by**, linked to its run, for readers who may open that
 run; anyone else sees "A workflow". The next scheduled run of a job is in
 your own time and says so; the schedule itself is in UTC.
 
-A service workflow's page has no **Waiting for you** tab and no **Consents**
+A service workflow's page has no note about what waits for you and no **Consents**
 under Settings: it has no steps for a person, nothing waits for an approval,
 and it runs as {{ brand }}, so nobody lends it a connection.
 

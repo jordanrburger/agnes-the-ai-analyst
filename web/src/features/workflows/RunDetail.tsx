@@ -3,7 +3,7 @@ import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RUN_STEPS_ANCHOR, RunStatus } from './RunStrip'
+import { RUN_STEPS_ANCHOR, RunStatus, type RunPicker } from './RunStrip'
 import { useNow } from './useNow'
 import type { ApiClient } from '../../api/client'
 import {
@@ -621,6 +621,7 @@ export function RunDetail({
   embedded = false,
   renderDiagram,
   onShowVersion,
+  picker,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -633,6 +634,7 @@ export function RunDetail({
   embedded?: boolean
   renderDiagram?: (definition: Definition, version: number) => ReactNode
   onShowVersion?: (version: number) => void
+  picker?: RunPicker
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -1074,6 +1076,7 @@ export function RunDetail({
             designVersion={show.active_version ?? show.versions[0]?.version_number ?? undefined}
             onShowVersion={onShowVersion}
             onReadAsText={readAsText}
+            picker={picker}
           />
           {runNotes}
         </>

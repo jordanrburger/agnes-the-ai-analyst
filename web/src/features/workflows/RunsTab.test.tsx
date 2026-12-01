@@ -23,7 +23,8 @@ vi.mock('./keys', async (importOriginal) => ({
 
 stubFetch()
 
-const RUNS = `/workflows/${WF_ID}?tab=runs`
+const RUNS = `/workflows/${WF_ID}?tab=runs&all=1`
+const RUN_LINK = (runId: string) => `/workflows/${WF_ID}?tab=runs&run=${runId}`
 const RUNS_PATH = `/api/workflows/${WF_ID}/runs`
 const EDITOR = { id: 'u-editor', email: 'editor@example.com' }
 
@@ -36,12 +37,12 @@ const openRun = async (name: RegExp) => {
   fireEvent.click(within(list).getAllByRole('button', { name })[0]!)
   const router = harness.latestRouter!
   await waitFor(() => expect((router.state.location.search as { run?: string }).run).toBeTruthy())
-  expect(router.state.location.search).toMatchObject({ tab: 'diagram' })
+  expect(router.state.location.search).toMatchObject({ tab: 'runs' })
   await screen.findByText('Read the run as text')
   await openSteps()
 }
 const backToRuns = async () => {
-  await userEvent.click(screen.getByRole('tab', { name: 'Runs' }))
+  await userEvent.click(screen.getByRole('link', { name: 'All runs' }))
   return runList()
 }
 const openMenu = async () => {
@@ -172,7 +173,7 @@ describe('Workflow runs', () => {
     fireEvent.click(within(list).getByRole('button', { name: /^(?!More for).*Test/ }))
     await waitFor(() =>
       expect(harness.latestRouter!.state.location.search).toMatchObject({
-        tab: 'diagram',
+        tab: 'runs',
         run: RUN_TEST.id,
       }),
     )
@@ -360,11 +361,24 @@ describe('Workflow runs', () => {
     expect(screen.queryByRole('button', { name: 'Carry on, it was sent' })).toBeNull()
   })
 
-  it('opens the run named in an old Runs link on the diagram, and the Runs tab lists the runs', async () => {
-    renderAt(`${RUNS}&run=${RUN_TEST.id}`)
+  it('opens the run that waits for you from the note, and drops the note on that run', async () => {
+    const { unmount } = renderAt(`/workflows/${WF_ID}?tab=diagram`)
+    await screen.findByText('1 approval or task waits for you')
+    expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute(
+      'href',
+      RUN_LINK(RUN_LIVE.id),
+    )
+    unmount()
+    renderAt(RUN_LINK(RUN_LIVE.id))
+    await screen.findByText('Read the run as text')
+    expect(screen.queryByText('1 approval or task waits for you')).toBeNull()
+  })
+
+  it('opens a run from its link, and All runs lists the runs', async () => {
+    renderAt(RUN_LINK(RUN_TEST.id))
     await screen.findByText('Read the run as text')
     expect(harness.latestRouter!.state.location.search).toMatchObject({
-      tab: 'diagram',
+      tab: 'runs',
       run: RUN_TEST.id,
     })
     await backToRuns()
@@ -418,7 +432,7 @@ describe('Workflow runs', () => {
     expect(await bodyOf('POST', `/api/workflows/${WF_ID}/test-runs`)).toEqual({})
     await waitFor(() =>
       expect(harness.latestRouter!.state.location.search).toMatchObject({
-        tab: 'diagram',
+        tab: 'runs',
         run: RUN_TEST.id,
       }),
     )
@@ -468,7 +482,7 @@ describe('Workflow runs', () => {
   })
 
   it('offers no replay when the address names a nested run and the detail shows its root', async () => {
-    renderAt(`${RUNS}&run=run-child`, {
+    renderAt(RUN_LINK('run-child'), {
       'GET /api/workflow-runs/run-child': () => json(RUN_TEST_DETAIL),
     })
     await openSteps()
@@ -517,7 +531,7 @@ describe('Workflow runs', () => {
   })
 
   it('does not open a run of another workflow under this workflow', async () => {
-    renderAt(`${RUNS}&run=run-foreign`, {
+    renderAt(RUN_LINK('run-foreign'), {
       'GET /api/workflow-runs/run-foreign': () =>
         json({
           ...RUN_TEST_DETAIL,
@@ -610,11 +624,10 @@ describe('Workflow runs', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2 * RUNS_PAGE))
     newest = [{ ...RUN_TEST, id: `run-${3 * RUNS_PAGE}` }, ...newest.slice(0, RUNS_PAGE - 1)]
-    await act(() =>
-      harness.latestRouter!.navigate({ href: `/workflows/${WF_ID}?tab=diagram&run=run-1` }),
-    )
-    expect(await screen.findByRole('radio', { name: /^Run/ })).toBeChecked()
-    const refreshed = await backToRuns()
+    await act(() => harness.latestRouter!.navigate({ href: RUN_LINK('run-1') }))
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Runs' })).toBeNull())
+    await act(() => harness.latestRouter!.navigate({ href: RUNS }))
+    const refreshed = await runList()
     await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(RUNS_PAGE))
     expect(screen.getByRole('button', { name: 'Load older runs' })).toBeInTheDocument()
   })

@@ -289,7 +289,7 @@ describe('Workflow detail', () => {
     expect(screen.queryByRole('button', { name: 'Edit the newest version' })).toBeNull()
   })
 
-  it('opens a workflow on its running run, and Design shows the newest version to change', async () => {
+  it('opens a workflow on its running run in Runs, and Design shows the newest version to change', async () => {
     const runHandlers = {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: () =>
@@ -305,18 +305,18 @@ describe('Workflow detail', () => {
     }
     const rendered = renderAt(PAGE, runHandlers)
     await waitFor(() =>
-      expect(rendered.router.state.location.search).toMatchObject({ run: 'run-new' }),
+      expect(rendered.router.state.location.search).toMatchObject({ tab: 'runs', run: 'run-new' }),
     )
-    expect(await screen.findByRole('radio', { name: /^Run/ })).toBeChecked()
-    expect(screen.getByText('Read the run as text')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: 'Design' }))
+    expect(await screen.findByText('Read the run as text')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(screen.getByRole('tab', { name: 'Design' }))
     await waitFor(() => expect(rendered.router.state.location.search).toEqual({ tab: 'diagram' }))
     expect(await screen.findByTestId('diagram')).toHaveAttribute('data-editable', 'yes')
     expect(screen.queryByText('Read the run as text')).toBeNull()
   })
 
-  it('opens an old Runs link to a run on the Diagram tab, in the run', async () => {
-    const rendered = renderAt(`${PAGE}?tab=runs&run=run-new`, {
+  it('opens an old Diagram link to a run in Runs, and All runs lists the runs', async () => {
+    const rendered = renderAt(`${PAGE}?tab=diagram&run=run-new`, {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: () =>
         json({ data: [{ ...RUN_LIVE, id: 'run-new', definition_version: 2 }] }),
@@ -330,16 +330,15 @@ describe('Workflow detail', () => {
     })
     await waitFor(() =>
       expect(rendered.router.state.location.search).toMatchObject({
-        tab: 'diagram',
+        tab: 'runs',
         run: 'run-new',
       }),
     )
-    expect(await screen.findByRole('radio', { name: /^Run/ })).toBeChecked()
     expect(await screen.findByRole('button', { name: 'Stop run' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('tab', { name: 'Runs' }))
+    await userEvent.click(screen.getByRole('link', { name: 'All runs' }))
     await screen.findByRole('list', { name: 'Runs' })
-    expect(rendered.router.state.location.search).toMatchObject({ tab: 'runs', run: 'run-new' })
-    expect(screen.getByRole('radio', { name: /^Run/ })).toBeChecked()
+    expect(rendered.router.state.location.search).toMatchObject({ tab: 'runs', all: '1' })
+    expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull()
   })
 
   it('checks the shown version, and asks the connections only on request', async () => {

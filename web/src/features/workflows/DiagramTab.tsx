@@ -16,8 +16,9 @@ import { HeldHint } from './HeldHint'
 import { useServiceAppNames } from './ServiceJobPicker'
 import { NO_RUN, RunOverlayDiagram } from './RunOverlay'
 import { RunDetail } from './RunDetail'
+import type { RunPicker } from './RunStrip'
 import { CollectionName } from './StepFacts'
-import { workflowRunHref } from './paths'
+import { workflowPage, workflowRunHref, workflowRunsHref } from './paths'
 import { toast } from '../../patterns/toast'
 import { summarizeSteps, workflowState, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
@@ -54,7 +55,8 @@ export function DiagramTab({
   onActivate,
   blockedReason,
   canStartRuns = false,
-  onDirtyChange,
+  runId,
+  runPicker,
 }: {
   show: WorkflowShow
   api: ApiClient
@@ -64,7 +66,8 @@ export function DiagramTab({
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
   canStartRuns?: boolean
-  onDirtyChange?: (dirty: boolean) => void
+  runId?: string | null
+  runPicker?: RunPicker
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -126,7 +129,7 @@ export function DiagramTab({
     () => (version && definition ? { version: version.version_number, definition } : null),
     [version, definition],
   )
-  const runParam = typeof search.run === 'string' && search.run !== '' ? search.run : null
+  const runParam = runId ?? null
   const stepParam = typeof search.step === 'string' && search.step !== '' ? search.step : null
   const fromUrl = runParam !== null
   const [chosenRun, setChosenRun] = useState<string | null>(null)
@@ -151,15 +154,18 @@ export function DiagramTab({
   }
   const designerView = useDesignerView()
   const [clearedStep, setClearedStep] = useState<string | null>(null)
+  const inRuns = runId != null
+  const toDesign = useCallback(
+    (extra: Record<string, string> = {}) => {
+      const query = new URLSearchParams({ tab: 'diagram', ...extra }).toString()
+      void router.navigate({ href: `${workflowPage(id, show.instance)}?${query}` })
+    },
+    [router, id, show.instance],
+  )
   const showDraft = useCallback(() => {
     setChosenRun(NO_RUN)
-    const { pathname, searchStr } = router.state.location
-    const params = new URLSearchParams(searchStr)
-    if (!params.has('run')) return
-    params.delete('run')
-    const rest = params.toString()
-    void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
-  }, [router])
+    if (inRuns) toDesign()
+  }, [inRuns, toDesign])
   const [designerSave, setDesignerSave] = useState<number | null>(null)
   const refreshSaved = useCallback(
     (version: number | null) => {
@@ -208,8 +214,6 @@ export function DiagramTab({
   })
   const dirty = surface.dirty
   useEffect(() => setHeld(dirty), [dirty])
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
-  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
   const focusStep = surface.focusStep
   useEffect(() => {
     if (clearedStep !== null && focusStep?.name !== clearedStep) setClearedStep(null)
@@ -267,20 +271,20 @@ export function DiagramTab({
   )
   const leaveRun = useCallback(() => {
     toast.error('That run belongs to another workflow. Open it from that workflow.')
-    showDraft()
-  }, [showDraft])
+    void router.navigate({ href: workflowRunsHref(id, show.instance), replace: true })
+  }, [router, id, show.instance])
   const changeStep = useMemo(
     () =>
       mayEdit && onHead && !narrow
         ? {
             has: (key: string) => steps.some((step) => step.name === key),
             open: (key: string) => {
-              showDraft()
-              selectStep(key)
+              if (inRuns) toDesign({ step: key })
+              else selectStep(key)
             },
           }
         : undefined,
-    [mayEdit, onHead, narrow, steps, showDraft, selectStep],
+    [mayEdit, onHead, narrow, steps, inRuns, toDesign, selectStep],
   )
   if (yamlStart) {
     return (
@@ -400,7 +404,8 @@ export function DiagramTab({
         onBack={showDraft}
         onOpen={openRunPage}
         onForeign={leaveRun}
-        onShowVersion={(next) => choose(next, true)}
+        onShowVersion={(next) => toDesign({ version: String(next) })}
+        picker={runPicker}
         embedded
         renderDiagram={() =>
           editFrame(

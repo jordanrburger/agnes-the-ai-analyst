@@ -1,11 +1,11 @@
 import { Button } from '@keboola/design'
+import { ArrowLeftIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext, useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from '../../patterns/toast'
 import { workflowError } from './errors'
 import { STOP_RUN_BODY } from './RunDetail'
-import { RunSwitch, type RunMode } from './RunStrip'
 import { openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
 import {
@@ -17,7 +17,13 @@ import {
   withoutDesigner,
 } from './designer'
 import { SERVICE_WORKFLOW, ServiceIcon } from './ServiceWorkflows'
-import { SERVICE_WORKFLOWS_PAGE, workflowPage, workflowRunHref, workflowRunsHref } from './paths'
+import {
+  SERVICE_WORKFLOWS_PAGE,
+  workflowPage,
+  workflowRunHref,
+  workflowRunsHref,
+  workflowVersionsHref,
+} from './paths'
 import { grantProblem } from './instanceJob'
 import { fixHref, positiveInteger, readinessHref } from './readiness'
 import { ALL_OF, RUN_KEY, RUNS_KEY, SHOW_KEY } from './keys'
@@ -27,8 +33,6 @@ import { useRuns, useShowFollowsRuns } from './useRuns'
 import { useRunNow } from './useRunNow'
 import { startCheckProblem, useStartForm } from './useStartForm'
 import { workflowsApi } from './api'
-import { ApprovalsTab } from './ApprovalsTab'
-import { TasksSection } from './TasksSection'
 import { DefinitionTab } from './DefinitionTab'
 import { DiagramTab } from './DiagramTab'
 import { WorkflowDesigner, type DesignerRequest } from './WorkflowDesigner'
@@ -123,26 +127,31 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const editedCopy = useWorkingCopyChanged(id)
   const deputyView = show?.deputy_view === true
   const runs = runsPage.data?.rows
+  const onTab = params.get('tab')
   const runParam = params.get('run') || null
-  const runMode = show !== undefined && !deputyView && runParam !== null
-  const stripRunId = runMode ? runParam : (runToShow(id, runs) ?? null)
+  const allRuns = params.get('all') === '1'
+  const onRunsTab = show !== undefined && !deputyView && onTab === 'runs' && !allRuns
+  const shownRunId = onRunsTab ? (runParam ?? runToShow(id, runs) ?? null) : null
   const shownRun = useQuery({
-    queryKey: RUN_KEY(id, runParam ?? ''),
-    queryFn: () => client.run(runParam as string),
-    enabled: runMode,
+    queryKey: RUN_KEY(id, shownRunId ?? ''),
+    queryFn: () => client.run(shownRunId as string),
+    enabled: shownRunId !== null,
     retry: false,
     refetchInterval: (current) => {
       const data = current.state.data as WorkflowRunDetail | undefined
       return data && !data.reduced && isOpen(data.run) ? RUN_POLL_MS : false
     },
   })
-  const shownDetail = runMode && shownRun.data && !shownRun.data.reduced ? shownRun.data : undefined
-  const stripRun = shownDetail?.run ?? runs?.find((run) => run.id === stripRunId)
-  const [designDirty, setDesignDirty] = useState(false)
-  const stripHeldId = useId()
+  const shownDetail =
+    shownRunId !== null &&
+    shownRun.data &&
+    !shownRun.data.reduced &&
+    shownRun.data.run.artifact_id === id
+      ? shownRun.data
+      : undefined
   useEffect(() => {
-    if (runMode && runParam) rememberRun(id, runParam)
-  }, [id, runMode, runParam])
+    if (shownRunId) rememberRun(id, shownRunId)
+  }, [id, shownRunId])
   const goSearch = useCallback(
     (update: (next: URLSearchParams) => void, replace = false) => {
       const { pathname: path, searchStr: current } = router.state.location
@@ -153,23 +162,6 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     },
     [router],
   )
-  const pickMode = (mode: RunMode) => {
-    if (mode === 'design') {
-      goSearch((next) => {
-        next.set('tab', 'diagram')
-        next.delete('run')
-        next.delete('step')
-      })
-      return
-    }
-    const target = runToShow(id, runs) ?? stripRunId
-    if (!target) return
-    goSearch((next) => {
-      next.set('tab', 'diagram')
-      next.set('run', target)
-      next.delete('step')
-    })
-  }
   const arrival = useRef(searchStr)
   const [arrived, setArrived] = useState(false)
   const runsSettled = runsPage.isSuccess || runsPage.isError || show?.can_manage !== true
@@ -180,13 +172,17 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     const landed = new URLSearchParams(arrival.current)
     const tab = landed.get('tab')
     if (landed.get('run')) {
-      if (tab === 'runs') goSearch((next) => next.set('tab', 'diagram'), true)
+      if (tab === null || tab === 'diagram') goSearch((next) => next.set('tab', 'runs'), true)
       return finish()
     }
     if (tab !== null) return finish()
     if (!runsSettled) return
     const open = openRun(runsPage.data?.rows)
-    if (open) goSearch((next) => next.set('run', open.id), true)
+    if (open)
+      goSearch((next) => {
+        next.set('tab', 'runs')
+        next.set('run', open.id)
+      }, true)
     finish()
   }, [arrived, show, searchStr, runsSettled, runsPage.data?.rows, goSearch])
   const deputyRunElsewhere = deputyView && runParam !== null && params.get('tab') !== 'runs'
@@ -197,7 +193,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const stoppable = shownDetail !== undefined && canCancel(shownDetail.run) && !deputyOnly
   const replayable =
     shownDetail !== undefined &&
-    shownDetail.run.id === runParam &&
+    shownDetail.run.id === shownRunId &&
     role === 'owner' &&
     show?.active_version != null &&
     show?.active_activation_id != null &&
@@ -323,6 +319,15 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     rest.set('tab', 'definition')
     void router.navigate({ href: `${pathname}?${rest.toString()}`, replace: true })
   }, [readinessTabRedirect, router])
+  const approvalsTab = tabParam === 'approvals' && show !== undefined && !deputyView
+  const firstWaiting = waiting.runIds[0]
+  useEffect(() => {
+    if (!approvalsTab || !waiting.settled) return
+    goSearch((next) => {
+      next.set('tab', 'runs')
+      if (firstWaiting) next.set('run', firstWaiting)
+    }, true)
+  }, [approvalsTab, waiting.settled, firstWaiting, goSearch])
 
   useEffect(() => {
     if (show)
@@ -478,6 +483,9 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
               ]
             : []),
           ...(designable ? [{ label: 'Ask the designer', onSelect: openDesigner }] : []),
+          ...(deputyView
+            ? []
+            : [{ label: 'Version history', href: workflowVersionsHref(id, show?.instance) }]),
           ...(controls.canRecheck
             ? [{ label: 'Check readiness again', onSelect: controls.recheck }]
             : []),
@@ -599,15 +607,18 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                 }),
               ]
             : []),
-          ...(waiting > 0
+          ...(waiting.count > 0 && !(shownRunId !== null && waiting.runIds.includes(shownRunId))
             ? [
                 {
                   id: 'waiting-for-you',
                   tone: 'warn' as const,
-                  title: waitingTitle(waiting),
+                  title: waitingTitle(waiting.count),
                   action: {
                     label: 'Open',
-                    href: `${workflowPage(id, workflow.instance)}?tab=approvals`,
+                    href:
+                      workflow.can_manage && waiting.runIds[0]
+                        ? workflowRunHref(id, waiting.runIds[0], workflow.instance)
+                        : '/inbox',
                   },
                 },
               ]
@@ -647,128 +658,136 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
               request={designerRequest}
               onRequestTaken={takeDesignerRequest}
             >
-              <UrlTabs
-                label="Workflow"
-                source={{ param: 'tab' }}
-                defaultTab="diagram"
-                resetParams={deputyView ? ['run', 'version'] : ['version']}
-                aside={
-                  !deputyView && (runMode || (runs?.length ?? 0) > 0) && stripRunId !== null ? (
-                    <RunSwitch
-                      mode={runMode ? 'run' : 'design'}
-                      run={stripRun}
-                      runs={runs}
-                      heldId={stripHeldId}
-                      held={designDirty && !runMode}
-                      onPick={pickMode}
-                      runHref={(runId) => workflowRunHref(id, runId, show.instance)}
-                      runsHref={workflowRunsHref(id, show.instance)}
-                    />
-                  ) : null
-                }
-                tabs={
-                  show.deputy_view
-                    ? [
-                        {
-                          id: 'readiness',
-                          title: 'Readiness',
-                          content: <ReadinessTab api={api} show={show} reduced />,
-                        },
-                        {
-                          id: 'runs',
-                          title: 'Runs',
-                          content: (
-                            <RunsTab api={api} show={show} isOwner={false} canStartRuns={false} />
-                          ),
-                        },
-                      ]
-                    : [
-                        {
-                          id: 'diagram',
-                          title: 'Diagram',
-                          content: (
-                            <DiagramTab
-                              show={show}
-                              api={api}
-                              viewerId={bootstrap.user.id ?? undefined}
-                              canEdit={
-                                show.can_manage && (show.instance !== true || viewer.isAdmin)
-                              }
-                              designable={designable}
-                              onActivate={
-                                mayOperate(show, role, 'activate') ? controls.activate : undefined
-                              }
-                              blockedReason={controls.versionBlockedReason}
-                              canStartRuns={mayOperate(show, role, 'test_run')}
-                              onDirtyChange={setDesignDirty}
-                            />
-                          ),
-                        },
-                        {
-                          id: 'runs',
-                          title: 'Runs',
-                          content: (
-                            <RunsTab
-                              api={api}
-                              show={show}
-                              isOwner={role === 'owner'}
-                              canStartRuns={mayOperate(show, role, 'test_run')}
-                            />
-                          ),
-                        },
-                        ...(!show.instance && (waiting > 0 || tabParam === 'approvals')
-                          ? [
-                              {
-                                id: 'approvals',
-                                title:
-                                  waiting > 0 ? `Waiting for you (${waiting})` : 'Waiting for you',
-                                content: (
-                                  <div className="tw:flex tw:flex-col tw:gap-4">
-                                    <TasksSection api={api} show={show} />
-                                    <ApprovalsTab api={api} show={show} />
-                                  </div>
-                                ),
-                              },
-                            ]
-                          : []),
-                        {
-                          id: 'definition',
-                          title: 'Versions',
-                          content: (
-                            <DefinitionTab
-                              api={api}
-                              show={show}
-                              onActivate={
-                                mayOperate(show, role, 'activate') ? controls.activate : undefined
-                              }
-                              blockedReason={controls.versionBlockedReason}
-                              canEdit={
-                                show.can_manage && (show.instance !== true || viewer.isAdmin)
-                              }
-                              readiness={role !== 'none' || show.can_manage}
-                              isOwner={role === 'owner'}
-                              initialVersion={readinessVersion}
-                            />
-                          ),
-                        },
-                        {
-                          id: 'settings',
-                          title: 'Settings',
-                          content: (
-                            <SettingsTab
-                              api={api}
-                              show={show}
-                              role={role}
-                              viewer={viewer}
-                              canEdit={
-                                show.can_manage && (show.instance !== true || viewer.isAdmin)
-                              }
-                            />
-                          ),
-                        },
-                      ]
-                }
-              />
+              {onTab === 'definition' && !deputyView ? (
+                <div className="tw:flex tw:flex-col tw:gap-4">
+                  <div>
+                    <Button
+                      type="button"
+                      variant="invisible"
+                      size="small"
+                      onClick={() =>
+                        void router.navigate({
+                          href: `${workflowPage(id, show.instance)}?tab=diagram`,
+                        })
+                      }
+                    >
+                      <ArrowLeftIcon size={14} aria-hidden />
+                      Back to Design
+                    </Button>
+                  </div>
+                  <DefinitionTab
+                    api={api}
+                    show={show}
+                    onActivate={mayOperate(show, role, 'activate') ? controls.activate : undefined}
+                    blockedReason={controls.versionBlockedReason}
+                    canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
+                    readiness={role !== 'none' || show.can_manage}
+                    isOwner={role === 'owner'}
+                    initialVersion={readinessVersion}
+                  />
+                </div>
+              ) : (
+                <UrlTabs
+                  label="Workflow"
+                  source={{ param: 'tab' }}
+                  defaultTab="diagram"
+                  resetParams={deputyView ? ['run', 'version'] : ['run', 'all', 'version', 'step']}
+                  tabs={
+                    show.deputy_view
+                      ? [
+                          {
+                            id: 'readiness',
+                            title: 'Readiness',
+                            content: <ReadinessTab api={api} show={show} reduced />,
+                          },
+                          {
+                            id: 'runs',
+                            title: 'Runs',
+                            content: (
+                              <RunsTab api={api} show={show} isOwner={false} canStartRuns={false} />
+                            ),
+                          },
+                        ]
+                      : [
+                          {
+                            id: 'diagram',
+                            title: 'Design',
+                            content: (
+                              <DiagramTab
+                                show={show}
+                                api={api}
+                                viewerId={bootstrap.user.id ?? undefined}
+                                canEdit={
+                                  show.can_manage && (show.instance !== true || viewer.isAdmin)
+                                }
+                                designable={designable}
+                                onActivate={
+                                  mayOperate(show, role, 'activate') ? controls.activate : undefined
+                                }
+                                blockedReason={controls.versionBlockedReason}
+                                canStartRuns={mayOperate(show, role, 'test_run')}
+                              />
+                            ),
+                          },
+                          {
+                            id: 'runs',
+                            title: 'Runs',
+                            content:
+                              shownRunId !== null ? (
+                                <DiagramTab
+                                  key={`run:${shownRunId}`}
+                                  show={show}
+                                  api={api}
+                                  viewerId={bootstrap.user.id ?? undefined}
+                                  canEdit={
+                                    show.can_manage && (show.instance !== true || viewer.isAdmin)
+                                  }
+                                  designable={designable}
+                                  onActivate={
+                                    mayOperate(show, role, 'activate')
+                                      ? controls.activate
+                                      : undefined
+                                  }
+                                  blockedReason={controls.versionBlockedReason}
+                                  canStartRuns={mayOperate(show, role, 'test_run')}
+                                  runId={shownRunId}
+                                  runPicker={{
+                                    runs: runs ?? [],
+                                    runHref: (runId) => workflowRunHref(id, runId, show.instance),
+                                    allRunsHref: workflowRunsHref(id, show.instance),
+                                    waiting: new Set(waiting.runIds),
+                                  }}
+                                />
+                              ) : !allRuns && show.can_manage && !runsSettled ? (
+                                <StateView state="loading" message="Loading runs…" />
+                              ) : (
+                                <RunsTab
+                                  api={api}
+                                  show={show}
+                                  isOwner={role === 'owner'}
+                                  canStartRuns={mayOperate(show, role, 'test_run')}
+                                />
+                              ),
+                          },
+                          {
+                            id: 'settings',
+                            title: 'Settings',
+                            content: (
+                              <SettingsTab
+                                api={api}
+                                show={show}
+                                role={role}
+                                viewer={viewer}
+                                canEdit={
+                                  show.can_manage && (show.instance !== true || viewer.isAdmin)
+                                }
+                              />
+                            ),
+                          },
+                        ]
+                  }
+                />
+              )}
             </WorkflowDesigner>
           </CheckActionsProvider>
         )}
