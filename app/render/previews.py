@@ -242,7 +242,7 @@ def _spec(artifact: dict, number: int, lease_token: str, authority: dict[str, An
     }
 
 
-def _screenshot(result: dict[str, Any]) -> tuple[bytes | None, str | None]:
+def _screenshot(result: dict[str, Any], *, auth_errors: bool = True) -> tuple[bytes | None, str | None]:
     from src.artifacts.covers import is_blank
 
     if not result.get("ok"):
@@ -259,7 +259,7 @@ def _screenshot(result: dict[str, Any]) -> tuple[bytes | None, str | None]:
     if not isinstance(status, int) or status >= 400:
         return None, "http_status"
     failed = item.get("failed_requests") or []
-    if any(isinstance(f, dict) and f.get("status") in _AUTH_STATUSES for f in failed):
+    if auth_errors and any(isinstance(f, dict) and f.get("status") in _AUTH_STATUSES for f in failed):
         return None, "auth_error"
     try:
         png = base64.b64decode(str(item.get("png_b64") or ""), validate=True)

@@ -283,8 +283,9 @@ class _Browser:
 
 
 class _Page:
-    def __init__(self, marker: list) -> None:
+    def __init__(self, marker: list, responses: list | None = None) -> None:
         self.marker = list(marker)
+        self.responses = list(responses or [])
         self.handlers: dict = {}
         self.steps: list[str] = []
         self.marker_timeouts: list[int] = []
@@ -299,6 +300,8 @@ class _Page:
         self.handlers["console"](SimpleNamespace(type="error", text=f"saw {TOKEN}"))
         self.handlers["pageerror"](f"failed with {TOKEN}")
         self.handlers["response"](SimpleNamespace(status=404, url=f"https://{APP_HOST}/x?{TOKEN}"))
+        for status, url in self.responses:
+            self.handlers["response"](SimpleNamespace(status=status, url=url))
         return SimpleNamespace(status=200)
 
     def wait_for_function(self, script, timeout, polling) -> None:
@@ -369,3 +372,16 @@ def test_at_the_shortest_preview_timeout_the_ready_marker_is_still_polled():
 
     assert result["ready_marker"] == "seen"
     assert page.steps == ["marker"] and 2000 < page.marker_timeouts[0] <= 3500
+
+
+def test_a_server_error_from_the_app_is_reported_even_after_the_kept_diagnostics_are_full():
+    noise = [(404, f"https://{APP_HOST}/asset{n}.png") for n in range(60)]
+    late = _Page([], responses=[*noise, (502, f"https://{APP_HOST}/api/data")])
+    elsewhere = _Page([], responses=[(503, "https://cdn.example.net/lib.js")])
+
+    result, _ = _shoot(late)
+    other, _ = _shoot(elsewhere)
+
+    assert len(result["failed_requests"]) == 50
+    assert result["own_host_server_error"] is True
+    assert other["own_host_server_error"] is False

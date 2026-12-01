@@ -25,13 +25,24 @@ def _png(*, blank: bool = False) -> bytes:
     return out.getvalue()
 
 
-def _result(*, accepted: bool = True, blank: bool = False, status: int = 200, failed: list[dict] | None = None) -> dict:
+def _result(
+    *,
+    accepted: bool = True,
+    blank: bool = False,
+    status: int = 200,
+    failed: list[dict] | None = None,
+    marker: str | None = None,
+    server_error: bool | None = None,
+) -> dict:
     item = {
         "http_status": status,
         "ready": True,
         "png_b64": base64.b64encode(_png(blank=blank)).decode(),
         "failed_requests": failed or [],
+        "ready_marker": marker,
     }
+    if server_error is not None:
+        item["own_host_server_error"] = server_error
     result: dict = {"ok": True, "results": [item], "generation": 1}
     if accepted:
         result["accepted"] = {"cookies": 1, "ready_marker": True}
@@ -909,3 +920,37 @@ def test_a_picture_of_older_code_stops_showing_once_new_code_is_deployed_but_sur
     assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 404
     card = _listed(pg, pg.owner)
     assert (card["cover_url"], card["cover_source"]) == (None, None)
+
+
+def test_a_drawn_screen_is_kept_despite_client_errors_or_a_server_error_the_app_marked_ready_over(pg):
+    from src.repositories import data_app_screenshots_repo
+
+    _deploy(pg.app_id)
+    own = f"https://{SLUG}.{BASE}"
+    pg.respond = lambda spec: _result(
+        failed=[{"url": f"{own}/analytics", "status": 429}, {"url": f"{own}/api/session", "status": 401}]
+    )
+    assert _run() == "rendered"
+
+    newer = _deploy(pg.app_id)
+    pg.respond = lambda spec: _result(
+        failed=[{"url": f"{own}/api/extra", "status": 502}], marker="seen", server_error=True
+    )
+    assert _run() == "rendered"
+    assert _picture(pg.app_id)["deployment_id"] == newer
+
+    latest = _deploy(pg.app_id)
+    pg.respond = lambda spec: _result(failed=[{"url": f"{own}/api/data", "status": 502}], marker="absent")
+    assert _run() == "retry"
+    assert data_app_screenshots_repo().get(pg.app_id, latest)["outcome"] == "app_request_failed"
+
+
+def test_a_server_error_past_the_kept_diagnostics_still_fails_the_capture(pg):
+    from src.repositories import data_app_screenshots_repo
+
+    deployment_id = _deploy(pg.app_id)
+    noise = [{"url": f"https://{SLUG}.{BASE}/asset{n}.png", "status": 404} for n in range(50)]
+    pg.respond = lambda spec: _result(failed=noise, marker="absent", server_error=True)
+
+    assert _run() == "retry"
+    assert data_app_screenshots_repo().get(pg.app_id, deployment_id)["outcome"] == "app_request_failed"

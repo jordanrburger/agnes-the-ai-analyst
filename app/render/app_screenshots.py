@@ -360,10 +360,15 @@ def app_request_failed(result: Mapping[str, Any], host: str) -> bool:
 
     items = result.get("results")
     item = items[0] if isinstance(items, list) and items and isinstance(items[0], Mapping) else None
-    failed = item.get("failed_requests") if item is not None else None
+    if item is None or item.get("ready_marker") == "seen":
+        return False
+    flagged = item.get("own_host_server_error")
+    if isinstance(flagged, bool):
+        return flagged
+    failed = item.get("failed_requests")
     for entry in failed if isinstance(failed, list) else []:
         status = entry.get("status") if isinstance(entry, Mapping) else None
-        if not isinstance(status, int) or isinstance(status, bool) or status < 400 or status == 404:
+        if not isinstance(status, int) or isinstance(status, bool) or status < 500:
             continue
         try:
             entry_host = (urlsplit(str(entry.get("url") or "")).hostname or "").rstrip(".").lower()
@@ -450,7 +455,7 @@ def _capture(row: dict[str, Any], grant: grants.AppShotGrant, slug: str | None) 
     if not runner_carried_cookie(result):
         _mark_runner_down()
         return _release(row, "waiting_runner_upgrade", RUNNER_BACKOFF_S)
-    png, problem = _screenshot(result)
+    png, problem = _screenshot(result, auth_errors=False)
     if problem is None and not document_succeeded(result):
         problem = "http_status"
     if problem is None and app_request_failed(result, grant.host):

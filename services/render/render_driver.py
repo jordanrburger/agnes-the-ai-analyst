@@ -120,6 +120,8 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
     console_errors: list[str] = []
     page_errors: list[str] = []
     failed: list[dict] = []
+    own_host = (urlsplit(str(target["url"])).hostname or "").lower()
+    own_host_server_error = False
     context = browser.new_context(
         viewport={"width": int(target["width"]), "height": int(target["height"])},
         color_scheme=spec.get("color_scheme") or "light",
@@ -138,6 +140,9 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
                 _push(console_errors, _clip(msg.text, secrets))
 
         def on_response(resp) -> None:
+            nonlocal own_host_server_error
+            if resp.status >= 500 and (urlsplit(str(resp.url)).hostname or "").lower() == own_host:
+                own_host_server_error = True
             if resp.status >= 400:
                 _push(failed, {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)})
 
@@ -210,6 +215,7 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
             "console_errors": console_errors,
             "page_errors": page_errors,
             "failed_requests": failed,
+            "own_host_server_error": own_host_server_error,
             "horizontal_overflow": bool(metrics.get("horizontal_overflow")),
             "text_chars": int(metrics.get("text_chars") or 0),
             "png_b64": base64.b64encode(png).decode() if png else "",
