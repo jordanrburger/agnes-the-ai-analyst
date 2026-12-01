@@ -19,7 +19,7 @@ export function preparedNumbersApi(api: ApiClient) {
       unwrap(api.GET('/api/me/prepared-numbers/{artifact_id}', artifactPath(artifactId))),
     on: (artifactId: string): Promise<PreparedNumbersState> =>
       unwrap(api.PUT('/api/me/prepared-numbers/{artifact_id}', artifactPath(artifactId))),
-    off: (artifactId: string): Promise<PreparedNumbersState> =>
+    off: (artifactId: string) =>
       unwrap(api.DELETE('/api/me/prepared-numbers/{artifact_id}', artifactPath(artifactId))),
   }
 }

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from app.artifacts.access import require_artifacts_enabled
@@ -51,12 +51,6 @@ class PreparedNumbersList(BaseModel):
 
     enabled: bool
     items: list[PreparedNumbersItem]
-
-
-class PreparedNumbersOff(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    switched_off: int
 
 
 def _person(request: Request, user: Any) -> str:
@@ -122,8 +116,8 @@ def list_prepared_numbers(request: Request, user: Any = Depends(get_current_user
     }
 
 
-@router.delete("/api/me/prepared-numbers", response_model=PreparedNumbersOff)
-def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_current_user)) -> dict:
+@router.delete("/api/me/prepared-numbers", status_code=204)
+def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_current_user)) -> Response:
     """Switch off prepared numbers for every report and delete what Agnes kept.
 
     Only the person in their own browser session. ``404
@@ -133,7 +127,8 @@ def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_cu
     person = _person(request, user)
     from src.artifacts import prepared_numbers
 
-    return {"switched_off": prepared_numbers.withdraw_all(person, surface="list")}
+    prepared_numbers.withdraw_all(person, surface="list")
+    return Response(status_code=204)
 
 
 @router.get("/api/me/prepared-numbers/{artifact_id}", response_model=PreparedNumbersState)
@@ -178,8 +173,8 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
     return prepared_numbers.state_of(live, artifact, person)
 
 
-@router.delete("/api/me/prepared-numbers/{artifact_id}", response_model=PreparedNumbersState)
-def switch_off_prepared_numbers(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
+@router.delete("/api/me/prepared-numbers/{artifact_id}", status_code=204)
+def switch_off_prepared_numbers(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> Response:
     """Stop keeping the caller's numbers of this report and delete what Agnes kept.
 
     Only the person in their own browser session. Switching off an artifact the
@@ -190,4 +185,4 @@ def switch_off_prepared_numbers(artifact_id: str, request: Request, user: Any = 
     from src.artifacts import prepared_numbers
 
     prepared_numbers.withdraw({"id": artifact_id}, person, surface="viewer")
-    return {"available": True, "consent": False}
+    return Response(status_code=204)

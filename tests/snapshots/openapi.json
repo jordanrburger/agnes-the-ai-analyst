@@ -123970,20 +123970,6 @@
         "title": "PreparedNumbersList",
         "type": "object"
       },
-      "PreparedNumbersOff": {
-        "additionalProperties": false,
-        "properties": {
-          "switched_off": {
-            "title": "Switched Off",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "switched_off"
-        ],
-        "title": "PreparedNumbersOff",
-        "type": "object"
-      },
       "PreparedNumbersState": {
         "additionalProperties": false,
         "properties": {
@@ -289280,14 +289266,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PreparedNumbersOff"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -289399,14 +289378,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PreparedNumbersState"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
