@@ -139,17 +139,21 @@ export function WaitingLine({
   const now = useNow()
   const first = runIds.length === 1 ? runs?.find((run) => run.id === runIds[0]) : undefined
   const where = first ? runName(first, now) : runIds.length > 1 ? `${runIds.length} runs` : null
+  const detail = [
+    where,
+    count > 1 ? pluralize(count, 'approval or task', 'approvals or tasks') : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
-    <div className="tw:flex tw:min-h-8 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm">
-      <StatusMark size="md" tone="needs-you" label="Waiting for you" />
-      <span className="tw:text-muted-foreground">
-        {[where, count > 1 ? pluralize(count, 'approval or task', 'approvals or tasks') : null]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
-      <span className="tw:ml-auto">
-        <AppLink href={href}>Open</AppLink>
-      </span>
+    <div className="tw:flex tw:min-h-8 tw:items-center tw:text-sm">
+      <AppLink
+        href={href}
+        className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-inherit tw:no-underline tw:hover:underline"
+      >
+        <StatusMark size="md" tone="needs-you" label="Waiting for you" />
+        {detail && <span className="tw:text-muted-foreground">{detail}</span>}
+      </AppLink>
     </div>
   )
 }
