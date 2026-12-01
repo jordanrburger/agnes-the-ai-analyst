@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 # + sidecars; on the 8 GiB target sizing the headroom is generous.
 _CONSOLIDATION_MEMORY_LIMIT = "2GB"
 _CONSOLIDATION_THREADS = 2
+_CSV_READ_BUFFER_BYTES = 128 * 1024 * 1024
 
 # Cap on the DuckDB spill directory (`temp_directory` below). Mirrors
 # `_DUCKDB_MAX_TEMP_DIR_SIZE` in `src/db.py`; DuckDB's own default is
@@ -828,6 +829,7 @@ def materialize_query(
                         conv.execute(
                             f"COPY (SELECT * FROM read_csv('{safe_csv}', "
                             f"all_varchar=true, max_line_size=67108864, strict_mode=false, "
+                            f"buffer_size={_CSV_READ_BUFFER_BYTES}, "
                             f"quote='\"', escape='\"')) "
                             f"TO '{safe_tmp}' (FORMAT PARQUET, "
                             f"ROW_GROUP_SIZE_BYTES '{_ROW_GROUP_TARGET_BYTES_SQL}')"
