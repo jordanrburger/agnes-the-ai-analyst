@@ -708,14 +708,19 @@ def test_parallel_cold_panels_share_one_refresh():
 
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():
-    result = _run("row_cap_refusal")
     message = "query 'a' returns more than 5 rows; live data is never shown in part"
-    assert result["failed"] == {"code": "row_cap_exceeded", "message": message, "status": 422}
-    assert result["verification"] == "row_cap_exceeded"
-    assert result["sibling"] == [[2]]
-    assert result["seeded"] == "row_cap_exceeded" and result["seedReads"] == 0
-    assert result["kpi"] is True
-    assert result["disconnected"] is False and result["renewals"] == 0
+    expected = {
+        "failed": {"code": "row_cap_exceeded", "message": message, "status": 422},
+        "verification": "row_cap_exceeded",
+        "sibling": [[2]],
+        "seeded": "row_cap_exceeded",
+        "seedReads": 0,
+        "kpi": True,
+        "disconnected": False,
+        "renewals": 0,
+    }
+    result = _run("row_cap_refusal")
+    assert result == expected
 
 
 def test_the_token_is_renewed_before_it_expires():
