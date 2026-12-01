@@ -59,8 +59,9 @@ person asks what leaves the instance.
    A new fleet instance given the module's `search_models` input already has the
    addresses and models in its first `instance.yaml`; it still needs the key.
    Capacity of the instance itself: resizing the VM does not raise the container
-   CPU caps (`app_cpus` stays at 2.0), and RAM matters more than vCPU. The vector
-   index needs about 2.6 KB per vector (1,024 dimensions) and must fit in the
+   CPU caps (`app_cpus` stays at 2.0), and RAM matters more than vCPU. The one
+   search index needs about 2.6 KB per vector (1,024 dimensions, half precision),
+   the older artifact section index about 8 KB, and either must fit in the
    Postgres limit; see *Sizing from the VM* in `docs/DEPLOYMENT.md`.
 4. **Write the settings to a file** and show the diff:
    `agnes admin config apply search.yaml --dry-run`. Endpoint: `search.embeddings.url`,

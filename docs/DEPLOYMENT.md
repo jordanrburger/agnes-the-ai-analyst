@@ -78,10 +78,14 @@ check `nr_throttled` in the container's `cpu.stat` afterwards. A live change is
 `docker update --cpus <n> --memory <size> --memory-swap <size> agnes-app-1` plus
 the same value in `/opt/agnes/.env`.
 
-RAM matters more than vCPU for search. The vector index of one model needs about
-2.6 KB per vector at 1,024 dimensions, and it must stay in the Postgres cache:
-raise `postgres_mem_limit` and `shared_buffers` before you build it, because a
-resize alone leaves the container limits where they were.
+RAM matters more than vCPU for search. The vector index of the one search
+index (`search_vectors`, half precision) needs about 2.6 KB per vector at 1,024
+dimensions. The older artifact section index, which answers while
+`artifact_search_index` is off, is full precision and measured about 8 KB per
+vector (375 MB for 46,400 sections). The index must stay in the Postgres cache.
+A resize re-derives only the limits set to `"auto"`; an explicit value, such as
+`postgres_mem_limit` or an `app_mem_limit` set by hand, stays where it was. Raise
+those before you build the index.
 
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
 outright — a hand-set value always wins, same precedence as every other
