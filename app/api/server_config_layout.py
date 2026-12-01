@@ -1622,11 +1622,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "How long a reader's own last good numbers of a certified query with MCP inputs stay available "
-        "to that reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never "
-        "less than two refresh cadences. 0 turns this off: a failed refresh drops them and numbers from an "
-        "earlier day are not shown. Only that reader sees them; every open re-checks their access. "
-        "Applies to the next refresh.",
+        "help": "How long a reader's own last good numbers of a per-reader report stay available to that "
+        "reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000, never less than "
+        "two refresh cadences. Numbers from a table with a row policy for that reader, or from a report that "
+        "asks the warehouse as each person (passthrough), keep two cadences. At 0, numbers of a certified "
+        "query with MCP inputs are dropped after a failed refresh, other numbers are kept after a failed "
+        "refresh for up to two cadences as before, and numbers from an earlier day are not shown but "
+        "computed again. Only that reader sees them; every "
+        "open re-checks their access. Applies to the next refresh.",
     },
     "artifacts.limits.max_working_copies_per_user": {
         "label": "Working copies per person",

@@ -31933,6 +31933,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             description?: string | null;
+            due?: boolean | null;
             error?: string | null;
             error_connection?: components["schemas"]["ArtifactErrorConnection"] | null;
             mode: string;

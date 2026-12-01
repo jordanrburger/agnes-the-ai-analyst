@@ -327,7 +327,7 @@ def test_only_a_transient_failure_keeps_the_earlier_rows_and_never_extends_their
     carried["last_attempt_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     carried["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
     cache.kv_set(key, json.dumps(carried), ttl_s=3600)
-    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
     assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
 
 
@@ -429,6 +429,43 @@ def test_no_retention_drops_failed_and_earlier_day_numbers_as_before(
     live._interval = lambda _artifact: 60
     upstream.answer = BAD
     assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def _outlive(live, pub, cache, retention_s: int) -> str:
+    assert _refresh(live, pub)["rows"] == [[1]]
+    key = certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")
+    entry = json.loads(cache.kv_get(key))
+    entry["refreshed_at"] = (datetime.now(UTC) - timedelta(seconds=7300)).isoformat()
+    entry["last_attempt_at"] = entry["refreshed_at"]
+    cache.kv_set(key, json.dumps(entry), ttl_s=259200)
+    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [[1]]
+    live.limits["viewer_result_retention_s"] = retention_s
+    return key
+
+
+@pytest.mark.parametrize("retention_s", [0, 1])
+def test_lowering_retention_turns_an_outlived_certified_result_into_a_miss(live, pub, upstream, cache, retention_s):
+    _outlive(live, pub, cache, retention_s)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+    query = next(q for q in live.manifest_for(pub, viewer=VIEWER)["queries"] if q["name"] == "big")
+    assert query["refreshed_at"] is None
+    calls = len(upstream.calls)
+    assert _refresh(live, pub)["rows"] == [[1]] and len(upstream.calls) == calls + 1
+
+
+@pytest.mark.parametrize("retention_s", [0, 1])
+def test_a_failed_refresh_never_brings_back_an_outlived_certified_result(live, pub, upstream, cache, retention_s):
+    key = _outlive(live, pub, cache, retention_s)
+    upstream.answer = BAD
+    failed = _refresh(live, pub)
+    assert failed["rows"] == [] and failed["error"]
+    stored = json.loads(cache.kv_get(key))
+    assert stored["error"] and not stored.get("rows") and stored["last_attempt_at"]
+    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+    calls = len(upstream.calls)
+    again = _refresh(live, pub)
+    assert again["rows"] == [] and len(upstream.calls) == calls
 
 
 def test_a_certified_entry_without_its_own_result_is_not_dated_by_the_catalog(svc, repos, live, joined):

@@ -1811,21 +1811,28 @@ answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
-When you open such a report again, it shows your own last numbers at once and
-fetches newer ones behind them; the numbers update when the newer ones arrive.
-When those numbers are older than one refresh period, are from an earlier day,
-or the last update failed, the status bar and the artifact viewer's data menu
-say **Numbers as of** *time* (the time the oldest number on the page was
-fetched), add **The last update failed.** when it did, and name the numbers
-that are not shown or not computed yet. Numbers from an earlier day keep the period they were computed
-for: a report set to *today* shows yesterday's figures for yesterday until the
-new ones arrive, and their verification says the dates moved. If fetching
-newer numbers fails for a passing reason (the tool timed out, was busy or
-over its limit, or returned only part of its answer), you keep seeing your
-last numbers with a note about the failed attempt. Your last numbers are kept
-for you alone, for at most 72 hours by default, and are checked against your
-current access every time you open the report: losing access, a changed
-query or a new certification hides them at once.
+When you open such a report again, or any report that uses each reader's own
+access, it shows your own last numbers at once and fetches newer ones behind
+them; the numbers update when the newer ones arrive. When those numbers are
+older than one refresh period, are from an earlier day, or the last update
+failed, the status bar and the artifact viewer's data menu say **Numbers as
+of** *time* (the time the oldest number on the page was fetched), add **The
+last update failed.** when it did, and name the numbers that are not shown or
+not computed yet. Numbers from an earlier day keep the period they were
+computed for: a report set to *today* shows yesterday's figures for yesterday
+until the new ones arrive, and their verification says the dates moved. If
+fetching newer numbers fails for a passing reason (the tool timed out, was
+busy or over its limit, or returned only part of its answer), you keep seeing
+your last numbers with a note about the failed attempt. Your last numbers are
+kept for you alone, for at most 72 hours by default, and are checked against
+your current access every time you open the report: losing access, a changed
+query or a new certification hides them at once. Numbers from a table with a
+row filter for you, or from a report that asks the warehouse with your own
+account, are kept only for two refresh periods. When your admin has turned
+keeping last numbers off, numbers from an earlier day are not kept: they are
+computed again when you open the report. Numbers that need your own sign-in to
+a tool are then not kept after a failed update; other numbers stay for up to
+two refresh periods, as before.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a

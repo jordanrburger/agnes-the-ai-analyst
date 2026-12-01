@@ -289,7 +289,7 @@ def _load(live: Any, key: str) -> dict | None:
 
 def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: Any) -> dict | None:
     entry = _load(live, _key(artifact, manifest, viewer, query.name))
-    if entry is None or not _bound_now(live, query, entry, person_id(viewer)):
+    if entry is None or live.outlived(artifact, entry) or not _bound_now(live, query, entry, person_id(viewer)):
         return None
     wrapped = {"enforcement_mode": entry.get("enforcement_mode"), "results": {query.name: entry}}
     return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
@@ -486,7 +486,7 @@ def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
                 Bound("", ""),
             )
             prior = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
-            kept = live.keeps_last_good() and _retainable(prior)
+            kept = live.keeps_last_good() and _retainable(prior, live, run.artifact)
             return _carried(prior, failed) if kept else _without_carry(failed)
     try:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
@@ -510,8 +510,8 @@ def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
             log.warning("artifacts: could not announce the end of a certified input run", exc_info=True)
 
 
-def _retainable(entry: dict | None) -> bool:
-    if not entry or not entry.get("refreshed_at") or not entry.get("run_id"):
+def _retainable(entry: dict | None, live: Any, artifact: dict) -> bool:
+    if not entry or not entry.get("refreshed_at") or not entry.get("run_id") or live.outlived(artifact, entry):
         return False
     evidence = entry.get("evidence")
     if not isinstance(evidence, dict) or evidence.get("failed") or evidence.get("lapsed"):
@@ -583,7 +583,11 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
                 entry = _without_carry(run.failed(failure, kept, {**evidence, "failed": True}))
                 lines, carry = None, live.keeps_last_good()
         if lines is None:
-            if carry and _retainable(newer) and _bound_now(live, query, newer or {}, person_id(run.viewer)):
+            if (
+                carry
+                and _retainable(newer, live, run.artifact)
+                and _bound_now(live, query, newer or {}, person_id(run.viewer))
+            ):
                 assert newer is not None
                 kept_entry = _carried(newer, entry)
                 live.cache.kv_set(key, _meta_json(kept_entry), ttl_s=_remaining_s(newer))

@@ -259,6 +259,75 @@ const scenarios = {
       after: shown.a, cold, readFirst: firstRead >= 0 && firstRead < calls.findIndex(c => c.key === 'POST /refresh')};
   },
 
+  async plain_refresh_on_open() {
+    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
+      {name: 'a', refreshed_at: '1969-12-31T23:00:00+00:00', run_date: '1969-12-30'}]};
+    routes = {
+      'GET /': [[200, kept], [200, {...kept, can_refresh: false}]],
+      'GET /a': [[200, {columns: ['v'], rows: [['old']]}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['new']]}}}]],
+    };
+    const Agnes = load();
+    const painted = [];
+    Agnes.onData(() => { Agnes.data('a').then(r => { painted.push(r.rows[0][0]); }); });
+    await settle();
+    const fresh = Agnes.freshness();
+    await runNext();
+    await settle();
+    await settle();
+    return {painted, due: fresh.as_of_due, refreshes: count('POST /refresh')};
+  },
+
+  async plain_not_due_on_open() {
+    const kept = {mode: 'viewer', can_refresh: false, refresh_min_interval_s: 3600, queries: [
+      {name: 'a', refreshed_at: '1969-12-31T23:59:00+00:00'}]};
+    routes = {'GET /': [[200, kept]], 'GET /a': [[200, {columns: ['v'], rows: [['old']]}]]};
+    load();
+    await settle();
+    await runNext();
+    await settle();
+    return {refreshes: count('POST /refresh')};
+  },
+
+  async earlier_day_dropped_refreshes_once() {
+    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
+      {name: 'a', refreshed_at: null, last_error: null}]};
+    routes = {
+      'GET /': [[200, kept], [200, {...kept, can_refresh: false}]],
+      'GET /a': [[409, {error: 'refresh_required'}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['today']]}}}]],
+    };
+    const Agnes = load();
+    await settle();
+    const shown = (await Agnes.data('a')).rows[0][0];
+    await settle();
+    return {shown, refreshes: count('POST /refresh')};
+  },
+
+  async screen_tick_refreshes_a_due_viewer_result() {
+    attrs['data-screen'] = '1';
+    const quiet = {mode: 'viewer', can_refresh: false, refresh_min_interval_s: 60, queries: [
+      {name: 'a', refreshed_at: '1969-12-31T23:59:00+00:00'}]};
+    routes = {
+      'GET /': [[200, quiet], [200, {...quiet, can_refresh: true}], [200, quiet]],
+      'GET /a': [[200, {columns: ['v'], rows: [['old']]}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['new']]}}}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    const Agnes = load();
+    const painted = [];
+    Agnes.onData(() => { Agnes.data('a').then(r => { painted.push(r.rows[0][0]); }); });
+    await settle();
+    const before = count('POST /refresh');
+    await runNext();
+    await settle();
+    await settle();
+    return {before, refreshes: count('POST /refresh'), last: painted[painted.length - 1]};
+  },
+
   async late_read_after_open_refresh() {
     const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600, queries: [
       {name: 'a', own_sign_in: true, refreshed_at: '1969-12-31T23:59:00+00:00'}]};
@@ -654,6 +723,12 @@ def test_parallel_cold_panels_share_one_refresh():
     assert kept["after"] == "new" and kept["cold"] == "b"
     late = _run("late_read_after_open_refresh")
     assert late == {"painted": ["new", "new"], "cached": "new", "reads": 1, "refreshes": 1}
+    plain = _run("plain_refresh_on_open")
+    assert plain["refreshes"] == 1 and plain["due"] is True and plain["painted"][0] == "old"
+    assert plain["painted"][-1] == "new"
+    assert _run("plain_not_due_on_open") == {"refreshes": 0}
+    assert _run("earlier_day_dropped_refreshes_once") == {"shown": "today", "refreshes": 1}
+    assert _run("screen_tick_refreshes_a_due_viewer_result") == {"before": 0, "refreshes": 1, "last": "new"}
 
     result = _run("parallel_cold_panels")
     assert result["a"] == result["a2"] == [["a"]] and result["b"] == result["b2"] == [["b"]]

@@ -612,6 +612,12 @@ def read_query(
         for key in ("complete", "completeness", "stale", "run_date", "refusal", "as_of", "attempt"):
             if key in snapshot:
                 result[key] = snapshot[key]
+    if mode == "viewer" and snapshot.get("refreshed_at"):
+        result.setdefault("as_of", snapshot.get("as_of") or snapshot["refreshed_at"])
+        if snapshot.get("run_date"):
+            result.setdefault("run_date", snapshot["run_date"])
+        if "due" in snapshot:
+            result["due"] = bool(snapshot["due"])
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)
