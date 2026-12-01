@@ -37,7 +37,6 @@ logger = logging.getLogger(__name__)
 
 BRIEF_PENDING = "brief_pending"
 SORTED_AS = "sorted_as"
-SEMANTIC_LAYER = "semantic_layer"
 SORT_ATTEMPTS = "sort_attempts"
 CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
@@ -204,16 +203,12 @@ class _Pass:
         if not signals and any(r.get("id") for r in rows):
             return
         first = signals[0] if signals else _stand_in(gap, rows[0])
-        covered = belongs_to_semantic_layer(first, self.run.semantic_coverage)
         stored = self.placements.placed([first["id"]]).get(first["id"]) if signals else None
-        if covered and stored is not None and not self.agent.access_brief(stored, None):
+        if belongs_to_semantic_layer(first, self.run.semantic_coverage) and not self.agent.access_brief(stored, None):
             return
         placement = _stored(stored) if stored is not None else self.run._sort(first)
         if placement is None:
             self._attempted(str(gap["id"]))
-            return
-        if covered and not self.agent.access_brief(stored, placement):
-            self._leave_to_semantic_layer(str(gap["id"]))
             return
         if stored is None:
             self.counts["gaps_sorted"] += 1
@@ -231,13 +226,6 @@ class _Pass:
 
     def _reach(self, scope: str) -> Callable[[Mapping[str, Any]], str | None]:
         return lambda signal: scope if scope != ALL else self.run._placement_scope(signal)
-
-    def _leave_to_semantic_layer(self, gap_id: str) -> None:
-        with memory_items_repo().transaction() as conn:
-            proposal = self.proposals.lock(gap_id, conn=conn)
-            if proposal is None or not _open(proposal) or _sorted(proposal):
-                return
-            self.proposals.set_payload_value(gap_id, SORTED_AS, SEMANTIC_LAYER, conn=conn)
 
     def _attempted(self, gap_id: str) -> None:
         with memory_items_repo().transaction() as conn:

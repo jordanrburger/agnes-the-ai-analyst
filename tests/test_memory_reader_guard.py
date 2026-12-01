@@ -95,6 +95,7 @@ WRITES = {
     "release_evaluation",
     "replace_for_conversation",
     "mark_questions_checked",
+    "mark_definitions_judged",
     "set_payload_value",
     "settle_costs_from_ledger",
     "repoint_decision",

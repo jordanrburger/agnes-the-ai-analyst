@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.scope import MemoryReader
-from src.repositories.improvement_proposals_pg import QUESTIONS_CHECKED_KEY
+from src.repositories.improvement_proposals_pg import DEFINITIONS_JUDGED_KEY, QUESTIONS_CHECKED_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +206,6 @@ class _OpenDefinition:
     question_id: str
     subject: str
     signal_ids: tuple[str, ...]
-    last_seen_at: datetime | None = None
 
 
 def _open_definitions() -> list[_OpenDefinition]:
@@ -223,7 +222,6 @@ def _open_definitions() -> list[_OpenDefinition]:
             question_id=str(rows[0]["signal_id"]),
             subject=str(rows[0]["subject"]).strip(),
             signal_ids=tuple(str(r["signal_id"]) for r in rows),
-            last_seen_at=max((r["placed_at"] for r in rows if r.get("placed_at")), default=None),
         )
         for rows in grouped.values()
     ]
@@ -232,12 +230,14 @@ def _open_definitions() -> list[_OpenDefinition]:
 def _settle_definitions(
     item: dict, *, extractor: Any, nearest: Callable[[str], list], definitions: list[Any] | None = None
 ) -> int:
-    from src.repositories import memory_signal_placements_repo
+    from src.repositories import improvement_proposals_repo, memory_signal_placements_repo
 
     settled = 0
+    judged: list[str] = []
     try:
         listed = _open_definitions() if definitions is None else definitions
         for definition in candidates(_fact_text(item), listed, one_term=True):
+            judged.append(definition.question_id)
             others = [c for c in nearest(definition.subject) if c.id != item["id"]][:MAX_OTHER_FACTS]
             facts = [(str(item["id"]), _fact_text(item)), *((str(c.id), c.text) for c in others)]
             verdict = ask(extractor, definition, facts)
@@ -249,7 +249,22 @@ def _settle_definitions(
             logger.info("brain: definition %s settled by %s: %s", definition.subject, item["id"], verdict[1])
     except Exception:
         logger.warning("brain: settling definitions for %s failed", item.get("id"), exc_info=True)
+    if judged and item.get("proposal_id"):
+        try:
+            improvement_proposals_repo().mark_definitions_judged(str(item["proposal_id"]), judged)
+        except Exception:
+            logger.warning("brain: could not record the definitions judged for %s", item.get("id"), exc_info=True)
     return settled
+
+
+def _judged(proposal: dict | None) -> set[str]:
+    value = ((proposal or {}).get("payload") or {}).get(DEFINITIONS_JUDGED_KEY)
+    return {str(v) for v in value} if isinstance(value, list) else set()
+
+
+def _unjudged(definitions: list[_OpenDefinition], proposal: dict) -> list[_OpenDefinition]:
+    judged = _judged(proposal)
+    return [d for d in definitions if d.question_id not in judged]
 
 
 def _swept_definitions() -> list[_OpenDefinition]:
@@ -326,8 +341,8 @@ def sweep(
         (r, asked, placed)
         for r in rows
         if r.get("proposal_id") and str(r["proposal_id"]) in proposals
-        for checked in [_checked_at(proposals[str(r["proposal_id"])])]
-        for asked, placed in [(_asked_since(questions, checked), _asked_since(definitions, checked))]
+        for proposal in [proposals[str(r["proposal_id"])]]
+        for asked, placed in [(_asked_since(questions, _checked_at(proposal)), _unjudged(definitions, proposal))]
         if asked or placed
     ]
     if not waiting:

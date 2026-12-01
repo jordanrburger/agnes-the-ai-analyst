@@ -176,6 +176,7 @@ CHECK_KINDS = (
 
 PASSED_TO_OWNERS_KEY = "passed_to_owners"
 QUESTIONS_CHECKED_KEY = "questions_checked_at"
+DEFINITIONS_JUDGED_KEY = "definitions_judged"
 
 
 @dataclass(frozen=True)
@@ -2027,6 +2028,17 @@ class ImprovementProposalsPgRepository:
             sa.func.jsonb_build_object(QUESTIONS_CHECKED_KEY, sa.literal(at.isoformat(), sa.Text))
         )
         stmt = sa.update(proposals).where(proposals.c.id == proposal_id).values(payload=payload)
+        with self._conn(None) as c:
+            return (c.execute(stmt).rowcount or 0) == 1
+
+    def mark_definitions_judged(self, proposal_id: str, definition_ids: Sequence[str]) -> bool:
+        if not definition_ids:
+            return False
+        proposals = self._proposals
+        held = sa.func.coalesce(proposals.c.payload.op("->")(DEFINITIONS_JUDGED_KEY), sa.text("'[]'::jsonb"))
+        added = sa.cast(sa.literal(json.dumps(list(dict.fromkeys(definition_ids))), sa.Text), JSONB)
+        payload = proposals.c.payload.op("||")(sa.func.jsonb_build_object(DEFINITIONS_JUDGED_KEY, held.op("||")(added)))
+        stmt = sa.update(ImprovementProposal).where(proposals.c.id == proposal_id).values(payload=payload)
         with self._conn(None) as c:
             return (c.execute(stmt).rowcount or 0) == 1
 

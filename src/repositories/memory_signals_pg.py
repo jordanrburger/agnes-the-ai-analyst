@@ -62,6 +62,12 @@ def signal_key(kind: Any, subject: Any) -> tuple[str, str]:
     return str(kind or ""), " ".join(str(subject or "").split()).lower()
 
 
+def _remark_key(kind: Any, subject: Any, statement: Any) -> tuple[str, str, str]:
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    return (*signal_key(kind, subject), normalise_statement(statement))
+
+
 def external_thread_id(source_ref: str, external_id: str) -> str:
     return f"{source_ref}/{external_id}"
 
@@ -249,20 +255,25 @@ class MemorySignalsPgRepository:
         )
         return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def _placed(self, conn: Connection, replaced: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    def _placed(self, conn: Connection, replaced: Any) -> dict[tuple[str, str, str], dict[str, Any]]:
         table, placements = self._table, self._placements
         stmt = (
-            sa.select(table.c.signal_kind.label("of_kind"), table.c.subject.label("of_subject"), placements)
+            sa.select(
+                table.c.signal_kind.label("of_kind"),
+                table.c.subject.label("of_subject"),
+                table.c.statement.label("of_statement"),
+                placements,
+            )
             .select_from(placements.join(table, table.c.id == placements.c.signal_id))
             .where(replaced)
             .order_by(
                 table.c.prompt_version.desc(), table.c.conversation_end.desc().nulls_last(), table.c.signal_ordinal
             )
         )
-        kept: dict[tuple[str, str], dict[str, Any]] = {}
+        kept: dict[tuple[str, str, str], dict[str, Any]] = {}
         for row in conn.execute(stmt).mappings():
             values = {name: row[name] for name in placements.c.keys() if name != "signal_id"}
-            kept.setdefault(signal_key(row["of_kind"], row["of_subject"]), values)
+            kept.setdefault(_remark_key(row["of_kind"], row["of_subject"], row["of_statement"]), values)
         return kept
 
     def replace_for_conversation(
@@ -333,7 +344,9 @@ class MemorySignalsPgRepository:
                 }
                 conn.execute(sa.insert(table).values(**values))
                 inserted.append(values)
-                kept = placed.get(signal_key(values.get("signal_kind"), values.get("subject")))
+                kept = placed.get(
+                    _remark_key(values.get("signal_kind"), values.get("subject"), values.get("statement"))
+                )
                 if kept is not None:
                     conn.execute(sa.insert(MemorySignalPlacement).values(signal_id=values["id"], **kept))
             if on_superseded is not None and (superseded or reconcile_without_superseded):

@@ -278,7 +278,8 @@ def test_a_reanalysis_keeps_where_each_remark_was_placed(repo):
     placements = memory_signal_placements_repo()
     churn = {**_row(0, "Churn counts accounts lost in the month."), "signal_kind": "source_gap", "subject": "churn"}
     orders = {**_row(1, "The orders table has no region column."), "signal_kind": "source_gap", "subject": "orders"}
-    _capture(repo, rows=[churn, orders])
+    refunds = {**_row(2, "Refunds were exported once."), "signal_kind": "source_gap", "subject": "refunds"}
+    _capture(repo, rows=[churn, orders, refunds])
     old = {
         r["subject"]: r["id"]
         for r in repo.list_signals(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
@@ -297,8 +298,16 @@ def test_a_reanalysis_keeps_where_each_remark_was_placed(repo):
         reason="r",
         proposal_id="prop_orders",
     )
-    removed = {**_row(2, "Fiscal year starts in July."), "subject": "fiscal year"}
-    _capture(repo, end=T0 + timedelta(minutes=5), rows=[churn, orders, removed])
+    placements.place(
+        old["refunds"], place="drop", subject_kind=None, subject="refunds", scope="all", states_rule=False, reason="r"
+    )
+    changed = {**refunds, "statement": "No refunds table exists at all."}
+    added = {**_row(3, "Fiscal year starts in July."), "subject": "fiscal year"}
+    _capture(
+        repo,
+        end=T0 + timedelta(minutes=5),
+        rows=[{**churn, "statement": " churn COUNTS accounts lost in the month."}, orders, changed, added],
+    )
     new = {
         r["subject"]: r["id"]
         for r in repo.list_signals(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
@@ -308,4 +317,5 @@ def test_a_reanalysis_keeps_where_each_remark_was_placed(repo):
     assert placed[new["churn"]]["place"] == "definition"
     assert placed[new["churn"]]["settled_at"] is not None
     assert placed[new["orders"]]["proposal_id"] == "prop_orders"
+    assert new["refunds"] not in placed
     assert new["fiscal year"] not in placed
