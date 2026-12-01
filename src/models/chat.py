@@ -130,7 +130,9 @@ class ChatSession(Base):
         CheckConstraint(
             "(acting_user_id IS NULL) = (brain_score_run_id IS NULL) "
             "AND (acting_user_id IS NULL) = (brain_score_attempt_id IS NULL) "
-            "AND (acting_user_id IS NULL) = (initiator_user_id IS NULL)",
+            "AND (acting_user_id IS NULL) = (initiator_user_id IS NULL) "
+            "AND (acting_user_id IS NULL OR (acting_user_id <> '' AND brain_score_run_id <> '' "
+            "AND brain_score_attempt_id <> '' AND initiator_user_id <> ''))",
             name="ck_chat_sessions_scoring_binding_complete",
         ),
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
