@@ -355,3 +355,62 @@ def test_a_failed_enqueue_releases_the_days_plan_so_the_next_tick_retries(stack,
     monkeypatch.setattr("src.repositories.jobs_repo", lambda: Jobs())
     assert prepared_numbers.schedule(datetime.now(UTC))["enqueued"] == 1
     assert [payload["user_id"] for payload in calls] == [READER]
+
+
+def test_numbers_prepared_yesterday_morning_are_served_today_after_their_cache_expiry(client, stack, prepared):
+    from src.artifacts import prepared_numbers
+
+    consent = _consent(stack)
+    _open(client, stack)
+    captured = prepared_numbers.capture(stack["live"], stack["artifact"], {"id": READER})
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).replace(hour=6, minute=0, second=0, microsecond=0)
+    stale = {
+        name: {
+            **entry,
+            "refreshed_at": yesterday.isoformat(),
+            "last_attempt_at": yesterday.isoformat(),
+            "expires_at": (yesterday + timedelta(hours=2)).isoformat(),
+        }
+        for name, entry in captured["results"].items()
+    }
+    prepared.delete_result(stack["artifact"]["id"], READER)
+    assert prepared_numbers.keep(
+        stack["live"],
+        stack["artifact"],
+        {"id": READER},
+        {**captured, "results": stale},
+        generation=consent["generation"],
+    )
+    _restart(stack)
+
+    share = stack["artifact"]["share_id"]
+    kept = client.get(f"/p/{share}/prepared", headers=_person(stack)).json()
+    assert kept["snapshots"]["revenue"]["rows"] == [[VALUE]]
+
+
+def test_a_preparation_that_returns_no_rows_is_kept_and_is_not_a_failure(stack, prepared, monkeypatch):
+    from src.artifacts import prepared_numbers
+    from src.artifacts.live_data import LiveDataService
+
+    consent = _consent(stack)
+    base = stack["live"]
+    monkeypatch.setattr(base.runner, "run", lambda *a, **k: FakeResult(columns=["n"], rows=[]))
+    live = LiveDataService(
+        repo=base.repo,
+        data_repo=base.data_repo,
+        store=base.store,
+        runner=base.runner,
+        cache=prepared_numbers._PreparationStore(base.cache),
+        limits=base.limits,
+        users_repo=base._users,
+        jobs_repo=base._jobs,
+        table_access=lambda user, table_id: True,
+    )
+    monkeypatch.setattr(prepared_numbers, "preparation_service", lambda: live)
+    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: "read")
+
+    result = prepared_numbers.prepare(stack["artifact"]["id"], READER, consent["generation"], day="2026-12-02")
+    assert result["status"] == "prepared", result
+    row = prepared.get_consent(stack["artifact"]["id"], READER)
+    assert row["state"] == "active" and row["failure_count"] == 0
+    assert prepared.get_result(stack["artifact"]["id"], READER) is not None

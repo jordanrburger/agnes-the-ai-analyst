@@ -210,6 +210,18 @@ def reader_presence_refusal(claims: dict | None, user: Any, request: Any = None)
     return None
 
 
+def main_origin_person(request: Any, user: Any) -> str | None:
+    from app.artifacts.reader_auth import interactive_self, origin_credential, person_origin
+    from app.auth.session_binding import request_chat_session_id
+
+    person = interactive_self(request, user)
+    if person is None or not person_origin(origin_credential(request)):
+        return None
+    if request_chat_session_id(request, user) is not None:
+        return None
+    return person
+
+
 def require_reader_presence(claims: dict | None, user: Any, request: Any = None) -> None:
     refusal = reader_presence_refusal(claims, user, request)
     if refusal is not None:
@@ -256,11 +268,11 @@ def state_of(live: Any, artifact: dict, user_id: str) -> dict[str, Any]:
         return {"available": False, "reason": unavailable, "consent": False, "state": None}
     consent = _repo().get_consent(str(artifact["id"]), user_id)
     if consent is None:
-        return {"available": True, "reason": None, "consent": False, "state": None}
+        return {"available": True, "reason": None, "consent": False, "state": None, "offer_after_s": OFFER_AFTER_S}
     consent = _reconcile(live, artifact, consent)
     result = _repo().get_result(str(artifact["id"]), user_id) if consent is not None else None
     if consent is None:
-        return {"available": True, "reason": None, "consent": False, "state": None}
+        return {"available": True, "reason": None, "consent": False, "state": None, "offer_after_s": OFFER_AFTER_S}
     kept = result is not None and _still_valid(result, consent)
     return {
         "available": True,
@@ -270,6 +282,7 @@ def state_of(live: Any, artifact: dict, user_id: str) -> dict[str, Any]:
         "prepared_at": _iso(result["computed_at"]) if kept else None,
         "expires_at": _iso(result["expires_at"]) if kept else None,
         "last_error_code": consent.get("last_error_code"),
+        "offer_after_s": OFFER_AFTER_S,
     }
 
 
@@ -570,7 +583,12 @@ def take(live: Any, artifact: dict, user: dict) -> dict[str, Any] | None:
         repo.delete_result(str(artifact["id"]), user_id)
         return None
     live.refuse_view_as_passthrough(artifact, user)
-    served = live._served_results(artifact, manifest, user, captured.get("results") or {})
+    kept_until = _iso(result["expires_at"])
+    results = {
+        name: ({**entry, "expires_at": kept_until} if isinstance(entry, dict) and entry.get("expires_at") else entry)
+        for name, entry in (captured.get("results") or {}).items()
+    }
+    served = live._served_results(artifact, manifest, user, results)
     _audit(user_id, "artifact.prepared_numbers.read", artifact, {"queries": len(served)})
     return {
         "prepared_at": _iso(result["computed_at"]),
@@ -701,7 +719,10 @@ def _error_codes(results: dict[str, Any]) -> set[str]:
 
 
 def _usable(results: dict[str, Any]) -> bool:
-    return any(isinstance(entry, dict) and entry.get("rows") and not entry.get("error") for entry in results.values())
+    return any(
+        isinstance(entry, dict) and isinstance(entry.get("rows"), list) and not entry.get("error")
+        for entry in results.values()
+    )
 
 
 PREPARED_CALLS_SCOPE = "prepared_calls"

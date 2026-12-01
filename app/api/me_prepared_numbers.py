@@ -32,6 +32,7 @@ class PreparedNumbersState(BaseModel):
     prepared_at: datetime | None = None
     expires_at: datetime | None = None
     last_error_code: str | None = None
+    offer_after_s: int | None = None
 
 
 class PreparedNumbersItem(BaseModel):
@@ -54,12 +55,19 @@ class PreparedNumbersList(BaseModel):
 
 
 def _person(request: Request, user: Any) -> str:
-    from app.artifacts.reader_auth import interactive_self
+    from src.artifacts.prepared_numbers import main_origin_person
 
-    person = interactive_self(request, user)
+    person = main_origin_person(request, user)
     if person is None:
         raise HTTPException(status_code=403, detail={"error": "interactive_session_required"})
     return person
+
+
+def _csrf(request: Request) -> None:
+    from app.web.csrf import web_csrf_ok
+
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+        raise HTTPException(status_code=403, detail={"error": "csrf_check_failed"})
 
 
 def _enabled() -> None:
@@ -90,7 +98,7 @@ def list_prepared_numbers(request: Request, user: Any = Depends(get_current_user
     """The reports Agnes keeps ready for the caller with their own sign-in.
 
     Only the person in their own browser session: a personal access token, an
-    agent, a shared session or an admin's view-as get ``403
+    agent, a chat session or an admin's view-as get ``403
     interactive_session_required``. ``404 prepared_numbers_disabled`` while the
     ``artifact_prepared_numbers`` switch is off. Carries no numbers.
     """
@@ -125,6 +133,7 @@ def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_cu
     """
     _enabled()
     person = _person(request, user)
+    _csrf(request)
     from src.artifacts import prepared_numbers
 
     prepared_numbers.withdraw_all(person, surface="list")
@@ -153,13 +162,14 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
     Agnes keeps the caller's last numbers encrypted for at most 72 hours and
     computes them again each working-day morning with the caller's own sign-in.
     Only the person in their own browser session may switch it on: a personal
-    access token, an agent, a shared session or an admin's view-as get ``403
+    access token, an agent, a chat session or an admin's view-as get ``403
     interactive_session_required``. ``409 not_per_reader`` for a report without
     per-reader data, ``409 vault_key_unstable`` when the server has no stable
     encryption key.
     """
     _enabled()
     person = _person(request, user)
+    _csrf(request)
     artifact = _readable(artifact_id, user)
     from src.artifacts import prepared_numbers
     from src.artifacts.errors import ArtifactError
@@ -182,6 +192,7 @@ def switch_off_prepared_numbers(artifact_id: str, request: Request, user: Any = 
     """
     _enabled()
     person = _person(request, user)
+    _csrf(request)
     from src.artifacts import prepared_numbers
 
     prepared_numbers.withdraw({"id": artifact_id}, person, surface="viewer")

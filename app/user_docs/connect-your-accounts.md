@@ -16,7 +16,7 @@ A report where each reader sees their own numbers can keep yours ready when you
 ask it to (*Keep my numbers ready*, see the Artifacts guide). {{ brand }} then
 uses your sign-in each working-day morning to compute them. The list of those
 reports is on [Reports kept ready with this sign-in](/me/prepared-numbers), with
-**Off** for one and **Off for all**. Disconnecting a connection switches off
+**Stop keeping ready** for one and **Stop for all reports**. Disconnecting a connection switches off
 every report that uses it and deletes the numbers kept for you.
 
 ## Find a connection

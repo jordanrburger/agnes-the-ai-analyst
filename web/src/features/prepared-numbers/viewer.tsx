@@ -12,7 +12,6 @@ import {
   type PreparedNumbersState,
 } from './api'
 
-const OFFER_AFTER_MS = 10_000
 const BUSY = ['checking', 'waiting', 'running', 'confirming']
 
 export interface PreparedMark {
@@ -22,7 +21,7 @@ export interface PreparedMark {
 
 export function preparedFacts(
   state: PreparedNumbersState | null,
-  slowSeconds: number | null,
+  tookSeconds: number | null,
 ): string[] {
   if (!state?.available) return []
   const facts: string[] = []
@@ -34,8 +33,9 @@ export function preparedFacts(
     facts.push('Reconnect your sign-in to keep your numbers ready.')
   if (state.consent && state.state === 'paused_capacity')
     facts.push('Not prepared today: capacity.')
-  if (!state.consent && slowSeconds !== null)
-    facts.push(`These numbers took ${slowSeconds} s. Keep them ready?`)
+  const offerAfter = state.offer_after_s ?? null
+  if (!state.consent && tookSeconds !== null && offerAfter !== null && tookSeconds > offerAfter)
+    facts.push(`These numbers took ${tookSeconds} s. Keep them ready?`)
   return facts
 }
 
@@ -59,7 +59,7 @@ export function usePreparedNumbers(
   })
   const [asking, setAsking] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [slowSeconds, setSlowSeconds] = useState<number | null>(null)
+  const [tookSeconds, setTookSeconds] = useState<number | null>(null)
   const started = useRef<number | null>(null)
 
   useEffect(() => {
@@ -70,7 +70,7 @@ export function usePreparedNumbers(
     if (started.current === null) return
     const took = Date.now() - started.current
     started.current = null
-    if (live.refresh === 'done' && took > OFFER_AFTER_MS) setSlowSeconds(Math.round(took / 1000))
+    if (live.refresh === 'done') setTookSeconds(Math.round(took / 1000))
   }, [live.refresh])
 
   const keep = useMutation({
@@ -94,7 +94,7 @@ export function usePreparedNumbers(
   const current = state.data
   const on = current.consent && current.state !== 'needs_reconsent'
   const mark: PreparedMark = {
-    facts: preparedFacts(current, slowSeconds),
+    facts: preparedFacts(current, tookSeconds),
     action: on
       ? { label: 'Stop keeping my numbers ready', onSelect: () => setStopping(true) }
       : { label: 'Keep my numbers ready', onSelect: () => setAsking(true) },

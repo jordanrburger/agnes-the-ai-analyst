@@ -2006,8 +2006,8 @@ this*, and the usual refresh then replaces them with fresh numbers.
   report.
 
 **Reports kept ready with this sign-in** (`/me/prepared-numbers`) lists the
-reports {{ brand }} keeps ready for you, with **Off** for one and **Off for
-all**.
+reports {{ brand }} keeps ready for you, with **Stop keeping ready** for one and **Stop for all
+reports**.
 
 ### Actions in a report
 

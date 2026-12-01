@@ -184,8 +184,7 @@ def test_new_readers_without_a_measured_run_cannot_push_preparation_past_half_th
     zone = ZoneInfo("UTC")
     now = datetime(2026, 12, 2, 5, 30, tzinfo=UTC)
     consents = [
-        {**_consent(f"new-{index}", now - timedelta(hours=index + 1)), "last_call_count": None}
-        for index in range(10)
+        {**_consent(f"new-{index}", now - timedelta(hours=index + 1)), "last_call_count": None} for index in range(10)
     ]
     chosen, skipped, _inactive = prepared_numbers.plan(
         consents,
@@ -212,3 +211,8 @@ def test_a_running_preparation_stops_before_a_call_past_the_allowance(monkeypatc
     spent["calls"] = 100
     assert authority.proceed() is False
     assert authority.over_capacity is True
+
+
+def test_a_successful_query_with_no_rows_is_a_usable_preparation():
+    assert prepared_numbers._usable({"revenue": {"columns": ["n"], "rows": [], "error": None}}) is True
+    assert prepared_numbers._usable({"revenue": {"rows": [], "error": "the warehouse refused"}}) is False

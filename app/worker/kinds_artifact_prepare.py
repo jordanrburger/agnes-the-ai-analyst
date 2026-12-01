@@ -72,6 +72,9 @@ def run_prepare_pair(payload: dict) -> Any:
     day = str(payload.get("day") or "")
     if not artifact_id or not user_id or not day:
         return {"status": "skipped", "error_code": "invalid_payload"}
+    inside, today, _zone = prepared_numbers.window(datetime.now(UTC))
+    if not inside or today != day:
+        return {"status": "skipped", "error_code": "outside_window"}
     from app.coordination.factory import coordination
     from app.worker.registry import Deferred
 

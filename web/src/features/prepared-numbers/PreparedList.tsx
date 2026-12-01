@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { AppLink, ConfirmAction, ListRow, StateView, Timestamp } from '../../patterns'
+import { AppLink, ConfirmAction, ListRow, RowActions, StateView, Timestamp } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { stateText, type PreparedNumbersItem, type preparedNumbersApi } from './api'
 
@@ -60,7 +60,6 @@ function PreparedRow({
     <>
       <ListRow
         interactive={false}
-        actionReveal="hover"
         title={
           <AppLink href={`/artifacts/${encodeURIComponent(item.artifact_id)}`}>
             {item.title}
@@ -77,22 +76,23 @@ function PreparedRow({
           </span>
         }
         action={
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={busy}
-            onClick={() => setAsking(true)}
-          >
-            Off
-          </Button>
+          <RowActions
+            actions={[
+              {
+                label: 'Stop keeping ready',
+                ariaLabel: `Stop keeping ${item.title} ready`,
+                disabled: busy,
+                onClick: () => setAsking(true),
+              },
+            ]}
+          />
         }
       />
       <ConfirmAction
         open={asking}
         title={`Stop keeping your numbers of “${item.title}” ready?`}
         body="The numbers kept for you are deleted at once and nothing is prepared in the morning. You can switch it on again on the report."
-        confirmLabel="Off"
+        confirmLabel="Stop and delete"
         busyLabel="Switching off…"
         busy={busy}
         error={error}
@@ -138,13 +138,13 @@ export function OffForAll({
         disabledReason={empty ? 'No report keeps your numbers ready' : undefined}
         onClick={() => setOpen(true)}
       >
-        Off for all
+        Stop for all reports
       </Button>
       <ConfirmAction
         open={open}
         title="Stop keeping your numbers ready for every report?"
         body="The numbers kept for you are deleted at once. You can switch it on again on each report."
-        confirmLabel="Off for all"
+        confirmLabel="Stop and delete"
         busyLabel="Switching off…"
         busy={busy}
         error={error}

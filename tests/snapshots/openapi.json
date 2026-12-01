@@ -124004,6 +124004,17 @@
             ],
             "title": "Last Error Code"
           },
+          "offer_after_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offer After S"
+          },
           "prepared_at": {
             "anyOf": [
               {
@@ -289292,7 +289303,7 @@
         ]
       },
       "get": {
-        "description": "The reports Agnes keeps ready for the caller with their own sign-in.\n\nOnly the person in their own browser session: a personal access token, an\nagent, a shared session or an admin's view-as get ``403\ninteractive_session_required``. ``404 prepared_numbers_disabled`` while the\n``artifact_prepared_numbers`` switch is off. Carries no numbers.",
+        "description": "The reports Agnes keeps ready for the caller with their own sign-in.\n\nOnly the person in their own browser session: a personal access token, an\nagent, a chat session or an admin's view-as get ``403\ninteractive_session_required``. ``404 prepared_numbers_disabled`` while the\n``artifact_prepared_numbers`` switch is off. Carries no numbers.",
         "operationId": "list_prepared_numbers_api_me_prepared_numbers_get",
         "parameters": [
           {
@@ -289467,7 +289478,7 @@
         ]
       },
       "put": {
-        "description": "Keep the caller's numbers of this per-reader report ready.\n\nAgnes keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on: a personal\naccess token, an agent, a shared session or an admin's view-as get ``403\ninteractive_session_required``. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
+        "description": "Keep the caller's numbers of this per-reader report ready.\n\nAgnes keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on: a personal\naccess token, an agent, a chat session or an admin's view-as get ``403\ninteractive_session_required``. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
         "operationId": "switch_on_prepared_numbers_api_me_prepared_numbers__artifact_id__put",
         "parameters": [
           {
