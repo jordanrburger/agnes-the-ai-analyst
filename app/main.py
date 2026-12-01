@@ -5105,7 +5105,7 @@ def create_app() -> FastAPI:
         import os as _os
         import traceback as _tb
 
-        request.scope.pop(PRESERVE_ERROR_BODY, None)
+        request.scope.get("state", {}).pop(PRESERVE_ERROR_BODY, None)
         logger.error("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path), exc_info=exc)
 
         path_is_api = _is_api_path(request)

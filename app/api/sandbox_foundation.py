@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.middleware.request_id import preserve_error_body
+from app.middleware.request_id import forward_request_id, preserve_error_body
 from src.repositories import chat_session_repo
 
 _MCP_STREAMABLE_PATH = "/api/mcp/http/"
@@ -144,6 +144,7 @@ async def _forward_mcp_request(request: Request, token: str) -> Response:
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _MCP_DROP_REQUEST_HEADERS}
     headers["Authorization"] = f"Bearer {token}"
     headers["Accept-Encoding"] = "identity"
+    forward_request_id(headers)
     client = httpx.AsyncClient(base_url=_mcp_internal_base(), timeout=_MCP_PROXY_TIMEOUT)
     try:
         upstream_req = client.build_request("POST", _MCP_STREAMABLE_PATH, headers=headers, content=body)

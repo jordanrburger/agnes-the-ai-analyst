@@ -345,9 +345,17 @@ def test_running_app_is_proxied(client_granted, fake_runner, respx_upstream, run
     assert respx_upstream.calls[0].request.headers["x-forwarded-prefix"] == "/apps/s"
 
 
-def test_proxy_preserves_a_compressed_upstream_5xx(proxy_env, fake_runner, running_app, monkeypatch):
+@pytest.mark.parametrize(
+    ("path", "host"),
+    [
+        pytest.param("/apps/s/hello", "testserver", id="path-prefix"),
+        pytest.param("/hello", "s.apps.example.com", id="subdomain"),
+    ],
+)
+def test_proxy_preserves_a_compressed_upstream_5xx(proxy_env, fake_runner, running_app, monkeypatch, path, host):
     from app.api import data_apps_proxy
 
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
     encoded = gzip.compress(b"<html><body>The hosted app is unavailable.</body></html>")
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -360,8 +368,8 @@ def test_proxy_preserves_a_compressed_upstream_5xx(proxy_env, fake_runner, runni
     monkeypatch.setattr(
         data_apps_proxy, "_upstream_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream))
     )
-    headers = {"Authorization": f"Bearer {proxy_env['owner_pat']}", "x-request-id": "agnes-809"}
-    with proxy_env["client"].stream("GET", "/apps/s/hello", headers=headers) as response:
+    headers = {"Authorization": f"Bearer {proxy_env['owner_pat']}", "x-request-id": "agnes-809", "host": host}
+    with proxy_env["client"].stream("GET", path, headers=headers) as response:
         assert response.status_code == 502
         assert response.headers["x-request-id"] == "agnes-809"
         assert response.headers["etag"] == '"upstream"'

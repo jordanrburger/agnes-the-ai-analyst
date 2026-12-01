@@ -4,6 +4,7 @@ import json
 import logging
 import uuid
 
+from anyio import BrokenWorkerProcess, to_process
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse, Response
@@ -12,6 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.logging_config import request_id_var
 
 _MAX_RID_LEN = 64
+_THREAD_JSON_LIMIT = 1024 * 1024
 PRESERVE_ERROR_BODY = "agnes_preserve_error_body"
 _ALLOWED = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 _BODY_HEADERS = (
@@ -26,16 +28,22 @@ _BODY_HEADERS = (
 logger = logging.getLogger(__name__)
 
 
+def forward_request_id(headers: dict[str, str]) -> None:
+    rid = request_id_var.get()
+    if rid:
+        headers["x-request-id"] = rid
+
+
 def preserve_error_body(scope: Scope, response: Response) -> Response:
     if 500 <= response.status_code < 600:
-        scope[PRESERVE_ERROR_BODY] = True
+        scope.setdefault("state", {})[PRESERVE_ERROR_BODY] = True
     return response
 
 
 def should_annotate_error(scope: Scope, status: int, headers: Headers) -> bool:
     return (
         500 <= status < 600
-        and not scope.get(PRESERVE_ERROR_BODY)
+        and not scope.get("state", {}).get(PRESERVE_ERROR_BODY)
         and headers.get("content-type", "").partition(";")[0].strip().lower() != "application/scim+json"
     )
 
@@ -53,13 +61,22 @@ def _json_error(body: bytes, rid: str) -> bytes:
     return bytes(JSONResponse(data).body)
 
 
+async def _rewrite_json_error(body: bytes, rid: str) -> bytes:
+    if len(body) > _THREAD_JSON_LIMIT:
+        try:
+            return await to_process.run_sync(_json_error, body, rid, cancellable=True)
+        except (BrokenWorkerProcess, OSError):
+            logger.warning("JSON error response worker unavailable", exc_info=True)
+    return await run_in_threadpool(_json_error, body, rid)
+
+
 async def _error_body(headers: MutableHeaders, body: bytes, rid: str, status: int) -> tuple[str, bytes]:
     content_type = headers.get("content-type", "")
     media_type = content_type.partition(";")[0].strip().lower()
     if body and headers.get("content-encoding", "identity") == "identity":
         if media_type == "application/json" or media_type.endswith("+json"):
             try:
-                return content_type, await run_in_threadpool(_json_error, body, rid)
+                return content_type, await _rewrite_json_error(body, rid)
             except (ValueError, RecursionError):
                 pass
         if media_type == "text/html":
@@ -89,6 +106,7 @@ class RequestIdMiddleware:
         rid = _sanitize(rid_header) if rid_header else uuid.uuid4().hex[:12]
         token = request_id_var.set(rid)
         scope["agnes_request_id"] = rid
+        scope.setdefault("state", {})
 
         started = False
         pending: Message | None = None
