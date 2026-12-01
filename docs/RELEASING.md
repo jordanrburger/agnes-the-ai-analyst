@@ -1639,13 +1639,13 @@ Dispatch by hand only when the release skill is not driving the release:
 gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
 
-Run the daily regression now (it applies the same hold and skip rules as the automatic trigger). Set a release hold; it is never cleared by hand and expires by itself (the full procedure, which keeps a later time already set, is in keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3):
+Run the daily regression now (it applies the same hold and skip rules as the automatic trigger):
 
 ```bash
 gh workflow run rc-regression-daily.yml --ref main
-gh variable set RC_DAILY_HOLD --body "$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) + d.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
-gh run list --workflow rc-regression-daily.yml --status in_progress --json databaseId --jq '.[].databaseId' | xargs -r -n1 gh run cancel
 ```
+
+Hold it only with the hold block in keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3: it keeps a later time already set, never clears the hold, cancels in-flight dispatchers and waits until no regression runs. Do not set `RC_DAILY_HOLD` by hand.
 
 #### Adding a test to the suite
 
