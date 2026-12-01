@@ -27,8 +27,15 @@ def _shard(shard_id: str, *paths: str, exclusive: bool = False):
 
 def test_every_collected_remote_test_file_belongs_to_exactly_one_shard_and_has_a_domain():
     node_ids = shards_mod.collect_node_ids()
-    problems = shards_mod.check(shards_mod.load_shards(), node_ids)
-    problems += domains_mod.check(domains_mod.load_domains(), node_ids)
+    problems: list[str] = []
+    try:
+        problems += shards_mod.check(shards_mod.load_shards(), node_ids)
+    except shards_mod.ShardError as exc:
+        problems.append(str(exc))
+    try:
+        problems += domains_mod.check(domains_mod.load_domains(), node_ids)
+    except domains_mod.DomainError as exc:
+        problems.append(str(exc))
     assert not problems, "\n".join(problems)
 
 

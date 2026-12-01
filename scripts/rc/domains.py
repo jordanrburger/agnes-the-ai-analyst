@@ -111,7 +111,17 @@ def normalize(test_id: str) -> str:
         path = SUITE_PREFIX + path.rsplit(marker, 1)[1]
     if not path.startswith(SUITE_PREFIX):
         path = SUITE_PREFIX + path
-    return path if rest is None else path + NODE_SEPARATOR + rest
+    if rest is None:
+        return _module_record_path(path)
+    return path + NODE_SEPARATOR + rest
+
+
+def _module_record_path(path: str) -> str:
+    dotted_suite = SUITE_PREFIX.replace("/", ".")
+    module = path.removeprefix(SUITE_PREFIX)
+    if "/" in module or not module.startswith(dotted_suite) or module.endswith(".py"):
+        return path
+    return module.replace(".", "/") + ".py"
 
 
 def _is_absolute(path: str) -> bool:
@@ -142,7 +152,16 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
         raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
     except DomainError as exc:
         raise DomainError(f"{path.name}: {exc}") from exc
-    except (OSError, ValueError, LookupError, AttributeError, TypeError, RecursionError, yaml.YAMLError) as exc:
+    except (
+        OSError,
+        ValueError,
+        LookupError,
+        ArithmeticError,
+        AttributeError,
+        TypeError,
+        RecursionError,
+        yaml.YAMLError,
+    ) as exc:
         raise DomainError(f"cannot read {path}: {type(exc).__name__}") from exc
     if not isinstance(raw, dict) or set(raw) != TOP_KEYS:
         raise DomainError(f"{path.name}: needs exactly the keys {sorted(TOP_KEYS)}")
