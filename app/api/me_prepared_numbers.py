@@ -92,11 +92,11 @@ def _person_with_report(artifact_id: str, request: Request, user: Any, *, change
     from src.artifacts.prepared_numbers import main_origin_person
     from src.repositories import artifacts_repo
 
+    if change:
+        _csrf(request)
     person = main_origin_person(request, user)
     if person is None:
         raise _not_found()
-    if change:
-        _csrf(request)
     artifact = artifacts_repo().get(artifact_id)
     if not _granted(user, artifact):
         raise _not_found()
@@ -158,8 +158,8 @@ def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_cu
     prepared_numbers_disabled`` while the switch is off.
     """
     _enabled()
-    person = _person(request, user)
     _csrf(request)
+    person = _person(request, user)
     from src.artifacts import prepared_numbers
 
     prepared_numbers.withdraw_all(person, surface="list")
@@ -217,8 +217,8 @@ def switch_off_prepared_numbers(artifact_id: str, request: Request, user: Any = 
     caller can no longer read still works: it only deletes their own row.
     """
     _enabled()
-    person = _person(request, user)
     _csrf(request)
+    person = _person(request, user)
     from src.artifacts import prepared_numbers
 
     prepared_numbers.withdraw({"id": artifact_id}, person, surface="viewer")

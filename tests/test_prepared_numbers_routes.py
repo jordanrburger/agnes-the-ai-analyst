@@ -38,7 +38,11 @@ def _session() -> dict:
     ],
 )
 def test_a_session_driven_by_a_chat_cannot_reach_consent(client, method, path):
-    answer = client.request(method, path, headers=_carried())
+    client.cookies.set("web_csrf", "page-token")
+    try:
+        answer = client.request(method, path, headers={**_carried(), "X-CSRF-Token": "page-token"})
+    finally:
+        client.cookies.delete("web_csrf")
     assert answer.status_code == 403
     assert answer.json()["detail"]["error"] == "interactive_session_required"
 
