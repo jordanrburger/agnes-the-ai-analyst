@@ -1301,13 +1301,16 @@ def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple
 _LIKE_PREFIXES = ("src/", "app/", "services/", "connectors/", "cli/")
 _SQL_LIKE_RE = re.compile(r"(?<![:\w(])i?like\b(?!\s+(?:any|all)\b)", re.IGNORECASE)
 _SQL_STOP_WORD_RE = re.compile(
-    r"(?<![:\w(])(?:i?like|and|or|then|when|else|end|where|order|group|limit|offset|having|union|returning)\b",
+    r"(?<![:\w(])(?:i?like|and|or|then|when|else|end|where|order|group|limit|offset|having|union|returning"
+    r"|from|join|on|as|select|set|values|into)\b",
     re.IGNORECASE,
 )
 _SPHINX_ROLE_RE = re.compile(r"(?::\w+)+:`[^`]*`")
-_SQL_MASKED_RE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_SQL_MASKED_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_SQL_EMPTY_ESCAPE_RE = re.compile(r"(?<![:\w(])ESCAPE\s+''(?!')", re.IGNORECASE)
 _SQL_NAMED_BIND_RE = re.compile(r"(?<![\w:]):(?:[A-Za-z_]\w*|\{)|%s|%\(\w+\)s")
-_SQL_LEADING_POSITIONAL_RE = re.compile(r"^\s+(?:\w+\(\s*)*\?|\?\s*\|\||\|\|\s*\?")
+_SQL_LEADING_POSITIONAL_RE = re.compile(r"^\s+(?:\w*\(\s*)*\?|\?\s*\|\||\|\|\s*\?")
+_SQL_CONTEXT_RE = re.compile(r"\b(?:select|where|from|join|update|delete)\b", re.IGNORECASE)
 _SQL_ESCAPE_RE = re.compile(r"(?<![:\w(])ESCAPE\b", re.IGNORECASE)
 _PY_STRING_RE = re.compile(r"^[A-Za-z]*(\"\"\"|'''|\"|')(?P<body>.*)\1$", re.DOTALL)
 _ORM_LIKE_METHODS = frozenset({"like", "ilike"})
@@ -1321,9 +1324,22 @@ def _blank_except_newlines(match: re.Match) -> str:
     return "".join("\n" if char == "\n" else " " for char in match.group())
 
 
-def _string_expressions(source: str) -> list[list[tuple[int, str]]]:
-    expressions: list[list[tuple[int, str]]] = []
-    current: list[tuple[int, str]] = []
+def _string_value(token: str) -> str:
+    match = _PY_STRING_RE.match(token)
+    body = match.group("body") if match else token
+    prefix = token[: match.start(1)].lower() if match else ""
+    if "r" in prefix or "b" in prefix:
+        return body
+    try:
+        value = ast.literal_eval(token)
+    except (ValueError, SyntaxError):
+        return body
+    return value if isinstance(value, str) else body
+
+
+def _string_expressions(source: str) -> list[list[tuple[int, str, bool]]]:
+    expressions: list[list[tuple[int, str, bool]]] = []
+    current: list[tuple[int, str, bool]] = []
     fstring_starts: list[tuple[int, int]] = []
     lines = source.splitlines(keepends=True)
     try:
@@ -1332,8 +1348,8 @@ def _string_expressions(source: str) -> list[list[tuple[int, str]]]:
             if fstring_starts and name != "FSTRING_START" and name != "FSTRING_END":
                 continue
             if name == "STRING":
-                match = _PY_STRING_RE.match(token.string)
-                current.append((token.start[0], match.group("body") if match else token.string))
+                single_line = token.start[0] == token.end[0]
+                current.append((token.start[0], _string_value(token.string), single_line))
             elif name == "FSTRING_START":
                 fstring_starts.append(token.end)
             elif name == "FSTRING_END":
@@ -1346,7 +1362,7 @@ def _string_expressions(source: str) -> list[list[tuple[int, str]]]:
                 else:
                     body = lines[start_row - 1][start_col:] + "".join(lines[start_row : end_row - 1])
                     body += lines[end_row - 1][:end_col]
-                current.append((start_row, body))
+                current.append((start_row, body, start_row == end_row))
             elif name not in _JOINING_TOKENS and current:
                 expressions.append(current)
                 current = []
@@ -1357,18 +1373,15 @@ def _string_expressions(source: str) -> list[list[tuple[int, str]]]:
     return expressions
 
 
-def _expression_text(parts: list[tuple[int, str]]) -> tuple[str, list[int]]:
+def _expression_text(parts: list[tuple[int, str, bool]]) -> tuple[str, list[int]]:
     text = ""
     line_of: list[int] = []
-    for start, body in parts:
-        if text:
-            text += " "
-            line_of.append(line_of[-1])
+    for start, body, single_line in parts:
         row = start
         for char in body:
             text += char
             line_of.append(row)
-            if char == "\n":
+            if char == "\n" and not single_line:
                 row += 1
     return text, line_of
 
@@ -1391,15 +1404,23 @@ def _operand_end(rest: str) -> int:
 
 def _sql_like_spans(text: str) -> list[tuple[int, int]]:
     masked = _SPHINX_ROLE_RE.sub(_blank_except_newlines, text)
+    empty_escapes = [found.start() for found in _SQL_EMPTY_ESCAPE_RE.finditer(masked)]
     masked = _SQL_MASKED_RE.sub(_blank_except_newlines, masked)
+    positional_context = _SQL_CONTEXT_RE.search(masked) is not None
     spans: list[tuple[int, int]] = []
     for match in _SQL_LIKE_RE.finditer(masked):
         rest = masked[match.end() :]
         operand = rest[: _operand_end(rest)]
         bound = _SQL_NAMED_BIND_RE.search(operand) or (
-            "?" in operand if match.group().isupper() else _SQL_LEADING_POSITIONAL_RE.search(operand)
+            "?" in operand
+            if match.group().isupper() or positional_context
+            else _SQL_LEADING_POSITIONAL_RE.search(operand)
         )
-        if bound and not _SQL_ESCAPE_RE.search(operand):
+        operand_end = match.end() + len(operand)
+        escaped = _SQL_ESCAPE_RE.search(operand) and not any(
+            match.end() <= start < operand_end for start in empty_escapes
+        )
+        if bound and not escaped:
             spans.append((match.start(), match.end() + len(operand)))
     return spans
 
@@ -1434,7 +1455,7 @@ def _orm_like_spans(tree: ast.Module) -> list[tuple[int, int | None]]:
         if pattern is None or (isinstance(pattern, ast.Constant) and isinstance(pattern.value, (str, bytes))):
             continue
         escape = _call_argument(node, 1, "escape")
-        if escape is not None and not (isinstance(escape, ast.Constant) and escape.value is None):
+        if escape is not None and not (isinstance(escape, ast.Constant) and escape.value in (None, "")):
             continue
         spans.append((node.lineno, node.end_lineno))
     return spans

@@ -326,15 +326,17 @@ in SQLAlchemy); the clause alone fixes nothing. A filter documented as a
 pattern a person types keeps their wildcards and still gets the `ESCAPE`
 clause.
 
-Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns once for each
-added line that holds an offending predicate. It reads SQL only from Python
-string expressions (adjacent literals joined, as Python joins them), masks
-quoted SQL text and SQL comments, and checks each `LIKE`/`ILIKE` predicate up
-to the next `AND`/`OR`/`LIKE`/clause keyword, top-level comma or closing
+Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns once, at the
+first added line, for each offending predicate or call; findings on one line
+are merged. It reads SQL only from Python string expressions (decoded, with
+adjacent literals joined as Python joins them), masks quoted SQL text, quoted
+identifiers and SQL comments, and checks each `LIKE`/`ILIKE` predicate up to
+the next `AND`/`OR`/`LIKE`/clause keyword, top-level comma or closing
 parenthesis: a bound value (`:name`, an f-string `:{key}`, `%s`, `%(name)s`,
-or `?`) without an `ESCAPE` clause of its own warns. An SQLAlchemy
+or `?`) without a non-empty `ESCAPE` clause of its own warns. An SQLAlchemy
 `.like()`/`.ilike()` call whose pattern is not a string or bytes constant and
-that passes no escape character (as `escape=` or second argument) warns too.
+that passes no escape character (as `escape=` or second argument; `None` or
+`""` count as none) warns too.
 It is a heuristic, so it is a warning, not a block: it does not follow a
 pattern built in another variable, inside a `CASE` expression, or from strings
 joined with `+`; review checks those, and that literal input is escaped while
