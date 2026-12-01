@@ -2,8 +2,11 @@
 
 Raw measurements behind the P5 (UI speed and polish) baseline. They come from
 the prototype `smooth_probe.py`, which `scripts/dev/ui_probe.py` replaced. The
-two scripts write different JSON, so compare these numbers with a `ui_probe.py`
-run only metric by metric.
+two scripts write different JSON, and two timings are defined differently:
+`ui_probe.py` leaves out long tasks that start before first paint from total
+blocking time, and its settle waits for the page to be quiet now instead of
+stopping at the first quiet gap. Compare `tbt` and `settle` with a `ui_probe.py`
+run only as a trend; the other metrics compare one to one.
 
 ## Where and how it was measured
 
@@ -21,6 +24,11 @@ run only metric by metric.
 | `baseline-5runs.json` | 12 | 5 | 48 |
 
 The plan quotes `baseline-5runs.json`.
+
+Not every path is the page it names. `/workflows` showed the not-found page
+("This page doesn’t exist") with `errorText: false`, so its numbers describe
+that screen; the 5-load run drops it. `/catalog`, `/data-packages` and
+`/marketplace` redirect to `/library`, and `/settings` to `/settings/profile`.
 
 ## Fields
 
