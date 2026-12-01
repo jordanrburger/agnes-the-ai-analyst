@@ -318,7 +318,7 @@ async def run_one_shot(
     if scoring is not None:
         from app.auth.scoring_identity import SCORING_ORIGIN
 
-        await _check_scoring_start(user_email, scoring, mandate=mandate, profile=profile)
+        await _check_scoring_start(user_email, scoring, mandate=mandate, profile=profile, owner_user_id=owner_user_id)
         origin, memory_off = SCORING_ORIGIN, True
     elif mandate is None and profile is None:
         from app.chat import tool_runtime
@@ -434,7 +434,12 @@ def _revalidate_fresh(scoring: ScoringBinding) -> None:
 
 
 async def _check_scoring_start(
-    user_email: str, scoring: ScoringBinding, *, mandate: MandateSpec | None, profile: str | None
+    user_email: str,
+    scoring: ScoringBinding,
+    *,
+    mandate: MandateSpec | None,
+    profile: str | None,
+    owner_user_id: str | None,
 ) -> None:
     from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
 
@@ -444,6 +449,8 @@ async def _check_scoring_start(
         raise ValueError("scoring_refuses_mandate")
     if profile is not None:
         raise ValueError("scoring_refuses_profile")
+    if owner_user_id is not None:
+        raise ValueError("scoring_refuses_owner")
     await asyncio.to_thread(_revalidate_fresh, scoring)
 
 

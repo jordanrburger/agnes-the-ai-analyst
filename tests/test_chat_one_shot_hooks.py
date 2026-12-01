@@ -195,6 +195,7 @@ def test_scoring_stops_when_authority_is_lost(fake_manager, monkeypatch, dropped
         ({"user_email": "analyst@test.com"}, "scoring_requires_runner"),
         ({"user_email": RUNNER, "profile": "some-profile"}, "scoring_refuses_profile"),
         ({"user_email": RUNNER, "mandate": object()}, "scoring_refuses_mandate"),
+        ({"user_email": RUNNER, "owner_user_id": "owner-1"}, "scoring_refuses_owner"),
     ],
 )
 def test_scoring_requires_the_runner(fake_manager, kwargs, code):
