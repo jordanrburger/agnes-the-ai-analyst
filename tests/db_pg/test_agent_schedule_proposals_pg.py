@@ -669,7 +669,8 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     needs: dict[str, ScheduleTools] = {}
 
     def checked(agent, owner_id, names):
-        return needs[",".join(names)]
+        found = needs[",".join(names)]
+        return ScheduleTools(names=list(names), grants=found.grants, blockers=found.blockers)
 
     def grant(key, mutating=False):
         return {"key": key, "name": key.split(".")[-1], "source": "Mail", "mutating": mutating}
@@ -712,6 +713,22 @@ def test_a_schedule_is_saved_only_with_its_tools_approved_for_runs_nobody_watche
     confirmed = _confirm(world, pending["id"]).json()["proposal"]
     assert confirmed["tools_granted"] == ["tool:slack.read"]
     assert "tool:slack.read" in approvals.list_keys(world.agent_id)
+
+    needs["cal.read"] = ScheduleTools(grants=[grant("tool:cal.read")])
+    stale = _propose(world, session, name="Calendar", tools=["cal.read"]).json()
+    needs["cal.read"] = ScheduleTools(grants=[grant("tool:cal.read"), grant("tool:cal.write", True)])
+    changed = _confirm(world, stale["id"])
+    assert changed.status_code == 409 and changed.json()["detail"]["code"] == "schedule_tools_changed"
+    assert "tool:cal.read" not in approvals.list_keys(world.agent_id)
+
+    _level("except_critical")
+    repaired = _post_proposal(
+        world, credential, action="update", schedule_id=second["schedule_id"], tools=["cal.read"]
+    ).json()
+    assert repaired["status"] == "applied" and repaired["changed_fields"] == []
+    assert {"tool:cal.read", "tool:cal.write"} <= set(approvals.list_keys(world.agent_id))
+    unchanged = _post_proposal(world, credential, action="update", schedule_id=second["schedule_id"])
+    assert unchanged.status_code == 409 and unchanged.json()["detail"]["code"] == "no_change"
 
 
 def test_the_agent_tells_its_owner_in_chat_how_its_scheduled_run_went(world):

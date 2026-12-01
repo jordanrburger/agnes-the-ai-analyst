@@ -2144,14 +2144,9 @@ async def list_agent_runs(
         viewer = dataclasses.replace(viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, rows))
     owner_id = principal.agent.get("owner_user_id")
     shown = await _chats_shown(principal.user, rows)
-    return {
-        "data": [
-            (
-                _serialize_run(r, links, viewer)
-                if _chat_text_shown(r, shown)
-                else _withhold_chat_text(_serialize_run(r, links, viewer))
-            )
-            if _run_content_readable(
+    readable = await asyncio.to_thread(
+        lambda: [
+            _run_content_readable(
                 r,
                 principal,
                 cache,
@@ -2159,8 +2154,19 @@ async def list_agent_runs(
                 touched=r.get("session_id") in touched,
                 by_agent_pat=by_agent_pat,
             )
-            else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
+        ]
+    )
+    return {
+        "data": [
+            (
+                _serialize_run(r, links, viewer)
+                if _chat_text_shown(r, shown)
+                else _withhold_chat_text(_serialize_run(r, links, viewer))
+            )
+            if readable[index]
+            else _withhold_content(_serialize_run(r, links, viewer))
+            for index, r in enumerate(rows)
         ],
         "owner_name": _owner_name(owner_id) if owner_id and owner_id != principal.user["id"] else None,
         "has_more": has_more,
@@ -2198,14 +2204,16 @@ async def get_agent_run(
         viewer = dataclasses.replace(
             viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, [row])
         )
-    if not _run_content_readable(
+    readable = await asyncio.to_thread(
+        _run_content_readable,
         row,
         principal,
         {},
         sees_all=_caller_sees_all_runs(principal, conn),
         touched=await asyncio.to_thread(session_audience.withheld_from_admins, row.get("session_id")),
         by_agent_pat=agent_id_from_request(request) is not None,
-    ):
+    )
+    if not readable:
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     if not _chat_text_shown(row, await _chats_shown(principal.user, [row])):
         return {**_withhold_chat_text(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
@@ -2363,7 +2371,7 @@ async def get_agent_run_transcript(
         )
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
-    provenance = run_provenance(run, principal.agent)
+    provenance = await asyncio.to_thread(run_provenance, run, principal.agent)
     basis = transcript_basis(provenance, user["id"], conn)
     if principal.via_agent_chat and basis == BASIS_ADMIN:
         basis = None

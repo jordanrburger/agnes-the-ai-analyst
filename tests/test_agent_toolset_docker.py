@@ -533,6 +533,16 @@ def test_a_schedule_gets_approvals_for_the_tools_it_names_and_is_stopped_by_one_
     ]
     assert f"tool:{send}" not in blocked.keys
 
+    monkeypatch.setattr("app.chat.tool_approvals._approved_keys", lambda agent_id: {f"tool:{read}"})
+    standing = check_schedule_tools(agent, owner, ["search_threads", "agent_schedule_list"])
+    assert standing.keys == [f"tool:{read}"]
+    assert [(b["name"], b["code"]) for b in standing.blockers] == [("agent_schedule_list", "live_chat_only")]
+
+    _tool(_source("Mail2"), "search_threads", group)
+    shared = check_schedule_tools(agent, owner, ["search_threads", "Mail.search_threads"])
+    assert [(b["name"], b["code"]) for b in shared.blockers] == [("search_threads", "approval_ambiguous")]
+    assert shared.keys == [f"tool:{read}"]
+
 
 def test_an_ambiguous_name_cannot_be_approved_in_advance(seeded_app, monkeypatch):
     owner, agent, tool_id, source_id = _approval_world()

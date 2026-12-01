@@ -48954,6 +48954,7 @@ export interface components {
         };
         ScheduleLastRunOut: {
             attention_reason?: string | null;
+            content_withheld: boolean;
             finished_at?: string | null;
             headline?: string | null;
             needs_attention: boolean;

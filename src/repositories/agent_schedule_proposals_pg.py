@@ -13,7 +13,7 @@ from src.repositories.agent_schedules_pg import ScheduleConflict, delete_on, ins
 _COLUMNS = (
     "id, agent_id, owner_user_id, session_id, name, schedule, timezone, prompt, status, schedule_id, "
     "action, target_schedule_id, expected_revision, before, applied_revision, applied_in_turn, undone_at, "
-    "created_at, expires_at, decided_at, tool_grants, granted_keys"
+    "created_at, expires_at, decided_at, tool_names, tool_grants, granted_keys"
 )
 RETRY_WINDOW = timedelta(minutes=2)
 LENIENT_ACTIONS = frozenset({"pause", "delete"})
@@ -34,7 +34,7 @@ def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
     out = dict(row)
     if out["status"] == "created":
         out["status"] = "applied"
-    for column in ("before", "tool_grants", "granted_keys"):
+    for column in ("before", "tool_names", "tool_grants", "granted_keys"):
         if isinstance(out.get(column), str):
             out[column] = json.loads(out[column])
     if out["status"] == "pending" and out["expires_at"] <= now:
@@ -111,16 +111,19 @@ def _insert_on(conn: Any, fields: dict[str, Any], now: datetime) -> dict[str, An
             """
             INSERT INTO agent_schedule_proposals
               (id, agent_id, owner_user_id, session_id, name, schedule, timezone, prompt,
-               status, action, target_schedule_id, expected_revision, before, tool_grants, created_at, expires_at)
+               status, action, target_schedule_id, expected_revision, before, tool_names, tool_grants,
+               created_at, expires_at)
             VALUES
               (:id, :agent_id, :owner_user_id, :session_id, :name, :schedule, :timezone, :prompt,
-               'pending', :action, :target, :revision, CAST(:before AS JSONB), CAST(:tool_grants AS JSONB),
+               'pending', :action, :target, :revision, CAST(:before AS JSONB), CAST(:tool_names AS JSONB),
+               CAST(:tool_grants AS JSONB),
                :now, :expires_at)
             """
         ),
         {
             **fields,
             "before": json.dumps(fields["before"]) if fields["before"] is not None else None,
+            "tool_names": json.dumps(fields["tool_names"]) if fields.get("tool_names") is not None else None,
             "tool_grants": json.dumps(fields["tool_grants"]) if fields.get("tool_grants") is not None else None,
             "now": now,
         },
@@ -214,6 +217,7 @@ class AgentScheduleProposalsPgRepository:
         target_schedule_id: str | None = None,
         expected_revision: int | None = None,
         before: dict[str, Any] | None = None,
+        tool_names: list[str] | None = None,
         tool_grants: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(UTC)
@@ -230,6 +234,7 @@ class AgentScheduleProposalsPgRepository:
             "target": target_schedule_id,
             "revision": expected_revision,
             "before": before,
+            "tool_names": tool_names,
             "tool_grants": tool_grants,
             "expires_at": expires_at,
         }
@@ -244,6 +249,7 @@ class AgentScheduleProposalsPgRepository:
                         "AND target_schedule_id IS NOT DISTINCT FROM :target "
                         "AND expected_revision IS NOT DISTINCT FROM :revision "
                         "AND name = :name AND schedule = :schedule AND timezone = :timezone AND prompt = :prompt "
+                        "AND tool_names IS NOT DISTINCT FROM CAST(:tool_names AS JSONB) "
                         "AND tool_grants IS NOT DISTINCT FROM CAST(:tool_grants AS JSONB) "
                         "ORDER BY created_at DESC LIMIT 1"
                     ),
@@ -259,6 +265,7 @@ class AgentScheduleProposalsPgRepository:
                         "schedule": schedule,
                         "timezone": timezone,
                         "prompt": prompt,
+                        "tool_names": json.dumps(tool_names) if tool_names is not None else None,
                         "tool_grants": json.dumps(tool_grants) if tool_grants is not None else None,
                     },
                 )
@@ -300,6 +307,7 @@ class AgentScheduleProposalsPgRepository:
         target_schedule_id: str | None = None,
         expected_revision: int | None = None,
         before: dict[str, Any] | None = None,
+        tool_names: list[str] | None = None,
         tool_grants: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         now = datetime.now(UTC)
@@ -316,6 +324,7 @@ class AgentScheduleProposalsPgRepository:
             "target": target_schedule_id,
             "revision": expected_revision,
             "before": before,
+            "tool_names": tool_names,
             "tool_grants": tool_grants,
             "expires_at": expires_at,
         }
