@@ -130,8 +130,8 @@ even while you are typing. When your instance has Home turned on, the shortcut
 opens **Ask or search** instead, with **New chat** at the top. **Keyboard shortcuts** in the Help menu lists every
 shortcut.
 
-When side panels are stacked, **Escape** closes the top panel even while a
-button's tooltip is visible.
+When two side panels are open over the page, **Escape** closes the top panel
+even while its button tooltip is visible.
 
 ### Search
 

@@ -1,2 +1,3 @@
 ### Fixed
-- The first Escape press closes the top side panel when panels are stacked, even while a button's tooltip is visible.
+- When two side panels are open over the page, the first Escape closes the top
+  panel even while its button tooltip is visible.
