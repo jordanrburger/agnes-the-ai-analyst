@@ -31,6 +31,7 @@ MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 SAME_TOPIC_COSINE = {"bge-m3": 0.57, "bge-small": 0.70}
 LEGACY_BUILTIN = "bge-small"
 BUILTIN_SEARCH = "builtin"
+ENDPOINT_KEY_LIKE = "%#%"
 VECTOR_SAMPLE_ROWS = 2000
 CPU_PERCENT_DEFAULT = 25
 TRANSITION_READY = True
@@ -122,8 +123,12 @@ def endpoint_vector_key(config) -> str:
     return f"{config.model}{revision}#{config.dimensions}"
 
 
+def is_endpoint_key(key: str) -> bool:
+    return "#" in key
+
+
 def key_dimension(key: str) -> int:
-    return int(key.rsplit("#", 1)[1]) if "#" in key else BUILTIN_MODELS[key][1]
+    return int(key.rsplit("#", 1)[1]) if is_endpoint_key(key) else BUILTIN_MODELS[key][1]
 
 
 def _can_hold(builtin: str, endpoint_dimensions: int | None) -> bool:
@@ -190,7 +195,7 @@ def _search_key() -> str:
         key = _stored_search(config)
     except Exception as exc:
         logger.warning("embeddings: the search model state is unreadable, using the last known one: %s", exc)
-        return cached[2] if cached is not None else wanted or BUILTIN_SEARCH
+        key = cached[2] if cached is not None else wanted or BUILTIN_SEARCH
     _search_cache = (time.monotonic(), wanted, key)
     return key
 
@@ -355,9 +360,9 @@ def embeds_on_cpu() -> bool:
     return _endpoint_config() is None
 
 
-def embedding_dimension(model_key: str | None = None) -> int:
+def embedding_dimension() -> int:
     config = search_endpoint()
-    return config.dimensions if config is not None else BUILTIN_MODELS[model_key or builtin_model_key()][1]
+    return config.dimensions if config is not None else BUILTIN_MODELS[builtin_model_key()][1]
 
 
 def configured_embedding_dimension() -> int:
@@ -586,7 +591,12 @@ def embed_texts(texts: list[str], model_key: str | None = None) -> list[list[flo
         return []
     if _endpoint_half_set():
         return None
-    config = search_endpoint()
+    if model_key is not None and is_endpoint_key(model_key):
+        config = _endpoint_config()
+        if config is None or config.dimensions != key_dimension(model_key):
+            return None
+    else:
+        config = search_endpoint()
     if config is not None:
         return _embed_endpoint(config, list(texts), INDEX_TIMEOUT_S)
     return embed_builtin_texts(texts, model_key)
@@ -594,9 +604,7 @@ def embed_texts(texts: list[str], model_key: str | None = None) -> list[list[flo
 
 def embed_configured_texts(texts: list[str]) -> list[list[float]] | None:
     config = _endpoint_config()
-    if config is None:
-        return embed_texts(texts)
-    return _embed_endpoint(config, list(texts), INDEX_TIMEOUT_S) if texts else []
+    return embed_texts(texts, None if config is None else endpoint_vector_key(config))
 
 
 def embed_builtin_texts(texts: list[str], model_key: str | None = None) -> list[list[float]] | None:

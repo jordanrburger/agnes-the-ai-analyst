@@ -17,9 +17,11 @@ from sqlalchemy.engine import Engine
 
 from src.ingest.embeddings import (
     BUILTIN_MODELS,
+    ENDPOINT_KEY_LIKE,
     LEGACY_BUILTIN,
     VECTOR_SAMPLE_ROWS,
     embedding_dimension,
+    is_endpoint_key,
     key_dimension,
     search_vector_key,
     serving_model_key,
@@ -44,7 +46,8 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 
 _STATEMENT_TIMEOUT_MS = 5_000
 _RETIRE_TIMEOUT_MS = 30_000
-_ENDPOINT_KEYS = "%#%"
+_HAS_TEXT = "c.text IS NOT NULL AND c.text <> ''"
+_NO_SIDE_VECTOR = "NOT EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
 
@@ -511,9 +514,7 @@ class CorpusChunksPgRepository:
             rows = conn.execute(
                 sa.text(
                     f"SELECT c.id, c.text FROM corpus_chunks c WHERE c.id > :after{upto} "
-                    f"AND c.text IS NOT NULL AND c.text <> '' AND NOT COALESCE({counts}, false) "
-                    "AND NOT EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id "
-                    "AND v.model = :model) ORDER BY c.id"
+                    f"AND {_HAS_TEXT} AND NOT COALESCE({counts}, false) AND {_NO_SIDE_VECTOR} ORDER BY c.id"
                 ),
                 params,
             ).all()
@@ -540,7 +541,7 @@ class CorpusChunksPgRepository:
                     "(SELECT embedding, embedding_model FROM corpus_chunks ORDER BY id DESC LIMIT :rows)) edges "
                     "WHERE embedding IS NOT NULL"
                 ),
-                {"rows": int(rows), "endpoint": _ENDPOINT_KEYS},
+                {"rows": int(rows), "endpoint": ENDPOINT_KEY_LIKE},
             ).all()
         return {(int(r[0]), bool(r[1])) for r in found}
 
@@ -604,9 +605,9 @@ class CorpusChunksPgRepository:
     def _column_counts(model: str, alias: str) -> tuple[str, dict[str, Any]]:
         dim = key_dimension(model)
         sized = f"cardinality({alias}.embedding) = :dim"
-        if "#" not in model:
+        if not is_endpoint_key(model):
             clause = f"{sized} AND ({alias}.embedding_model IS NULL OR {alias}.embedding_model NOT LIKE :endpoint)"
-            return clause, {"dim": dim, "endpoint": _ENDPOINT_KEYS}
+            return clause, {"dim": dim, "endpoint": ENDPOINT_KEY_LIKE}
         tagged = f"{alias}.embedding_model LIKE :tag"
         params: dict[str, Any] = {"tag": f"%#{dim}"}
         if search_vector_key() == model:
@@ -621,32 +622,22 @@ class CorpusChunksPgRepository:
         if model is None:
             clause = "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim)"
             params["dim"] = dim
-        elif cls._legacy_column_may_hold_another_dimension(model, dim):
+        elif not is_endpoint_key(model) and (dim != BUILTIN_MODELS[LEGACY_BUILTIN][1] or serving_model_key() != model):
             clause = "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim OR c.embedding_model LIKE :endpoint)"
-            params.update({"dim": dim, "endpoint": _ENDPOINT_KEYS})
+            params.update({"dim": dim, "endpoint": ENDPOINT_KEY_LIKE})
         else:
             clause = "c.embedding IS NULL"
-        clause += " AND c.text IS NOT NULL AND c.text <> ''"
+        clause += f" AND {_HAS_TEXT}"
         if model is not None:
-            clause += (
-                " AND NOT EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
-            )
+            clause += f" AND {_NO_SIDE_VECTOR}"
         return clause, params
-
-    @staticmethod
-    def _legacy_column_may_hold_another_dimension(model: str, dim: int) -> bool:
-        if "#" in model:
-            return False
-        if dim != BUILTIN_MODELS[LEGACY_BUILTIN][1]:
-            return True
-        return serving_model_key() != model
 
     def set_missing_embeddings(self, vectors: dict[str, list[float]], model: str | None = None) -> int:
         dim = embedding_dimension() if model is None else key_dimension(model)
         for embedding in vectors.values():
             if len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
-        endpoint = model is not None and "#" in model
+        endpoint = model is not None and is_endpoint_key(model)
         column = model is None or endpoint or serving_model_key() == model
         free = "embedding IS NULL" if model is not None else "(embedding IS NULL OR cardinality(embedding) <> :dim)"
         beside = ""

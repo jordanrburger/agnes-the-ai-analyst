@@ -3,29 +3,28 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from functools import partial
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from src.ingest.embeddings import (
+    SERVING_TTL_S,
     background_rest_seconds,
-    embed_configured_texts,
     embed_texts,
-    embeds_on_cpu,
     embedding_source_available,
+    embeds_on_cpu,
     endpoint_fill_key,
     forget_retired,
+    is_endpoint_key,
     promote_if_complete,
     retire_old_vectors,
     search_vector_key,
     serving_model_key,
-    SERVING_TTL_S,
     switch_search_to,
     target_model_key,
     transition_enabled,
 )
 from src.repositories import corpus_chunks_repo, embedding_serving_repo, jobs_repo
-
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +64,10 @@ def backfill_missing_embeddings(
     if endpoint_key is not None:
         state = embedding_serving_repo()
         state.drop_fills(keep=endpoint_key)
+        embed: Callable[[list[str]], list[list[float]] | None] = partial(embed_texts, model_key=endpoint_key)
         if not _filled(state, endpoint_key, repo):
-            return _walk(repo, state, endpoint_key, embed_configured_texts, batch_size, deadline, clock, on_cpu)
+            return _walk(repo, state, endpoint_key, embed, batch_size, deadline, clock, on_cpu)
         target: str | None = endpoint_key
-        embed = embed_configured_texts
     else:
         target = target_model_key() if transition_enabled() else None
         if target is not None:
@@ -90,25 +89,12 @@ def backfill_missing_embeddings(
         if not rows:
             promote_if_complete()
             retiring = _retire_old_vectors()
-            return {
-                "status": "ok",
-                "reason": None,
-                "embedded": embedded,
-                "remaining": started_mid_table or retiring,
-                "after_id": None,
-                "rest_seconds": max(SERVING_TTL_S, background_rest_seconds(clock() - started)) if retiring else 0.0,
-            }
+            rest = max(SERVING_TTL_S, background_rest_seconds(clock() - started)) if retiring else 0.0
+            return _walked(embedded, started_mid_table or retiring, rest)
         embedded += _store(repo, rows, embed, for_model, embedded)
         after_id = rows[-1]["id"]
     rest_seconds = background_rest_seconds(clock() - started) if on_cpu else 0.0
-    return {
-        "status": "ok",
-        "reason": None,
-        "embedded": embedded,
-        "remaining": True,
-        "after_id": after_id,
-        "rest_seconds": rest_seconds,
-    }
+    return _walked(embedded, True, rest_seconds, after_id)
 
 
 def _store(repo, rows: list[dict[str, Any]], embed, for_model: dict[str, str], embedded: int) -> int:
@@ -155,30 +141,28 @@ def _walk(repo, state, model: str, embed, batch_size: int, deadline: float, cloc
 
 def _end_pass(state, model: str, embedded: int) -> dict[str, Any]:
     fill = state.fill(model)
-    if "#" in model and search_vector_key() != model:
-        if fill["found"] > FILL_WINDOW:
-            state.restart_fill(model)
-            return _walked(embedded, True, 0.0)
+    holding = is_endpoint_key(model) and search_vector_key() != model
+    if holding and fill["found"] <= FILL_WINDOW:
         switch_search_to(model)
         return _walked(embedded, True, 2 * SERVING_TTL_S)
-    if fill["found"]:
-        state.restart_fill(model)
-        return _walked(embedded, True, 0.0)
-    switched = state.switched_at()
-    if switched is not None and (fill["pass_started_at"] - switched).total_seconds() < 2 * SERVING_TTL_S:
-        state.restart_fill(model)
-        return _walked(embedded, True, 2 * SERVING_TTL_S)
-    state.finish_fill(model)
-    return _walked(embedded, False, 0.0)
+    rest = 0.0
+    if not holding and not fill["found"]:
+        switched = state.switched_at()
+        if switched is None or (fill["pass_started_at"] - switched).total_seconds() >= 2 * SERVING_TTL_S:
+            state.finish_fill(model)
+            return _walked(embedded, False, 0.0)
+        rest = 2 * SERVING_TTL_S
+    state.restart_fill(model)
+    return _walked(embedded, True, rest)
 
 
-def _walked(embedded: int, remaining: bool, rest_seconds: float) -> dict[str, Any]:
+def _walked(embedded: int, remaining: bool, rest_seconds: float, after_id: str | None = None) -> dict[str, Any]:
     return {
         "status": "ok",
         "reason": None,
         "embedded": embedded,
         "remaining": remaining,
-        "after_id": None,
+        "after_id": after_id,
         "rest_seconds": rest_seconds,
     }
 

@@ -599,13 +599,6 @@ def _vectors(chunks, ids):
     return {i: "builtin" if v[0] == pytest.approx(LARGE[0]) else "endpoint" for i, v in found.items()}
 
 
-def _age_search(engine):
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE embedding_serving SET updated_at = now() - interval '1 hour' WHERE key = 'search'")
-        )
-
-
 def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_back(
     world, embedding_endpoint, builtin_extra, monkeypatch
 ):
@@ -644,7 +637,7 @@ def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_
     assert len(served["requests"]) == asked + 1
 
     assert embedding_backfill.backfill_missing_embeddings()["remaining"] is True
-    _age_search(world)
+    _age_serving(world)
     _chunk(world, "ck5", None)
     assert embedding_backfill.backfill_missing_embeddings()["remaining"] is True
     assert embedding_backfill.backfill_missing_embeddings()["remaining"] is False
@@ -662,6 +655,7 @@ def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_
     del settings[("embeddings", "url")], settings[("embeddings", "model")]
     assert emb.search_vector_key() == "bge-m3"
     assert state.search() == "builtin"
+    assert emb.embed_texts(["a"], model_key=key) is None
     assert _vectors(chunks, ["ck1", "ck2", "ck3"]) == {"ck1": "builtin"}
 
     monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
