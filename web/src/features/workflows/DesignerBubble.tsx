@@ -51,6 +51,7 @@ export interface DesignerQuestion {
 export interface DesignerAbout {
   name: string
   title: string
+  hint?: string
 }
 
 const IGNORE = () => undefined
@@ -437,7 +438,10 @@ export function DesignerBubble({
               </SectionTitle>
               {about ? (
                 <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
-                  <span className="tw:max-w-48 tw:truncate" title={`About: ${about.title}`}>
+                  <span
+                    className="tw:max-w-48 tw:truncate"
+                    title={`About: ${about.title}${about.hint ? ` · ${about.hint}` : ''}`}
+                  >
                     About: {about.title}
                   </span>
                   <IconButton

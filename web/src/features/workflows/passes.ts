@@ -320,7 +320,9 @@ export function outputSummary(output: unknown): string | null {
       parts.push(`${label} (${pluralize(value.length, 'item')})`)
     }
   }
-  return parts.length > 0 ? `Returned ${joined(parts)}.` : null
+  if (parts.length === 0) return null
+  const sentence = `Returned ${joined(parts)}`
+  return /[.!?…]”?$/.test(sentence) ? sentence : `${sentence}.`
 }
 
 export function tookText(step: RunStep | null): string | null {

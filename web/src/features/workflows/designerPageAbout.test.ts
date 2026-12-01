@@ -51,8 +51,16 @@ describe('designer page context', () => {
 
   it('names the open run, the runs list or the tab in the chip', () => {
     const base = { runs: undefined, version: null, head: 5 }
-    const run = pageAbout({ ...base, tab: 'runs', runId: 'wfr_f353', run: FAILED })
-    expect(run?.about.title).toBe('run wfr_f353 (failed)')
+    const run = pageAbout({
+      ...base,
+      tab: 'runs',
+      runId: 'wfr_f353',
+      run: FAILED,
+      now: new Date('2026-11-23T12:00:00Z'),
+    })
+    expect(run?.about.title).toMatch(/^live run · .+ \(failed\)$/)
+    expect(run?.about.title).not.toContain('wfr_f353')
+    expect(run?.about.hint).toBe('wfr_f353')
     expect(run?.context).toMatchObject({ tab: 'runs', run_id: 'wfr_f353' })
     expect(pageAbout({ ...base, tab: 'runs', runId: null, run: undefined })?.about.title).toBe(
       'runs',

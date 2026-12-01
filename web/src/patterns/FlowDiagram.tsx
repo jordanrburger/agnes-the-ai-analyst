@@ -1867,12 +1867,18 @@ function StateLegend({
       ['card', 'gate', 'stack'].includes(node.shape) && runStateOf(statuses[node.id]) === 'stopped',
   )
   const shown = STATE_KEY.filter(([state]) => state !== 'stopped' || stopped)
+  const skipped = new Set(
+    Object.values(statuses)
+      .filter((status) => status.skipped)
+      .map((status) => status.label),
+  )
+  const pendingWord = skipped.size === 1 ? [...skipped][0] : STATUS_WORDS.scheduled
   return (
     <div className="flow-diagram__states" aria-hidden>
       {shown.map(([state, word]) => (
         <span key={state} className="flow-diagram__state" data-state={state}>
           <span className="flow-diagram__state-swatch" />
-          {word}
+          {state === 'pending' ? pendingWord : word}
         </span>
       ))}
     </div>
