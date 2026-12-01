@@ -230,8 +230,9 @@ class PersonalAgentsPgRepository:
             ).rowcount
         counts["agent_responsibilities"] = conn.execute(
             sa.text(
-                "UPDATE agent_responsibilities SET agent_id = :into, position = position + "
-                "(SELECT COALESCE(max(o.position), 0) FROM agent_responsibilities o WHERE o.agent_id = :into) "
+                "UPDATE agent_responsibilities SET agent_id = CAST(:into AS VARCHAR), position = position + "
+                "(SELECT COALESCE(max(o.position), 0) FROM agent_responsibilities o "
+                "WHERE o.agent_id = CAST(:into AS VARCHAR)) "
                 "WHERE agent_id = :from"
             ),
             moved,
