@@ -220,6 +220,8 @@ export function withLineBreaks(source: string): string {
 
 export type TaskPart = { text: string } | { label: string; value: string }
 
+const LEAD_SENTENCE = /^(.*[.!?])\s+([^.!?]*\S)\s*$/
+
 export function taskPartsOf(parts: unknown): TaskPart[] | null {
   if (!Array.isArray(parts) || parts.length === 0) return null
   const out: TaskPart[] = []
@@ -227,7 +229,9 @@ export function taskPartsOf(parts: unknown): TaskPart[] | null {
     if (part === null || typeof part !== 'object') return null
     const item = part as { text?: unknown; label?: unknown; value?: unknown }
     if (typeof item.label === 'string' && typeof item.value === 'string') {
-      out.push({ label: item.label, value: item.value })
+      const lead = LEAD_SENTENCE.exec(item.label)
+      if (lead?.[1] && lead[2]) out.push({ text: lead[1] }, { label: lead[2], value: item.value })
+      else out.push({ label: item.label, value: item.value })
     } else if (typeof item.text === 'string') {
       out.push({ text: item.text })
     } else {
