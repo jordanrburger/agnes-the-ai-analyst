@@ -94,6 +94,7 @@ from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
 from app.web.nav_availability import (
+    agent_topics_nav_enabled,
     artifacts_enabled,
     artifacts_nav_enabled,
     company_decisions_available,
@@ -2371,6 +2372,7 @@ def build_bootstrap(
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "agent_builder_retired": get_agent_builder_retired(),
+        "agent_topics": agent_topics_nav_enabled(raw_user),
         "agent_chat_setup": agent_chat_setup_available(),
         "agent_opens_ready": bool(switch_value("agent_opens_ready")),
         "mcp_display_names": bool(switch_value("mcp_display_names")),

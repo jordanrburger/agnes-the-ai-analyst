@@ -54,6 +54,17 @@ with `rcqa-` or `qad-` and, for every run id that is not this one, check
 precondition 3 of the skill describes. A daily run and a release regression on
 one instance measure each other, so either one active stops the run.
 
+The automated daily regression (`rc-regression-daily.yml`) writes to the same
+`<daily-instance>` and to qa-baseline, so hold it first. Before anything
+writes to `<daily-instance>` or qa-baseline, run the hold block of
+keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3 (The
+release regression) in the foreground with `HOLD_HOURS=4` in place of `HOLD_HOURS=72`. It sets the repository variable
+`RC_DAILY_HOLD`, cancels the daily dispatchers already in flight and waits
+until no `rc-regression.yml` run is left. Continue only after it printed
+`HOLD OK`; a run that ends without it stops here. `HOLD OK` prints the UTC time
+the hold ends; run the block again before that time if the session goes on
+longer. The hold is never cleared by hand, as that section describes.
+
 | Minute | Step |
 |---|---|
 | before 0 | setup, personas, guard snapshot, scope (not timed) |

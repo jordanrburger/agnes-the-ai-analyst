@@ -77,12 +77,28 @@ import {
 import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
+import { SimpleDisplayMenu } from '../../features/agents-list/SimpleDisplayMenu'
+import {
+  readSimpleDisplay,
+  rememberSimpleDisplay,
+  simpleDisplaySearch,
+} from '../../features/agents-list/simpleDisplay'
+import {
+  openTopicsOf,
+  readTopicExpansion,
+  topicsExpanded,
+  withTopicExpansion,
+} from '../../features/agents-list/topicExpansion'
 import { conversationApi } from '../../features/agent-conversation/api'
 import { prefetchMainHistory } from '../../features/chat/historyCache'
 import type { RailConversation } from '../../features/chat/api'
 import { useIdleAgentHistories } from '../../features/agents-list/useIdleAgentHistories'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/startTopic'
+import { agentRowMenu } from '../../features/agents-list/agentRowMenu'
+import { agentPageMenu } from '../../features/chat/agentPage'
+import { chatApi } from '../../features/chat/api'
+import { copyTranscript } from '../../features/chat/transcriptExport'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import {
@@ -169,6 +185,9 @@ type AgentsSearch = {
   category?: string
   topics_q?: string
   runs_q?: string
+  topics?: string
+  done?: string
+  preview?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): AgentsSearch {
@@ -199,6 +218,9 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'category',
     'topics_q',
     'runs_q',
+    'topics',
+    'done',
+    'preview',
   ] as const) {
     const value = pick(key)
     if (value) out[key] = value
@@ -276,6 +298,7 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
+  const chatClient = useMemo(() => chatApi(api), [api])
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = brandNames(bootstrap.instance).short
@@ -491,12 +514,20 @@ function AgentsRoute() {
       ),
     [schedulesByAgent],
   )
+  const simpleDisplay = readSimpleDisplay(search)
+  const simpleOrder = simpleDisplay.order
   const simpleRows = useMemo(
     () =>
       simpleList
-        ? simpleListOrder(defaultAgent, agents ?? [], latestActivity(activity, runActivity), brand)
+        ? simpleListOrder(
+            defaultAgent,
+            agents ?? [],
+            latestActivity(activity, runActivity),
+            brand,
+            simpleOrder,
+          )
         : [],
-    [simpleList, defaultAgent, agents, activity, runActivity, brand],
+    [simpleList, defaultAgent, agents, activity, runActivity, brand, simpleOrder],
   )
   const openable = useMemo(
     () => (agnesHere && defaultAgent && agents ? [defaultAgent, ...agents] : agents),
@@ -818,17 +849,45 @@ function AgentsRoute() {
     ]
   }
   const simpleMenuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
-    if (agent.is_default) return readItems(agent)
     const own = agent.mine && agent.ownership.kind === 'mine'
-    return [
-      ...readItems(agent),
-      ...(own && agent.editable
-        ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }]
-        : []),
-      ...(own && agent.deletable
-        ? [{ label: 'Delete…', danger: true, onSelect: () => openDelete(agent) }]
-        : []),
-    ]
+    const mainSession = mainSessionOf(agent.id)
+    return agentRowMenu({
+      topicsOn,
+      onNewTopic: () =>
+        void startTopic(agent.id, (created) => {
+          topicChanged()
+          void navigate({
+            search: (s) => ({
+              ...s,
+              open: agent.id,
+              session: created.session_id,
+              run: undefined,
+              schedule: undefined,
+              drawer: undefined,
+            }),
+          })
+        }),
+      onCopyTranscript: mainSession
+        ? () => void copyTranscript(chatClient, mainSession, agent.name, brand, true)
+        : undefined,
+      rowItems: [
+        ...readItems(agent),
+        ...(!agent.is_default && own && agent.editable
+          ? [{ label: 'Rename', onSelect: () => setRenamingId(agent.id) }]
+          : []),
+      ],
+      agentItems: agent.is_default
+        ? []
+        : [
+            ...agentPageMenu(agent, {
+              share: () => openShare(agent),
+              changeLook: () => openLook(agent),
+              saveTemplate: () => openSaveTemplate(agent),
+              duplicate: () => duplicate.mutate(agent),
+              remove: () => openDelete(agent),
+            }),
+          ],
+    })
   }
 
   const templateHref = (template: AgentTemplate) => hrefForTemplate(template)
@@ -1031,7 +1090,11 @@ function AgentsRoute() {
   useRailAgentCount(agents ? agents.length : null)
 
   const [topicsVersion, setTopicsVersion] = useState(0)
-  const [topicsOn] = useState(() => document.getElementById('rail-agents')?.dataset.topics === '1')
+  const [railTopics] = useState(
+    () => document.getElementById('rail-agents')?.dataset.topics === '1',
+  )
+  const topicsOn = railTopics || bootstrap.switches?.agent_topics === true
+  const [topicChoices, setTopicChoices] = useState(readTopicExpansion)
   const listTopics = useQuery({
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
@@ -1065,6 +1128,7 @@ function AgentsRoute() {
     try {
       await conversationApi.updateTopic(sessionId, body)
       topicChanged()
+      return true
     } catch (err) {
       const code =
         err instanceof ApiError ? (err.detail as { code?: string } | undefined)?.code : undefined
@@ -1074,6 +1138,7 @@ function AgentsRoute() {
           : failed,
         'error',
       )
+      return false
     }
   }
   const topicActions = {
@@ -1099,12 +1164,15 @@ function AgentsRoute() {
         'The topic could not be renamed. Try again.',
       )
     },
-    onDone: (topic: TopicItem) =>
-      void updateTopic(
+    onDone: async (topic: TopicItem) => {
+      const done = await updateTopic(
         topic.session_id,
         { closed: true },
         'The topic could not be marked done. Try again.',
-      ),
+      )
+      if (done && search.session === topic.session_id)
+        void navigate({ search: (s) => ({ ...s, session: undefined, run: undefined }) })
+    },
     onReopen: (topic: TopicItem) =>
       void updateTopic(
         topic.session_id,
@@ -1145,6 +1213,12 @@ function AgentsRoute() {
       search: (s) => ({ ...s, open: openAgent.id, session: sessionId, run: undefined }),
     })
   }
+  const openTopicOf = (agent: AgentIndexRow, sessionId: string) =>
+    void navigate({ search: (s) => ({ ...s, open: agent.id, session: sessionId, run: undefined }) })
+  const topicsOf = (agent: AgentIndexRow) =>
+    agent.id === openAgent?.id && listTopics.isSuccess
+      ? listTopics.data
+      : openTopicsOf(byAgent.get(agent.id))
 
   const listState = index.isPending ? 'loading' : index.isError ? 'failed' : 'ready'
   const schedulesState = ownerSchedules.isPending
@@ -1409,6 +1483,47 @@ function AgentsRoute() {
       onRename={(agent, name) => rename.mutate({ agent, name })}
       renamingId={renamingId}
       onRenameDone={() => setRenamingId(null)}
+      preview={simpleDisplay.preview}
+      display={
+        <SimpleDisplayMenu
+          value={simpleDisplay}
+          onChange={(next) => {
+            rememberSimpleDisplay(next)
+            setSearch(simpleDisplaySearch(next))
+          }}
+          topicsOn={topicsOn}
+        />
+      }
+      topicToggle={(agent) => {
+        if (!topicsOn || !simpleDisplay.topics) return undefined
+        const count = topicsOf(agent).filter((t) => !t.closed_at).length
+        if (count === 0) return undefined
+        const expanded = topicsExpanded(agent.id, openAgent?.id, topicChoices)
+        return {
+          expanded,
+          count,
+          onToggle: () => setTopicChoices(withTopicExpansion(topicChoices, agent.id, !expanded)),
+        }
+      }}
+      under={(agent) => {
+        if (!topicsOn || !simpleDisplay.topics) return null
+        const isOpen = agent.id === openAgent?.id
+        if (isOpen && !listTopics.isSuccess) return null
+        const topics = topicsOf(agent)
+        const shown =
+          topicsExpanded(agent.id, openAgent?.id, topicChoices) || (isOpen && topics.length === 0)
+        return shown ? (
+          <TopicTree
+            agentId={agent.id}
+            agentName={agent.name}
+            topics={topics}
+            sessionId={isOpen ? (search.session ?? null) : null}
+            onOpen={isOpen ? openTopicInList : (sessionId) => openTopicOf(agent, sessionId)}
+            actions={topicActions}
+            doneMode={simpleDisplay.done ? 'shown' : 'hidden'}
+          />
+        ) : null
+      }}
     />
   ) : (
     <AgentsList
@@ -1461,16 +1576,6 @@ function AgentsRoute() {
             sessionId={search.session ?? null}
             onOpen={openTopicInList}
             actions={topicActions}
-            onNew={() =>
-              void startTopic(agent.id, (created) => {
-                queryClient.setQueryData<TopicItem[]>(['agent-topics-list', agent.id], (old) => [
-                  created,
-                  ...(old ?? []),
-                ])
-                openTopicInList(created.session_id)
-                void listTopics.refetch()
-              })
-            }
           />
         ) : null
       }
