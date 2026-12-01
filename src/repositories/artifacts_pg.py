@@ -393,6 +393,12 @@ def _keywords(value: Any) -> list[str]:
     return [str(k) for k in value] if isinstance(value, list) else []
 
 
+def _summary_source(summary: str | None, source: str | None) -> str | None:
+    if summary:
+        return source if source in ("author", "llm") else "author"
+    return "cleared" if source == "cleared" else None
+
+
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
 
@@ -3237,6 +3243,7 @@ class ArtifactsPgRepository:
         inherit_keywords: bool = False,
         properties: dict[str, Any] | None = None,
         workbook_key: str | None = None,
+        summary_source: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -3282,7 +3289,7 @@ class ArtifactsPgRepository:
                 "properties": json.dumps(properties),
                 "summary": summary,
                 "keywords": _json(keywords),
-                "ssource": "author" if summary else None,
+                "ssource": _summary_source(summary, summary_source),
                 "ptoken": publish_token,
                 "pid": artifact_id,
                 "n": number,
@@ -3427,6 +3434,7 @@ class ArtifactsPgRepository:
                            keywords = CASE WHEN keywords IS NULL OR jsonb_array_length(keywords) = 0
                                            THEN CAST(:keywords AS jsonb) ELSE keywords END
                      WHERE artifact_id = :pid AND number = :n AND summary IS NULL
+                       AND summary_source IS DISTINCT FROM 'cleared'
                        AND state = 'live'
                     """
                 ),

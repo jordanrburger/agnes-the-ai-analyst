@@ -338,7 +338,7 @@ class ComposedEdit:
         from src import request_memo
 
         changes = changes or []
-        title = meta["title"] if meta is not None and "title" in changes else base_row["title"]
+        title = meta["title"] if meta is not None and "title" in meta else base_row["title"]
         built, details, text_changes = self.plan(
             artifact_id, title, source, ops, take, base_version, from_version, meta_changed=bool(changes)
         )
@@ -425,6 +425,7 @@ class ComposedEdit:
             enabled,
             fresh_actor,
             meta_publish,
+            require_title_authority,
         )
         from src.artifacts.content_access import ArtifactContentAccess
         from src.artifacts.errors import InvalidState, NotFound
@@ -442,6 +443,7 @@ class ComposedEdit:
             self.artifacts._refuse_if_trashed(current)
             _refuse_final(current)
             ArtifactContentAccess(self.artifacts).require_edit(fresh_actor(actor), current)
+            require_title_authority(self.artifacts, actor, current, meta)
             stored = conn.execute(
                 sa.text("SELECT html_sha256 FROM artifact_versions WHERE artifact_id = :id AND number = :number"),
                 {"id": published_id, "number": number},
@@ -480,7 +482,7 @@ class ComposedEdit:
         changed = [role for role in ("design", "behaviour", "content") if details["parts"][role]["changed"]]
         changed += [f"data:{name}" for name in details["data_changed"]]
         changed += changes or []
-        values = meta_publish(meta, changes or [], row)
+        values = meta_publish(meta, row)
         return self.composed.publish(
             actor=actor,
             artifact_id=artifact_id,
@@ -489,6 +491,7 @@ class ComposedEdit:
             title=values["title"],
             note=note if note is not None else f"Part edit: {', '.join(changed) or 'no part changed'}",
             summary=values["summary"],
+            summary_source=values["summary_source"],
             keywords=values["keywords"],
             publish_token=token,
             in_version_txn=guard,

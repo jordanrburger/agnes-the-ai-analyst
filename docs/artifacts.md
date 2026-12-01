@@ -8926,12 +8926,16 @@ any JSON and are checked by the server alone.
   receipt; alone it publishes a version whose page is the `from_version` page. Only these three fields exist:
   access, data identity, data mode and design system have no field, and an unknown field is `422 invalid_edit`.
   The values come from the newest version (the base), never from `from_version`: a left-out field keeps the
-  newest version's value (the author summary as today, the keywords), an empty `summary` or `keywords` clears it
-  (with no summary the version is queued for a generated one, as any version published without one), and an empty
-  or blank `title` is `422 invalid_edit`. A new title renames the artifact when the new version becomes the head
-  and needs Editor access like any title change; a content-grant agent may set the summary and keywords. The
-  receipt's `metadata_changed` lists the fields whose value differs from the artifact's title and the newest
-  version's summary and keywords; a `set_meta` that changes nothing with no other operation is `422 invalid_edit`.
+  newest version's value and its provenance (a generated summary stays generated, `summary_source` `llm`), an
+  empty `summary` or `keywords` clears it, and an empty or blank `title` is `422 invalid_edit`. An explicit clear
+  sticks: the version is stamped `summary_source` `cleared`, no summary job is queued for it, and the background
+  summarizer never fills its summary or keywords (`set_llm_summary` skips the row); later edits carry the
+  marker until a summary is written again. A sent title is always applied to the new version and renames the
+  artifact when that version becomes the head. It needs Editor access like any title change: checked before the
+  upload and again under the artifact row lock at commit with the caller's current authority, so a downgrade
+  during the upload publishes nothing; a content-grant agent may set the summary and keywords only. The
+  receipt's `metadata_changed` lists the fields whose value differs from the newest version's title, summary and
+  keywords; a `set_meta` that changes nothing with no other operation is `422 invalid_edit`.
   `to: working_copy` refuses it. Like every edit it needs the `artifact_content_and_design_separation` switch;
   versions already published keep their metadata when the switch is turned off.
 

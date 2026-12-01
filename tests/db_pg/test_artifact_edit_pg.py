@@ -748,3 +748,76 @@ def test_r11_set_meta_on_a_final_artifact_is_refused_and_a_content_grant_agent_c
     assert tagged["receipt"]["metadata_changed"] == ["keywords"]
     assert _service().repo.get(aid)["title"] == title and _meta(aid, 2)[2] == ["emea"]
     assert _live(aid) == 2
+
+
+def test_r11_set_meta_title_is_refused_at_commit_when_editor_access_is_lost_during_the_upload(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.content_access import ArtifactContentAccess
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    title = _service().repo.get(aid)["title"]
+    editor, grant = _editor(aid)
+    monkeypatch.setattr(ArtifactContentAccess, "may_edit", lambda self, actor, artifact: True)
+    real_put = store.put_bytes
+
+    def downgrade_on_upload(key, data, md5):
+        if key.endswith("/v2/index.html"):
+            grant({"editor1": "read"})
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", downgrade_on_upload)
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid, actor=editor, key="rename", ops=[*EDIT, {"op": "set_meta", "title": "Renamed"}])
+
+    assert refused.value.status in {403, 404}
+    assert _live(aid) == 1 and _receipts(aid) == 0
+    assert _service().repo.get(aid)["title"] == title
+
+
+def test_r11_set_meta_without_summary_keeps_the_newest_generated_summary_and_its_source(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    _service().repo.set_version_summary(aid, 1, summary="Generated gist", summary_source="llm")
+
+    saved = _edit(aid, key="tags", ops=[{"op": "set_meta", "keywords": ["emea"]}])
+
+    row = _service().repo.get_version(aid, saved["published_version"])
+    assert (row["summary"], row["summary_source"], list(row["keywords"])) == ("Generated gist", "llm", ["emea"])
+
+
+def test_r11_an_explicitly_cleared_summary_is_never_refilled_by_the_summarizer(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="First", keywords=["alpha"])
+
+    _edit(aid, key="clear", ops=[{"op": "set_meta", "summary": "", "keywords": []}])
+    refilled = _service().repo.set_llm_summary(aid, 2, summary="Model gist", keywords=["model"])
+    _edit(aid, base=2, key="text", ops=[{"op": "replace_text", "old": "EMEA total: 4.1M", "new": "EMEA total: 4.5M"}])
+
+    assert refilled is False
+    for number in (2, 3):
+        row = _service().repo.get_version(aid, number)
+        assert (row["summary"], row["summary_source"], list(row["keywords"] or [])) == (None, "cleared", [])
+    assert _service().repo.set_llm_summary(aid, 3, summary="Model gist", keywords=["model"]) is False
+
+
+def test_r11_set_meta_title_is_compared_with_the_newest_version_when_the_head_is_pinned(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok, html=HTML, markdown_source=COMPANION, title="Old")
+    _service().set_head(actor=OWNER, artifact_id=aid, mode="pinned", number=1)
+    _edit(aid, key="new", ops=[{"op": "set_meta", "title": "New"}])
+    assert (_service().repo.get(aid)["title"], _meta(aid, 2)[0]) == ("Old", "New")
+
+    back = _edit(aid, base=2, key="old", ops=[{"op": "set_meta", "title": "Old"}])
+
+    assert (back["published_version"], back["receipt"]["metadata_changed"]) == (3, ["title"])
+    assert _meta(aid, 3)[0] == "Old"

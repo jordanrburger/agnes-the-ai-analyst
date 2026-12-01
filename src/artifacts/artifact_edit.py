@@ -182,29 +182,45 @@ def split_meta(ops: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[st
     return [op for op in ops if op["op"] != "set_meta"], meta
 
 
-def meta_changes(meta: dict[str, Any] | None, artifact: dict, row: dict) -> list[str]:
+def meta_changes(meta: dict[str, Any] | None, row: dict) -> list[str]:
     if meta is None:
         return []
     current = {
-        "title": artifact.get("title"),
+        "title": row.get("title"),
         "summary": row.get("summary") or "",
         "keywords": list(row.get("keywords") or []),
     }
     return [name for name in META_FIELDS if name in meta and meta[name] != current[name]]
 
 
-def meta_publish(meta: dict[str, Any] | None, changes: list[str], row: dict) -> dict[str, Any]:
-    kept = row.get("summary") if row.get("summary_source") == "author" else None
-    values: dict[str, Any] = {"title": None, "summary": kept, "keywords": list(row.get("keywords") or [])}
+def meta_publish(meta: dict[str, Any] | None, row: dict) -> dict[str, Any]:
+    from src.artifacts.summaries import SUMMARY_CLEARED
+
+    source = row.get("summary_source")
+    values: dict[str, Any] = {
+        "title": None,
+        "summary": row.get("summary") if source == "author" else None,
+        "summary_source": source if source in ("author", SUMMARY_CLEARED) else None,
+        "keywords": list(row.get("keywords") or []),
+    }
     if meta is None:
         return values
-    if "title" in changes:
+    if "title" in meta:
         values["title"] = meta["title"]
     if "summary" in meta:
         values["summary"] = meta["summary"] or None
+        values["summary_source"] = "author" if meta["summary"] else SUMMARY_CLEARED
+    else:
+        values["summary"] = row.get("summary")
+        values["summary_source"] = source
     if "keywords" in meta:
         values["keywords"] = list(meta["keywords"])
     return values
+
+
+def require_title_authority(artifacts: Any, actor: Any, current: dict, meta: dict[str, Any] | None) -> None:
+    if meta is not None and "title" in meta:
+        artifacts._reauthorize(fresh_actor(actor), current, "manage")
 
 
 def validate(
@@ -684,7 +700,7 @@ class ArtifactEditor:
         if source_row.get("source_type") != "html":
             raise _not_html()
         content_ops, meta = split_meta(ops)
-        changes = meta_changes(meta, artifact, base_row)
+        changes = meta_changes(meta, base_row)
         loaded = ComposedArtifacts(self.artifacts).load(artifact_id, from_version)
         if loaded is not None:
             from src.artifacts.composed_edit import ComposedEdit
@@ -770,6 +786,7 @@ class ArtifactEditor:
             self.artifacts._refuse_if_trashed(current)
             _refuse_final(current)
             ArtifactContentAccess(self.artifacts).require_edit(fresh_actor(actor), current)
+            require_title_authority(self.artifacts, actor, current, meta)
             stored = conn.execute(
                 sa.text("SELECT html_sha256 FROM artifact_versions WHERE artifact_id = :id AND number = :number"),
                 {"id": published_id, "number": number},
@@ -808,7 +825,7 @@ class ArtifactEditor:
         content: dict[str, Any] = {"html": planned.html}
         if planned.companion is not None:
             content["markdown_source"] = planned.companion
-        values = meta_publish(meta, changes or [], row)
+        values = meta_publish(meta, row)
         return self.artifacts.submit_version(
             actor=actor,
             artifact_id=artifact_id,
@@ -818,6 +835,7 @@ class ArtifactEditor:
             title=values["title"],
             design_system_ref=None,
             summary=values["summary"],
+            summary_source=values["summary_source"],
             keywords=values["keywords"],
             publish_token=token,
             in_version_txn=guard,

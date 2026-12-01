@@ -47,6 +47,8 @@ LLM_MAX_SUMMARY_CHARS = 600
 LLM_INPUT_CHARS = 20_000
 LLM_MAX_OUTPUT_TOKENS = 600
 
+SUMMARY_CLEARED = "cleared"
+
 _WS = re.compile(r"\s+")
 
 
@@ -214,6 +216,8 @@ def run_summarize_job(payload: dict) -> dict:
         return _skipped("version is gone or not published")
     if version.get("summary"):
         return _skipped("version already has a summary")
+    if version.get("summary_source") == SUMMARY_CLEARED:
+        return _skipped("the summary was cleared on purpose")
 
     text = document_text(svc, version)
     if not text.strip():

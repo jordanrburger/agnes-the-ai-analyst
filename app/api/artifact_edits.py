@@ -376,7 +376,7 @@ def create_edit(
     versions) changes the published version's title, summary or keywords in the same new version as the other
     operations, or alone. The values not sent are the newest version's, never `from_version`'s; an empty
     `summary` or `keywords` clears it and an empty `title` answers `422 invalid_edit`. It never changes access,
-    data, mode or design. A new title needs Editor access. The receipt's `metadata_changed` lists the fields
+    data, mode or design. Sending a title needs Editor access. The receipt's `metadata_changed` lists the fields
     that differ from the newest version. `to: working_copy` refuses it with `422 invalid_edit`.
 
     On a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,

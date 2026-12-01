@@ -20581,7 +20581,7 @@ def register_foundation_tools(
         sets the published version's title, summary or keywords. A field left
         out keeps the newest version's value, never from_version's; an empty
         summary or keywords clears it; an empty title is refused with
-        invalid_edit. It never changes access, data, mode or design, and a new
+        invalid_edit. It never changes access, data, mode or design, and sending a
         title needs Editor access. The receipt's metadata_changed lists the
         fields that changed. It does not apply to to="working_copy".
         """
