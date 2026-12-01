@@ -1753,7 +1753,6 @@ def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Blo
         import dataclasses
 
         scope = dataclasses.replace(scope, managing=False)
-    managed_collections = spec.key == ResourceType.COLLECTION and scope is not None and scope.managing
-    if scoped is None or scope is None or (scope.reads_all_collections and not managed_collections):
+    if scoped is None or scope is None:
         return spec.list_blocks()
-    return scoped(scope)
+    return scoped(scope.without_managed_files())

@@ -197,6 +197,8 @@ SEARCH_ENVELOPE_FIELDS: tuple[str, ...] = ("query", "hint", "note")
 #: the response still does not fit, whole hits are dropped from the tail
 #: instead — ten unreadable stubs are worth less than five readable prefixes.
 SEARCH_TEXT_FLOOR = 200
+SEARCH_WHOLE_HITS = 2
+SEARCH_WHOLE_REST_FLOOR = 400
 
 #: Appended to every shortened field, so the cut is visible inline as well as
 #: in the hit's ``truncated_fields``.
@@ -234,7 +236,9 @@ def _shorten(value: str, cap: int) -> str:
     return value[:cap].rstrip() + SEARCH_TRUNCATED_MARK
 
 
-def _apply_cap(hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEARCH_TEXT_FIELDS) -> list[Any]:
+def _apply_cap(
+    hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEARCH_TEXT_FIELDS, whole: int = 0
+) -> list[Any]:
     """Every prose field (:data:`SEARCH_TEXT_FIELDS` by default, or a
     caller-supplied ``text_fields`` for a non-search listing —
     :func:`compact_listing`) longer than ``cap`` becomes a marked prefix.
@@ -243,8 +247,8 @@ def _apply_cap(hits: list[Any], cap: int, *, text_fields: tuple[str, ...] = SEAR
     shorter cap re-cuts the full text and the mark is appended exactly once.
     """
     out: list[Any] = []
-    for hit in hits:
-        if not isinstance(hit, dict):
+    for index, hit in enumerate(hits):
+        if not isinstance(hit, dict) or index < whole:
             out.append(hit)
             continue
         fields = [f for f in text_fields if isinstance(hit.get(f), str) and len(hit[f]) > cap]
@@ -410,10 +414,9 @@ def compact_nested_lists(
 #: shortened SEARCH hit came from. ``compact_listing`` callers supply their
 #: own ``next_step`` instead (command-ux.md: the hint must fit the tool).
 _SEARCH_HIT_NEXT_STEP = (
-    "To read the document a shortened hit came from, call "
-    "collection_file_read(collection_id=<hit.corpus_id>, file_id=<hit.file_id>) "
-    "and follow its next_offset past the first page; "
-    "otherwise narrow the query or lower `k`."
+    "For a document hit with a read action, call collection_file_read with its arguments. "
+    "Omit chunk_id to start at the beginning of the file. Follow next_offset to continue the selected read. "
+    "Otherwise narrow the query or lower k."
 )
 
 #: Default English for the two disclosure lines below — the search-tool
@@ -496,6 +499,11 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
         ]
     elif isinstance(payload.get("text"), str) and payload["text"]:
         protected["text"] = fence_untrusted(payload["text"])
+    if payload.get("source") == "chunk":
+        protected["chunks"] = [
+            {**part, "section_path": fence_untrusted(part["section_path"])} if part.get("section_path") else part
+            for part in payload.get("chunks", [])
+        ]
     return protected
 
 
@@ -503,6 +511,16 @@ def fence_knowledge_text(text: str) -> str:
     from src.artifacts.agent_access import fence_untrusted
 
     return f"{KNOWLEDGE_CONTENT_NOTICE}\n{fence_untrusted(text)}"
+
+
+def require_chunk_preview(page: dict, chunk_id: str | None) -> dict:
+    if chunk_id is None:
+        return page
+    if page.get("kind") == "none" and page.get("text") is None:
+        return {"kind": "none", "text": None, "reason": page.get("reason")}
+    if page.get("source") != "chunk" or page.get("chunk_id") != chunk_id:
+        raise ValueError("The server did not return the requested chunk.")
+    return page
 
 
 def mark_knowledge_json(payload: dict) -> dict:
@@ -677,12 +695,48 @@ def compact_aggregate_result(
     return finish(candidate)
 
 
+def _with_document_read(hit: Any, tool_name: str) -> dict | None:
+    if not isinstance(hit, dict) or (tool_name == "knowledge_search" and hit.get("type") != "chunk"):
+        return None
+    if not all(isinstance(hit.get(key), str) and hit[key] for key in ("corpus_id", "file_id", "chunk_id")):
+        return None
+    args = {"collection_id": hit["corpus_id"], "file_id": hit["file_id"]}
+    if hit.get("matched_on") != "filename":
+        args["chunk_id"] = hit["chunk_id"]
+    return {
+        "read": {"tool": "collection_file_read", "arguments": args},
+        **{k: v for k, v in hit.items() if k != "read"},
+    }
+
+
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return payload
-    return _compact_search_results(
-        payload, tool_name, budget=budget, finalize=lambda result: protect_knowledge_content(result, search=True)
-    )
+    first_document = len(payload["results"])
+    if tool_name in {"knowledge_search", "collections_search"} and payload.get("source") != "local":
+        hits = []
+        for index, hit in enumerate(payload["results"]):
+            with_read = _with_document_read(hit, tool_name)
+            if with_read is not None:
+                first_document = min(first_document, index)
+                hit = with_read
+            hits.append(hit)
+        payload = {**payload, "results": hits}
+
+    def protect(result: dict) -> dict:
+        protected = protect_knowledge_content(result, search=True)
+        if len(result["results"]) > first_document:
+            protected["notice"] += (
+                " For same-title files, call collections_document_counts with collection_id=hit.corpus_id, "
+                'match="exact" and name set to the plain requested title or the filename inside its fences '
+                "minus its final prepared extension. On complete, matched_files and distinct_contents cover the Collection. "
+                "For a folder total, count only matching file IDs whose paths you verify in the complete inventory. "
+                "Equal sha256 confirms identical prepared text. Different hashes alone cannot establish independent "
+                "sources. Cite source_url when available, else file_id."
+            )
+        return protected
+
+    return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
 
 
 def _compact_search_results(
@@ -745,9 +799,15 @@ def _compact_search_results(
     hits = list(results)
     total = len(hits)
 
-    def _candidate(kept: list[Any], cap: int) -> dict:
+    def _candidate(kept: list[Any], cap: int, whole: int = 0) -> dict:
         return finish(
-            _with_results(_cap_envelope(payload, cap), tool_name, _apply_cap(kept, cap), total=total, budget=effective)
+            _with_results(
+                _cap_envelope(payload, cap),
+                tool_name,
+                _apply_cap(kept, cap, whole=whole),
+                total=total,
+                budget=effective,
+            )
         )
 
     def _fits(candidate: dict) -> bool:
@@ -765,18 +825,25 @@ def _compact_search_results(
         {len(h[f]) for h in hits if isinstance(h, dict) for f in SEARCH_TEXT_FIELDS if isinstance(h.get(f), str)}
         | {len(payload[f]) for f in SEARCH_ENVELOPE_FIELDS if isinstance(payload.get(f), str)}
     )
-    bounds = [SEARCH_TEXT_FLOOR] + [n for n in lengths if n > SEARCH_TEXT_FLOOR]
-    for j in range(len(bounds) - 2, -1, -1):
-        lo, hi = bounds[j], bounds[j + 1] - 1
-        if not _fits(_candidate(hits, lo)):
-            continue
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if _fits(_candidate(hits, mid)):
-                lo = mid
-            else:
-                hi = mid - 1
-        return _candidate(hits, lo)
+
+    def _largest_cap(whole: int, floor: int) -> dict | None:
+        bounds = [floor] + [n for n in lengths if n > floor]
+        for j in range(len(bounds) - 2, -1, -1):
+            lo, hi = bounds[j], bounds[j + 1] - 1
+            if not _fits(_candidate(hits, lo, whole)):
+                continue
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if _fits(_candidate(hits, mid, whole)):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            return _candidate(hits, lo, whole)
+        return None
+
+    for whole, floor in ((SEARCH_WHOLE_HITS, SEARCH_WHOLE_REST_FLOOR), (0, SEARCH_TEXT_FLOOR)):
+        if (fitted := _largest_cap(whole, floor)) is not None:
+            return fitted
 
     # Even the floor does not fit: drop lowest-ranked hits until it does.
     kept = hits
@@ -1222,6 +1289,8 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "collections_document_counts": "Get Exact Document And Word Counts",
+    "collections_prepare_calculation": "Show A Private Document Calculation Card",
     "data_app_notify": "Send Data App Notification",
     "artifact_render": "Create A Browser Render Of A Page",
     "brain_page": "Read A Brain Page",

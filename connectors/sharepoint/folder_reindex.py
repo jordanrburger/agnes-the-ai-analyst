@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
 from connectors.sharepoint import crawler, graph_client
 from connectors.sharepoint.access.folders import nearest_acl_set
 from connectors.sharepoint.acl_sync import active_zone_rows
+from connectors.sharepoint.crawl_scope import preparation_stamp
 from connectors.sharepoint.drive_paths import drive_relative_path, nested_under, scope_kind, under_prefix
 from connectors.sharepoint.listing_reconcile import SCOPE_REL_ROOT_KEY
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
@@ -607,6 +608,8 @@ async def _reindex_async(
         drive_id=drive_id, drive_name=root_path, root_item_id=folder_item_id, root_path=root_path
     )
     state = crawler.empty_crawl_state()
+    stamp = preparation_stamp(scope.get("preparation_profile") or "default", scope.get("preparation_revision") or "")
+    state["preparation_profiles"] = {str(scope.get("source_scope_id") or ""): {target.state_key: stamp}}
     ingestor = FolderReindexIngestor(str(connection["id"]), drive_id) if read_scope.sp_enforced else None
     try:
         await crawler.crawl_subtree(

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import type { components } from '../../api/schema'
+import type { components, paths } from '../../api/schema'
 import type { UploadRow } from './attachments'
 import type { BadAnswerReason } from './badAnswer'
 import type { Citation, CitationOutcome } from './citation'
@@ -10,6 +10,8 @@ import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
 
 export type SessionRow = components['schemas']['ChatSessionRow']
+type DocumentQueryBody =
+  paths['/api/collections/{collection_id}/exhaustive-query']['post']['requestBody']['content']['application/json']
 export type ModelChoices = components['schemas']['ChatModelChoices']
 export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
@@ -117,6 +119,21 @@ export const readsNewestFirst = (row: SessionRow | undefined) =>
 export const chatApi = (api: ApiClient) => {
   const path = (chatId: string) => ({ chat_id: chatId })
   return {
+    privateDocumentQuery: (
+      chatId: string,
+      collectionId: string,
+      body: DocumentQueryBody,
+      signal: AbortSignal,
+    ) =>
+      call(
+        api.POST('/api/collections/{collection_id}/exhaustive-query', {
+          params: { path: { collection_id: collectionId } },
+          body,
+          headers: { 'X-Agnes-Private-Chat': chatId },
+          cache: 'no-store',
+          signal,
+        }),
+      ),
     messages: async (chatId: string, newestFirst = false): Promise<HistoryPage> =>
       pageOf(
         await call(

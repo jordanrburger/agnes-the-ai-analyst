@@ -356,3 +356,62 @@ def test_a_narrowed_or_ordinary_admin_gains_no_reach_from_the_split(repo, split_
     checks(read_scope_for_request(_admin(credential_surface="stack")))
     super_admin_on(["someone-else@test.com"])
     checks(read_scope_for_user(_admin()))
+
+
+def test_access_grant_picker_and_overview_exclude_managed_files_even_for_bound_admin(seeded_app_both):
+    from datetime import timedelta
+
+    from src import repositories
+    from tests.db_pg.test_exhaustive_snapshot_pg import _add, _collection
+
+    client = seeded_app_both["client"]
+    headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    ordinary = _collection(repositories, "ordinary-document-grant", owner=ADMIN)
+    managed = _collection(repositories, "managed-document-grant", owner=ADMIN)
+    connection_id = "managed-grant-test"
+    repositories.source_connections_repo().create(id=connection_id, name=connection_id, source_type="test", config={})
+    access = repositories.document_reader_access_repo()
+    assert access.reserve_collection(connection_id, managed)
+    ordinary_id, _ = _add(repositories, ordinary, "report-z-ordinary")
+    managed_id, blob = _add(repositories, managed, "report-a-managed")
+    group = repositories.user_groups_repo().create("Document grant targets")
+    grants = repositories.resource_grants_repo()
+    grants.create(group["id"], "corpus_file", ordinary_id)
+    grants.create(group["id"], "corpus_file", managed_id)
+
+    catalog = f"/api/collections/{managed}/files"
+    picker = "/api/admin/access/resources/corpus_file/search"
+
+    def check_grant_views():
+        results = client.get(picker, params={"q": "report", "limit": 1}, headers=headers)
+        assert results.status_code == 200, results.text
+        assert [row["resource_id"] for row in results.json()] == [ordinary_id]
+        overview = client.get("/api/admin/access-overview", headers=headers)
+        assert overview.status_code == 200, overview.text
+        payload = overview.json()
+        projections = {row["type_key"]: row["blocks"] for row in payload["resources"]}
+        file_blocks = {block["id"]: block["items"] for block in projections["corpus_file"]}
+        assert [(item["resource_id"], item["name"]) for item in file_blocks[ordinary]] == [
+            (ordinary_id, "report-z-ordinary.md")
+        ]
+        assert managed not in file_blocks
+        collections = {item["resource_id"]: item for block in projections["collection"] for item in block["items"]}
+        assert collections[ordinary]["file_count"] == 1 and collections[managed]["file_count"] == 0
+        assert {grant["resource_id"] for grant in payload["grants"] if grant["group_id"] == group["id"]} == {
+            ordinary_id,
+            managed_id,
+        }
+        assert "report-a-managed.md" not in overview.text
+
+    checked = client.get(catalog, headers=headers)
+    assert checked.status_code == 200 and checked.json()["files"] == []
+    check_grant_views()
+    assert access.bind(connection_id, ADMIN, managed, "admin-reader")
+    refresh = access.begin_refresh(connection_id, ADMIN, "admin-reader")
+    assert access.publish(
+        refresh, {managed_id: blob.sha256}, None, verified_at=refresh.started_at, lifetime=timedelta(minutes=5)
+    )
+    authorized = client.get(catalog, headers=headers)
+    assert authorized.status_code == 200, authorized.text
+    assert [row["file_id"] for row in authorized.json()["files"]] == [managed_id]
+    check_grant_views()

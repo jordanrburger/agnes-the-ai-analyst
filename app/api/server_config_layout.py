@@ -4,6 +4,7 @@ import re
 from typing import TypedDict
 
 from app.switches import switch_value
+from src.ingest.document_source_config import REVIEWED_MANIFESTS_HELP
 
 
 class _Field(TypedDict, total=False):
@@ -3424,11 +3425,12 @@ FIELDS: dict[str, _Field] = {
         "backend: on DuckDB an unset amount leaves scan OCR uncapped and an amount set stops it.",
     },
     "extraction.facts.enabled": {
-        "label": "Extract facts from documents",
+        "label": "Extract facts from documents (deprecated)",
         "area": "knowledge",
         "group": "Fact extraction",
         "tier": "basic",
-        "help": "Extracts facts from documents using AI. Off by default because this "
+        "help": "Deprecated: kept until the ontology search map replaces it. Extracts facts from "
+        "documents using AI under your ontology. Off by default because this "
         "is the one step that spends AI tokens on every document.",
         "control": "toggle",
         "essential": 23,
@@ -4786,6 +4788,30 @@ FIELDS: dict[str, _Field] = {
         "help": "Adds Download to sessions sent over telemetry in the Activity center. "
         "Only the person who owns a session can download it.",
         "control": "toggle",
+    },
+    "document_sources.available_types": {
+        "label": "Available document sources",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": "Choose which document sources administrators can set up on this instance.",
+        "control": "checks",
+        "option_labels": {
+            "sharepoint_documents": ["SharePoint with reader access", "Verified access to an approved folder"],
+            "google_drive_documents": [
+                "Google Drive with reader access",
+                "Verified access to folders and shared drives",
+            ],
+            "confluence": ["Confluence Cloud", "Pages and attachments in selected spaces"],
+            "domino": ["HCL Domino", "Documents from a Domino REST view"],
+        },
+    },
+    "document_sources.reviewed_manifests": {
+        "label": "Reviewed evidence manifests",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": REVIEWED_MANIFESTS_HELP,
     },
     "data_source.type": {
         "label": "Main data source",
@@ -6902,6 +6928,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "percent",
         "control": "number",
     },
+    "search.embeddings.background_cpu_percent_max": {
+        "label": "Background embedding CPU ceiling",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "The most of a CPU that each background embedding job may use while the app is idle (two jobs can run at once). It starts at the share above, rises while nothing waits for CPU and falls back to it as soon as something does. Set it equal to the share above to keep it fixed. Not used with a model address below.",
+        "unit": "percent",
+        "control": "number",
+    },
     "search.embeddings.url": {
         "label": "Embedding model address",
         "area": "integrations",
@@ -6947,6 +6982,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many sections indexing sends to the model at once.",
         "control": "number",
+    },
+    "search.reranker.builtin_model": {
+        "label": "Built-in re-ranking model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking address and model below are empty. A model server is faster and more accurate when there is one.",
+        "control": "radio",
+        "option_labels": {
+            "none": ["None", "No re-ranking: results are ranked by meaning and words only. The default."],
+            "minilm-multilingual": [
+                "MiniLM, many languages",
+                "About 0.75 s for 10 passages on 4 cores. Raise the search time limit above 3000 ms.",
+            ],
+        },
     },
     "search.reranker.url": {
         "label": "Re-ranking model address",
@@ -7280,6 +7330,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": 'With either setting above on, a name of three or more words also matches one that differs only in which word it starts from, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Never for a type whose ontology marks a person\'s name.',
+        "control": "toggle",
+    },
+    "features.ontology_query_map": {
+        "label": "Search Collections with the ontology's synonyms",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {

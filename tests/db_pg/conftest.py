@@ -770,7 +770,7 @@ def cli_client_both(seeded_app_both, monkeypatch):
         "api_put_json": _v2_put,
     }
     for _mod_name, _mod in list(_sys.modules.items()):
-        if _mod_name.startswith("cli.commands.") and _mod is not None:
+        if _mod_name.startswith(("cli.commands.", "cli.mcp.")) and _mod is not None:
             for _attr, _replacement in _cmd_patches.items():
                 _bound = getattr(_mod, _attr, None)
                 if _bound is _v2_originals[_attr] or getattr(_bound, "_cli_client_fixture_replacement", False):
