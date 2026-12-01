@@ -215,7 +215,7 @@ export function ConnectBody({
 
   const guideId = choice === 'claude' || choice === 'claude-code' ? choice : pickedOther?.id
   const steps = guideId
-    ? guideSteps(guideId, brand, url, brandShort).map((step) => ({
+    ? guideSteps(guideId, brand, url, brandShort, hasClaudeConnector(data.agents)).map((step) => ({
         id: step.title,
         title: step.title,
         body: step.body,
