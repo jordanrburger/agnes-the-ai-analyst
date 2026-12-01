@@ -42,7 +42,7 @@ These close the open questions the phase plans raised.
 - **Bash.** A Bash `agnes query` whose result holds the answer's number counts like a `query` result for `sourced`. Bash never makes a path trusted.
 - **Narrowed agents.** A persona whose default agent is narrowed (not every mode `'all'`) is blocked in v1: the estimate lists it in `blocked_personas` with a readable reason, adding it warns, and a run leaves it out. A scoring attempt never runs on the in-process tool runtime (Phase 3 refuses it there; Phase 4 always takes the sandbox path).
 - **Send to review** proposes at the persona's narrowest scope (`user:<persona_user_id>`), held for a person to widen. The estimate before a set has history is $0.43 per answer.
-- **Reordering** questions and **`repeats`** are API and CLI only in v1; the web form has neither. `severity` and `tags` keep their stored defaults; no surface sets them in v1.
+- **Reordering** questions and **`repeats`** are API and CLI only in v1; the web form has neither. There are no `severity` or `tags` columns in v1 (nothing would set or read them).
 - **Archive is reversible**: `POST /sets/{id}/unarchive`, CLI `sets unarchive`, web Unarchive in the ⋯ of an archived set.
 - **Blocked personas are left out, not refused**: a confirmed run asks only the personas the caller may use; it is refused only when none remain.
 
