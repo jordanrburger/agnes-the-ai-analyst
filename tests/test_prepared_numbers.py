@@ -348,3 +348,35 @@ def test_an_ordinary_viewer_run_gates_calls_on_its_own_proceed():
     watch = SimpleNamespace(proceed=lambda: True)
     assert call_gate(watch) is watch.proceed
     assert call_gate(None) is None
+
+
+def test_a_reader_whose_only_access_is_a_public_link_gets_no_consent_page(monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from app.api.artifacts_reader import _prepared_consent_reader
+    from src.artifacts.errors import NotFound
+
+    monkeypatch.setattr(prepared_numbers, "enabled", lambda: True)
+
+    class Users:
+        def get_by_id(self, user_id):
+            return {"id": user_id, "email": "r@example.com"}
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: Users())
+    origin = {"k": "session", "iat": int(time.time()) - 10, "exp": int(time.time()) + 3600, "person": True}
+    ctx = SimpleNamespace(
+        artifact={"id": "art_1", "data_mode": "viewer", "status": "final", "visibility": "public"},
+        actor={"id": "reader"},
+        read_only=False,
+        binding={"sb": "cookie", "sadm": "reader", "org": origin},
+    )
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: None)
+    monkeypatch.setattr("app.artifacts.access.public_link_active", lambda artifact: True)
+    with pytest.raises(NotFound):
+        _prepared_consent_reader(ctx)
+
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    monkeypatch.setattr("src.artifacts.code_review.reader_view", lambda artifact, repo=None: artifact)
+    artifact, user = _prepared_consent_reader(ctx)
+    assert artifact["id"] == "art_1" and user["id"] == "reader"

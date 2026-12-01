@@ -82,12 +82,9 @@ def _not_found() -> HTTPException:
 
 
 def _granted(user: Any, artifact: dict | None) -> bool:
-    from app.artifacts.access import at_least, effective_level
-    from app.artifacts.reader_auth import _without_admin
+    from src.artifacts.prepared_numbers import granted_reader
 
-    if artifact is None or artifact.get("status") == "trashed":
-        return False
-    return at_least(effective_level(_without_admin(user), artifact), "read")
+    return granted_reader(user, artifact)
 
 
 def _person_with_report(artifact_id: str, request: Request, user: Any, *, change: bool = False) -> tuple[str, dict]:
@@ -190,7 +187,8 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
 
     The server keeps the caller's last numbers encrypted for at most 72 hours and
     computes them again each working-day morning with the caller's own sign-in.
-    Only the person in their own browser session may switch it on: a personal
+    Only the person in their own browser session may switch it on (an admin's view-as browser gets
+    ``403 view_as_read_only`` from the read-only view-as guard before any check here): a personal
     access token, an agent, a chat session or an admin's view-as get ``403
     interactive_session_required`` on the list routes and ``404 artifact_not_found`` here, the same
     answer as for a missing report. ``409 not_per_reader`` for a report without

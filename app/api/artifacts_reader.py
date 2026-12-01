@@ -6545,7 +6545,7 @@ def _prepared_consent_reader(ctx: ReaderContext) -> tuple[dict, dict]:
     if (ctx.artifact.get("data_mode") or "none") != "viewer" or not prepared_numbers.may_consent_on_reader_host(ctx):
         raise NotFound("no such page")
     user = users_repo().get_by_id(str(ctx.actor["id"])) if ctx.actor else None
-    if user is None:
+    if user is None or not prepared_numbers.granted_reader(user, ctx.artifact):
         raise NotFound("no such page")
     from src.artifacts.code_review import reader_view
 

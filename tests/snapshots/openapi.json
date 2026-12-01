@@ -289844,7 +289844,7 @@
         ]
       },
       "put": {
-        "description": "Keep the caller's numbers of this per-reader report ready.\n\nThe server keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on: a personal\naccess token, an agent, a chat session or an admin's view-as get ``403\ninteractive_session_required`` on the list routes and ``404 artifact_not_found`` here, the same\nanswer as for a missing report. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
+        "description": "Keep the caller's numbers of this per-reader report ready.\n\nThe server keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on (an admin's view-as browser gets\n``403 view_as_read_only`` from the read-only view-as guard before any check here): a personal\naccess token, an agent, a chat session or an admin's view-as get ``403\ninteractive_session_required`` on the list routes and ``404 artifact_not_found`` here, the same\nanswer as for a missing report. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
         "operationId": "switch_on_prepared_numbers_api_me_prepared_numbers__artifact_id__put",
         "parameters": [
           {

@@ -235,6 +235,15 @@ def require_reader_presence(claims: dict | None, user: Any, request: Any = None)
         )
 
 
+def granted_reader(user: Any, artifact: dict | None) -> bool:
+    from app.artifacts.access import at_least, effective_level
+    from app.artifacts.reader_auth import _without_admin
+
+    if artifact is None or artifact.get("status") == "trashed":
+        return False
+    return at_least(effective_level(_without_admin(user), artifact), "read")
+
+
 def may_consent_on_reader_host(ctx: Any) -> bool:
     from app.artifacts.reader_auth import person_origin
 
