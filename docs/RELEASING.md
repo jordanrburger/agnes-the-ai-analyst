@@ -1472,7 +1472,8 @@ candidate and "Daily regression" for the daily build.
   `target=daily`, run name ending in ` on daily`, among the last
   `RC_RECENT_RUNS` successful dispatches) on the same ref and that run's
   semaphore reached a GREEN, AMBER or RED verdict (a no-verdict run, such as
-  an S1 mismatch, does not count, so the build is tested again). It also skips when
+  an S1 mismatch, does not count, and neither does a run whose semaphore
+  artifact expired or cannot be read: the build is tested again). It also skips when
   a `rc-regression.yml` run is queued or running, because a queued daily run
   would replace a queued release run; it checks that before the wait and
   again right before the dispatch. The busy check is best effort: GitHub

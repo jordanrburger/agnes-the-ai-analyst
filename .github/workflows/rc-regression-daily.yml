@@ -132,7 +132,7 @@ jobs:
           verdict=""
           if [ -n "${last_id}" ] && [ "${last_tag}" = "${TAG}" ] \
             && gh run download "${last_id}" --name rc-regression-semaphore --dir last-semaphore; then
-            verdict="$(jq -r '.verdict // ""' last-semaphore/result.json)"
+            verdict="$(jq -r '.verdict // ""' last-semaphore/result.json 2>/dev/null)" || verdict=""
           fi
           if [ "${last_tag}" = "${TAG}" ] && [[ "${verdict}" =~ ^(GREEN|AMBER|RED)$ ]]; then
             echo "run=false" >> "${GITHUB_OUTPUT}"
