@@ -1793,7 +1793,8 @@ for keyboard and phone readers (200 at a time, then *Show more*). For a path suc
 group, add `drill-clears="campaigns"` to the account chart so picking
 another account also clears the campaign choice. Each click runs the
 affected queries again with the same access, cache and hourly limit as any
-other filter.
+other filter. A signed-out reader of a public snapshot sees the published
+numbers and a note that filtering by clicking needs sign-in.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the

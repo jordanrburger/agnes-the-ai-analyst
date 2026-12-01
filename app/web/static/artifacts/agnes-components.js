@@ -99,9 +99,9 @@
     ".agnes-drill-pick{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:.2em}",
     ".agnes-drill-choices .agnes-drill-pick{border:1px solid var(--agnes-border,var(--ds-border,currentColor));border-radius:999px;padding:.15rem .6rem;text-decoration:none}",
     ".agnes-drill-pick[aria-pressed=true]{font-weight:600;outline:2px solid var(--agnes-selected-line,var(--ds-state-selected-line,currentColor));outline-offset:1px}",
-    ".agnes-drill-pick:disabled{cursor:default;text-decoration:none;opacity:.6}",
+    ".agnes-drill-pick:disabled{cursor:default;text-decoration:none;opacity:var(--agnes-disabled-opacity,var(--ds-disabled-opacity,.5))}",
     "agnes-table tr.agnes-drill-row{cursor:pointer}",
-    "agnes-table tr.agnes-drill-row:hover td,agnes-table tr.agnes-drill-row:focus-within td{background:var(--agnes-hover,var(--ds-state-hover,color-mix(in srgb,currentColor 6%,transparent)))}",
+    "agnes-table tr.agnes-drill-row:hover td,agnes-table tr.agnes-drill-row:focus-within td{background:var(--agnes-hover,var(--ds-state-hover,transparent))}",
     "agnes-table tr.agnes-drill-row.agnes-drill-picked td{background:var(--agnes-selected,var(--ds-state-selected-bg,color-mix(in srgb,currentColor 12%,transparent)))}",
     "agnes-table tr.agnes-drill-picked td:first-child{box-shadow:inset 3px 0 0 var(--agnes-selected-line,var(--ds-state-selected-line,currentColor))}",
     "@media (pointer:coarse){.agnes-drill-choices .agnes-drill-pick,.agnes-drill-choices>button,.agnes-drill-bar>button{min-height:44px;min-width:44px}agnes-table tr.agnes-drill-row td{height:44px}}"
@@ -704,6 +704,7 @@
         if (isDrill(this)) { drillShell(this); }
         if (registry.indexOf(this) < 0) { registry.push(this); }
         syncReport(this);
+        syncExplicit(this);
         this.update();
         wakeParamFilters(this);
       }
@@ -793,6 +794,10 @@
           if (teardown) { teardown(this); }
           replace(this, pendingCard(requested || { filters: {}, range: null }));
           this.setAttribute("aria-busy", "true");
+          if (this._shell) {
+            this._marks = [];
+            paintDrill(this);
+          }
           if (requested) {
             window.setTimeout(function () {
               if (self._waitingKey !== key || registry.indexOf(self) < 0) { return; }
@@ -893,6 +898,24 @@
         selection.params[key] = JSON.parse(JSON.stringify(reportParams[key]));
         selection.reportNames[key] = true;
       }
+    });
+  }
+
+  function syncExplicit(el) {
+    function take(name, has, value) {
+      var marked = el._selection && el._selection.reportNames[name];
+      if (!has && (marked || !el._selection)) { return; }
+      el.setParam(name, has ? value : undefined, false);
+    }
+    paramFilters.forEach(function (filter) {
+      var st = filter._param;
+      if (!filter.isConnected || reportScope(filter) || !st || !st.shape || paramTargets(filter).indexOf(el) < 0) { return; }
+      take(attr(filter, "param"), st.has, st.applied);
+    });
+    registry.forEach(function (source) {
+      if (source === el || !source._shell || !attr(source, "drill-for") || !drillValid(source)) { return; }
+      if (paramTargets(source).indexOf(el) < 0) { return; }
+      take(attr(source, "drill"), !!source._drill.has, source._drill.value);
     });
   }
 
@@ -1634,7 +1657,7 @@
 
   function transact(origin, value) {
     var first = channelOf(origin);
-    var steps = [{ name: first.name, value: value, targets: first.targets, drivers: first.drivers, report: first.report }];
+    var steps = [{ name: first.name, value: value, targets: first.targets, drivers: first.drivers, report: first.report, primary: true }];
     var before = driverState(origin);
     var changed = before.has !== (value !== undefined) || setKey(before.value) !== setKey(value);
     var seen = [first.name];
@@ -1657,7 +1680,7 @@
         var driver = steps[s].drivers[d];
         var now = driverState(driver);
         var moves = now.has !== (steps[s].value !== undefined) || setKey(now.value) !== setKey(steps[s].value);
-        if (driver !== origin && moves && isFilterDriver(driver) && draftDirty(driver)) {
+        if (!isFilterDriver(origin) && driver !== origin && moves && isFilterDriver(driver) && draftDirty(driver)) {
           return "Apply or reset your " + driverLabel(driver) + " changes first.";
         }
       }
@@ -1749,7 +1772,10 @@
       delete reportTypes[name];
     });
     steps.forEach(function (step) {
-      step.drivers.forEach(function (driver) { syncDriver(driver, step.value, driver === origin); });
+      step.drivers.forEach(function (driver) {
+        if (step.primary && driver !== origin && isFilterDriver(driver) && isFilterDriver(origin)) { return; }
+        syncDriver(driver, step.value, driver === origin);
+      });
     });
     schedule(touched);
   }
@@ -1765,10 +1791,11 @@
     var st = driver._param;
     if (!st) { return; }
     var moves = st.has !== (value !== undefined) || setKey(st.applied) !== setKey(value);
+    var dirty = draftDirty(driver);
     st.has = value !== undefined;
     st.applied = copy;
     if (origin || !moves) { return; }
-    st.draft = null;
+    if (!dirty) { st.draft = null; }
     if (st.shape && st.rendered) { renderParam(driver); }
   }
 
@@ -1896,11 +1923,19 @@
     return "";
   }
 
+  function filteringAvailable() {
+    if (!window.Agnes || typeof window.Agnes.freshness !== "function") { return true; }
+    var state;
+    try { state = window.Agnes.freshness() || {}; } catch (err) { return true; }
+    return state.can_filter !== false;
+  }
+
   function drillConfig(el) {
     var name = attr(el, "drill");
     if (!name) { return { problem: "Name the query parameter in drill" }; }
     if (name === "from" || name === "to") { return { problem: "from and to are set by <agnes-time-filter>, not drill" }; }
     if (el.tagName === "AGNES-CHART" && attr(el, "type") !== "bar") { return { problem: "Click to filter works on bar charts only" }; }
+    if (!filteringAvailable()) { return { problem: "Sign in to filter these numbers by clicking" }; }
     var targets = paramTargets(el, true);
     var shape = paramShape(el, targets);
     if (shape.loading) { return { loading: true }; }
@@ -1951,6 +1986,8 @@
   function adoptFilter(el) {
     var st = el._param;
     st.adopted = true;
+    var drilled = declaredDrivers(attr(el, "param")).some(function (driver) { return !isFilterDriver(driver); });
+    if (!drilled) { return; }
     var state = channelState(el, attr(el, "param"), reportScope(el));
     if (!state || (state.has === st.has && setKey(state.value) === setKey(st.applied))) { return; }
     st.has = state.has;

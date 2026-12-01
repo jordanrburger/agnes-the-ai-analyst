@@ -19,6 +19,7 @@ import pytest
 
 HELPER = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-artifact.js"
 COMPONENTS = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-components.js"
+ASK_HELPER = Path(__file__).parents[1] / "app/web/static/artifacts/ask-helper.js"
 
 _HARNESS = r"""
 const vm = require('node:vm');
@@ -1233,6 +1234,7 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
 _FILTER_HARNESS = r"""
 const vm = require('node:vm');
 const COMPONENTS = require('node:fs').readFileSync(__COMPONENTS__, 'utf8');
+const ASK = require('node:fs').readFileSync(__ASK__, 'utf8');
 const SCENARIO = __SCENARIO__;
 const DATA = __DATA__;
 
@@ -1240,12 +1242,12 @@ class El {
   constructor(tag) {
     this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {};
     this.className = ''; this.text = ''; this.value = ''; this.checked = false; this.disabled = false;
-    this.title = ''; this.type = ''; this.isConnected = true; this.style = {};
+    this.title = ''; this.type = ''; this.isConnected = true; this.style = {}; this.nodeType = 1;
   }
   get firstChild() { return this.children[0] || null; }
   appendChild(c) { this.children.push(c); c.parentNode = this; return c; }
   removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parentNode = null; return c; }
-  focus() { document.activeElement = this; focusListeners.forEach(fn => fn({type: 'focusin', target: this})); }
+  focus() { document.activeElement = this; (docListeners.focusin || []).forEach(fn => fn({type: 'focusin', target: this})); }
   contains(n) { for (let at = n; at; at = at.parentNode) { if (at === this) { return true; } } return false; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
@@ -1253,8 +1255,11 @@ class El {
   hasAttribute(k) { return k in this.attrs; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   fire(type, extra) {
-    const event = Object.assign({type, target: this, defaultPrevented: false}, extra || {});
-    let at = this;
+    const event = Object.assign({type, target: this, defaultPrevented: false, stopped: false,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
+      stopImmediatePropagation() { this.stopped = true; }}, extra || {});
+    if (type === 'click') { (docListeners.click || []).forEach(fn => { if (!event.stopped) { fn(event); } }); }
+    let at = event.stopped ? null : this;
     while (at) {
       (at.listeners && at.listeners[type] || []).forEach(fn => fn(event));
       at = type === 'click' ? at.parentNode : null;
@@ -1265,7 +1270,8 @@ class El {
 }
 
 const byId = {};
-const focusListeners = [];
+const docListeners = {};
+const windowListeners = {};
 const defined = {};
 const runs = [];
 const reads = [];
@@ -1275,14 +1281,14 @@ let tables = {};
 const document = {
   head: new El('head'), documentElement: new El('html'), readyState: 'complete',
   createElement: tag => new El(tag), getElementById: id => byId[id] || null,
-  addEventListener: (type, fn) => { if (type === 'focusin') { focusListeners.push(fn); } },
+  addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
 };
 const timers = [];
 const charts = [];
 const schemeListeners = [];
 let selectedLine = 'line-light';
 const window = {
-  document, addEventListener() {},
+  document, addEventListener: (type, fn) => { (windowListeners[type] = windowListeners[type] || []).push(fn); },
   setTimeout: (fn, ms) => { timers.push({fn, ms, live: true}); return timers.length; },
   clearTimeout: id => { if (timers[id - 1]) { timers[id - 1].live = false; } },
   getComputedStyle: () => ({getPropertyValue: name => (name === '--agnes-selected-line' ? selectedLine : ''), color: 'ink'}),
@@ -2216,6 +2222,101 @@ const scenarios = {
     return {returned, requeried: document.activeElement === second};
   },
 
+  async choose_values_offer_only_the_current_result() {
+    const CAMP = {name: 'campaigns', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: [LIST]}, ad: {parameters: [LIST, CAMP]}};
+    tables = {acc: {columns: ['account'], rows: [['A'], ['B']]}, camp: {columns: ['campaign', 'n'], rows: [['c1', 1], ['c2', 2]]}};
+    const parent = make('agnes-table', {query: 'acc', drill: 'accounts', 'drill-clears': 'campaigns'}, 'p1');
+    const chart = make('agnes-chart', {query: 'camp', type: 'bar', x: 'campaign', y: 'n', drill: 'campaigns'}, 'c1');
+    make('agnes-kpi', {query: 'ad', value: 'value'}, 'k1');
+    await settle();
+    const before = picks(chart).filter(b => !b.disabled).length;
+    const answers = [];
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      if (name !== 'camp') { return Promise.resolve({columns: ['value'], rows: [[2]], filters_echo: {params: options.params}}); }
+      return new Promise(resolve => answers.push({params: options.params, resolve}));
+    };
+    await tap(parent, 'A');
+    const pending = picks(chart).filter(b => !b.disabled).length;
+    answers.forEach(a => a.resolve({columns: ['campaign', 'n'], rows: [['c9', 1]], filters_echo: {params: a.params}}));
+    await settle();
+    return {before, pending, after: picks(chart).filter(b => !b.disabled).map(b => b.text), reset: !!resetOf(parent) && !resetOf(parent).hidden};
+  },
+
+  async a_signed_out_snapshot_keeps_its_numbers_and_says_why() {
+    window.Agnes.freshness = () => ({mode: 'viewer', queries: [{name: 'kq'}], can_filter: false});
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    const kpi = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    await settle();
+    const enabled = picks(table).filter(b => !b.disabled);
+    if (enabled.length) { enabled[0].fire('click'); await settle(); }
+    return {buttons: enabled.length, note: noteOf(table).indexOf('Sign in') >= 0, runs: runs.length, shown: kpi.textContent};
+  },
+
+  async an_explicit_target_reattached_later_takes_the_current_choice() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const second = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k2');
+    const table = make('agnes-table', {query: 'src', drill: 'accounts', 'drill-for': 'k1,k2'}, 't1');
+    await settle();
+    await tap(table, 'A');
+    const detach = () => { second.isConnected = false; delete byId.k2; second.disconnectedCallback(); };
+    const attach = async () => { second.isConnected = true; byId.k2 = second; second.connectedCallback(); await settle(); };
+    detach();
+    await tap(table, 'B');
+    await attach();
+    const changed = second.textContent;
+    detach();
+    resetOf(table).fire('click');
+    await settle();
+    await attach();
+    const cleared = second.textContent;
+    detach();
+    await tap(table, 'A');
+    const fresh = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k2');
+    await settle();
+    return {changed: changed.indexOf('Filtered by accounts: B') >= 0, cleared: cleared.indexOf('Filtered by') < 0,
+      fresh: fresh.textContent.indexOf('Filtered by accounts: A') >= 0};
+  },
+
+  async two_plain_filters_apply_independently() {
+    entries = {kq: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const first = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B', multiple: ''});
+    const second = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B', multiple: ''});
+    await settle();
+    const ticked = el => rows(el).filter(r => r.children[0].checked).map(r => r.children[1].text);
+    tick(first, 'A');
+    tick(second, 'B');
+    await click(first, 'Apply');
+    const afterFirst = {sent: sent(0), second: ticked(second)};
+    await click(second, 'Apply');
+    return {afterFirst, last: last().options.params};
+  },
+
+  async an_ask_agnes_pick_click_never_filters() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    await settle();
+    document.currentScript = {getAttribute: name => (name === 'data-origin' ? 'https://agnes.example' : null)};
+    const posted = [];
+    vm.runInNewContext(ASK, {window, document, parent: {postMessage: m => posted.push(m.type)}, Math, String, Object, Array,
+      JSON, Number, Promise, Date, isFinite, isNaN, parseInt});
+    const mode = next => (windowListeners.message || []).forEach(fn => fn({data: {type: 'ask-mode', mode: next}}));
+    mode('pick');
+    await tap(table, 'A');
+    const during = {runs: runs.length, pressed: picks(table).filter(b => b.attrs['aria-pressed'] === 'true').length, posted: posted.slice()};
+    mode('off');
+    await tap(table, 'A');
+    return {during, after: sent(0)};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2245,6 +2346,7 @@ def _filter(scenario: str, data: object = None) -> dict:
     script = (
         _FILTER_HARNESS.replace("__DATA__", json.dumps(data))
         .replace("__COMPONENTS__", json.dumps(str(COMPONENTS)))
+        .replace("__ASK__", json.dumps(str(ASK_HELPER)))
         .replace("__SCENARIO__", json.dumps(scenario))
     )
     run = subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", timeout=20, check=False)
@@ -2600,3 +2702,31 @@ def test_focus_returns_to_the_same_row_when_its_result_comes_back():
 def test_focus_memory_ends_when_the_reader_moves_or_the_query_changes():
     result = _filter("focus_memory_ends_when_the_reader_moves_or_the_query_changes")
     assert result == {"returned": True, "requeried": True}
+
+
+def test_choose_values_offer_only_the_current_result():
+    result = _filter("choose_values_offer_only_the_current_result")
+    assert result == {"before": 2, "pending": 0, "after": ["c9"], "reset": True}
+
+
+def test_a_signed_out_snapshot_keeps_its_numbers_and_says_why():
+    result = _filter("a_signed_out_snapshot_keeps_its_numbers_and_says_why")
+    assert (result["buttons"], result["note"], result["runs"]) == (0, True, 0)
+    assert "Filtered by" not in result["shown"]
+
+
+def test_an_explicit_target_reattached_later_takes_the_current_choice():
+    result = _filter("an_explicit_target_reattached_later_takes_the_current_choice")
+    assert result == {"changed": True, "cleared": True, "fresh": True}
+
+
+def test_two_plain_filters_apply_independently():
+    result = _filter("two_plain_filters_apply_independently")
+    assert result["afterFirst"] == {"sent": [{"accounts": ["A"]}], "second": ["B"]}
+    assert result["last"] == {"accounts": ["B"]}
+
+
+def test_an_ask_agnes_pick_click_never_filters():
+    result = _filter("an_ask_agnes_pick_click_never_filters")
+    assert result["during"] == {"runs": 0, "pressed": 0, "posted": ["ask-ready", "ask-capture-start"]}
+    assert result["after"] == [{"accounts": ["A"]}]

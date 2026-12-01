@@ -1427,14 +1427,22 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   any disabled drill or any two of them covering partly overlapping sets of
   numbers refuses the whole change (two plain filters with partly
   overlapping `for` and no drill involved keep working as before), and
-  refuses when another multi-select filter whose value would change
-  holds unapplied ticks (a filter's own *Reset* always discards its own
-  ticks), writes everything, drops every affected component's in-flight
+  refuses a click when another multi-select filter whose value would
+  change holds unapplied ticks (a filter's own *Reset* always discards its
+  own ticks; a change made from a filter is never blocked by another
+  filter and does not rewrite other filters, as before), writes everything, drops every affected component's in-flight
   answer at once, and runs each affected component once after a 250 ms
   trailing pause; a period change or data event on a held component joins
   that same run, so no intermediate combination is ever requested. A filter
   or drill source connected or re-attached later takes the current choice
-  of the controls it shares numbers with. A source never filters itself by the
+  of the drill controls it shares numbers with, and a component (re)attached
+  under an id named in an explicit `for` or `drill-for` takes that control's
+  current choice or its removal. While a source waits for a new result its
+  value buttons are withdrawn (Reset stays), so only values of the current
+  result can be picked. Where filtered runs are unavailable (a signed-out
+  reader of a public snapshot: `freshness().can_filter` is `false` without
+  a data token) the source is not clickable, says filtering needs sign-in
+  and keeps the published numbers. A source never filters itself by the
   parameter it drives (persistent: request construction, report replay on
   reconnect and filter writes all skip it); it highlights the picked marks
   instead (outline in `--agnes-selected-line`/`--ds-state-selected-line`,
