@@ -455,10 +455,9 @@ def _hidden_agent_threads() -> tuple[str, ...]:
 
 
 def _home_agent_id(user: dict) -> str | None:
-    from src.chief_of_staff.provisioning import enabled
-    from src.personal_agent.conversation import home_agent_id
+    from src.personal_agent.conversation import listed_home_agent_id
 
-    return home_agent_id(str(user["id"])) if enabled() else None
+    return listed_home_agent_id(str(user["id"]))
 
 
 def _get_repo(request: Request) -> ChatRepository:

@@ -514,6 +514,32 @@ def test_the_chief_of_staff_carries_the_craft_only_while_agent_chat_setup_is_on(
     assert off and SECTION_TITLE not in off and craft_text() not in off
 
 
+def test_a_home_made_outside_sign_in_is_pinned_and_listed_on_the_chats_page(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from types import SimpleNamespace
+
+    from app.services.chats_list import build_chat_rows
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff
+    from src.repositories import agent_conversation_repo, agents_repo, chat_session_repo, users_repo
+
+    default_id = ensure_chief_of_staff("owner1")["id"]
+    named = "ag-named"
+    agents_repo().create(id=named, owner_user_id="owner1", name="Helper", slug="helper")
+    home, created = agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id=default_id)
+    other, _ = agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id=named)
+    assert created and home.pinned_at is not None and other.pinned_at is None
+
+    chat_session_repo().set_pinned(home.id, False)
+    agent_conversation_repo().ensure_main(user_email="owner@test.com", agent_id=default_id)
+    assert chat_session_repo().get_session(home.id).pinned_at is None
+
+    app = SimpleNamespace(state=SimpleNamespace(chat_repo=chat_session_repo()))
+    rows = build_chat_rows(app, users_repo().get_by_id("owner1"))
+    assert [row["id"] for row in rows] == [home.id]
+
+
 def _retired_chief_of_staff() -> str:
     from src.db_pg import get_engine
     from src.repositories import agents_repo, personal_agents_repo

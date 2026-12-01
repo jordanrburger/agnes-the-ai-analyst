@@ -47,6 +47,12 @@ def home_agent_id(user_id: str) -> str | None:
     return agent_id if is_home(agent_id) else None
 
 
+def listed_home_agent_id(user_id: str) -> str | None:
+    from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
+
+    return home_agent_id(user_id) if chief_of_staff_enabled() else None
+
+
 def _may_chat(user_id: str) -> bool:
     from app.auth.access import can_access
     from app.resource_types import ResourceType

@@ -140,7 +140,10 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
 
     own = [s for s in own if not is_topic(s)]
     if conversations_enabled():
-        own = [s for s in own if not is_main_conversation(s)]
+        from src.personal_agent.conversation import listed_home_agent_id
+
+        home = listed_home_agent_id(str(user.get("id") or ""))
+        own = [s for s in own if not is_main_conversation(s) or (home is not None and s.agent_id == home)]
     own = [s for s in own if not session_audience.hidden_under_view_as(s, user)]
     if curate:
         own = curate_history(own, read_heads(repo, own), plain_agents=default_agent_ids(user.get("id")))
