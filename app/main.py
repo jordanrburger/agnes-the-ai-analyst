@@ -1076,6 +1076,7 @@ from app.api.decision_offers import router as decision_offers_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.brain_pages import router as brain_pages_router
+from app.api.brain_learned import router as brain_learned_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
@@ -3941,6 +3942,7 @@ def create_app() -> FastAPI:
     # LOCAL_DEV_MODE: bypass authentication for local development. DO NOT enable in prod.
     # When on, every protected route auto-logs in as a seeded admin user (default dev@localhost).
     from app.auth.dependencies import (
+        CredentialRefusal,
         get_local_dev_email,
         get_local_dev_groups,
         is_local_dev_mode,
@@ -4079,6 +4081,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_review_router)
     app.include_router(memory_review_admin_router)
     app.include_router(brain_pages_router)
+    app.include_router(brain_learned_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
@@ -5090,6 +5093,13 @@ def create_app() -> FastAPI:
 
         if not path_is_api and _wants_html(request):
             return await _render_error(request, exc.status_code, exc.detail or "")
+
+        if isinstance(exc, CredentialRefusal):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail, "reason": exc.reason},
+                headers=exc.headers,
+            )
 
         from fastapi.exception_handlers import http_exception_handler
 

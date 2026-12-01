@@ -25,6 +25,7 @@ import { LandingPage } from '../patterns/LandingPage'
 import { formatTimestamp } from '../patterns/timeFormat'
 import { toast } from '../patterns/toast'
 import { brandNames } from '../brand'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 export const Route = createFileRoute('/dashboard')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -42,7 +43,7 @@ export const Route = createFileRoute('/dashboard')({
 })
 
 function DashboardRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES

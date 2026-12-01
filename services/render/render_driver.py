@@ -15,6 +15,9 @@ MAX_ITEMS = 50
 MAX_TEXT = 500
 MAX_FULL_PAGE_HEIGHT = 8000
 SETTLE_MS = 500
+READY_POLL_MS = 100
+CAPTURE_RESERVE_S = 1.5
+READY_MARKER_JS = "() => window.__agnesReady === true || document.querySelector('meta[name=\"agnes-ready\"]') !== null"
 NETWORK_IDLE_MS = 3000
 SCREENSHOT_MS = 10000
 MIN_SCREENSHOT_MS = 500
@@ -73,8 +76,16 @@ def redact_text(text: str) -> str:
     return _scrub(_SECRET_IN_TEXT.sub(r"\1REDACTED", str(text)))
 
 
-def _clip(text: str) -> str:
-    return re.sub(r"[\x00-\x08\x0b-\x1f]", " ", redact_text(str(text)))[:MAX_TEXT]
+def scrub(text: str, secrets: tuple[str, ...] = ()) -> str:
+    out = str(text)
+    for secret in secrets:
+        if secret:
+            out = out.replace(secret, "REDACTED")
+    return out
+
+
+def _clip(text: str, secrets: tuple[str, ...] = ()) -> str:
+    return re.sub(r"[\x00-\x08\x0b-\x1f]", " ", redact_text(scrub(str(text), secrets)))[:MAX_TEXT]
 
 
 def _now() -> float:
@@ -95,6 +106,40 @@ def _wait_for_proxy(proxy: str, deadline: float) -> bool:
         except OSError:
             time.sleep(0.2)
     return False
+
+
+def _browser_cookies(spec: dict) -> list[dict]:
+    return [
+        {
+            "name": str(c["name"]),
+            "value": str(c["value"]),
+            "url": f"https://{c['domain']}/",
+            "httpOnly": True,
+            "secure": True,
+            "sameSite": "Strict",
+        }
+        for c in spec.get("cookies") or []
+    ]
+
+
+async def _wait_for_ready_marker(page, until: float) -> bool:
+    while True:
+        remaining_ms = int((until - _now()) * 1000)
+        if remaining_ms <= 0:
+            return False
+        try:
+            await asyncio.wait_for(
+                page.wait_for_function(READY_MARKER_JS, timeout=remaining_ms, polling=READY_POLL_MS),
+                timeout=remaining_ms / 1000 + 0.5,
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            if "Timeout" in type(exc).__name__:
+                return False
+            try:
+                await page.wait_for_timeout(READY_POLL_MS)
+            except Exception:  # noqa: BLE001
+                return False
 
 
 def job_deadline(spec: dict) -> float:
@@ -198,9 +243,12 @@ async def capture(
 
 
 async def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
+    secrets = tuple(str(c.get("value") or "") for c in spec.get("cookies") or [])
     console_errors: list[str] = []
     page_errors: list[str] = []
     failed: list[dict] = []
+    own_host = (urlsplit(str(target["url"])).hostname or "").lower()
+    own_host_server_error = False
     reserve = float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S)
     later = reserve * max(0, int(remaining) - 1)
     context = await browser.new_context(
@@ -211,21 +259,27 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
     )
     try:
         await context.add_init_script(script=_BLOCK_SERVICE_WORKERS)
+        cookies = _browser_cookies(spec)
+        if cookies:
+            await context.add_cookies(cookies)
         page = await context.new_page()
 
         def on_console(msg) -> None:
             if msg.type == "error":
-                _push(console_errors, _clip(msg.text))
+                _push(console_errors, _clip(msg.text, secrets))
 
         def on_response(resp) -> None:
+            nonlocal own_host_server_error
+            if resp.status >= 500 and (urlsplit(str(resp.url)).hostname or "").lower() == own_host:
+                own_host_server_error = True
             if resp.status >= 400:
-                _push(failed, {"url": redact(resp.url), "status": int(resp.status)})
+                _push(failed, {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)})
 
         def on_failed(req) -> None:
-            _push(failed, {"url": redact(req.url), "error": _clip(req.failure or "failed")})
+            _push(failed, {"url": scrub(redact(req.url), secrets), "error": _clip(req.failure or "failed", secrets)})
 
         def on_page_error(exc) -> None:
-            _push(page_errors, _clip(exc))
+            _push(page_errors, _clip(exc, secrets))
 
         page.on("console", on_console)
         page.on("pageerror", on_page_error)
@@ -244,10 +298,14 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             except Exception as exc:  # noqa: BLE001
                 timed_out = "Timeout" in type(exc).__name__
                 if not timed_out:
-                    _push(page_errors, _clip(f"navigation failed: {exc}"))
+                    _push(page_errors, _clip(f"navigation failed: {exc}", secrets))
+        marker = None
         if ready:
+            if spec.get("ready_marker"):
+                marker_until = min(_now() + wait_ms / 1000, deadline - later - CAPTURE_RESERVE_S)
+                marker = "seen" if await _wait_for_ready_marker(page, marker_until) else "absent"
             idle_ms = min(NETWORK_IDLE_MS, _left_ms(deadline, later + reserve))
-            if idle_ms > 0:
+            if marker != "seen" and idle_ms > 0:
                 try:
                     await page.wait_for_load_state("networkidle", timeout=idle_ms)
                 except Exception:  # noqa: BLE001
@@ -275,13 +333,15 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             "label": target["label"],
             "width": target["width"],
             "height": target["height"],
-            "final_url": redact(page.url),
+            "final_url": scrub(redact(page.url), secrets),
             "http_status": status,
             "ready": ready,
             "timed_out": timed_out,
+            "ready_marker": marker,
             "console_errors": console_errors,
             "page_errors": page_errors,
             "failed_requests": failed,
+            "own_host_server_error": own_host_server_error,
             "horizontal_overflow": bool(metrics.get("horizontal_overflow")),
             "text_chars": int(metrics.get("text_chars") or 0),
             "live_data": live,

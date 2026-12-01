@@ -200,10 +200,13 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-{{ brand }} talks the way a colleague texts. It writes short messages, each in
-its own bubble: a line before it starts working, a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages: a line
+before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
-last, with a card, chart or view under it when a number says it best. Each
+last, with a card, chart or view under it when a number says it best. In a
+conversation with an agent on the Agents page each of these messages sits in a
+grey bubble and your own messages in a tinted one, like a messaging app; on the
+chat page and in Ask under an app the answer reads as plain text. Each
 message arrives whole, not word by word. It continues working without waiting
 for another message; any required approvals still appear for you to confirm,
 and a line it writes after you approve something shows below that approval.
@@ -639,7 +642,7 @@ message; the bottom group sets something up:
 | Upload files | Data exports (CSV, Parquet, Excel), screenshots, PDFs, Word, PowerPoint, text and Markdown files. Pick several at once; each lands in the conversation the same way as dropping it on the message box. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB each |
 | From another chat | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
-| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. | 20 MB |
+| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. The upload confirmation names any Excel columns loaded as text because they contain mixed types. | 20 MB |
 | Skill, agent or plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Connections | See which services {{ brand }} can use for you, and connect more. In an agent's conversation it reads **Connect a service** and connects one to that agent. Only where connections are turned on. | — |
 

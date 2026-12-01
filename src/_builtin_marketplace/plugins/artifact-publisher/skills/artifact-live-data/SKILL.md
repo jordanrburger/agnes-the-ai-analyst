@@ -58,7 +58,8 @@ numbers, so tell the user to ask the artifact's owner; with `reason:
 The account must also be able to read every table the queries use: switching
 to `shared`, or publishing a version of a `shared` artifact whose queries read
 a table the account cannot, is refused with `409 identity_cannot_read` naming
-the tables.
+the tables. A table that is not in the table catalog is refused the same way,
+marked `(not in the table catalog)`, even when the file is synced locally.
 
 **`viewer`** hands each reader's own rows to the document's script, so it
 is gated twice:
@@ -223,6 +224,15 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   back, `0` this month), `{"month_end_ago": N}` (last day of that month) or
   `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
   a negative N looks forward (`{"months_ago": -1}` is next month's first day).
+- A `string` or `string[]` parameter may add `"format": "year_month"` when it
+  takes a month written `YYYY-MM` (month 01 to 12, such as `2026-01`). The
+  default, every `allowed` value and every value a reader sends must match.
+  `year_month` is the only format and there are no custom patterns. A
+  publish with another name, a format on a non-string parameter, or a default
+  or `allowed` value that does not match is refused with `422
+  invalid_queries` and the reason in `findings`, such as "parameter 'm'
+  format must be one of year_month". A run with `2026-13`, `2026-1` or
+  `26-01` is refused with `invalid_parameter_value`.
 - A query declares at most 20 parameters by default; an admin can raise
   `artifacts.limits.max_parameters_per_query` up to 100. Over the cap the
   publish is refused with `422 invalid_queries` and the finding "at most N

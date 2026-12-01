@@ -62,6 +62,7 @@ export interface ScheduleFormProps {
   onSkill: (key: string) => void
   onSave: () => void
   onCancel: () => void
+  cancelable?: boolean
 }
 
 export function ScheduleForm({
@@ -82,6 +83,7 @@ export function ScheduleForm({
   onSkill,
   onSave,
   onCancel,
+  cancelable = false,
 }: ScheduleFormProps) {
   const ids = { name: useId(), skill: useId(), prompt: useId(), cadence: useId() }
   const editing = draft.editing !== null
@@ -178,17 +180,24 @@ export function ScheduleForm({
             </Button>
           </>
         ) : (
-          <Button
-            type="button"
-            variant="primary"
-            disabled={busy}
-            disabledReason={
-              atLimit ? `An agent can have at most ${SCHEDULE_LIMIT} schedules.` : undefined
-            }
-            onClick={onSave}
-          >
-            {atLimit ? `Limit reached (${SCHEDULE_LIMIT})` : 'Add schedule'}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              disabledReason={
+                atLimit ? `An agent can have at most ${SCHEDULE_LIMIT} schedules.` : undefined
+              }
+              onClick={onSave}
+            >
+              {atLimit ? `Limit reached (${SCHEDULE_LIMIT})` : 'Add schedule'}
+            </Button>
+            {cancelable ? (
+              <Button type="button" variant="invisible" onClick={onCancel}>
+                Cancel
+              </Button>
+            ) : null}
+          </>
         )}
       </div>
       <FormGroup.Help>

@@ -5,6 +5,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { AgentTemplate } from './api'
 import { writeBuilderBrief } from './builderBrief'
+import { builderRetired } from './model'
 
 const TEAM = ['analyst', 'watcher', 'digest', 'brief']
 
@@ -19,7 +20,7 @@ const TRAITS = [
 
 export const STARTERS_SHOWN = 3
 export const PAGE_STARTERS_SHOWN = 6
-export const BLANK_AGENT_HREF = '/agents/build?new=1'
+export const blankAgentHref = () => (builderRetired() ? '/agents' : '/agents/build?new=1')
 
 export interface WelcomeTemplateGroup {
   key: string
@@ -34,6 +35,13 @@ export interface AgentsWelcomeProps {
   variant?: 'page' | 'pane'
   templateHref: (template: AgentTemplate) => string
   onAllTemplates: () => void
+  start?: WelcomeStart
+}
+
+export interface WelcomeStart {
+  describe: (brief: string) => void
+  blank: () => void
+  busy: boolean
 }
 
 export function AgentsWelcome({
@@ -43,6 +51,7 @@ export function AgentsWelcome({
   variant = 'page',
   templateHref,
   onAllTemplates,
+  start,
 }: AgentsWelcomeProps) {
   const [brief, setBrief] = useState('')
   const titleId = useId()
@@ -61,12 +70,17 @@ export function AgentsWelcome({
 
   const [handedOff, setHandedOff] = useState(false)
   useEffect(() => {
-    if (handedOff) window.location.assign(BLANK_AGENT_HREF)
-  }, [handedOff])
+    if (handedOff && !start) window.location.assign(blankAgentHref())
+  }, [handedOff, start])
 
   const draft = (e: FormEvent) => {
     e.preventDefault()
     if (!brief.trim()) return
+    if (start) {
+      setHandedOff(true)
+      start.describe(brief.trim())
+      return
+    }
     writeBuilderBrief(brief)
     setHandedOff(true)
   }
@@ -123,14 +137,22 @@ export function AgentsWelcome({
         <div className="agents-welcome__ask-foot">
           <p id={hintId} className="agents-welcome__hint">
             For example, “Every Monday, summarise last week’s pipeline changes for the sales leads.”{' '}
-            {brand} drafts the instructions and settings for you to review.
+            {start
+              ? 'Your new agent asks what else it needs and names itself after the job.'
+              : `${brand} drafts the instructions and settings for you to review.`}
           </p>
           <Button
             type="submit"
             variant="primary"
-            disabledReason={brief.trim() ? undefined : 'Describe the job first.'}
+            disabledReason={
+              start?.busy
+                ? 'Creating the agent…'
+                : brief.trim()
+                  ? undefined
+                  : 'Describe the job first.'
+            }
           >
-            Build it
+            {start ? 'Create agent' : 'Build it'}
           </Button>
         </div>
       </form>
@@ -169,13 +191,28 @@ export function AgentsWelcome({
           </>
         ) : null}
         <div className="agents-welcome__foot">
-          <Button variant="secondary" size="small" asChild>
-            <AppLink href={BLANK_AGENT_HREF}>Start blank</AppLink>
-          </Button>
+          {start ? (
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={start.blank}
+              disabledReason={start.busy ? 'Creating the agent…' : undefined}
+            >
+              Start blank
+            </Button>
+          ) : (
+            <Button variant="secondary" size="small" asChild>
+              <AppLink href={blankAgentHref()}>Start blank</AppLink>
+            </Button>
+          )}
           <span>
-            {page
-              ? 'Set it up yourself. Agents your team shares with you appear here too.'
-              : 'Set it up yourself.'}
+            {start
+              ? page
+                ? 'It asks what its job is. Agents your team shares with you appear here too.'
+                : 'It asks what its job is.'
+              : page
+                ? 'Set it up yourself. Agents your team shares with you appear here too.'
+                : 'Set it up yourself.'}
           </span>
         </div>
       </div>

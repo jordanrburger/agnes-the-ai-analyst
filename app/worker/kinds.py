@@ -2795,10 +2795,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
-    from app.render import previews
+    from app.render import app_screenshots, previews
     from app.render.service import sweep
 
-    return {**sweep(), "previews": previews.sweep()}
+    return {**sweep(), "previews": previews.sweep(), "app_screenshots": app_screenshots.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):
@@ -2914,6 +2914,12 @@ def _run_memory_question_asks(payload: dict) -> dict:
     from src.corporate_memory.question_inbox import run_asks
 
     return {**run_asks(), "digest": run_owner_digest()}
+
+
+def _run_new_agent_cleanup(payload: dict) -> dict:
+    from app.services.new_agent_cleanup import remove_untouched_new_agents
+
+    return {"removed": len(remove_untouched_new_agents())}
 
 
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
@@ -3785,6 +3791,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="memory-question-asks",
             handler=_run_memory_question_asks,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="new-agent-cleanup",
+            handler=_run_new_agent_cleanup,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

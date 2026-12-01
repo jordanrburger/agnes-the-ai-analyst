@@ -133,7 +133,7 @@ describe('Reporting lines with a view', () => {
       >
         <ReportingTree
           show="agents"
-          group="leads"
+          groups={['leads']}
           levels={3}
           from={undefined}
           focus={undefined}
@@ -169,7 +169,7 @@ function mountView(group: 'my_unit' | 'leads', onClearWho = vi.fn()) {
     >
       <ReportingTree
         show="agents"
-        group={group}
+        groups={[group]}
         levels={3}
         from={undefined}
         focus={undefined}
@@ -192,7 +192,7 @@ describe('Reporting lines with a view from one person down', () => {
       >
         <ReportingTree
           show="people"
-          group="leads"
+          groups={['leads']}
           levels={3}
           from="ceo@x.test"
           focus={undefined}
@@ -264,7 +264,7 @@ function mountGroup(accessGroup: string | string[], onClearGroup = vi.fn()) {
     >
       <ReportingTree
         show="people"
-        group="access_group"
+        groups={['access_group']}
         accessGroups={[accessGroup].flat()}
         onClearGroup={onClearGroup}
         levels={3}

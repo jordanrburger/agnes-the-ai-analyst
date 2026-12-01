@@ -50,6 +50,7 @@ describe('reloadRail', () => {
         />
       </QueryClientProvider>,
     )
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
     fireEvent.click(screen.getByRole('link', { name: /Invoice reviewer/ }))
     expect(parent.location.assign).toHaveBeenCalledWith('/chat?session=new-conversation')
   })

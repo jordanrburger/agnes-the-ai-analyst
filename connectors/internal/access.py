@@ -42,7 +42,7 @@ from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
 from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.query_deadline import arm_query_deadline, interrupted_reason, query_cancelled
 from src.request_memo import without_request_memo
-from src.result_rows import cursor_rows
+from src.result_rows import RowCutoff, cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.sql_ident import quote_ident
 from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
@@ -1565,7 +1565,7 @@ def execute_internal_query(
     withhold_transcript_columns: bool = False,
     reads_transcripts: bool = False,
     plan_only: bool = False,
-) -> tuple[list[str], list[tuple], bool]:
+) -> tuple[list[str], list[tuple], RowCutoff | None]:
     """Run a SELECT against per-request-scoped internal views.
 
     ``unscoped_tables`` names the tables read without the row filter; left out,
@@ -1734,10 +1734,10 @@ def execute_internal_query(
         deadline = arm_query_deadline(cursor, _seconds_until(give_up_at))
         if plan_only:
             explain(cursor, wrapped)
-            return [], [], False
-        rows, truncated = cursor_rows(cursor.execute(wrapped), limit, max_bytes)
+            return [], [], None
+        rows, cutoff = cursor_rows(cursor.execute(wrapped), limit, max_bytes)
         cols = [d[0] for d in cursor.description] if cursor.description else []
-        return cols, rows, truncated
+        return cols, rows, cutoff
     except duckdb.Error as exc:
         unwrapped = error_without_prefix(exc, wrapper_prefix, body)
         if unwrapped is exc:

@@ -45,9 +45,9 @@ Most knobs resolve in this order — **first non-empty wins**:
 > The UI warns you only for the fields listed under
 > [Locked fields](#locked-fields). For every other env-pinned knob — the
 > feature switches included — the save succeeds and changes nothing; the
-> *Feature flags* table then shows the switch's source as `env`. The one
-> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
-> (see the ownership map below), so the save does take effect.
+> *Feature flags* table then shows the switch's source as `env`. Saving
+> `data_source.type` or `query.max_rows` takes effect even when the legacy
+> environment variable is still set (see the ownership map below).
 
 ### Locked fields
 
@@ -281,7 +281,8 @@ change stick" has one place to check. Four owner shapes:
 | `instance.{brand,brand_short,subtitle,copyright,logo_svg,favicon,custom_scripts}` | first-boot-seed (unchanged — the pattern D1 extends) | `/admin/server-config` (after day 1); the matching `prod_instance`/`dev_instances[]` fields (day-1 seed only) | env (per-field, if hand-set) > `instance.yaml` > default |
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |
-| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — the one knob in this doc where the overlay outranks env, not the other way around (see `get_data_source_type()`); protects against a stale `.env`/already-running-container env from before this change |
+| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — protects against stale environment values from before the migration (see `get_data_source_type()`) |
+| `query.max_rows` (server query row ceiling) | UI | `/admin/server-config` or `instance.yaml` | `instance.yaml` > legacy `AGNES_MAX_QUERY_ROWS` > default |
 | `instance.slug` | first-boot-seed (when the module is given `instance_slug`) | `/admin/server-config` (after day 1); `POST /auth/llm/provision` also sets it when sent; `prod_instance.instance_slug` or `dev_instances[].instance_slug` (day-1 seed only) | `instance.yaml` > default (unset) |
 | `ai.provider`, `ai.vertex.project_id`, `ai.vertex.region`, `ai.model`; `chat.llm.provider`, `chat.llm.vertex.project_id`, `chat.llm.vertex.region`, `chat.llm.model`; `chat.vertex_background_model` | first-boot-seed (when the module is given `llm_vertex`) | `/admin/server-config` (after day 1), the only way to replace a model or leave Vertex; `POST /auth/llm/provision` re-points the Vertex project and region and fills a model only while it is unset; `prod_instance.llm_vertex` or `dev_instances[].llm_vertex` (day-1 seed only) | unchanged: the overlay over the static `instance.yaml`; the routing keys apply live |
 | `features.{better_search,search_index_mirror,library_knowledge_map,graph_merge_tools,graph_write_time_resolution,graph_auto_reconcile,graph_word_order_key}`, `graph.{source_anchors,record_route,record_organisations,record_unknown_sources,typed_values,exact_answers,document_status}`, `extraction.facts.coverage_manifest_enabled` (the Terraform seed writes `true`; a Compose install never runs it and keeps the application defaults; `features.bge_m3_default` is not seeded, because bge-m3 needs about 2.3 GB in the API process and the module's default VM has 2 GiB) | first-boot-seed | `/admin/server-config` (after day 1); module-wide, no variable (day-1 seed only, so an instance whose `instance.yaml` exists keeps its own values) | `instance.yaml` > application default |
@@ -372,6 +373,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
 | Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
 | Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
+| Retire the agent builder, together with `agent_chat_setup` (no effect while that is off): + creates a New agent that asks for its job and names itself after it, the agent panel edits the name, schedules and data, templates and the builder are gone (the rest is changed by asking the agent); old builder links open the agent's chat. Off: the agent builder as before. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_builder_retired` | `false` | `get_agent_builder_retired()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
@@ -567,11 +569,22 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
-### Query answer size
+### Query answer limits
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Maximum rows returned by `POST /api/query` | `query.max_rows` | `1000000` | `app.api.query._max_query_rows()` |
 | Approximate size of the rows one query answer carries, in bytes | `query.max_result_bytes` | `268435456` (256 MiB) | `src.result_rows.max_result_bytes()` |
+
+`query.max_rows` clamps the request's `limit`. The same ceiling applies to
+callers of the catalog runner, including artifact live data, workflows and
+certified-query reference runs. It must be a positive integer. When the key is unset or invalid, existing deployments still use
+`AGNES_MAX_QUERY_ROWS` with its original parsing, then the built-in default
+if needed. An invalid value in `instance.yaml` logs a warning once per
+process. Set `query.max_rows` in Server config or in `instance.yaml` to take
+over live, then remove the legacy variable from the deployment configuration.
+Server config offers the legacy fallback or the built-in default as the
+reset value when the static file leaves this key unset.
 
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, `agnes query` on the server, artifact live data, certified
@@ -585,10 +598,12 @@ cap, Agnes stops taking rows and the answer holds the rows that fit with
 Agnes builds (row list, response model, JSON body), not the engine's own
 result: DuckDB holds a statement's whole result before the first row is
 taken, and a BigQuery or Databricks result arrives whole. That is bounded by
-the row limit and `query.timeout_s` (and the remote engines' own caps). `agnes query` then says the result reached a server
-limit. A single row larger than the cap gives an empty, truncated answer.
-Read on every request, so a change in `/admin/server-config` applies without
-a restart. A non-positive, non-numeric or boolean value falls back to the default.
+the row limit and `query.timeout_s` (and the remote engines' own caps). A single
+row larger than the cap gives an empty, truncated answer. The REST response
+includes the limiting setting and its effective value, and the CLI and MCP
+tool explain what to change. Both settings are read on every request, so a
+change in `/admin/server-config` applies without a restart. A non-positive,
+non-numeric or boolean byte cap falls back to the default.
 `/api/v2/scan` has its own cap, `api.scan.max_result_bytes`.
 
 ### CLAUDE.local.md uploads

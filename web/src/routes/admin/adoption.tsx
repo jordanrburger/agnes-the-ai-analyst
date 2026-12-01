@@ -10,6 +10,7 @@ import {
 import { adoptionSections } from '../../features/admin-adoption/sections'
 import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type AdoptionSearch = {
   window?: AdoptionWindow
@@ -29,7 +30,7 @@ export const Route = createFileRoute('/admin/adoption')({
 })
 
 function AdminAdoptionRoute() {
-  const { window = '7d' } = Route.useSearch()
+  const { window = '7d' } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const { term, setTerm, committed: committedTerm } = useUrlSearchTerm('people_q')

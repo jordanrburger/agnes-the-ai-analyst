@@ -1025,10 +1025,10 @@ row past the query's effective cap. When that row exists, the run fails with
 `row_cap_exceeded` ("query '<name>' returns more than <cap> rows; live data is
 never shown in part") and no row of it reaches anyone; a result of exactly
 the cap succeeds, so a top-N list is `ORDER BY … LIMIT N` with N at most the
-cap. When the query path's own row ceiling (`AGNES_MAX_QUERY_ROWS`) is
+cap. When the query path's own row ceiling (`query.max_rows`) is
 lower than the cap, that ceiling is the cap the error names. When the byte
 budget cut the rows before the cap, the run fails with
-`result_too_large`, naming the byte limit. There is no count query and no
+`result_too_large`, naming the byte limit recorded during that run. There is no count query and no
 second run, and no per-query opt-in to partial rows. The rule
 (`src/artifacts/row_cap.py`) covers every run path: shared refresh, viewer
 runs, filtered and parameter runs, certified entries with MCP inputs and
@@ -1372,7 +1372,7 @@ snapshot.
 
 **Reader parameters of SQL entries.** A `sql` entry may declare `parameters` in the certified query
 format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
-`default`, `min`/`max` or `allowed`) and use them as `$name` placeholders:
+`default`, `min`/`max` or `allowed`, `format`) and use them as `$name` placeholders:
 
 ```json
 {"name": "gb_by_vertical",
@@ -1471,6 +1471,25 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   Every reader string value on an artifact SQL entry (list member or scalar,
   defaults and `allowed` included) with a backslash or a control character
   is refused, because the two engines also read backslashes differently.
+- **Formats.** A `string` or `string[]` parameter of a `sql` entry may
+  declare `format`, a name from `certified_query.PARAM_FORMATS`; the only
+  one is `year_month` (`^[0-9]{4}-(0[1-9]|1[0-2])$`, ASCII digits only, so
+  `2026-13`, `2026-1`, `26-01` and non-ASCII digits fail). There is no
+  author-supplied regex, so a declaration cannot make the validator slow.
+  At publish an unknown name, a format on any other type, or a default or
+  `allowed` value that does not match is refused as `422 invalid_queries`
+  with the reason in that query's `findings[].error` (for example "parameter
+  'm' format must be one of year_month"). A reader or agent run with a value
+  that does not match, list members included, is refused by `resolve_values`
+  before the query is bound, as `422 invalid_parameter_value`. Certified
+  queries share the normalizer and accept `format` on `string` parameters
+  (they take no list types); there `POST /api/certified-queries` answers
+  `422 invalid_parameter_spec` for an unknown name or wrong type and `422
+  invalid_parameter_value` for a default that does not match.
+  `ParamSpec.as_dict` adds the key only when it is set, so existing certified
+  definition hashes do not change. The manifest projection carries `format`,
+  and `<agnes-filter>` refuses a value that does not match with the server's
+  own message before sending it.
 - **`<agnes-filter param>`.** Drives one declared parameter on the components
   in `for` or, with `scope="report"`, every registered component whose query
   declares it (components connected later inherit it). Its targets must agree
@@ -2513,7 +2532,21 @@ check the refresh makes). Otherwise the write is refused with `409
 identity_cannot_read` and `tables` naming what the account cannot read,
 instead of being accepted and every refresh then failing on access. The
 fix is an admin's: grant the account a data package carrying those tables
-through one of its groups.
+through one of its groups. A query naming a table that matches no row of the
+table registry is refused the same way, the table marked `(not in the table
+catalog)`, whoever the account is, admins included: an unregistered table has
+no grant anyone can check. CTE names, table functions (`range`, `unnest`) and
+`VALUES` lists are not tables and pass. `information_schema` and `pg_catalog`
+names are skipped by this registry check only; the SQL gate still refuses
+system relations, so an artifact query cannot read them. When DuckDB cannot
+parse a statement (BigQuery SQL with a backtick path), a full three-part
+backtick path and a `bq.`, `sf.` or `kbc.` path must still match a registry
+row, as before, and the added check covers only its bare one-part table names.
+A two-part BigQuery path such as `dataset.table` is not checked at publish; the
+BigQuery execution gate resolves it when the query runs.
+The check runs on create, publish, head moves and data-settings changes, before
+the publish row check; it does not touch artifacts already published, whose
+readers get a per-query error from the refresh instead.
 
 **What an `audience_exceeded` refusal says.** Every refusal a person can act
 on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
@@ -3365,9 +3398,14 @@ index for the configured dimensions is valid, the closest artifacts come from th
 nearest sections of the index (`hnsw.ef_search` set for the transaction), the caller's
 access predicate is applied to that small set, and every section of the surviving
 artifacts is scored exactly; when fewer than 100 readable artifacts survive, it retries
-with the 1,000 nearest sections and then falls back to the exact scan under the access
-predicate, so no unreadable artifact ever reaches re-ranking or the answer. Without the
-index the exact scan runs directly. With `search.reranker.*` set, the best `top_n` are
+with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
+`hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
+predicate, so no unreadable artifact ever reaches re-ranking or the answer. When the
+nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
+deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
+scan runs directly. The one search index only picks the nearest sections: every score comes
+from the section table. The nearest pass of Nearby and Similar sections still leaves out an
+outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both
 together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
 each passage), all of them from artifacts the caller may read. Only the returned page is

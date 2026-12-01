@@ -196,7 +196,7 @@ agnes chat sessions unarchive  <chat_id> [--json]
 agnes chat sessions delete     <chat_id> [--permanent] [--yes] [--json]
 agnes chat sessions files            <chat_id> [--json]
 agnes chat sessions files download   <chat_id> <file_id> [--to PATH] [--force] [--json]
-agnes chat transcript          <chat_id> [--json]
+agnes chat transcript          <chat_id> [--json | --turns]
 agnes chat suggestions         [--json]
 ```
 
@@ -227,6 +227,8 @@ agnes chat suggestions         [--json]
   page — in the same markdown layout the web's "Copy transcript" button
   produces (header, per-message headings, tool-call `<details>` blocks).
   `--json` emits `{"messages": [...]}` only, with no title lookup.
+  `--turns` lists one line per finished answer, its turn id and question,
+  for `agnes chat topic continue --through-turn`.
 - `agnes chat suggestions` prints the chat empty state's "Suggested for
   you" starter prompts, scoped to your own reach — the same list
   `GET /api/chat/suggestions` and the `chat_suggestions` MCP tool serve.
@@ -262,9 +264,9 @@ agnes auth logout [--json]
 Every command above shares one typed credential-error vocabulary
 (`cli/auth_errors.py`): `not_signed_in`, `credential_expired` (re-sign in and
 retry; the message names the server's reason, such as a revoked or an expired
-token), and `credential_rejected` (a structural refusal — e.g. an agent PAT
-used against a surface it cannot reach — whose message is shown verbatim
-rather than a generic "expired" claim that re-signing in cannot fix).
+token), and `credential_rejected` for refusals such as a deactivated account or
+an agent PAT used against a surface it cannot reach. Follow the remedy in the
+message.
 
 ## Related commands
 

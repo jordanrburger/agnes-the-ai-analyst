@@ -54,6 +54,7 @@ GATE_GLOBS = [
     "src/db.py",
     "src/parquet_publish.py",
     "src/ingest/tabular.py",
+    "src/ingest/xlsx_worker.py",
     "src/data_apps/tables_store.py",
     "connectors/*/extractor.py",
     "connectors/*/extract_init.py",

@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { AccessRequestPage } from '../features/artifact-access/AccessRequestPage'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 type AccessSearch = { share?: string }
 
@@ -14,7 +15,7 @@ export const Route = createFileRoute('/artifacts-access')({
 
 function ArtifactsAccessRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { share } = Route.useSearch()
+  const { share } = useValidatedSearch(Route)
   return (
     <AccessRequestPage
       client={api}

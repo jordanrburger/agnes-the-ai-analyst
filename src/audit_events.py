@@ -1592,6 +1592,14 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
     ),
+    "agent.topic.delete": AuditEvent(
+        "agent.topic.delete", "mutation", "A person deleted a topic with an agent and its messages."
+    ),
+    "agent.topic.continue": AuditEvent(
+        "agent.topic.continue",
+        "mutation",
+        "A person started a topic from an answer, with the conversation up to that answer copied into it.",
+    ),
     "agent.message.send": AuditEvent(
         "agent.message.send",
         "mutation",
@@ -3472,6 +3480,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A person gave back, or force-released, the writer lease of their own repository; params carry the "
         "generation and whether it was forced.",
     ),
+    "memory.changes_browse": AuditEvent(
+        "memory.changes_browse",
+        "read",
+        "A person read what the Brain learned: the changes to company memory they may see, with their reasons.",
+    ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
         "read",
@@ -3868,6 +3881,13 @@ CATALOG: dict[str, AuditEvent] = {
         "An end user's traffic reached a deployed data app, on its subdomain or under /apps/<slug>/ "
         "on the main origin. One row per (user, app) per 15-minute window, not per request — see "
         "app/data_apps_subdomain.py.",
+    ),
+    "data_app.screenshot": AuditEvent(
+        "data_app.screenshot",
+        "system",
+        "The server finished one job taking the app screenshot of a hosted data app after a deployment: "
+        "stored, skipped, failed or cancelled. One row per job outcome under the system actor, with the app id, "
+        "the deployment id and the outcome; the job's own requests to the app write no data_app.access rows.",
     ),
     "data_app.viewer_query": AuditEvent(
         "data_app.viewer_query",

@@ -29,8 +29,15 @@
 ## 1. Authentication
 
 All admin endpoints require a Personal Access Token (PAT) sent as a Bearer header.
-PATs are **per-instance** — a token issued on one deployment returns `HTTP 401 "User not found"`
-on any other instance.
+PATs are **per-instance**. A credential another instance cannot verify receives
+HTTP 401.
+
+When shared bearer authentication refuses a credential, the JSON response
+includes a human-readable `detail` string and a machine-readable `reason`.
+For example, a revoked personal access token returns
+`{"detail":"Token revoked","reason":"pat_revoked"}` even after its JWT expires.
+Other reasons include `pat_expired`, `invalid_token`, `wrong_token_type`,
+`deactivated`, `channel_session_token_required` and `mcp_oauth_token_inactive`.
 
 ```bash
 PAT=<your-personal-access-token>
@@ -5920,7 +5927,7 @@ Responsibility, case and accents ignored;
 people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
 in the directory is listed plus every active account it does not know (`in_directory: false`).
 `view=my_unit` keeps the caller's unit and below (`view_unavailable: not_in_directory` when the
-directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `view=away` keeps the people who are away today (`view_counts.away` counts them; every person row carries `away`); `away_from` and `away_to` (both, ISO dates, at most 366 days apart, else `422 away_range_invalid`) add `absences` to every person row, their approved absences overlapping that range with overlapping and back-to-back ones joined, and make `view=away` and `view_counts.away` mean away at any time in the range (CLI `--from`/`--to`, MCP `directory_search` `away_from`/`away_to`), `unit` (a path with
+directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `view=away` keeps the people who are away today (`view_counts.away` counts them; every person row carries `away`); repeat `view` to keep the rows of several of `leads`, `agents`, `operations`, `coverage` and `away` at once, each row naming the ones it matches in `matched_views` and the answer's `views` listing what was applied (`everyone` and `my_unit` work alone, else `422 people_view_not_combinable`); `away_from` and `away_to` (both, ISO dates, at most 366 days apart, else `422 away_range_invalid`) add `absences` to every person row, their approved absences overlapping that range with overlapping and back-to-back ones joined, and make `view=away` and `view_counts.away` mean away at any time in the range (CLI `--from`/`--to`, MCP `directory_search` `away_from`/`away_to`), `unit` (a path with
 ` / ` between levels) keeps one unit and below. `include_agents=true` adds the agents the caller may run or
 owns (never another person's drafts) with their accountable person, parent agent, unit and trust words.
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
@@ -6029,13 +6036,13 @@ directory search`, `agnes directory units`, `agnes directory groups [QUERY]`, `a
 ID] [--depth N] [--agents] [--roots-offset N] [--access-group ID]... [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory resolve ADDRESS [--json]`, `agnes directory changes [--since DATE|7d] [--limit N] [--json]`, `agnes directory
 job-description show|set`; MCP adds `directory_reporting_lines` (with `access_group`), `directory_groups`, `directory_group`, `directory_route`, `directory_resolve` and `directory_changes`.
 `highlight=my_unit|leads|agents|needs_fixing|operations|coverage|access_group|away` marks one view on the tree (`highlight_match`,
-`highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
+`highlight_below`, `highlight_total`, `reveal`); repeat it to light up several at once: a node matching any of them is marked and counted once and names the ones it matches in `highlight_lenses`, the answer's `highlights` lists what was applied, and `my_unit` with another answers `422 reporting_lines_highlight_not_combinable`. `operations` marks the people agents asked in the last 7
 days and puts the count on the node (`operations_count`); `coverage` marks agents without a backup, people
 whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
 on the node, and places the agents the caller may see. Both are for every signed-in person and name only
 what the caller may see. `away` marks the people who are away today, from the imported absences; every person node carries `away`. `access_group` (with `access_group=<group id>`, found through `GET
 /api/directory/groups`; repeat the parameter for up to 8 groups, whose members are marked together and counted once) marks the people of the group or groups; it answers `422 reporting_lines_access_group_required`
-without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id and another `highlight`, and the
+without an id, `422 reporting_lines_access_group_too_many` above 8 groups, `422 reporting_lines_access_group_without_lens` with an id but no `access_group` among the highlights, and the
 group page's `404 people_group_not_found` when any of the groups is one the caller may not see.
 
 - /api/directory/people
@@ -10751,6 +10758,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/logs
 - /api/data-apps/{slug}/preview-grant
 - /api/data-apps/{slug}/readiness
+- /api/data-apps/{slug}/screenshot — `GET` (anyone who may open the app): the app screenshot taken of a hosted app's first screen after a deployment, a 1200x900 JPEG, served with `Cache-Control: private, no-cache` and an `ETag` (`304` on a matching `If-None-Match`). `404 screenshot_not_found` while the app has an uploaded cover, reads data as its viewer, has changed owner or Service account since the picture was taken, runs code deployed after it (a wake keeps the code), is in trash, the instance has no app subdomain, the `data_app_screenshots` switch is off, or no picture exists yet; always `404` on DuckDB app-state. The list and `GET /api/data-apps/{slug}` carry it in `cover_url` with `cover_source: "rendered"`; an uploaded cover gives `cover_source: "author"`, no picture gives `null` for both. Web UI only: `agnes app show` and `data_app_get` already return `cover_url`.
 - /api/data-apps/{slug}/secrets
 - /api/data-apps/{slug}/secrets/copy-from-live — `POST` (editor of a draft and of its live app): copies variables and secrets the live app has and the draft lacks, inside the vault. Body `{"variables": [..] | null, "secrets": [..] | null}` (`null` = every name the draft lacks); a name the draft already has is skipped and keeps its own value. Answers `{copied_variables, copied_secrets, skipped, redeploy_required}` - names only, never a value. `409 not_a_draft` on a live app, `422 unknown_name` for a name the live app lacks. CLI `agnes app secrets copy-from-live`; no MCP tool, because a vault write is never MCP-exposed.
 - /api/data-apps/{slug}/secrets/{name}
@@ -12636,6 +12644,42 @@ Behind the `brain_pages` switch: `404` while it is off, on the DuckDB backend
 or while corporate memory is off. Both need a person's own sign-in or personal
 access token.
 
+- /api/brain-pages/learned
+  What the Brain learned: what changed in company memory and why, from
+  recorded events, never from a diff of page text. `?days=` (1 to 90, default
+  30) is how far back `events` go. The answer is `{days, week, contradictions,
+  events, events_cut, sees_refused, last_week, daily, questions, improvements, settled,
+  teachers, pages}`:
+  `week` counts the last seven days (`learned`, `changed`, `removed`,
+  `settled`, `refused` (`null` unless the caller is an admin),
+  `contradictions_open` and `people` who taught); `last_week` has the same
+  counts for the seven days before; `daily` counts facts learned and changed
+  per UTC day over 14 days; `contradictions` come most people first;
+  `questions` are the open knowledge questions asked by two or more people,
+  at most ten (admins with transcript access only) (`{id, title, people, conversations, wordings,
+  last_seen, who_decides, href}`); `improvements` counts
+  `questions_shared`, `questions_single` and `missing_data` (open source
+  gaps), `null` unless the caller is an admin, and the two question counts are
+  `null` for an admin without transcript access; `settled` lists questions and
+  contradictions decided this week; `teachers` and `pages` rank who taught and which Brain
+  pages grew this week; `contradictions` are the open conflicts
+  between stored memory and a new statement (`{id, question, item_id, current,
+  requested_at, settle_url, page}`, `settle_url` the decide page only when the
+  caller may decide the request); each event is `{id, kind, at, fact, item_id,
+  reason, decided_by, sources, page, can_undo, before, revision}` with `kind` one of `learned`,
+  `changed`, `removed`, `refused` (admins only) or `settled`. `reason` is the
+  decision note, `decided_by` is the instance brand for the autopilot, `sources` are
+  `{name, conversation_url}` with the same conversation rule as the source
+  card below (a sensitive conversation is never linked), `page` the Brain page
+  `{url, title}` the caller may read, `before` what the fact said earlier (only
+  when the caller may read that earlier wording), `revision` the revision the change
+  made, and `can_undo` true when the caller may retire the item with
+  `POST /api/memory/items/{item_id}/retire` (Undo sends `expected_revision`).
+  `events_cut` is true when the list stops at the newest changes it could read
+  for the caller. A caller
+  sees only the facts their sessions would receive. Needs a person's own
+  sign-in or token; `404` unless `brain_learned_page` and `brain_pages` are
+  on.
 - /api/brain-pages/pages/{artifact_id}/sentences
   The sentences of a Brain Page in page order, `{sentences: [{id, text}]}`, as
   of the page revision in `?revision=` (default the head). The viewer sends
@@ -13256,8 +13300,9 @@ task_succeeded, outcome_type}], totals: {conversations, delivered, retrieved,
 succeeded, with_facets}}`; `task_succeeded` and `outcome_type` come from session
 analysis and are `null` for a conversation it has not analysed, and `totals`
 counts distinct conversations) and
-`POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
-`422`) are the rebuilt memory's item store, under the same rules: a curator
+`POST /api/memory/items/{item_id}/retire` (`{"note"?, "expected_revision"?}`, an unknown field is a
+`422`; with `expected_revision` it retires only while the item is still at that revision, else
+`409 item_changed`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. Retiring an item also closes its open `retire` proposals as applied and an
@@ -13415,7 +13460,7 @@ reason in `decision_note`. A conflict, a proposal naming an agreed metric or
 glossary term, or one that widens an item is held for people instead (a
 conflict also gets its decision request). With `"rejected": true` it instead
 reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
-`rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
+`rejected`, `held`, `skipped` and `error`, `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
 (`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
 Agnes stored a statement shortened to the person's own words). CLI:
@@ -13755,11 +13800,20 @@ A policy that fails on a table the caller is not granted answers like any
 table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 `500 policy_error` carries `table` only when the caller is granted it.
 
-The rows of one answer are capped by `query.max_result_bytes` (approximate
-bytes, default 256 MiB) as well as by `limit`: once the next row would pass
-the cap, the answer holds the rows that fit and `truncated: true`, so
-`row_count` can be lower than `limit` on a truncated answer. The same cap
-applies to `POST /api/query/hybrid`.
+When a row is left out, the answer includes `truncated: true`,
+`truncated_reason` and the effective value in `truncated_limit`:
+
+| Reason | Value | How to return more |
+|--------|-------|--------------------|
+| `limit` | Request limit in rows (default 1000) | Increase the request's `limit`. |
+| `row_ceiling` | Server ceiling `query.max_rows` in rows (default 1000000), when the requested limit meets or exceeds it | Filter the rows or ask an admin to raise the ceiling. Increase the request limit as needed afterward. |
+| `size_cap` | Approximate size cap `query.max_result_bytes` in bytes (default 256 MiB) | Select fewer columns, filter the rows, or ask an admin to raise the cap. |
+
+The result reports the first limit that prevents another row from being
+returned. When the request limit equals the server ceiling, the reason is
+`row_ceiling`, since raising the request alone leaves the same cap. Both
+fields are `null` on a complete answer, even when its row count
+equals the effective limit. The byte cap also applies to `POST /api/query/hybrid`.
 
 A statement longer than `query.max_sql_bytes` (UTF-8 bytes, default 1 MiB)
 is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
@@ -15015,9 +15069,13 @@ Besides the main conversation a person can keep several topics with an agent, ea
 
 `GET /api/v1/agent-threads/{session_id}` — one thread body (with `agent_slug`) for a thread of the caller's; `404 thread_not_found` for any other.
 
-`POST /api/v1/agents/{agent_id}/topics` — `{title}` → `201` with the thread body. Opens a topic and creates the main conversation if there is none. The title is trimmed, inner whitespace collapsed and capped at 120 characters; a blank title, or one with line breaks, control characters or invisible formatting characters (bidi overrides, zero-width spaces, a BOM; the zero-width joiner of composed emoji is allowed) is `422`, and the same rule applies to a rename. `409 topic_limit_reached` (body also carries `limit`) when the caller already has `agent_conversations.max_open_topics_per_agent` open topics (default 20) with this agent; the count and the insert are serialized per person and agent, so concurrent creates cannot pass the limit.
+`POST /api/v1/agents/{agent_id}/topics` — `{title?}` → `201` with the thread body. Opens a topic and creates the main conversation if there is none. Without a title the topic starts untitled (`title: null`) and the chat auto-title names it from the first message typed in it; a rename always wins. A title is trimmed, inner whitespace collapsed and capped at 120 characters; a blank title, or one with line breaks, control characters or invisible formatting characters (bidi overrides, zero-width spaces, a BOM; the zero-width joiner of composed emoji is allowed) is `422`, and the same rule applies to a rename. `409 topic_limit_reached` (body also carries `limit`) when the caller already has `agent_conversations.max_open_topics_per_agent` open topics (default 20) with this agent; the count and the insert are serialized per person and agent, so concurrent creates cannot pass the limit.
 
 `PATCH /api/v1/agent-threads/{session_id}` — `{title?, closed?}` → the thread body. Renames a topic and/or closes it (`closed: true`) or reopens it (`closed: false`). `409 turn_running` while an answer is being written in the topic, `409 topic_limit_reached` when reopening would pass the open-topic limit, `409 main_conversation` for the main conversation, `404 thread_not_found` for a thread that is not the caller's. A closed topic is hidden from the rail, keeps its history, refuses new messages (`409 topic_closed`) and is never written to by the agent. A body with both a rename and a close or reopen is applied in one transaction or not at all. Archiving a topic through `PUT /api/chat/sessions/{id}/archived` closes it and restoring reopens it; `PUT /api/chat/sessions/{id}/title` refuses a topic (`409 agent_topic`), rename with this route.
+
+`DELETE /api/v1/agent-threads/{session_id}` — `204`. Deletes a topic and its messages for good: stops the runs and the sandbox first (a teardown that cannot be confirmed is refused and retryable, as for `DELETE /api/chat/sessions/{id}/permanent`), keeps the `llm_calls` spend rows with their identity scrubbed, and purges what was derived from it. `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (close it instead), `404 thread_not_found` for a thread that is not the caller's. Audited as `agent.topic.delete` with the purge report as params (`result: error` when a purge step failed). CLI: `agnes chat topic delete <topic-id> [--yes] [--json]`.
+
+`POST /api/v1/agent-threads/{session_id}/continue` — `{through_turn_id, title?}` → `201` with the thread body plus `copied`. Starts a topic holding this conversation (the main conversation or a topic, open or done) up to and including the answer of `through_turn_id`, after the last `/clear` before it, then a `continued_from` marker part pointing at that answer. Copies keep role, content, parts and time, get new ids and one new turn id per source turn, record `copied_from_message_id`, and carry no tokens or spend; session analysis and the auto-title never read them. `404 turn_not_found` when the turn is not in this conversation, `409 turn_running` while its answer is being written, `409 session_restricted` for a conversation held as sensitive, `409 topic_limit_reached` (with `limit`) at the open-topic limit. Audited as `agent.topic.continue` on the new topic with `source_session_id`, `topic_id`, `through_turn_id` and `copied`. CLI: `agnes chat topic continue <session-id> --through-turn <turn-id> [--title T] [--json]`; `agnes chat transcript <session-id> --turns` lists the turn ids of finished answers.
 
 `POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics. CLI: `agnes chat topic read <topic-id> --seq N [--json]`.
 
@@ -15031,6 +15089,7 @@ Covered by the path list:
 - /api/v1/agents/{agent_id}/topics
 - /api/v1/agent-threads/{session_id}
 - /api/v1/agent-threads/{session_id}/read
+- /api/v1/agent-threads/{session_id}/continue
 - /api/v1/agent-posts
 - /api/v1/agent-messages
 

@@ -12,6 +12,7 @@ import { useAppsList } from '../../features/data-apps-index/useAppsList'
 import type { AppsSearch } from '../../features/data-apps-index/state'
 import type { ArtifactRowData } from '../../features/artifacts-filters/types'
 import { IndexPage } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/admin/apps')({
   validateSearch: validateAdminAppsSearch,
@@ -20,7 +21,7 @@ export const Route = createFileRoute('/admin/apps')({
 
 function AdminAppsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search: AppsSearch = Route.useSearch()
+  const search: AppsSearch = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const admin = useAdminAppsActions(api, bootstrap)
   const list = useAppsList({

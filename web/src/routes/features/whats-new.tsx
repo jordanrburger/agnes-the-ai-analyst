@@ -35,6 +35,7 @@ import {
 import type { FeatureNews, FeatureNewsEntry } from '../../features/agnes-features/types'
 import { pluralize } from '../../patterns/pluralize'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/features/whats-new')({
   validateSearch: validateTimelineSearch,
@@ -66,7 +67,7 @@ function pluralChanges(count: number): string {
 
 function WhatsNewTimelineRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => agnesFeaturesApi(api), [api])
   const news = useQuery<FeatureNews>({
@@ -74,7 +75,7 @@ function WhatsNewTimelineRoute() {
     queryFn: () => client.news(),
   })
   const today = useMemo(() => new Date(), [])
-  const { term, setTerm } = useUrlSearchTerm()
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
 
   useEffect(() => {
     document.title = `What's new — ${bootstrap.instance.brand}`

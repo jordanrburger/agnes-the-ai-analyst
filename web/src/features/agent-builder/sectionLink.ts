@@ -4,6 +4,8 @@ export const sectionId = (key: string) => `agent-builder-section-${key}`
 
 export const CORE_SECTIONS = ['identity', 'knowledge', 'capabilities', 'schedules'] as const
 
+export const PANEL_SECTIONS: readonly string[] = ['knowledge', 'capabilities', 'schedules', 'runs']
+
 export const SectionLinkContext = createContext<string | null>(null)
 
 export const linkedSection = (section: string | undefined): string | null =>
