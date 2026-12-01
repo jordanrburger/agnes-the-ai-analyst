@@ -6,8 +6,6 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import ENDPOINT_KEY_LIKE
-
 KEY = "builtin"
 RETIRED_KEY = "retired"
 SEARCH_KEY = "search"
@@ -117,8 +115,7 @@ class EmbeddingServingPgRepository:
         with self._engine.connect() as conn:
             return bool(
                 conn.execute(
-                    sa.text("SELECT EXISTS (SELECT 1 FROM embedding_fill WHERE model LIKE :endpoint)"),
-                    {"endpoint": ENDPOINT_KEY_LIKE},
+                    sa.text("SELECT EXISTS (SELECT 1 FROM embedding_fill WHERE strpos(model, '#') > 0)")
                 ).scalar()
             )
 

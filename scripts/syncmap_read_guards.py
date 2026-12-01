@@ -170,6 +170,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 *_CORPUS_CHUNKS_UNSCOPED.format("CorpusChunksPgRepository"),
                 "CorpusChunksPgRepository.scan_missing_embeddings",
                 "CorpusChunksPgRepository.sample_vector_shapes",
+                "CorpusChunksPgRepository.has_side_vectors",
             ),
             *_pairs(
                 "src/repositories/corpus_chunks.py",

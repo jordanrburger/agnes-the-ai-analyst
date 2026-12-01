@@ -31,7 +31,6 @@ MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 SAME_TOPIC_COSINE = {"bge-m3": 0.57, "bge-small": 0.70}
 LEGACY_BUILTIN = "bge-small"
 BUILTIN_SEARCH = "builtin"
-ENDPOINT_KEY_LIKE = "%#%"
 VECTOR_SAMPLE_ROWS = 2000
 CPU_PERCENT_DEFAULT = 25
 TRANSITION_READY = True
@@ -136,8 +135,9 @@ def _can_hold(builtin: str, endpoint_dimensions: int | None) -> bool:
         return False
     from src.repositories import corpus_chunks_repo
 
-    shapes = corpus_chunks_repo().sample_vector_shapes(VECTOR_SAMPLE_ROWS)
-    if (BUILTIN_MODELS[builtin][1], False) not in shapes:
+    chunks = corpus_chunks_repo()
+    shapes = chunks.sample_vector_shapes(VECTOR_SAMPLE_ROWS)
+    if (BUILTIN_MODELS[builtin][1], False) not in shapes and not chunks.has_side_vectors(builtin):
         return False
     if endpoint_dimensions is None:
         return True
@@ -227,6 +227,10 @@ def endpoint_fill_key() -> str | None:
     if config is None:
         return None
     return endpoint_vector_key(config) if key == BUILTIN_SEARCH else key
+
+
+def configured_vector_key() -> str | None:
+    return endpoint_fill_key() or search_vector_key()
 
 
 def switch_search_to(key: str) -> None:
