@@ -26,6 +26,7 @@ MERGE_RECORD = "merge record"
 WORKFLOW_BINDINGS = "workflow_versions.definition"
 NOTIFICATION_MERGED = "superseded: the same notice of the account it was merged into"
 REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share config, which lives in git"
+PREPARED_FOR_ACCOUNT = "encrypted for this account's id; the survivor's own numbers are prepared again"
 
 
 @dataclass(frozen=True)
@@ -264,6 +265,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _handler("artifact_versions", "code_review_reviewer", "artifact_authorship"),
     _handler("artifact_page_versions", "author_user_id", "artifact_authorship"),
     _handler("artifacts", "data_identity_user_id", "artifact_authorship"),
+    *_keeps("artifact_prepared_results", "user_id", PREPARED_FOR_ACCOUNT, "user_id"),
     *_moves("artifact_access_requests", "decided_by"),
     *_moves("artifact_certified_locks", "locked_by"),
     *_moves("artifact_data_approvals", "closed_by", "decided_by", "requested_by"),
