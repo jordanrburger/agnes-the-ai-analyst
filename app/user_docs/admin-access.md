@@ -16,8 +16,8 @@ There is no role hierarchy, no inheritance and no "deny" rule. A person's
 access is simply everything their groups have been granted, added together.
 
 Manage it all on [Access](/admin/access). Accounts themselves live on
-[People](/admin/users). For the first-day setup order, see [Admin guide:
-setting up your instance](/documentation/admin-guide).
+[People](/admin/users). Only admins can open these pages. For the first-day
+setup order, see [Admin guide: setting up your instance](/documentation/admin-guide).
 
 ## Groups
 
@@ -37,8 +37,8 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
-A group name is at most 120 characters and must differ from every other
-group's name by more than letter case: with `Finance` or the built-in
+A group name needs at least one visible character, is at most 120 characters
+and must differ from every other group's name by more than letter case: with `Finance` or the built-in
 **Everyone** in place, `FINANCE` and `everyone` are refused, on create and on
 rename. Groups that already share a name apart from case keep working and can
 be renamed apart.
@@ -370,8 +370,8 @@ where they are.
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name
-(plain text of at most 120 characters: line breaks, tabs and invisible
-formatting characters are refused).
+(plain text with at least one visible character and at most 120 characters).
+Line breaks, tabs and invisible formatting characters are refused.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older
@@ -518,7 +518,7 @@ A change that asks shows a card in the chat. It says in one sentence what will h
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
-While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` waits up to 50 seconds for your answer (run it again while it still waits).
+While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` keeps checking for your answer for about 50 seconds by default (`--timeout` sets another number of seconds, at least 1; a check already under way can finish a little later; run it again while it still waits).
 
 ### What you see when the chat acts alone
 

@@ -6,6 +6,7 @@ import { useServerConfig } from '../../../features/admin-server-config/useServer
 import { LoadFailed } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
 import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/admin/server-config/history')({
   pendingComponent: ServerConfigPending,
@@ -16,7 +17,7 @@ export const Route = createFileRoute('/admin/server-config/history')({
 
 function ServerConfigHistoryRoute() {
   const { api } = Route.useRouteContext()
-  const { area } = Route.useSearch()
+  const { area } = useValidatedSearch(Route)
   const router = useRouter()
   const { client, settings, overview, restart } = useServerConfig(api)
   const history = useQuery({

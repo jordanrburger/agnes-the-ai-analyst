@@ -861,8 +861,6 @@ data_source:
   #                                      # statement RESULT size via the API's byte_limit (no dry-run
   #                                      # primitive exists, unlike BigQuery); a truncated result is
   #                                      # rejected, never written. Default 10 GiB. Set 0 to disable.
-  #   statement_timeout_seconds: 900     # Client-side deadline on a materialize statement; on expiry the
-  #                                      # statement is cancelled on the warehouse. Default 900. 0 disables.
   #   semantic_layer_catalogs: []        # Optional extra catalogs (list or comma string) the metric-view
   #                                      # sync should enumerate; defaults to [catalog].
   #   max_bytes_per_remote_query: 1073741824
@@ -1185,6 +1183,14 @@ ai:
 #   alert_missing_pct: 5.0           # Alert threshold for missing %
 #   alert_imbalance_pct: 60.0        # Alert threshold for imbalance %
 #   alert_high_cardinality: 50       # Alert threshold for high cardinality columns
+
+# --- Query limits (optional) ---
+# query:
+#   timeout_s: 600                 # Execution deadline in seconds
+#   max_rows: 1000000              # Ceiling for /api/query rows. AGNES_MAX_QUERY_ROWS is the legacy fallback.
+#   max_result_bytes: 268435456    # Approximate response row size cap (256 MiB)
+#   max_sql_bytes: 1048576         # Largest SQL statement accepted (1 MiB)
+#   max_inspected_sql_bytes: 262144 # Largest SQL statement inspected for access rules (256 KiB)
 
 # --- Remote query (optional) ---
 # Limits for the server-side hybrid query path (POST /api/query/hybrid), which

@@ -1,7 +1,7 @@
 """corpus_chunks_missing_embedding_index
 
 Revision ID: 0702_chunks_missing_embed_index
-Revises: 0701_app_menu_sections
+Revises: 0700_clear_false_outside_marks, 0701_app_menu_sections
 Create Date: 2026-12-01
 """
 
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0702_chunks_missing_embed_index"
-down_revision: str | Sequence[str] | None = "0701_app_menu_sections"
+down_revision: str | Sequence[str] | None = ("0700_clear_false_outside_marks", "0701_app_menu_sections")
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

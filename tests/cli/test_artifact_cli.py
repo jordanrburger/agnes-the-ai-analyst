@@ -317,6 +317,76 @@ def test_update_always_sends_require_head_and_no_require_head_sends_false(runner
     assert api.calls[-1][2]["json"]["require_head"] is False
 
 
+class _Server:
+    def __init__(self) -> None:
+        self.routes: dict[tuple[str, str], object] = {}
+        self.posted: list[dict] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            self.posted.append(json.loads(request.content))
+        handler = self.routes.get((request.method, request.url.path))
+        if handler is None:
+            return httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such route"}})
+        return handler(request) if callable(handler) else handler
+
+
+@pytest.fixture
+def server(monkeypatch, tmp_path) -> _Server:
+    fake = _Server()
+    real_client = httpx.Client
+
+    class _Client(real_client):
+        def __init__(self, *args, **kwargs) -> None:
+            kwargs["transport"] = httpx.MockTransport(fake)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("AGNES_SERVER", "http://agnes.test")
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    return fake
+
+
+def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, server, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    detail = {
+        "error": "invalid_queries",
+        "message": "2 queries in this artifact cannot be published",
+        "findings": [
+            {"index": 0, "name": "by_country", "error": "at most 20 parameters are allowed"},
+            {"index": 1, "error": "names a remote table"},
+        ],
+    }
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": detail})
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  by_country: at most 20 parameters are allowed" in result.stderr.splitlines()
+    assert "  #1: names a remote table" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {**detail, "status": 422}
+    unavailable = {"error": "requires_postgres_backend", "feature": "artifacts", "detail": "Needs Postgres"}
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(501, json=unavailable)
+    result = runner.invoke(app, [*base, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "requires_postgres_backend",
+        "feature": "artifacts",
+        "message": "Needs Postgres",
+        "status": 501,
+    }
+    invalid = [{"loc": ["body", "title"], "msg": "String should have at most 500 characters"}]
+    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(422, json={"detail": invalid})
+    result = runner.invoke(app, base)
+    assert result.exit_code == 1
+    assert "  body.title: String should have at most 500 characters" in result.stderr.splitlines()
+    result = runner.invoke(app, [*base, "--json"])
+    assert json.loads(result.stdout)["errors"] == invalid
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",

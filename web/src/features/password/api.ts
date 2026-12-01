@@ -67,8 +67,3 @@ export function outcomeError(error: unknown): string {
 export function requireMatch(password: string, confirm: string, message: string) {
   if (password !== confirm) throw new ApiError(message, 400)
 }
-
-export function searchString(search: Record<string, unknown>, key: string): string {
-  const value = search[key]
-  return typeof value === 'string' ? value : ''
-}

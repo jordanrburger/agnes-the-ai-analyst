@@ -1,7 +1,14 @@
 import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
-import { ChatAnswerFrame, ChatSuggestions, ChatThinking, useLookNext } from '../../patterns'
+import { Info, MessageSquarePlus, Pin } from '@keboola/design/icons'
+import {
+  ChatAnswerFrame,
+  ChatSuggestions,
+  ChatThinking,
+  useLookNext,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { isMessageCall } from './messageCall'
 import { notesOf } from './userNotes'
@@ -18,7 +25,7 @@ import { DataAppRows, type OpenDataApp } from './DataAppRows'
 import { dataAppsOf } from './dataApp'
 import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
-import { AnswerCardBody } from './AnswerCardBody'
+import { AnswerCardBody, cardBubbleTargets } from './AnswerCardBody'
 import { cardOf, linkBulletSources } from './answerCard'
 import { ArtifactCard } from './ArtifactCard'
 import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
@@ -67,7 +74,8 @@ import { ANSWER_COMPONENTS } from './AnswerLink'
 import { answerExtras, settledExtras, type AnswerExtra } from './answerTables'
 import { withoutCurrency } from './keyNumber'
 import { KeyNumberCard } from './KeyNumberCard'
-import { pinCandidates, tileTitle } from './pinHome'
+import { PIN_COPY, pinCandidates, tileTitle } from './pinHome'
+import { usePinAnswer } from './usePinAnswer'
 import { nextActionsOf } from './nextActions'
 import { resolveBlanks } from './placeholders'
 import { messageText, resultSegments, segmentsOf } from './segments'
@@ -77,7 +85,7 @@ import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutA
 import { stripTrailerFences } from './trailerFences'
 import { heldKeys, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
-import { bubbleTarget } from './bubbleActions'
+import { bubbleTarget, useBubbleActions } from './bubbleActions'
 import { ReactableBubble } from './ReactableBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 import { answerPieces, viewShowsFigures } from './genui/fence'
@@ -121,7 +129,6 @@ export const AssistantMessage = ({
   latest = false,
   failed = false,
   onFeedback,
-  onAskAgain,
   question,
   asked: askedText = '',
   replyAfter = '',
@@ -156,7 +163,6 @@ export const AssistantMessage = ({
   latest?: boolean
   failed?: boolean
   onFeedback: SendFeedback
-  onAskAgain: (() => void) | undefined
   question: string
   asked?: string
   replyAfter?: string
@@ -281,11 +287,43 @@ export const AssistantMessage = ({
           question,
         )
       : null
+  const bubbles = useBubbleActions()
+  const { pinned, pinNow } = usePinAnswer()
   const keyNumberSql = [...extras.values()]
     .flat()
     .flatMap((extra) =>
       extra.kind === 'number' ? pinCandidates([extra.part], question).map((c) => c.sql) : [],
     )
+  const answerPin =
+    pinToHome && pinCandidate && !keyNumberSql.includes(pinCandidate.sql)
+      ? { candidate: pinCandidate, pin: pinToHome }
+      : null
+  const answerItems: OverflowMenuItem[] =
+    live || failed
+      ? []
+      : [
+          ...(onContinueTopic
+            ? [
+                {
+                  label: 'Continue from here (new topic)',
+                  icon: <MessageSquarePlus />,
+                  onSelect: onContinueTopic,
+                },
+              ]
+            : []),
+          ...(answerPin
+            ? [
+                {
+                  label: pinned ? PIN_COPY.pinned : PIN_COPY.label,
+                  icon: <Pin />,
+                  onSelect: () => pinNow(answerPin),
+                },
+              ]
+            : []),
+          ...(message.producerRunId && onRunDetails
+            ? [{ label: 'Run details', icon: <Info />, onSelect: onRunDetails }]
+            : []),
+        ]
   const copyText = live
     ? ''
     : segments
@@ -386,6 +424,39 @@ export const AssistantMessage = ({
   const connectBlock = (
     <NotConnectedCards parts={steps} sessionId={chatId} client={chatConnections} />
   )
+  const proseTargets = (text: string) => {
+    const pieces = answerPieces(linkBulletSources(linkArtifactIds(text, claims), []).markdown)
+    const rawPieces = answerPieces(text)
+    return pieces.map((piece, at) => {
+      const raw = rawPieces.length === pieces.length ? rawPieces[at] : undefined
+      return piece.kind !== 'view' && raw?.kind === 'prose'
+        ? bubbleTarget(message.turnId, raw.text, piece.text)
+        : null
+    })
+  }
+  const menuBubble = (() => {
+    if (!bubbles || answerItems.length === 0 || message.id.startsWith('local-')) return null
+    for (let index = segments.length - 1; index >= 0; index -= 1) {
+      const segment = segments[index]
+      if (segment?.kind !== 'text' || held.has(segment.key)) continue
+      if (updates.has(segment.key)) {
+        if (bubbleTarget(message.turnId, segment.text)) return segment.key
+        continue
+      }
+      if (card && index === cardSegment) {
+        const cardTargets = cardBubbleTargets(card, segment.text, claims, message.turnId, (raw) =>
+          linkArtifactIds(raw, claims),
+        )
+        if (cardTargets.menuAt !== null) return 'card'
+        continue
+      }
+      const targets = proseTargets(segment.text)
+      for (let at = targets.length - 1; at >= 0; at -= 1) {
+        if (targets[at]) return `${segment.key}:${at}`
+      }
+    }
+    return null
+  })()
   const segmentView = (segment: (typeof segments)[number], index: number) => {
     if (segment.kind === 'decision') {
       const card = decisions[segment.requestId]
@@ -468,6 +539,7 @@ export const AssistantMessage = ({
             citations={citations}
             anchor={message.id}
             tile={!viewed}
+            extra={menuBubble === 'card' ? answerItems : undefined}
             turnId={message.id.startsWith('local-') ? undefined : message.turnId}
           />
         </ViewHostProvider>
@@ -500,6 +572,7 @@ export const AssistantMessage = ({
             ) : (
               <ReactableBubble
                 key={at}
+                extra={menuBubble === `${segment.key}:${at}` ? answerItems : undefined}
                 target={
                   settled && raw?.kind === 'prose'
                     ? bubbleTarget(message.turnId, raw.text, piece.text)
@@ -536,6 +609,7 @@ export const AssistantMessage = ({
         ) : segment.kind === 'text' && updates.has(segment.key) ? (
           <MessageBubble key={`update-${segment.key}`} variant="assistant">
             <ReactableBubble
+              extra={menuBubble === segment.key ? answerItems : undefined}
               target={
                 message.id.startsWith('local-') ? null : bubbleTarget(message.turnId, segment.text)
               }
@@ -570,30 +644,24 @@ export const AssistantMessage = ({
           actions={
             live ||
             failed ||
-            (!copyText &&
-              segments.every((segment) => segment.kind === 'steps') &&
-              apps.length === 0 &&
-              chipFiles.length === 0 &&
-              !card &&
-              !message.producerRunId) ||
-            message.id.startsWith('local-') ? undefined : (
+            message.id.startsWith('local-') ||
+            (bubbles
+              ? !(onBadAnswer && message.turnId && bubbles.downTurn === message.turnId) &&
+                (menuBubble !== null || answerItems.length === 0)
+              : !copyText &&
+                segments.every((segment) => segment.kind === 'steps') &&
+                apps.length === 0 &&
+                chipFiles.length === 0 &&
+                !card &&
+                !message.producerRunId) ? undefined : (
               <AnswerFooter
-                createdAt={message.createdAt}
                 copyText={copyText}
                 question={question}
-                canMakeAgent={!message.producerRunId}
-                onRunDetails={message.producerRunId && onRunDetails ? onRunDetails : undefined}
                 turnId={message.turnId}
                 onFeedback={onFeedback}
-                onAskAgain={onAskAgain}
-                pinToHome={
-                  pinToHome && pinCandidate && !keyNumberSql.includes(pinCandidate.sql)
-                    ? { candidate: pinCandidate, pin: pinToHome }
-                    : undefined
-                }
+                answerItems={menuBubble === null ? answerItems : []}
                 onBadAnswer={onBadAnswer}
                 canFix={canFix}
-                onContinueTopic={onContinueTopic}
                 focusComposer={decisionHandlers.focusComposer}
               />
             )

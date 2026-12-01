@@ -18,7 +18,8 @@ Open **Settings → Access** and find **Agent approvals**. There are three choic
   the agent does it without a card. What an agent does on its own, in a scheduled run, from a
   trigger or for another agent still asks or waits for you.
 - **Everything.** No cards, including for runs nobody is
-  watching.
+  watching. Saving a schedule that needs tools approved for its unattended runs, or a data app
+  write permission the agent does not hold yet, still waits for the button on its card.
 
 Your admin sets the highest of these that people may choose on your instance. By default it is
 **Everything except critical**, so **Everything** is offered only where the admin allows it. Settings
@@ -76,6 +77,10 @@ the owner's.
 The owner of an agent can pre-approve single tools in the same section. Those tools then run
 without a card in the agent's unattended runs and in the owner's own chats with the agent. They
 never apply to other people who use a shared agent.
+
+A schedule you set up with the agent in chat pre-approves the tools its runs need when it is
+saved, and its card lists them (see
+[Creating agents from chat](/documentation/creating-agents-from-chat)).
 
 ## Only you can change it
 

@@ -5,6 +5,7 @@ import {
   type ArtifactAskContext,
 } from '../../../features/artifact-ask/useArtifactAskPage'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type AskSearch = { v?: number }
 
@@ -17,7 +18,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/ask')({
 
 function ArtifactAskRoute() {
   const { artifact_id } = Route.useParams()
-  const { v } = Route.useSearch()
+  const { v } = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const page = useArtifactAskPage(
     api,

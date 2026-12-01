@@ -218,6 +218,55 @@ next correct step, not just echo the server error:
 - Before a destructive call the CLI resolves a name to a live object only and
   refuses an ambiguous match, listing the candidates.
 
+## Bad input is a usage error, never an internal error
+
+A parameter value the command cannot use is a usage error (exit 2) that names
+the parameter: a declared float while the arguments are parsed, a non-finite
+number in a value whose type comes from a server schema after that schema is
+read and before the command's own request (other malformed schema-typed values
+may still go to the server, which validates them). Command-specific refusals keep their documented exit
+code. `Error: internal CLI error` is reserved for bugs.
+
+- A float parameter (scalar or repeated) is declared with
+  `parser=FiniteFloat(minimum=..., maximum=...)` from `cli/lib/numbers.py`,
+  never a plain `float` with Typer's `min`/`max`: `nan` passes a `<= 0` or
+  range check and infinity passes a minimum, and both then fail later (in
+  `json.dumps`, a timeout). The parser does not render a range in `--help`, so
+  put the bounds in the help text (the metavar reads `FLOAT RANGE` when a
+  bound is set). Typer applies a parser to every slot of a
+  tuple, so a float goes in its own option, never in a tuple.
+  `tests/test_cli_finite_numbers.py` walks the whole command tree and fails on
+  a float parameter that accepts `nan`, `inf` or `-inf`, and on a tuple with a
+  float slot.
+- A number parsed from text inside a command (a `float:` filter value, a
+  `--param` typed by a query or job schema) goes through `require_finite`
+  from `cli/lib/numbers.py`, which raises `typer.BadParameter` naming the
+  option and key, and JSON a user supplies goes through `loads_finite_json`
+  (it refuses `NaN`, `Infinity` and an overflowing `1e309`); the tree guard
+  cannot see either.
+- A file is read through `cli/lib/user_input.py` (`read_user_text`), which
+  accepts UTF-8 and BOM-marked UTF-16 and, for other bytes, names the file and
+  the byte and exits 1 (`not_utf8`); `-` for stdin goes through
+  `read_user_text_or_stdin`, which decodes with the stream's own encoding and
+  names stdin on a decode error. The fallback in
+  `cli/main.py` covers an uncaught decode error and an encode error from an
+  argument byte that is not UTF-8 (it exits 1 naming the byte); any other
+  encode error is still an internal error, so a new input path reads text
+  through the helper instead of relying on the fallback.
+
+## Show what the server left out
+
+A command that prints a server response also prints every field in which the
+server says something was left out, hidden, refused or cut: lists such as
+`omitted_keys`, `hidden_invalid_keys`, `hidden_unknown_keys` or `skipped`, and
+flags such as `truncated`. A CLI command names them on stderr in human output
+(or in a header comment of an exported file, which must still parse) and keeps
+them in `--json` where its documented shape has room (a bare-array shape
+reports them on stderr instead); an MCP tool keeps them in its structured
+result. A
+changelog fragment or a doc that promises such a listing is verified by
+running the command against a response that has the field set.
+
 ## MCP tool parity (one definition, every transport)
 
 - Server-side foundation tools are defined ONCE in
@@ -271,5 +320,11 @@ next correct step, not just echo the server error:
       envelope; no existing `--json` shape changed without a `**BREAKING**`
       changelog entry.
 - [ ] "Not found" paths hint the next step (shared helpers where they exist).
+- [ ] An invalid parameter value is a usage error naming the parameter; float
+      parameters use `FiniteFloat`, state their bounds in the help text and
+      never sit in a tuple.
+- [ ] Every "left out" field of the server response (hidden, omitted,
+      skipped, truncated) reaches the human output and `--json` (on stderr
+      when `--json` is a bare array), or the MCP tool's structured result.
 - [ ] MCP: foundation tool added via `foundation_tools.py` +
       `FOUNDATION_TOOL_NAMES`; parity test green; docstring documents scope.

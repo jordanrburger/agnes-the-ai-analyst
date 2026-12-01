@@ -37,7 +37,9 @@ edited, which is never silently treated as "start again".
 - `TERM` / `--query` searches server-side over the caller's own rows the way
   the Library page's search box does: every word must appear, in any order, in
   a row's name, description, type, owner, tags or match terms (a data
-  package's table names and ids), ignoring case and accents.
+  package's table names and ids), ignoring case and accents. For a stored file
+  listed directly in the Library, use its raw name or the readable name without
+  the date, for example `agnes library list "Image uploaded"`.
 - `--tab` narrows to `knowledge` or `capabilities`; omit for both.
 - `--section` narrows to one section key (e.g. `data_package`, `plugin`,
   `recipe`).
@@ -68,10 +70,9 @@ edited, which is never silently treated as "start again".
   counts, tabs, next_cursor, load_errors}`.
 
 An agent-scoped PAT (`agent_pat`) is refused on every `/api/library*` route
-(`401 agent_pat_wrong_surface`) — an agent turn reaches the Library only
-through the `library_list`/`library_show`/`library_add`/`library_remove`
-MCP tools, which call these routes with the CALLER's own credential, never
-the agent's.
+(`401 agent_pat_wrong_surface`). A live agent session can list its Library
+through the CLI or the `library_list` MCP tool. These listings use the
+agent session's effective scope for data packages and memory domains.
 
 A response with a non-empty `load_errors` (one or more backing sections
 failed to enumerate) prints a `Warning: ... could not be loaded` line per
@@ -109,11 +110,10 @@ An unknown `kind`, an unknown `item_id`, and an id you cannot see all answer
 the same `not_found` — Library existence is never leaked through a
 different error for a hidden row.
 
-`detail` is `null` when the caller is a restricted principal (a live
-agent-scoped run reaching the Library through the `library_show` MCP tool):
-the kind's detail builder is owner-oriented and would answer on the agent
-OWNER's authority, so the detail model is withheld rather than widened. The
-row and its access block still answer in full, from the agent's own scope.
+An agent session can look up data packages and memory domains in its
+effective scope. When a kind's detail builder requires
+a person's identity, the response includes the row and its access block
+with `detail: null`.
 
 ## `agnes library add` / `agnes library remove`
 
@@ -142,7 +142,7 @@ refusal instead of doing nothing silently. The `reason` (also in the
 | `admin_only` | Only an admin can add or remove this row. `remove` on an optional grant to your group answers this reason, with the label `Granted to your group`: you cannot drop it, but it is not required. |
 | `required_by_admin` | An admin grant makes this row required; it cannot be dropped by you. Only a required grant answers this reason, with the label `Required by your admin`. |
 | `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` or a `data_app_table` — a hosted app and its tables have no membership action — or on an `mcp_source`, which an admin grants and nobody adds; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`admin_only`/`required_by_admin`, never this one). |
-| `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run) rather than an ordinary session/PAT credential. Never returned to the CLI directly (an agent-scoped run cannot call `agnes library` itself); surfaces to a caller that reaches this route through something other than its own credential. |
+| `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run) rather than an ordinary session/PAT credential. The session needs a person's credential to change membership. |
 
 A built-in plugin whose feature is switched off is hidden from the Library, so
 `agnes library remove plugin <id>` answers `not_found` for it, by design. Take
@@ -264,9 +264,9 @@ agnes auth logout [--json]
 Every command above shares one typed credential-error vocabulary
 (`cli/auth_errors.py`): `not_signed_in`, `credential_expired` (re-sign in and
 retry; the message names the server's reason, such as a revoked or an expired
-token), and `credential_rejected` (a structural refusal — e.g. an agent PAT
-used against a surface it cannot reach — whose message is shown verbatim
-rather than a generic "expired" claim that re-signing in cannot fix).
+token), and `credential_rejected` for refusals such as a deactivated account or
+an agent PAT used against a surface it cannot reach. Follow the remedy in the
+message.
 
 ## Related commands
 

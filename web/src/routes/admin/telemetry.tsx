@@ -12,6 +12,7 @@ import {
 } from '../../features/admin-telemetry/api'
 import { telemetrySections, type TelemetrySearch } from '../../features/admin-telemetry/sections'
 import { DetailPage, StateView } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 function oneOf<T extends string>(values: readonly T[], raw: unknown): T | undefined {
   return values.includes(String(raw) as T) ? (String(raw) as T) : undefined
@@ -52,7 +53,7 @@ function hrefFor(search: TelemetrySearch, patch: Partial<TelemetrySearch>): stri
 }
 
 function AdminTelemetryRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { window = '10080', q: term = '', page = 1 } = search
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()

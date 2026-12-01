@@ -53,6 +53,7 @@ _VALIDATION_STUB_CONTEXT = {
     "texting_style": {"enabled": False},
     "data_app_agent_access": {"enabled": True},
     "answer_card": {"enabled": True},
+    "artifacts": {"enabled": True},
     "quick_choices": {"enabled": True},
     "agent_chat_setup": {"enabled": True, "opens_ready": True, "card_rails": ""},
     "chief_of_staff": {"enabled": True},
@@ -101,7 +102,7 @@ _VALIDATION_STUB_CONTEXT = {
     # True here because a validation render stands in for the laptop document.
     "has_cli": True,
     "data_overview": {"shipped": False},
-    "user_memory": {"enabled": False},
+    "user_memory": {"enabled": False, "autopilot": False},
     "company_decisions": {"enabled": False},
     "tool_search": {"enabled": False},
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),

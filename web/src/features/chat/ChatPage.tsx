@@ -186,7 +186,12 @@ import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
 import { useBubbleReactions } from './useBubbleReactions'
-import { BubbleActionsProvider, clipExcerpt, type BubbleTarget } from './bubbleActions'
+import {
+  BubbleActionsProvider,
+  clipExcerpt,
+  COPY_ONLY_BUBBLES,
+  type BubbleTarget,
+} from './bubbleActions'
 import { seedComposerDraft, useComposerDraft } from './useComposerDraft'
 import { useArtifactDock } from './useArtifactDock'
 import { useDiscussPrefill } from './useDiscussPrefill'
@@ -2539,6 +2544,7 @@ export const ChatPage = ({
                   canContinueTopic ? (turnId) => continueTopic.mutate(turnId) : undefined
                 }
                 onOpenContinuedSource={(continued) => onOpen(continued.sourceSessionId, true)}
+                answerBubbles={embeddedAgent !== null}
                 chatKey={chatId}
                 state={handingOff && handoffState ? handoffState : shownState}
                 waitingLabel={
@@ -2742,7 +2748,9 @@ export const ChatPage = ({
   )
   return (
     <StopAskingContext.Provider value={approvalLevel.stopAsking}>
-      <BubbleActionsProvider value={bubbles}>{page}</BubbleActionsProvider>
+      <BubbleActionsProvider value={bubbles ?? (readOnly ? COPY_ONLY_BUBBLES : null)}>
+        {page}
+      </BubbleActionsProvider>
     </StopAskingContext.Provider>
   )
 }

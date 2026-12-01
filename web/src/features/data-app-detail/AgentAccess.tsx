@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
 import {
+  LoadFailed,
   Note,
   PanelFilter,
   QUICK_FILTER_THRESHOLD,
@@ -607,6 +608,89 @@ function AgentAudience({
   )
 }
 
+function AgentWriters({
+  api,
+  slug,
+  access,
+}: {
+  api: ApiClient
+  slug: string
+  access: AgentAccess
+}) {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const queryClient = useQueryClient()
+  const key = AGENT_ACCESS_QUERY_KEY(slug)
+  const writers = useMemo(() => access.append_agents ?? [], [access.append_agents])
+  const options = useQuery({
+    queryKey: ['data-app-agent-options'],
+    queryFn: () => client.agentOptions(),
+    retry: false,
+  })
+  const save = useMutation({
+    meta: { errorShownInline: true },
+    mutationFn: (change: { add: string[]; remove: string[] }) =>
+      client.changeAppendAgents(slug, change),
+    onSuccess: (data) => {
+      toast("The agents that can add rows to this app's tables are saved.", 'success')
+      if (data) queryClient.setQueryData(key, data)
+      void queryClient.invalidateQueries({ queryKey: key })
+    },
+    onError: (error) => toast.error(`Couldn't change the agents. ${humanError(error)} Try again.`),
+  })
+  const picker = useMemo(
+    () =>
+      multiPicker([
+        ...(options.data ?? []).map((a) => ({
+          value: a.id,
+          label: a.name,
+          detail: a.slug ?? undefined,
+        })),
+        ...writers
+          .filter((a) => !(options.data ?? []).some((o) => o.id === a.id))
+          .map((a) => ({ value: a.id, label: a.name })),
+      ]),
+    [options.data, writers],
+  )
+  return (
+    <SettingRow
+      label="Agents that may add rows to this app's tables"
+      description="Agents on this list can add rows to this app's tables. Reading is a separate setting."
+      layout="stacked"
+      control={({ controlId, descriptionId }) => (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          {options.isPending ? (
+            <StateView state="loading" message="Loading agents…" />
+          ) : options.isError ? (
+            <LoadFailed what="your agents" query={options} size="inline" />
+          ) : (
+            <MultiCombobox<string, PickerGroup>
+              {...picker}
+              id={controlId}
+              aria-describedby={descriptionId}
+              aria-label="Agents that may add rows to this app's tables"
+              value={writers.map((a) => a.id)}
+              disabled={save.isPending}
+              placeholder={
+                writers.length
+                  ? 'Add another agent'
+                  : 'No agent can add rows. Search agents, then pick'
+              }
+              allowClear
+              onValueChange={(next) => {
+                const current = writers.map((a) => a.id)
+                save.mutate({
+                  add: next.filter((id) => !current.includes(id)),
+                  remove: current.filter((id) => !next.includes(id)),
+                })
+              }}
+            />
+          )}
+        </div>
+      )}
+    />
+  )
+}
+
 export function AgentAccessBlock({
   api,
   slug,
@@ -697,6 +781,7 @@ export function AgentAccessBlock({
         )}
       />
       {access.enabled && <AgentAudience api={api} slug={slug} access={access} isAdmin={isAdmin} />}
+      <AgentWriters api={api} slug={slug} access={access} />
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
         <Button
           type="button"

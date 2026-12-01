@@ -187,7 +187,7 @@ hand, add the URL there and to `links.json`). For each slug it:
 5. skips the slug when the built HTML, the Markdown source and the
    title/summary/keywords all hash the same as the last publish recorded in
    `site/publish-state.json`; a change to any of them publishes a new version;
-6. publishes with `agnes artifact update <url> --base-version <head>
+6. publishes with `agnes artifact update URL --base-version HEAD_VERSION
    --require-head`, so a publish that lands meanwhile is never overwritten;
 7. confirms readers are served the new version, then records it and the
    hashes in `site/publish-state.json` (if not, it records no hashes and

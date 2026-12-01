@@ -53,6 +53,46 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 
+function StackedPanels(args: ComponentProps<typeof SidePanel>) {
+  const [open, setOpen] = useState(false)
+  const [tableOpen, setTableOpen] = useState(false)
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Open panel</Button>
+      <SidePanel {...args} open={open} onOpenChange={setOpen} size="wide">
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
+          {args.children}
+          <Button variant="secondary" onClick={() => setTableOpen(true)}>
+            Open table details
+          </Button>
+        </div>
+      </SidePanel>
+      <SidePanel
+        open={tableOpen}
+        onOpenChange={setTableOpen}
+        title="Table details"
+        bar={{ menu: [{ label: 'View columns' }] }}
+      >
+        {samplePackage.tables[0]}
+      </SidePanel>
+    </>
+  )
+}
+
+export const StackedWithFocusedBarButton: Story = {
+  render: (args) => <StackedPanels {...args} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open panel' }))
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(await body.findByRole('button', { name: 'Open table details' }))
+    const panel = await body.findByRole('dialog', { name: 'Table details' })
+    await expect(panel).toHaveFocus()
+    await userEvent.tab()
+    await expect(within(panel).getByRole('button', { name: 'More actions' })).toHaveFocus()
+    await expect(await body.findByRole('tooltip', { name: 'More actions' })).toBeVisible()
+  },
+}
+
 export const WithFooter: Story = {
   args: {
     footer: (

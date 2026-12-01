@@ -63,6 +63,8 @@ from app.utils import get_data_dir
 from src import url_safety
 from src.issue_answer_hold import ACTIVE_STATES as ANSWER_HOLD_ACTIVE_STATES
 from src.issue_answer_hold import EFFECT_RESOLVED, is_thanks, thanks_phrases
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
+from src.issue_connectors import SOURCE_SURFACE as ISSUE_CONNECTOR_SURFACE
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
@@ -71,8 +73,6 @@ from src.issue_duplicates import (
     REFUSED_SAME_REPORT,
 )
 from src.issue_participants import MAX_PARTICIPANTS, may_see
-from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
-from src.issue_connectors import SOURCE_SURFACE as ISSUE_CONNECTOR_SURFACE
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -1423,7 +1423,7 @@ def _envelope(rows: list[dict], total: int, limit: int) -> dict[str, Any]:
 
 
 def _clamp(limit: int) -> int:
-    return max(1, min(int(limit), 500))
+    return min(limit, 500)
 
 
 def _status_or_400(status: str | None) -> str | None:
@@ -2151,7 +2151,7 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 @router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2179,7 +2179,7 @@ async def list_my_issues(
 @router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2207,7 +2207,7 @@ def list_shared_issues(
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2770,7 +2770,7 @@ async def after_comment(
 @router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
     q: str | None = Query(default=None, max_length=200),
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_issues_repo),

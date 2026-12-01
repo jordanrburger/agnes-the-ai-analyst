@@ -13,6 +13,7 @@ import { personText } from '../../features/data-approvals/copy'
 import { RevokeApproval, type RevokeTarget } from '../../features/data-approvals/RevokeApproval'
 import { IndexPage, Note, type Facet } from '../../patterns'
 import { listSearch, useListState, type ListSearch } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const STATE_LABELS: Record<string, string> = { valid: 'Valid', not_valid: 'Not valid' }
 
@@ -43,7 +44,7 @@ export const Route = createFileRoute('/admin/artifact-data-approvals')({
 
 function AdminArtifactDataApprovalsRoute() {
   const { api } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => dataApprovalsApi(api), [api])
   const [revoking, setRevoking] = useState<RevokeTarget | null>(null)

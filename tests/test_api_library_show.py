@@ -478,7 +478,9 @@ def test_files_hidden_id_is_not_found_never_403(client):
     assert r.json()["detail"]["error"] == "not_found"
 
 
-def _agent_session_token(owner_user_id: str, owner_email: str) -> str:
+def _agent_session_token(
+    owner_user_id: str, owner_email: str, *, knowledge: list[tuple[str, str]] | None = None
+) -> str:
     """A live `agent_session` JWT — the credential an in-sandbox agent turn
     actually holds (`app/auth/access.py::mint_agent_session_jwt`), which
     resolves to an `AgentPrincipal`, not a dict. Unlike a durable
@@ -490,18 +492,73 @@ def _agent_session_token(owner_user_id: str, owner_email: str) -> str:
     from src.repositories import agents_repo, chat_session_repo
 
     agent_id = str(uuid.uuid4())
-    agents_repo().create(
+    repo = agents_repo()
+    knowledge_mode = "all" if knowledge is None else "selected"
+    repo.create(
         id=agent_id,
         owner_user_id=owner_user_id,
         name="Library Show Agent",
         slug=f"library-show-agent-{uuid.uuid4().hex[:8]}",
         plugins_mode="all",
         connections_mode="all",
-        tables_mode="all",
-        memory_mode="all",
+        tables_mode=knowledge_mode,
+        memory_mode=knowledge_mode,
     )
+    if knowledge:
+        repo.set_scope(agent_id, knowledge, granted_by=owner_user_id)
     session = chat_session_repo().create_session(user_email=owner_email, surface=Surface.WEB, agent_id=agent_id)
     return mint_agent_session_jwt(session.id)
+
+
+def test_agent_session_lists_only_scoped_packages_and_memory_domains(client):
+    from src.repositories import data_packages_repo, memory_domains_repo, resource_grants_repo, user_groups_repo
+
+    ids = _seed_full_library("analyst1")
+    scoped = {
+        ("data_package", ids["data_package"]): "available",
+        ("memory_domain", ids["memory_domain"]): "required",
+    }
+    group = user_groups_repo().get_by_name("show-fixture-group")
+    assert group is not None
+    all_granted = dict(scoped)
+    for kind, repo in (("data_package", data_packages_repo()), ("memory_domain", memory_domains_repo())):
+        item_id = repo.create(
+            name=f"Demonstration {kind}",
+            slug=f"show-excluded-{kind.replace('_', '-')}",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        resource_grants_repo().create(
+            group_id=group["id"],
+            resource_type=kind,
+            resource_id=item_id,
+            assigned_by="admin1",
+            requirement="required",
+        )
+        all_granted[(kind, item_id)] = "required"
+
+    http = client["client"]
+    credentials = (
+        (client["analyst_token"], all_granted),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=list(scoped)), scoped),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=[]), {}),
+    )
+    for token, expected_rows in credentials:
+        headers = {"Authorization": f"Bearer {token}"}
+        listing = http.get("/api/library", headers=headers)
+        assert listing.status_code == 200, listing.text
+        visible = {
+            (row["kind"], row["id"]): row["access"]["requirement"]
+            for row in _rows(listing.json())
+            if (row["kind"], row["id"]) in all_granted
+        }
+        assert visible == expected_rows
+        for kind, item_id in all_granted:
+            detail = http.get(f"/api/library/{kind}/{item_id}", headers=headers)
+            expected_status = 200 if (kind, item_id) in expected_rows else 404
+            assert detail.status_code == expected_status, detail.text
 
 
 def test_agent_session_show_never_500s_on_any_visible_kind(client):

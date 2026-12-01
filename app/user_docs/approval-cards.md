@@ -15,7 +15,7 @@ one plain sentence that says what will happen, for example:
 - "Create the agent “Pipeline Watch”"
 
 A tool from a service your organization connected runs without a card when your admin has marked
-it read-only and turned on **Read-only connected tools run without asking**. That also holds when
+it read-only. That also holds when
 nobody is watching, such as a scheduled run. A call that would share with everyone or publicly
 still asks.
 

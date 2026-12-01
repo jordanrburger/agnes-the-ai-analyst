@@ -423,6 +423,8 @@ class TestWire:
 
 class TestQueryEndpoint:
     def test_registered_remote_row_executes_on_the_warehouse(self, seeded_app, warehouse, monkeypatch):
+        from src.result_rows import result_bytes_budget
+
         wh, settings = warehouse
         monkeypatch.setattr(
             "connectors.databricks.semantic_layer.resolve_databricks_settings",
@@ -438,13 +440,13 @@ class TestQueryEndpoint:
         c = seeded_app["client"]
         r = c.post(
             "/api/query",
-            json={"sql": "SELECT country, n FROM orders_raw", "limit": 100},
+            json={"sql": "SELECT country, n FROM orders_raw", "limit": 3},
             headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["columns"] == ["country", "n"]
-        assert body["row_count"] == 3
+        assert (body["row_count"], body["truncated"], body["truncated_reason"]) == (3, False, None)
 
         # The bare registered name must have reached the warehouse as a
         # backticked three-part path, not as `orders_raw`.
@@ -454,7 +456,19 @@ class TestQueryEndpoint:
         assert "FROM orders_raw" not in statement
         # …and bounded, so a SELECT * against a huge table cannot be pulled
         # into the worker process in full.
-        assert "LIMIT 101" in statement
+        assert "LIMIT 4" in statement
+
+        with result_bytes_budget(11):
+            capped = c.post(
+                "/api/query",
+                json={"sql": "SELECT country, n FROM orders_raw", "limit": 2},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+        assert capped.status_code == 200, capped.text
+        capped_body = capped.json()
+        assert capped_body["rows"] == [["CZ", "1"]]
+        assert (capped_body["truncated_reason"], capped_body["truncated_limit"]) == ("size_cap", 11)
+        assert "LIMIT 3" in wh.statements[-1]
 
     def test_unconfigured_instance_says_so(self, seeded_app, monkeypatch):
         monkeypatch.setattr(

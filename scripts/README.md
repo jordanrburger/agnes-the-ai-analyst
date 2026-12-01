@@ -7,6 +7,7 @@ Utility and migration scripts for Agnes.
 | Script | Purpose |
 |--------|---------|
 | `generate_sample_data.py` | Generate sample data for development/demo |
+| `ops/graph_sizing_check.sql` | Read-only: compare an instance's table sizes, extraction tokens and graph read latency with the sizing table in `docs/DEPLOYMENT.md` |
 | `duckdb_manager.py` | DuckDB database management utilities |
 | `train_fast_path_head.py` | Train the Brain fast path classifier weights (one per built-in model, `src/corporate_memory/fast_path_heads/`) from labelled messages; see `docs/corporate-memory-v2.md` → *The fast path* |
 

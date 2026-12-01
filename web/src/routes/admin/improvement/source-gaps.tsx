@@ -48,6 +48,7 @@ import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtit
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
 import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'What conversations showed to be wrong or missing in the data or in what is written down about it.'
@@ -99,7 +100,7 @@ function SourceGapsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const routed = curatorRoutingOn(bootstrap)
   const view: SourceGapStatus = routed ? (search.view ?? 'open') : 'open'
 

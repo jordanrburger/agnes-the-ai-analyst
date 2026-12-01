@@ -4,6 +4,7 @@ import type { BuilderSearch } from '../../features/agent-builder/useAgentBuilder
 import { useAgentBuilderShell } from '../../features/agent-builder/useAgentBuilderShell'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { searchFlag } from '../../searchParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined
@@ -32,7 +33,7 @@ export const Route = createFileRoute('/agents/build')({
 })
 
 function AgentBuildPage() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const { shell, about } = useAgentBuilderShell(api, search, bootstrap.user.is_admin)
   useRailHold(true)

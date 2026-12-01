@@ -3,11 +3,13 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from app.web import feature_off as off_module
 from app.web import spa
+from src import repositories
 from tests.test_spa_shell import ADMIN_USER, PLAIN_USER, _shell_client
 
 DECISIONS = spa.SpaRoute(path="/decisions", spa=True, chrome="app", admin=False, guard="company_decisions")
@@ -30,14 +32,37 @@ def _decisions_switch(monkeypatch: pytest.MonkeyPatch, *, on: bool) -> None:
 def switches_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(off_module, "_switch_on", lambda name: False)
     _decisions_switch(monkeypatch, on=False)
-    monkeypatch.setattr(off_module, "_wallet_available", lambda: False)
     monkeypatch.setattr(spa, "look_next", lambda request: True)
 
 
+@pytest.mark.parametrize(
+    ("next_look", "wallet_exists"),
+    [
+        pytest.param(False, False, id="off"),
+        pytest.param(False, True, id="existing-wallet"),
+        pytest.param(False, None, id="lookup-failed-current"),
+        pytest.param(True, None, id="lookup-failed-next"),
+    ],
+)
 @pytest.mark.usefixtures("switches_off")
-def test_today_look_names_no_off_feature(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(spa, "look_next", lambda request: False)
-    assert "off" not in _flags(tmp_path, monkeypatch, PLAIN_USER)
+def test_wallet_off_is_named_when_its_absence_is_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, next_look: bool, wallet_exists: bool | None
+) -> None:
+    def any_wallet_exists() -> bool:
+        if wallet_exists is None:
+            raise RuntimeError("Wallet lookup failed")
+        return wallet_exists
+
+    repo = SimpleNamespace(
+        any_wallet_exists=any_wallet_exists,
+        get_allowance=lambda user_id: None,
+        has_addressed_notice=lambda user_id: False,
+    )
+    monkeypatch.setattr(repositories, "wallet_repo", lambda: repo)
+    monkeypatch.setattr(spa, "look_next", lambda request: next_look)
+    off = _flags(tmp_path, monkeypatch, PLAIN_USER).get("off", {})
+    assert ("wallet" in off) is (wallet_exists is False)
+    assert ("company_decisions" in off) is next_look
 
 
 @pytest.mark.parametrize(

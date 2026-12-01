@@ -3,6 +3,7 @@ import { IndexPage, type IndexPageBase, type IndexPageSingle } from '../../patte
 import type { Entry } from '../../features/library/types'
 import { useLibraryPage } from '../../features/library/LibraryPage'
 import { nextSearch, validateSearch, type LibrarySearch } from '../../features/library/state'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/plugins/')({
   validateSearch,
@@ -11,7 +12,7 @@ export const Route = createFileRoute('/plugins/')({
 
 function PluginsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const plugins = useLibraryPage({
     surface: 'plugins',

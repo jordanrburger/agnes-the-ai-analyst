@@ -22,6 +22,7 @@ import { failureText } from '../../features/user-memory/format'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { IndexPage, matchesAllTerms, Note, ViewTabs, useLookNext } from '../../patterns'
 import { brandNames } from '../../brand'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type ConnectionsSearch = {
   connected?: string
@@ -121,7 +122,7 @@ const splitValues = (raw: string | undefined) => (raw ? raw.split(',') : [])
 function MyConnectionsRoute() {
   const lookNext = useLookNext()
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => myConnectionsApi(api), [api])
   const queryClient = useQueryClient()

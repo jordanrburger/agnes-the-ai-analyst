@@ -14,6 +14,12 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _register_orders():
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id="orders", name="Orders")
+
+
 def _doc(slug: str, metric_names: list[str]) -> str:
     metrics = "\n".join(
         f"      - name: {name}\n"
@@ -129,6 +135,7 @@ class TestProjectionOnWrite:
         `_prune_columns`, deleted) admin-authored descriptions. The projection
         now writes under its own distinct source (`semantic_model`) and never
         touches a row another writer owns."""
+        _register_orders()
         c = seeded_app["client"]
 
         # Admin authors a description through the metadata API path.
@@ -231,6 +238,7 @@ class TestProjectionOnWrite:
     def test_deleting_a_manual_model_spares_admin_authored_columns(self, seeded_app):
         """DELETE prunes the model's own projected columns but must never
         reach an admin-authored `source='manual'` row for the same table."""
+        _register_orders()
         c = seeded_app["client"]
         r = c.post(
             "/api/admin/metadata/orders",

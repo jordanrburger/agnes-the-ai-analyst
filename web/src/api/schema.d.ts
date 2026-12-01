@@ -495,6 +495,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/adoption/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["adoption_home_api_admin_adoption_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/adoption/kpis": {
         parameters: {
             query?: never;
@@ -17007,6 +17023,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_home_event_api_me_home_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home-stats": {
         parameters: {
             query?: never;
@@ -22329,22 +22361,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{agent_id}/listing": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_agent_listing_api_v1_agents__agent_id__listing_put"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29448,6 +29464,7 @@ export interface components {
             name: string;
             prefix: string;
             revoked_at: string | null;
+            scopes: string | null;
             surface: string | null;
             user_email?: string | null;
             user_id: string;
@@ -29467,6 +29484,35 @@ export interface components {
             skill_invocations: number;
             tokens: number;
             wall_hours: number;
+        };
+        AdoptionHomeKind: {
+            item: "number" | "needs_you";
+            kind: string | null;
+            opens: number;
+            people: number;
+        };
+        AdoptionHomePerson: {
+            days: number;
+            email: string | null;
+            last_seen: string | null;
+            name: string | null;
+            opens: number;
+            user_id: string | null;
+            visits: number;
+        };
+        AdoptionHomeResponse: {
+            acted_people: number;
+            available: boolean;
+            kinds: components["schemas"]["AdoptionHomeKind"][];
+            opens: number;
+            people: number;
+            persons: components["schemas"]["AdoptionHomePerson"][];
+            persons_truncated: boolean;
+            pins_added: number;
+            pins_removed: number;
+            recording: boolean;
+            visits: number;
+            window: "24h" | "7d" | "30d";
         };
         AdoptionKpisResponse: {
             active_hours: number;
@@ -29614,6 +29660,9 @@ export interface components {
                 [key: string]: unknown;
             }[] | null;
             app: string;
+            append_agents?: {
+                [key: string]: unknown;
+            }[];
             charts?: {
                 [key: string]: unknown;
             }[];
@@ -29760,7 +29809,6 @@ export interface components {
             id: string;
             ingredients: string[];
             is_default: boolean;
-            listed: boolean;
             mine: boolean;
             name: string;
             ownership: components["schemas"]["AgentIndexOwnership"];
@@ -29790,13 +29838,6 @@ export interface components {
             id: string;
             name: string;
             unit_path: string[];
-        };
-        AgentListingRequest: {
-            listed: boolean;
-        };
-        AgentListingResponse: {
-            agent_id: string;
-            listed: boolean;
         };
         AgentMessageBody: {
             message: string;
@@ -30099,6 +30140,7 @@ export interface components {
         AgentScheduleListItemOut: {
             enabled: boolean;
             id: string;
+            last_run?: components["schemas"]["ScheduleLastRunOut"] | null;
             last_run_at?: string | null;
             last_status?: string | null;
             name: string;
@@ -30305,7 +30347,6 @@ export interface components {
             can_chat: boolean;
             chat_enabled: boolean;
             is_admin: boolean;
-            listing_available: boolean;
             run_cancel_enabled: boolean;
         };
         AiKeyBody: {
@@ -33164,6 +33205,13 @@ export interface components {
         };
         BrainSentencesOut: {
             sentences: components["schemas"]["BrainSentenceOut"][];
+        };
+        BrainSource: {
+            changed_at?: string | null;
+            page_id: string;
+            taught_by?: string | null;
+            title: string;
+            url?: string | null;
         };
         BrainSourceCardOut: {
             review_url?: string | null;
@@ -38557,39 +38605,15 @@ export interface components {
             people: number;
             synced_at?: string | null;
         };
-        EnterpriseLeader: {
-            active_days: number;
-            claude_code_tokens: number;
-            display_name: string;
-            is_me: boolean;
-            rank: number;
-            requests: number;
-            team_label: string;
-            tokens: number;
-        };
-        EnterpriseLeaderboard: {
-            rows: components["schemas"]["EnterpriseLeader"][];
-            teams: components["schemas"]["EnterpriseTeam"][];
-            top_count: number;
-        };
         EnterpriseProduct: {
             counted_by_otel: boolean;
             product?: string | null;
             requests: number | null;
             tokens: number | null;
         };
-        EnterpriseTeam: {
-            display_name: string;
-            initials: string;
-            name: string;
-            requests: number;
-            seat_users: number;
-            tokens: number;
-        };
         EnterpriseUsage: {
             first_day?: string | null;
             last_day?: string | null;
-            leaderboard?: components["schemas"]["EnterpriseLeaderboard"] | null;
             only_you: boolean;
             people: number;
             products: components["schemas"]["EnterpriseProduct"][];
@@ -40588,6 +40612,12 @@ export interface components {
             icon_url: string | null;
             id: string;
             label: string;
+        };
+        HomeEventRecord: {
+            event: "home.viewed" | "home.item_opened";
+            item?: ("number" | "needs_you") | null;
+            kind?: ("artifact" | "metric" | "usage" | "check" | "approval" | "question" | "finding" | "task" | "review" | "mention" | "access" | "agent" | "meeting" | "signal" | "other") | null;
+            layout?: ("focus" | "classic") | null;
         };
         HomeLayoutBody: {
             if_updated_at?: string | null;
@@ -44166,6 +44196,7 @@ export interface components {
             user_id: string;
         };
         MessageSources: {
+            brain?: components["schemas"]["BrainSource"][] | null;
             cant_help?: components["schemas"]["CantHelp"] | null;
             card?: components["schemas"]["AnswerCard"] | null;
             claims: components["schemas"]["SourceClaim"][];
@@ -44813,6 +44844,7 @@ export interface components {
         };
         NoteWritten: {
             agent_id: string;
+            checked_by?: ("agnes" | "reviewer") | null;
             client?: string | null;
             client_session_id?: string | null;
             flags: {
@@ -46885,11 +46917,13 @@ export interface components {
         };
         ProposeScheduleRequest: {
             action: "create" | "update" | "pause" | "resume" | "delete";
+            apps?: string[] | null;
             name?: string | null;
             prompt?: string | null;
             schedule?: string | null;
             schedule_id?: string | null;
             timezone?: string | null;
+            tools?: string[] | null;
         };
         ProposedOrganisationMerge: {
             canonical_id: string;
@@ -47180,6 +47214,8 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             truncated: boolean;
+            truncated_limit?: number | null;
+            truncated_reason?: ("limit" | "row_ceiling" | "size_cap") | null;
         };
         QuestionAnswerBody: {
             answers?: {
@@ -48986,6 +49022,17 @@ export interface components {
             decisions: components["schemas"]["ScalingDecision"][];
             total: number;
         };
+        ScheduleLastRunOut: {
+            attention_reason?: string | null;
+            content_withheld: boolean;
+            finished_at?: string | null;
+            headline?: string | null;
+            needs_attention: boolean;
+            report_kind?: string | null;
+            run_id: string;
+            started_at?: string | null;
+            status: string;
+        };
         ScheduleOut: {
             agent_id: string;
             created_at?: string | null;
@@ -49029,6 +49076,8 @@ export interface components {
             status: string;
             target_schedule_id?: string | null;
             timezone: string;
+            tools: components["schemas"]["ScheduleToolOut"][];
+            tools_granted: string[];
             undoable: boolean;
             undone_at?: string | null;
         };
@@ -49086,6 +49135,13 @@ export interface components {
             schedule: string;
             schedule_label?: string | null;
             timezone: string;
+        };
+        ScheduleToolOut: {
+            key: string;
+            mutating: boolean;
+            name: string;
+            source: string;
+            standing: boolean;
         };
         SchedulerJobRow: {
             area: string;
@@ -50168,6 +50224,7 @@ export interface components {
             areas: components["schemas"]["SettingsArea"][];
             cards: components["schemas"]["SettingsCard"][];
             settings: components["schemas"]["SettingEntry"][];
+            stored_issues?: components["schemas"]["StoredConfigIssue"][];
         };
         ServerConfigUpdateRequest: {
             acknowledge_subprocessor: boolean;
@@ -52565,6 +52622,10 @@ export interface components {
         StoreSubmitterItem: {
             submitter_email?: string | null;
             submitter_id: string;
+        };
+        StoredConfigIssue: {
+            path: string[];
+            problem: "unknown" | "invalid";
         };
         StoredExecutionProfile: {
             egress_allow?: string[];
@@ -56186,6 +56247,9 @@ export interface components {
         };
         _AgentAccessBody: {
             allowed_agents?: string[] | null;
+            append_agents?: string[] | null;
+            append_agents_add?: string[] | null;
+            append_agents_remove?: string[] | null;
             enabled?: boolean | null;
         };
         _AppendRowsBody: {
@@ -57479,6 +57543,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivitySyncResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoption_home_api_admin_adoption_home_get: {
+        parameters: {
+            query?: {
+                window?: string;
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptionHomeResponse"];
                 };
             };
             401: {
@@ -113865,6 +113973,49 @@ export interface operations {
             };
         };
     };
+    record_home_event_api_me_home_events_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeEventRecord"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_home_stats_api_me_home_stats_get: {
         parameters: {
             query?: {
@@ -131105,53 +131256,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionDetail"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_agent_listing_api_v1_agents__agent_id__listing_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentListingRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentListingResponse"];
                 };
             };
             401: {

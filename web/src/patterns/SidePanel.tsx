@@ -187,8 +187,13 @@ export function tooltipHoldsEscape(event: KeyboardEvent, panel: Element | null):
     !popper.querySelector('[role="tooltip"]') &&
     !popper.querySelector(':scope > [data-state="closed"]')
   if (poppers.some(otherLayer)) return false
-  return Array.from(document.querySelectorAll(OPEN_DIALOG)).every((dialog) =>
-    dialog.contains(panel),
+  return Array.from(document.querySelectorAll(OPEN_DIALOG)).every(
+    (dialog) =>
+      dialog.contains(panel) ||
+      (panel !== null &&
+        dialog.matches('[data-side-panel]') &&
+        dialog.parentElement === panel.parentElement &&
+        Boolean(dialog.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)),
   )
 }
 
