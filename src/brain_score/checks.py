@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Mapping
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from connectors.llm.base import StructuredExtractor
@@ -28,6 +28,7 @@ _APPROXIMATE = re.compile(
     r"(?:(?<!\w)(?:about|approximately|around|roughly|cca|zhruba|přibližně|asi)(?!\w)|[~≈])", re.IGNORECASE
 )
 _LIST_KINDS = ("list", "exact_list", "ranking")
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 
 DERIVE_SYSTEM = """You read the expected answer an administrator wrote in plain words for one question to an AI data assistant, and you turn it into checks that code will apply to the assistant's answers.
 
@@ -122,7 +123,20 @@ def _field(row: Mapping[str, Any], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _figure(text: str, label: str, span: str, unit: str = "", period: str = "") -> ExpectedValue | None:
+def _period(period: str, source: str) -> str | None:
+    stated = _collapse(period)
+    if not stated:
+        return None
+    years = _YEAR.findall(stated)
+    if years:
+        present = set(_YEAR.findall(source))
+        return stated if all(y in present for y in years) else None
+    return stated if stated.casefold() in source.casefold() else None
+
+
+def _figure(
+    text: str, label: str, span: str, unit: str = "", period: str = "", source: str = ""
+) -> ExpectedValue | None:
     piece = _collapse(span)
     at = text.find(piece) if piece else -1
     name = _collapse(label)
@@ -134,11 +148,15 @@ def _figure(text: str, label: str, span: str, unit: str = "", period: str = "") 
     amount = found[0]
     start = at + amount.start
     approximate = _APPROXIMATE.search(text[max(0, start - _APPROXIMATE_REACH) : start]) is not None
+    try:
+        value = _plain(amount.value)
+    except InvalidOperation:
+        return None
     return ExpectedValue(
         label=name,
-        value=_plain(amount.value),
+        value=value,
         unit=_unit(amount, unit),
-        period=_collapse(period) or None,
+        period=_period(period, source),
         tolerance=value_tolerance(amount, approximate),
     )
 
@@ -157,31 +175,47 @@ def _strings(reply: Mapping[str, Any], key: str) -> list[str]:
     return list(dict.fromkeys(_collapse(x) for x in rows if isinstance(x, str) and x.strip()))
 
 
-def _read_checks(reply: object, expected_text: str) -> Checks:
+def _consistent_kind(
+    kind: str, values: list[ExpectedValue], known_wrong: list[ExpectedValue], statements: list[str]
+) -> str:
+    if kind in _LIST_KINDS:
+        if not statements or values or known_wrong:
+            raise LLMFormatError("derive_checks reply lists items it cannot check as items")
+        return kind
+    if kind == "claim" and (values or known_wrong):
+        return "number" if len(values) == 1 else "record"
+    return kind
+
+
+def _read_checks(reply: object, question: str, expected_text: str) -> Checks:
     if not isinstance(reply, Mapping):
         raise LLMFormatError("derive_checks reply is not an object")
     outcome = reply.get("outcome")
     kind = reply.get("kind")
     if outcome not in ("answer", "refuse") or kind not in KINDS:
         raise LLMFormatError("derive_checks reply has no readable outcome or kind")
-    refuse = outcome == "refuse" or kind == "refusal"
+    if (outcome == "refuse") != (kind == "refusal"):
+        raise LLMFormatError("derive_checks reply has an outcome that contradicts its kind")
     text = _collapse(expected_text)
-    values = [
-        _figure(text, _field(r, "label"), _field(r, "span"), _field(r, "unit"), _field(r, "period"))
+    source = _collapse(question) + " " + text
+    found = [
+        _figure(text, _field(r, "label"), _field(r, "span"), _field(r, "unit"), _field(r, "period"), source)
         for r in _rows(reply, "values")
     ]
-    known_wrong = [_figure(text, _field(r, "label"), _field(r, "span")) for r in _rows(reply, "known_wrong")]
-    checks = Checks(
-        outcome="refuse" if refuse else "answer",
-        kind="refusal" if refuse else str(kind),
-        values=list(dict.fromkeys(v for v in values if v is not None)),
-        known_wrong=list(dict.fromkeys(v for v in known_wrong if v is not None)),
-        forbidden=_strings(reply, "forbidden"),
-        statements=_strings(reply, "statements"),
-    )
-    if checks.outcome == "answer" and not checks.values and not checks.statements:
+    wrong = [_figure(text, _field(r, "label"), _field(r, "span")) for r in _rows(reply, "known_wrong")]
+    values = list(dict.fromkeys(v for v in found if v is not None))
+    known_wrong = list(dict.fromkeys(v for v in wrong if v is not None))
+    statements = _strings(reply, "statements")
+    if outcome == "answer" and not values and not statements:
         raise NoCheckableClaim()
-    return checks
+    return Checks(
+        outcome="refuse" if outcome == "refuse" else "answer",
+        kind=str(kind) if outcome == "refuse" else _consistent_kind(str(kind), values, known_wrong, statements),
+        values=values,
+        known_wrong=known_wrong,
+        forbidden=_strings(reply, "forbidden"),
+        statements=statements,
+    )
 
 
 def _number(value: Decimal) -> str:
@@ -218,9 +252,10 @@ def summarize(checks: Checks) -> str:
     if checks.values:
         clauses.append("says " + _join([_value_text(v) for v in checks.values]))
     if checks.statements and checks.kind in _LIST_KINDS:
-        named = "names " + _join(list(checks.statements))
+        items = [s.rstrip(" .!?") for s in checks.statements]
+        named = "names " + _join(items)
         if checks.kind == "ranking":
-            named += f", with {checks.statements[0]} first"
+            named += f", with {items[0]} first"
         elif checks.kind == "exact_list":
             named += " and no other item"
         clauses.append(named)
@@ -247,7 +282,7 @@ def _prompt(question: str, expected_text: str) -> str:
     )
 
 
-def _derive(extractor: StructuredExtractor, prompt: str, expected_text: str) -> DerivedChecks:
+def _derive(extractor: StructuredExtractor, prompt: str, question: str, expected_text: str) -> DerivedChecks:
     with llm_context(workload=WORKLOAD, purpose=PURPOSE):
         reply = extractor.extract_json(
             prompt=prompt,
@@ -257,7 +292,7 @@ def _derive(extractor: StructuredExtractor, prompt: str, expected_text: str) -> 
             system=DERIVE_SYSTEM,
             timeout_s=DERIVE_TIMEOUT_S,
         )
-    checks = _read_checks(reply, expected_text)
+    checks = _read_checks(reply, question, expected_text)
     return DerivedChecks(checks=checks, summary=summarize(checks))
 
 
@@ -270,7 +305,7 @@ def derive_checks(question: str, expected_text: str) -> DerivedChecks:
     prompt = _prompt(question, expected_text)
     for _ in range(DERIVE_TRIES - 1):
         try:
-            return _derive(extractor, prompt, expected_text)
+            return _derive(extractor, prompt, question, expected_text)
         except JUDGE_ERRORS:
             continue
-    return _derive(extractor, prompt, expected_text)
+    return _derive(extractor, prompt, question, expected_text)

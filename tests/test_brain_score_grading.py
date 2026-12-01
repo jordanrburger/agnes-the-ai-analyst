@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+from connectors.llm.exceptions import LLMFormatError
 from src.brain_score.checks import NoCheckableClaim, derive_checks
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
@@ -198,10 +199,13 @@ def test_judge_settles_only_what_the_code_cannot():
 
 
 def _reply(outcome="answer", kind="number", values=(), known_wrong=(), forbidden=(), statements=()):
+    rows = [(*row, "") if len(row) == 3 else row for row in values]
     return {
         "outcome": outcome,
         "kind": kind,
-        "values": [{"label": label, "span": span, "unit": unit, "period": ""} for label, span, unit in values],
+        "values": [
+            {"label": label, "span": span, "unit": unit, "period": period} for label, span, unit, period in rows
+        ],
         "known_wrong": [{"label": label, "span": span} for label, span in known_wrong],
         "forbidden": list(forbidden),
         "statements": list(statements),
@@ -229,6 +233,9 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
                 values=[("payroll", "31 496 540 Kč", ""), ("payroll", "31 496 541", "")],
                 known_wrong=[("payroll", "62 993 081")],
             ),
+            "Margin 12,5 % then.": _reply(kind="claim", values=[("margin", "12,5 %", "", "2025")]),
+            "Margin 12,5 % in Q3.": _reply(kind="claim", values=[("margin", "12,5 %", "", "Q3 2026")]),
+            "Alice sold 40 units.": _reply(kind="list", values=[("units", "40", "units")], statements=["Alice"]),
         }
     )
     monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
@@ -246,6 +253,12 @@ def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
     assert [k.value for k in c.checks.known_wrong] == [Decimal("62993081")]
     assert c.summary == "We'll check that the answer says payroll 31,496,540 CZK and not 62,993,081."
     assert stub.seen == [("brain_score", "derive_checks")] * 3
+    guessed = derive_checks("Margin?", "Margin 12,5 % then.").checks
+    assert (guessed.kind, guessed.values[0].period) == ("number", None)
+    assert derive_checks("Margin in 2026?", "Margin 12,5 % in Q3.").checks.values[0].period == "Q3 2026"
+    with pytest.raises(LLMFormatError):
+        derive_checks("Top seller?", "Alice sold 40 units.")
+    assert len(stub.seen) == 7
 
 
 def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):
