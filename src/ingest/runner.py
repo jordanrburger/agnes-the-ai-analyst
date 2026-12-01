@@ -242,17 +242,15 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
     corpus_id = _live_corpus_id(file_id)
-    if embedded and embedding_reuse_identity() != model:
-        embedded = False
-        for r in rows:
-            r.pop("embedding", None)
-            r.pop("embedding_model", None)
     dim = embedding_dimension()
     for r in rows:
         r["corpus_id"] = corpus_id
         if len(r.get("embedding") or ()) not in (0, dim):
             del r["embedding"]
     n = chunks_repo.add_many(rows)
+    if embedded and embedding_reuse_identity() != model:
+        chunks_repo.clear_stale_vectors(file_id, model)
+        embedded = False
     try:
         chunks_repo.clear_parked_vectors(file_id)
     except Exception:

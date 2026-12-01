@@ -209,6 +209,19 @@ class CorpusChunksPgRepository:
             mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunks(conn, added))
         return len(chunks)
 
+    def clear_stale_vectors(self, file_id: str, model: str) -> None:
+        with self._engine.begin() as conn:
+            cleared = list(
+                conn.execute(
+                    sa.text(
+                        "UPDATE corpus_chunks SET embedding = NULL, embedding_model = NULL "
+                        "WHERE file_id = :file_id AND embedding_model = :model RETURNING id"
+                    ),
+                    {"file_id": file_id, "model": model},
+                ).scalars()
+            )
+            mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunk_vectors(conn, cleared))
+
     def reusable_vectors(self, file_id: str, model: str) -> dict[str, list[float]]:
         with self._engine.connect() as conn:
             rows = conn.execute(

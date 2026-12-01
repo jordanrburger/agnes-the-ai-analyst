@@ -641,6 +641,8 @@ def test_an_endpoint_fills_beside_the_builtin_vectors_then_takes_over_and_rolls_
     asked = len(served["requests"])
     emb.embed_query("q")
     assert len(served["requests"]) == asked + 1
+    assert emb.embed_texts(["a"], model_key=emb.builtin_model_key()) == [pytest.approx(LARGE)]
+    assert len(served["requests"]) == asked + 1
 
     assert embedding_backfill.backfill_missing_embeddings()["remaining"] is True
     _age_serving(world)

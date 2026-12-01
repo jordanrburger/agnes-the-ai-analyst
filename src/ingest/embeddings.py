@@ -595,12 +595,14 @@ def embed_texts(texts: list[str], model_key: str | None = None) -> list[list[flo
         return []
     if _endpoint_half_set():
         return None
-    if model_key is not None and is_endpoint_key(model_key):
+    if model_key is None:
+        config = search_endpoint()
+    elif not is_endpoint_key(model_key):
+        return embed_builtin_texts(texts, model_key)
+    else:
         config = _endpoint_config()
         if config is None or config.dimensions != key_dimension(model_key):
             return None
-    else:
-        config = search_endpoint()
     if config is not None:
         return _embed_endpoint(config, list(texts), INDEX_TIMEOUT_S)
     return embed_builtin_texts(texts, model_key)
