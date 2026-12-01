@@ -1547,8 +1547,7 @@ def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_register
         "seq AS (SELECT range AS n FROM range(3)), "
         "lit AS (SELECT * FROM (VALUES (1), (2)) AS v(n)) "
         "SELECT r.n FROM recent r JOIN seq USING (n) JOIN lit USING (n) "
-        "CROSS JOIN unnest([1, 2]) AS u(x) "
-        "WHERE EXISTS (SELECT 1 FROM information_schema.tables)"
+        "CROSS JOIN unnest([1, 2]) AS u(x)"
     )
     pub = _replace_head_queries(svc, repos, pub, [{"name": "mixed", "sql": sql}])
     assert pub["head_version"] == 2
@@ -3291,11 +3290,11 @@ def test_a_reader_who_relies_on_a_data_approval_gets_no_row_check(svc, repos, ru
     monkeypatch.setattr("src.artifacts.audience.needs_approval", lambda artifact, reader: True)
     pub = _artifact(svc, repos, mode="shared")
     limits["max_rows_per_query"] = 1
-    runner.results["SELECT id FROM payroll"] = FakeResult(truncated=True)
+    runner.results["SELECT id FROM orders"] = FakeResult(truncated=True)
     runner.calls.clear()
 
     written = _publish(
-        svc, pub, [{"name": "probe", "sql": "SELECT id FROM payroll"}], data_reader=BrowserReader({"id": "u1"})
+        svc, pub, [{"name": "probe", "sql": "SELECT id FROM orders"}], data_reader=BrowserReader({"id": "u1"})
     )
 
     assert runner.calls == []

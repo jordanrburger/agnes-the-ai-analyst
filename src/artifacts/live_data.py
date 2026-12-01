@@ -2310,7 +2310,7 @@ class LiveDataService:
                 raise ValueError("a pinned query without a pin names no table")
             return tables
         return self._query_tables(
-            reader_params.table_sql(query) if query.parameters else query.sql, registered=registered
+            reader_params.table_sql(query) if query.parameters else query.sql, frozenset(), registered
         )
 
     def _certified_tables(self, query: Any, *, registered: bool = False) -> list[str]:
@@ -2319,7 +2319,7 @@ class LiveDataService:
             return []
         sql = state.sql
         key = ("certified_tables", sql, state.input_names, registered)
-        return list(memoized(key, lambda: self._query_tables(sql, state.input_names, registered=registered)))
+        return list(memoized(key, lambda: self._query_tables(sql, state.input_names, registered)))
 
     def _certified_hold(
         self, artifact: dict, query: Any, row: dict | None, mode: str, *, as_recorded: bool = False
@@ -2789,9 +2789,7 @@ class LiveDataService:
                 "(it must also cover the artifact's owner)",
             )
 
-    def _query_tables(
-        self, sql: str, skip_names: frozenset[str] = frozenset(), *, registered: bool = False
-    ) -> list[str]:
+    def _query_tables(self, sql: str, skip_names: frozenset[str] = frozenset(), registered: bool = False) -> list[str]:
         """The registry ids a statement reads, resolved with the execution
         path's own matchers (bare names, internal tables, ``bq``/``sf``/
         ``kbc``/Databricks paths). Raises when a reference cannot be
