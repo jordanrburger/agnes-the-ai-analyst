@@ -77,6 +77,7 @@ from app.auth.scoring_identity import REFUSAL_CODE as SCORING_REFUSAL_CODE
 from app.auth.scoring_identity import session_id_is_scoring, session_is_scoring
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
+from app.middleware.request_id import forward_request_id, preserve_error_body
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_error_reason import classify_error_reason
@@ -1235,6 +1236,7 @@ async def data_apps_git_broker(
     try:
         basic = base64.b64encode(f"agnes:{token}".encode()).decode()
         headers = {"Authorization": f"Basic {basic}"}
+        forward_request_id(headers)
         ctype = request.headers.get("content-type")
         if ctype:
             headers["Content-Type"] = ctype
@@ -1285,11 +1287,12 @@ async def data_apps_git_broker(
         except Exception:
             logger.warning("draft heads not recorded after a push to %s", repo_slug, exc_info=True)
 
-    return Response(
+    response = Response(
         content=upstream.content,
         status_code=upstream.status_code,
         media_type=upstream.headers.get("content-type"),
     )
+    return preserve_error_body(request.scope, response)
 
 
 # Registered as two distinct routes rather than one `methods=["GET", "POST"]`
@@ -3119,7 +3122,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             count_tokens_key, resp.status_code, resp.content, resp.headers.get("content-type")
         )
 
-    return _to_response(resp, budget_headers)
+    return preserve_error_body(request.scope, _to_response(resp, budget_headers))
 
 
 # LLM-credential failure statuses worth an operator signal: auth (invalid /

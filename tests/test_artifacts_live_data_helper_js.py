@@ -136,6 +136,102 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async prepared_rows_yield_to_a_query_completed_mid_refresh() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    routes = {
+      'GET /': [manifest],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [['old']]}}, refused: {}}]],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [[200, {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+        snapshots: {a: {columns: ['n'], rows: [['new']]}}}], [200, {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}}]],
+    };
+    const Agnes = load();
+    await settle();
+    const before = (await Agnes.data('a')).rows;
+    Agnes.refresh();
+    await settle();
+    let guard = 0;
+    while (guard++ < 3 && await runNext()) { }
+    const first = (await Agnes.data('a')).rows;
+    const second = (await Agnes.data('a')).rows;
+    const third = (await Agnes.data('a')).rows;
+    return {before, first, second, third, reads: count('GET /a')};
+  },
+
+  async expired_prepared_rows_go_back_to_live_data() {
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    const expires = new Date(clock + 5000).toISOString();
+    routes = {
+      'GET /': [manifest],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: expires,
+        snapshots: {a: {columns: ['n'], rows: [['kept']], verification: {status: 'prepared'}}}, refused: {}}]],
+      'POST /refresh': [[500, {error: 'refresh_failed'}]],
+      'GET /a': [[200, {columns: ['n'], rows: [['live']], verification: {status: 'live'}}]],
+    };
+    const Agnes = load();
+    await settle();
+    const before = (await Agnes.data('a')).rows;
+    await Agnes.refresh().catch(() => null);
+    await settle();
+    clock += 10000;
+    const verified = await Agnes.verification('a').then(v => (v && v.status) || null, e => e.code);
+    const readsAfterNote = count('GET /a');
+    const after = (await Agnes.data('a')).rows;
+    return {before, verified, readsAfterNote, after, prepared: Agnes.freshness().prepared_at};
+  },
+
+  async a_prepared_read_settling_after_expiry_is_not_cached() {
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    const expires = new Date(clock + 5000).toISOString();
+    routes = {
+      'GET /': [manifest],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: expires,
+        snapshots: {a: {columns: ['n'], rows: [['kept']], verification: {status: 'prepared'}}}, refused: {}}]],
+      'GET /a': [[200, {columns: ['n'], rows: [['live']], verification: {status: 'live'}}]],
+      'GET /b': [[200, {columns: ['n'], rows: [['b']]}]],
+    };
+    const Agnes = load();
+    await settle();
+    clock += 4000;
+    const pending = Agnes.data('a').then(r => r.rows);
+    clock += 2000;
+    const other = Agnes.data('b').then(r => r.rows);
+    const settled = await pending;
+    await other;
+    const verified = await Agnes.verification('a').then(v => (v && v.status) || null, e => e.code);
+    return {settled, verified, liveReads: count('GET /a'), prepared: Agnes.freshness().prepared_at};
+  },
+
+  async prepared_rows_serve_every_reader_of_a_query() {
+    const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    routes = {'GET /': [manifest], 'GET /b': [refused], 'GET /a': [refused],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]]};
+    const Agnes = load();
+    await settle();
+    const both = await Promise.all([Agnes.data('a'), Agnes.data('a')]).then(rs => rs.map(r => r.rows));
+    const third = (await Agnes.data('a')).rows;
+    const dataReads = count('GET /a');
+    await Agnes.data('b').catch(() => null);
+    const afterRefusal = await Agnes.data('a').then(r => r.rows, e => e.code);
+    return {both, third, dataReads, afterRefusal};
+  },
+
+  async prepared_rows_are_dropped_on_a_refusal() {
+    const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    routes = {'GET /': [manifest], 'GET /b': [refused], 'GET /a': [refused],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]],
+      'POST /refresh?progressive=1': [refused], 'POST /refresh': [refused]};
+    const Agnes = load();
+    await settle();
+    const shownAt = Agnes.freshness().prepared_at;
+    const bySibling = await Agnes.data('b').catch(e => e.code);
+    const after = await Agnes.data('a').then(r => r.rows, e => e.code);
+    return {shownAt, bySibling, after, preparedAfter: Agnes.freshness().prepared_at};
+  },
+
   async audience_refusal_drops_rows() {
     const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
     routes = {'GET /': [MANIFEST], 'GET /a': [[200, {rows: [[1]], verification: {status: 'kept'}}]], 'GET /b': [refused]};
@@ -1064,6 +1160,40 @@ def test_a_refusal_drops_rows_and_a_refused_renewal_disconnects_and_asks_for_a_r
         "renewals": 0,
         "reads": 1,
     }
+
+
+def test_prepared_rows_are_never_served_after_an_audience_refusal():
+    result = _run("prepared_rows_are_dropped_on_a_refusal")
+    assert result["shownAt"] == "2026-12-02T06:12:00Z"
+    assert result["bySibling"] == "audience_exceeded"
+    assert result["after"] == "audience_exceeded"
+    assert result["preparedAfter"] is None
+    reused = _run("prepared_rows_serve_every_reader_of_a_query")
+    assert reused == {
+        "both": [[[7]], [[7]]],
+        "third": [[7]],
+        "dataReads": 0,
+        "afterRefusal": "audience_exceeded",
+    }
+    completed = _run("prepared_rows_yield_to_a_query_completed_mid_refresh")
+    assert completed == {
+        "before": [["old"]],
+        "first": [["new"]],
+        "second": [["new"]],
+        "third": [["new"]],
+        "reads": 0,
+    }
+    expired = _run("expired_prepared_rows_go_back_to_live_data")
+    assert expired["before"] == [["kept"]]
+    assert expired["verified"] == "live"
+    assert expired["readsAfterNote"] == 1
+    assert expired["after"] == [["live"]]
+    assert expired["prepared"] is None
+    raced = _run("a_prepared_read_settling_after_expiry_is_not_cached")
+    assert raced["settled"] == [["live"]]
+    assert raced["verified"] == "live"
+    assert raced["liveReads"] >= 1
+    assert raced["prepared"] is None
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():

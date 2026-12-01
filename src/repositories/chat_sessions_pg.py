@@ -237,6 +237,17 @@ _AGENT_USED_SQL = (
 )
 
 
+def scrub_deleted_session_on(conn: sa.engine.Connection, chat_id: str) -> None:
+    from src.repositories.copilot_background_runs_pg import scrub_bindings_on
+
+    scrub_bindings_on(conn, session_ids=[chat_id])
+    conn.execute(sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"), {"id": chat_id})
+    conn.execute(
+        sa.text("UPDATE llm_calls SET session_id = NULL, turn_id = NULL, user_id = NULL WHERE session_id = :id"),
+        {"id": chat_id},
+    )
+
+
 class ChatSessionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -761,24 +772,14 @@ class ChatSessionPgRepository:
         sql = "DELETE FROM chat_sessions WHERE id = :id AND agent_thread IS NULL"
         if require_archived:
             sql += " AND archived = TRUE"
-        from src.repositories.copilot_background_runs_pg import lock_privacy_on, scrub_bindings_on
+        from src.repositories.copilot_background_runs_pg import lock_privacy_on
 
         with self._engine.begin() as conn:
             lock_privacy_on(conn, exclusive=True)
             result = conn.execute(sa.text(sql), {"id": chat_id})
             if not result.rowcount:
                 return False
-            scrub_bindings_on(conn, session_ids=[chat_id])
-            conn.execute(
-                sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"),
-                {"id": chat_id},
-            )
-            conn.execute(
-                sa.text(
-                    "UPDATE llm_calls SET session_id = NULL, turn_id = NULL, user_id = NULL WHERE session_id = :id"
-                ),
-                {"id": chat_id},
-            )
+            scrub_deleted_session_on(conn, chat_id)
         return True
 
     def escalate_origin(

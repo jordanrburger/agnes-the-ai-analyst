@@ -156,7 +156,7 @@ def test_unconfigured_secret_returns_503(tmp_path, monkeypatch, shared_app):
         headers={"Content-Type": "application/json"},
     )
     assert resp.status_code == 503
-    assert resp.json() == {"detail": "Webhook secret not configured"}
+    assert resp.json() == {"detail": "Webhook secret not configured", "request_id": resp.headers["x-request-id"]}
 
 
 def test_webhook_secret_from_the_vault_without_env(webhook_client, monkeypatch):

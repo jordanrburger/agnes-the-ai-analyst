@@ -57,42 +57,47 @@ class AgentPausesPgRepository:
         return dict(row) if row is not None else None
 
     def pause(self, agent_id: str, by_user_id: str | None, *, now: datetime | None = None) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            return self.pause_on(conn, agent_id, by_user_id, now=now)
+
+    def pause_on(
+        self, conn: Any, agent_id: str, by_user_id: str | None, *, now: datetime | None = None
+    ) -> dict[str, Any]:
         assert_unmanaged(agent_id)
         at = now or datetime.now(UTC)
-        with self._engine.begin() as conn:
-            lock_agent_exclusive_on(conn, agent_id)
-            inserted = conn.execute(
+        lock_agent_exclusive_on(conn, agent_id)
+        inserted = conn.execute(
+            sa.text(
+                "INSERT INTO agent_pauses (agent_id, paused_at, paused_by_user_id) VALUES (:a, :now, :by) "
+                "ON CONFLICT (agent_id) DO NOTHING RETURNING paused_at"
+            ),
+            {"a": agent_id, "now": at, "by": by_user_id},
+        ).first()
+        paused_at = inserted[0] if inserted is not None else self._paused_at(conn, agent_id)
+        flagged = (
+            conn.execute(
                 sa.text(
-                    "INSERT INTO agent_pauses (agent_id, paused_at, paused_by_user_id) VALUES (:a, :now, :by) "
-                    "ON CONFLICT (agent_id) DO NOTHING RETURNING paused_at"
+                    "UPDATE agent_runs SET cancel_requested_by = :by, cancel_requested_at = :now "
+                    f"WHERE agent_id = :a AND {_ACTIVE_RUNS} AND cancel_requested_at IS NULL "
+                    "RETURNING id, session_id, turn_id, dispatched_at, trigger_kind"
                 ),
-                {"a": agent_id, "now": at, "by": by_user_id},
-            ).first()
-            paused_at = inserted[0] if inserted is not None else self._paused_at(conn, agent_id)
-            flagged = (
-                conn.execute(
-                    sa.text(
-                        "UPDATE agent_runs SET cancel_requested_by = :by, cancel_requested_at = :now "
-                        f"WHERE agent_id = :a AND {_ACTIVE_RUNS} AND cancel_requested_at IS NULL "
-                        "RETURNING id, session_id, turn_id, dispatched_at, trigger_kind"
-                    ),
-                    {"a": agent_id, "by": PAUSE_CANCELLER, "now": at},
-                )
-                .mappings()
-                .all()
+                {"a": agent_id, "by": PAUSE_CANCELLER, "now": at},
             )
-            chat_turns = (
-                conn.execute(
-                    sa.text(
-                        "SELECT agent_id, session_id, turn_id FROM agent_runs "
-                        f"WHERE agent_id = :a AND {_ACTIVE_RUNS} AND trigger_kind = 'chat' "
-                        "AND session_id IS NOT NULL AND turn_id IS NOT NULL"
-                    ),
-                    {"a": agent_id},
-                )
-                .mappings()
-                .all()
+            .mappings()
+            .all()
+        )
+        chat_turns = (
+            conn.execute(
+                sa.text(
+                    "SELECT agent_id, session_id, turn_id FROM agent_runs "
+                    f"WHERE agent_id = :a AND {_ACTIVE_RUNS} AND trigger_kind = 'chat' "
+                    "AND session_id IS NOT NULL AND turn_id IS NOT NULL"
+                ),
+                {"a": agent_id},
             )
+            .mappings()
+            .all()
+        )
         return {
             "created": inserted is not None,
             "paused_at": paused_at,

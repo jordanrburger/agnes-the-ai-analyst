@@ -1,6 +1,8 @@
 import type { components } from '../../api/schema'
 
 export type DataSourcesOverview = components['schemas']['DataSourcesOverview']
+export type DocumentReaderRoster = components['schemas']['DocumentReaderRoster']
+export type DocumentReaderStatus = components['schemas']['DocumentReaderStatus']
 export type DataSource = components['schemas']['DataSourceCard']
 export type SourceConnection = components['schemas']['SourceConnection']
 export type ConnectionTest = components['schemas']['SourceConnectionTestResult']
@@ -26,3 +28,12 @@ export type SpScopeRemoval = components['schemas']['ScopeRemovalOut']
 export type ImportedConnection = SourceConnection & { token_seeded?: boolean }
 export type ChatToolsGrant = components['schemas']['MCPSourceGrantResult']
 export type SemanticCoverage = components['schemas']['SemanticCoverage']
+export type CollectionRow = components['schemas']['CollectionOut']
+export type DriveCell = components['schemas']['SourceDriveCell']
+export type CollectionSyncCell = components['schemas']['SourceConfluenceCell'] | DriveCell
+export interface CreatedCollection {
+  id: string
+  slug: string
+  name: string
+  visibility?: string
+}

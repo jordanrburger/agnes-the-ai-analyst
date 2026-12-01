@@ -116,10 +116,9 @@ describe('section visibility', () => {
     repo_mode: 'internal',
   }
 
-  it('shows a viewer only the signals summary', () => {
+  it('shows a viewer no managed section', () => {
     expect(sectionVisibility(hosted, { canManage: false, agentAccess: true })).toEqual({
       agents: false,
-      signals: true,
       settings: false,
       jobs: false,
       tables: false,

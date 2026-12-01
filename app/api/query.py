@@ -4988,7 +4988,12 @@ def _dependency_reading(text: str, text_lower: str):
 
 
 def resolve_table_dependencies(
-    sql: str, *, catalog=None, require_resolved: bool = False, skip_names: Iterable[str] = ()
+    sql: str,
+    *,
+    catalog=None,
+    require_resolved: bool = False,
+    require_registered: bool = False,
+    skip_names: Iterable[str] = (),
 ) -> list[str]:
     """Registry ids of every table ``sql`` reads, resolved the way execution
     resolves them — or :class:`UnresolvedTableDependency`.
@@ -5115,6 +5120,9 @@ def resolve_table_dependencies(
                 known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
                 if table.lower() not in known:
                     raise UnresolvedTableDependency(table)
+            elif require_registered and schema not in ("information_schema", "pg_catalog"):
+                if table.lower() not in _registered_names(ids, rows) | skipped:
+                    raise UnresolvedTableDependency(table)
     else:
         masked = mask_backticks(_mask_sql_for_guard(text_lower, mask_comments=True))
         for m in _THREE_PART_PATH.finditer(masked):
@@ -5122,7 +5130,51 @@ def resolve_table_dependencies(
                 raise UnresolvedTableDependency(m.group(0))
         if require_resolved:
             _require_bigquery_relations_resolved(text, ids, repo)
+        elif require_registered:
+            _require_bare_names_registered(text, _registered_names(ids, rows) | skipped)
     return ids
+
+
+def _registered_names(ids: list[str], rows: list[dict]) -> set[str]:
+    matched = [r for r in rows if str(r.get("id") or "") in ids]
+    return {str(r.get("id") or "").lower() for r in matched} | {str(r.get("name") or "").lower() for r in matched}
+
+
+def _require_bare_names_registered(text: str, known: set[str]) -> None:
+    import sqlglot
+    from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
+
+    def unresolved(scope) -> str | None:
+        visible = {name.lower() for name in scope.cte_sources}
+        for table in scope.tables:
+            if not isinstance(table.this, exp.Identifier) or not table.name or table.db or table.catalog:
+                continue
+            name = table.name.lower()
+            if name not in visible and name not in known and name not in _recursive_cte_names(table):
+                return str(table.name)
+        return None
+
+    try:
+        statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
+        scopes = [scope for statement in statements for scope in traverse_scope(statement)]
+        missing = next((name for name in map(unresolved, scopes) if name is not None), None)
+    except Exception:  # noqa: BLE001
+        return
+    if missing is not None:
+        raise UnresolvedTableDependency(missing)
+
+
+def _recursive_cte_names(node) -> set[str]:
+    from sqlglot import exp
+
+    names: set[str] = set()
+    with_node = node.find_ancestor(exp.With)
+    while with_node is not None:
+        if with_node.args.get("recursive"):
+            names |= {cte.alias_or_name.lower() for cte in with_node.expressions}
+        with_node = with_node.find_ancestor(exp.With)
+    return names
 
 
 def _require_bigquery_relations_resolved(text: str, ids: list[str], repo) -> None:

@@ -112,7 +112,7 @@ def route(topic: str, caller: dict[str, Any], *, agents_visible: bool = True) ->
         found = people_search.search(
             caller,
             q=topic,
-            view="everyone",
+            views=("everyone",),
             unit=None,
             include_agents=True,
             limit=SEARCH_LIMIT,

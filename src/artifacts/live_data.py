@@ -2272,11 +2272,16 @@ class LiveDataService:
         return run_unnarrowed(lambda: self._tables_unreadable_by(identity_user_id, manifest))
 
     def _tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
+        from app.api.query import UnresolvedTableDependency
+
         identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
         missing: list[str] = []
         for query in manifest.queries if manifest is not None else ():
             try:
-                tables = self._query_table_ids(query)
+                tables = self._query_table_ids(query, registered=True)
+            except UnresolvedTableDependency as exc:
+                missing.append(f"{exc.reference} (not in the table catalog)")
+                continue
             except Exception:  # noqa: BLE001
                 missing.append(f"{query.name} (its tables could not be resolved)")
                 continue
@@ -2294,25 +2299,37 @@ class LiveDataService:
                 metrics.append(query.metric_id)
         return {"tables": tables, "metrics": metrics}
 
-    def _query_table_ids(self, query: Any) -> list[str]:
+    def _query_table_ids(self, query: Any, *, registered: bool = False) -> list[str]:
         if getattr(query, "over_fetches", False):
             return []
         if query.certified is not None:
-            return self._certified_tables(query)
+            return self._certified_tables(query, registered=registered)
         if query.metric is not None:
             tables = query.pinned_tables
             if not tables:
                 raise ValueError("a pinned query without a pin names no table")
+            if registered:
+                self._require_registered_ids(tables)
             return tables
-        return self._query_tables(reader_params.table_sql(query) if query.parameters else query.sql)
+        return self._query_tables(
+            reader_params.table_sql(query) if query.parameters else query.sql, frozenset(), registered
+        )
 
-    def _certified_tables(self, query: Any) -> list[str]:
+    def _require_registered_ids(self, table_ids: list[str]) -> None:
+        from app.api.query import UnresolvedTableDependency
+
+        known = {str(r.get("id") or "") for r in self.catalog.list_all()}
+        missing = next((t for t in table_ids if t not in known), None)
+        if missing is not None:
+            raise UnresolvedTableDependency(missing)
+
+    def _certified_tables(self, query: Any, *, registered: bool = False) -> list[str]:
         state = certified_entries.current(query)
         if state.sql is None:
             return []
         sql = state.sql
-        key = ("certified_tables", sql, state.input_names)
-        return list(memoized(key, lambda: self._query_tables(sql, state.input_names)))
+        key = ("certified_tables", sql, state.input_names, registered)
+        return list(memoized(key, lambda: self._query_tables(sql, state.input_names, registered)))
 
     def _certified_hold(
         self, artifact: dict, query: Any, row: dict | None, mode: str, *, as_recorded: bool = False
@@ -2788,7 +2805,7 @@ class LiveDataService:
                 "(it must also cover the artifact's owner)",
             )
 
-    def _query_tables(self, sql: str, skip_names: frozenset[str] = frozenset()) -> list[str]:
+    def _query_tables(self, sql: str, skip_names: frozenset[str] = frozenset(), registered: bool = False) -> list[str]:
         """The registry ids a statement reads, resolved with the execution
         path's own matchers (bare names, internal tables, ``bq``/``sf``/
         ``kbc``/Databricks paths). Raises when a reference cannot be
@@ -2799,7 +2816,9 @@ class LiveDataService:
             return list(resolver(sql))
         from app.api.query import resolve_table_dependencies
 
-        return resolve_table_dependencies(sql, catalog=self.catalog, skip_names=skip_names)
+        return resolve_table_dependencies(
+            sql, catalog=self.catalog, require_registered=registered, skip_names=skip_names
+        )
 
     def _can_read(self, viewer: dict, table_id: str) -> bool:
         check = self._table_access
@@ -3025,7 +3044,9 @@ class LiveDataService:
             return "your access to this data could not be verified"
         return None
 
-    def _entitled(self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
+    def _entitled(
+        self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any], *, prepared: bool = False
+    ) -> dict[str, Any]:
         """``results`` with every query the viewer may no longer be served emptied.
 
         Cached viewer rows were produced while the viewer could read the
@@ -3062,9 +3083,9 @@ class LiveDataService:
             if not result.get("rows") and not result.get("result_id") and result.get("refreshed_at") is None:
                 checked[name] = result_records.public_entry(result)
                 continue
-            if self.outlived(artifact, result):
+            if not prepared and self.outlived(artifact, result):
                 continue
-            if _earlier_day(result) and not self.keeps_last_good():
+            if not prepared and _earlier_day(result) and not self.keeps_last_good():
                 if result.get("error") and _attempted_today(result):
                     checked[name] = _viewer_carry_forward(None, None, result["error"], result.get("last_attempt_at"))
                 continue
@@ -3395,9 +3416,11 @@ class LiveDataService:
         return filled
 
     def _served_results(
-        self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any]
+        self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any], *, prepared: bool = False
     ) -> dict[str, Any]:
-        filled = self._with_rows(artifact, viewer, self._entitled(artifact, manifest, viewer, results))
+        filled = self._with_rows(
+            artifact, viewer, self._entitled(artifact, manifest, viewer, results, prepared=prepared)
+        )
         now = datetime.now(UTC)
         served: dict[str, Any] = {}
         interval = timedelta(seconds=self._interval(artifact))

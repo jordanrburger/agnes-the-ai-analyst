@@ -1420,7 +1420,7 @@ def _locate_chat_record(thread_id: str, reader: dict | None = None) -> Conversat
     anonymizer = make_export_scrubber() if mode == "pseudonymized" else None
     view = chat_message_view(reader, "session_analysis") if reader is not None else None
     bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, message_view=view, **_repo_bundle())
-    records = records_for_session_ids(bundle, [thread_id])
+    records = records_for_session_ids(bundle, [thread_id], typed_only=True)
     if not records or records[0].get("content_hidden"):
         return None
     record = with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]

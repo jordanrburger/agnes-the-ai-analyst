@@ -93,7 +93,7 @@ def note_native_runtime_entry(chat_id: str) -> None:
             state.update(runtime="docker", engine_generation=str(uuid.uuid4()), seed_pending=True)
 
 
-def history_messages(repo: Any, session: Any) -> list[Any]:
+def history_messages(repo: Any, session: Any, *, through_turn_id: str | None = None) -> list[Any]:
     from app.chat.steering_state import steering_of
 
     from src.repositories import chat_turns_repo, use_pg
@@ -116,7 +116,11 @@ def history_messages(repo: Any, session: Any) -> list[Any]:
     from app.chat.context_clear import since_last_clear
 
     excluded = chat_turns_repo().managed_user_message_ids(session.id) if use_pg() else set()
-    return since_last_clear([msg for msg in result if msg.id not in excluded])
+    kept = [msg for msg in result if msg.id not in excluded]
+    if through_turn_id is not None:
+        last = max((i for i, msg in enumerate(kept) if msg.turn_id == through_turn_id), default=-1)
+        kept = kept[: last + 1]
+    return since_last_clear(kept)
 
 
 def history_archive(repo: Any, session: Any) -> str:

@@ -143,11 +143,16 @@ import subprocess
 import tempfile
 import threading
 import zipfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 from src.ingest.markitdown_import import import_markitdown
+
+if TYPE_CHECKING:
+    from src.ingest.table_evidence import TableEvidence
 
 logger = logging.getLogger(__name__)
 
@@ -621,6 +626,7 @@ class ConvertResult:
     engine: str
     rescue: str = ""
     image_count: int = 0
+    table_evidence: TableEvidence | None = None
 
 
 def docling_capability() -> bool:
@@ -1000,6 +1006,9 @@ def _disclose_image_placeholders(text: str) -> tuple[str, int]:
     return "".join(out), total
 
 
+PageOcr = Callable[[Path, tuple[int, ...], str | None], Mapping[int, str]]
+
+
 def convert_to_markdown(
     path: Path,
     mime: str,
@@ -1007,6 +1016,8 @@ def convert_to_markdown(
     max_chars: int = DEFAULT_MAX_CHARS,
     source_path: str | None = None,
     suffix: str | None = None,
+    page_ocr: PageOcr | None = None,
+    require_complete_ocr: bool = False,
 ) -> ConvertResult:
     """Convert one file to markdown.
 
@@ -1077,7 +1088,7 @@ def convert_to_markdown(
         text = _read_text(path, filename, max_chars)
         engine = ENGINE_PASSTHROUGH
     elif suffix == ".pdf" or (not suffix and declared in _PDF_MIMES):
-        text, engine = _convert_pdf(path, filename, source_path=source_path)
+        text, engine = _convert_pdf(path, filename, source_path=source_path, page_ocr=page_ocr)
     elif suffix == ".xlsx" and _file_size(path) > LARGE_XLSX_STREAMING_THRESHOLD_BYTES:
         text, engine, rescue = _convert_large_xlsx(path, filename, max_chars)
     elif suffix in LEGACY_OFFICE_SUFFIXES:
@@ -1104,6 +1115,8 @@ def convert_to_markdown(
     if engine in _IMAGE_DISCLOSURE_ENGINES:
         text, image_count = _disclose_image_placeholders(text)
 
+    if require_complete_ocr and engine == ENGINE_OCR and len(text) > max_chars:
+        raise ConversionError(filename, f"OCR output exceeds {max_chars} characters", engine=ENGINE_OCR)
     return ConvertResult(markdown=_truncate(text, max_chars), engine=engine, rescue=rescue, image_count=image_count)
 
 
@@ -1701,7 +1714,13 @@ def _convert_markitdown_with_rescue(
 # ---------------------------------------------------------------------- pdf
 
 
-def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -> tuple[str, str]:
+def _convert_pdf(
+    path: Path,
+    filename: str,
+    *,
+    source_path: str | None = None,
+    page_ocr: PageOcr | None = None,
+) -> tuple[str, str]:
     """PDF → markdown through the structure pass, and only through it.
 
     :func:`src.ingest.pdf_structure.reconstruct_pdf` is the ONE
@@ -1735,9 +1754,12 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
         raise MissingConversionDependency(filename, "pypdfium2", engine=ENGINE_PYPDFIUM2, cause=exc) from exc
 
     from src.ingest.pdf_structure import reconstruct_pdf
+    from src.pdfium_lock import PDFIUM_LOCK
 
     try:
-        structured = str(reconstruct_pdf(path)).strip()
+        with PDFIUM_LOCK:
+            document = reconstruct_pdf(path)
+        structured = str(document).strip()
     except Exception as exc:
         raise ConversionError(
             filename,
@@ -1747,6 +1769,23 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
         ) from exc
 
     text_chars = _text_char_count(structured)
+    if page_ocr is not None:
+        from src.ingest.scan_ocr import ScanOcrUnavailable
+
+        pages = tuple(sorted(document.image_pages))
+        if not pages:
+            return structured, ENGINE_PYPDFIUM2
+        try:
+            transcribed = page_ocr(path, pages, source_path)
+        except ScanOcrUnavailable as exc:
+            raise ConversionError(filename, f"scan OCR failed: {exc}", engine=ENGINE_OCR) from exc
+        if not transcribed and text_chars < MIN_PDF_TEXT_CHARS:
+            return "", ENGINE_PYPDFIUM2
+        chunks = list(document.pages)
+        for index in pages:
+            chunks[index] = transcribed.get(index, "").strip() or f"[Page {index + 1}: image text unavailable]"
+        return PAGE_BREAK.join(chunks).strip(), ENGINE_OCR if transcribed else ENGINE_PYPDFIUM2
+
     if text_chars >= MIN_PDF_TEXT_CHARS:
         return structured, ENGINE_PYPDFIUM2
     logger.info("PDF %s has no usable text layer (%d text chars)", filename, text_chars)

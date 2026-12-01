@@ -10,6 +10,15 @@ offers you, such as Gmail, Google Calendar, GitHub, Linear, Slack or Keboola.
 When you connect one, {{ brand }} works in that service as you: it sees what
 your own account sees there, and nothing more.
 
+## Reports kept ready with your sign-in
+
+A report where each reader sees their own numbers can keep yours ready when you
+ask it to (*Keep my numbers ready*, see the Artifacts guide). {{ brand }} then
+uses your sign-in each working-day morning to compute them. The list of those
+reports is on [Reports kept ready with this sign-in](/me/prepared-numbers), with
+**Stop keeping ready** for one and **Stop for all reports**. Disconnecting a connection switches off
+every report that uses it and deletes the numbers kept for you.
+
 ## Find a connection
 
 Each connection is a card with its logo, its category and a sentence about

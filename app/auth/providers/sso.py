@@ -380,29 +380,92 @@ def _audit_linked(user_id: str, provider_type: str, subject: str, replaced_subje
         logger.warning("audit log failed for sso.identity.linked")
 
 
+def _email_follow(user: dict, email: str) -> tuple[bool, str | None]:
+    from src.accounts.email_change import email_follow_decision
+
+    try:
+        return email_follow_decision(user, email)
+    except Exception:
+        logger.exception("sso login: could not decide whether user %s follows the asserted email", user["id"])
+        return False, None
+
+
+def _audit_email_drift(user_id: str, reason: str, email: str) -> None:
+    params: dict[str, Any] = {"reason": reason}
+    if reason == "email_taken":
+        try:
+            holder = _repositories.users_repo().get_by_email_ci(email)
+        except Exception:
+            logger.exception(
+                "sso login email drift for user %s: could not look up the account holding the email", user_id
+            )
+            holder = None
+        if holder:
+            params["other_user_id"] = holder["id"]
+    log_safe(user_id=user_id, action="sso.identity.email_drift", resource=f"user:{user_id}", params=params)
+
+
+def _identity_still_linked(user_id: str, provider_type: str, tenant_id: str, subject: str) -> bool:
+    hit = user_external_identities_repo().get_by_subject(provider_type, tenant_id, subject)
+    return hit is not None and str(hit["user_id"]) == str(user_id)
+
+
+async def follow_idp_email(
+    user_id: str, email: str, request: Request, *, provider_type: str, tenant_id: str, subject: str
+) -> None:
+    from app.api.users import stop_user_sessions
+    from src.accounts import feature_on
+    from src.accounts.email_change import (
+        EMAIL_CHANGE_KILL_REASON,
+        change_account_email,
+        check_email_change,
+        follow_refusal_reason,
+    )
+    from src.accounts.errors import AccountChangeRefused
+    from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER
+
+    async def switched_off() -> bool:
+        if await run_in_threadpool(feature_on):
+            return False
+        logger.info("sso login: user %s keeps its email; account email changes are switched off", user_id)
+        return True
+
+    async def unlinked() -> bool:
+        if await run_in_threadpool(_identity_still_linked, user_id, provider_type, tenant_id, subject):
+            return False
+        logger.info("sso login: user %s keeps its email; its identity was unlinked after the sign-in", user_id)
+        return True
+
+    try:
+        if await switched_off() or await unlinked():
+            return
+        person = await run_in_threadpool(check_email_change, user_id, email, source="sso")
+        await stop_user_sessions(
+            request,
+            None,
+            user_id,
+            person["email"],
+            actor_id=user_id,
+            canceller=ACCOUNT_EMAIL_CHANGE_CANCELLER,
+            kill_reason=EMAIL_CHANGE_KILL_REASON,
+            fence_user_runs=False,
+        )
+        if await switched_off() or await unlinked():
+            return
+        await run_in_threadpool(change_account_email, user_id, email, actor_id=user_id, source="sso")
+    except AccountChangeRefused as refused:
+        logger.warning("sso login: user %s keeps its email (%s)", user_id, refused.code)
+        if refused.code != "same_email":
+            await run_in_threadpool(_audit_email_drift, user_id, follow_refusal_reason(refused.code), email)
+    except Exception:
+        logger.exception(
+            "sso login: user %s could not follow the identity provider's email; the next sign-in retries", user_id
+        )
+
+
 def bind_external_identity(
     *, provider_type: str, subject: str, tenant_id: str, email: str, name: str
-) -> tuple[dict | None, str | None]:
-    """The binding algorithm (design, Scope piece 3): ``(user, error_code)``.
-
-    "This login's identity" is ``(provider_type, <token realm>, <token
-    subject>)`` — the VALIDATED token's claims (``tid``/``oid`` for Entra,
-    ``iss``/``sub`` for an issuer-located preset), never the configured
-    tenant or issuer string.
-
-    1. Subject hit -> that user, after an explicit ``active`` check (the
-       subject-hit path bypasses ``ensure_user``, so without the check here a
-       deactivated user would get a fresh cookie and then 401 on every
-       request). Subject binding beats email; email drift is logged at INFO,
-       never rewritten on either side.
-    2. Miss -> email attach via the shared ``ensure_user`` provisioning path
-       (JIT create, Everyone membership once, deactivated rejection), then
-       INSERT — replacing a stale row from a no-longer-configured tenant or
-       protocol, refusing a same-tenant conflicting subject (email recycling
-       at the customer: the successor must not inherit the predecessor's
-       account), and resolving a concurrent-first-login unique violation by
-       re-reading the winner.
-    """
+) -> tuple[dict | None, str | None, str | None]:
     from src.repositories import users_repo
     from src.repositories.user_external_identities_pg import IdentityLinkConflictError
 
@@ -414,27 +477,47 @@ def bind_external_identity(
         if user is None:
             # FK ON DELETE CASCADE makes this unreachable; refuse rather than
             # silently fall through to the email-attach path.
-            return None, "sso_identity_conflict"
+            return None, "sso_identity_conflict", None
         if not bool(user.get("active", True)):
-            return None, "deactivated"
+            return None, "deactivated", None
+        follow_to = None
         if str(user.get("email") or "").lower() != email:
+            follow, reason = _email_follow(user, email)
+            if follow:
+                follow_to = email
+                logger.info(
+                    "sso login email drift for user %s: the account follows the asserted email after sign-in",
+                    user["id"],
+                )
+            elif reason:
+                logger.warning(
+                    "sso login email drift for user %s: the account keeps its email (%s)", user["id"], reason
+                )
+                _audit_email_drift(user["id"], reason, email)
+            else:
+                logger.info(
+                    "sso login email drift for user %s: the token asserts a different email than "
+                    "the account holds (subject binding wins; nothing is rewritten)",
+                    user["id"],
+                )
+        elif _email_follow(user, email)[0]:
+            follow_to = email
             logger.info(
-                "sso login email drift for user %s: the token asserts a different email than "
-                "the account holds (subject binding wins; nothing is rewritten)",
+                "sso login for user %s: the file move of an earlier email change is finished after sign-in",
                 user["id"],
             )
         ids_repo.touch_last_login(user["id"])
         from app.auth.provisioning import ensure_default_agent
 
         ensure_default_agent(user["id"])
-        return user, None
+        return user, None, follow_to
 
     from app.auth.provisioning import UserDeactivatedError, ensure_user
 
     try:
         user = ensure_user(email, name, source="auth.sso:first-signin")
     except UserDeactivatedError:
-        return None, "deactivated"
+        return None, "deactivated", None
 
     existing = ids_repo.get_by_user_id(user["id"])
     if existing:
@@ -447,7 +530,7 @@ def bind_external_identity(
                 tenant_id,
             )
             _audit_conflict(user["id"], provider_type, existing["tenant_id"], tenant_id)
-            return None, "sso_identity_conflict"
+            return None, "sso_identity_conflict", None
         if (existing["provider_type"], existing["tenant_id"]) != (provider_type, tenant_id):
             # Stale binding from a config that no longer exists (tenant
             # re-point, future protocol cutover): the active config's
@@ -478,7 +561,7 @@ def bind_external_identity(
                 return _resolve_link_race(ids_repo, user, provider_type, tenant_id, subject)
             _audit_linked(user["id"], provider_type, subject, replaced_subject=existing["subject"])
             ids_repo.touch_last_login(user["id"])
-            return user, None
+            return user, None, None
         if existing["subject"] != subject:
             # Same tenant, different principal resolving to the same mailbox
             # — canonically email recycling at the customer. Refuse; recovery
@@ -491,10 +574,10 @@ def bind_external_identity(
                 existing["subject"],
                 subject,
             )
-            return None, "sso_identity_conflict"
+            return None, "sso_identity_conflict", None
         # Same identity already linked (concurrent login of the same person).
         ids_repo.touch_last_login(user["id"])
-        return user, None
+        return user, None, None
 
     try:
         ids_repo.link(
@@ -508,42 +591,28 @@ def bind_external_identity(
         return _resolve_link_race(ids_repo, user, provider_type, tenant_id, subject)
     _audit_linked(user["id"], provider_type, subject)
     ids_repo.touch_last_login(user["id"])
-    return user, None
+    return user, None, None
 
 
 def _resolve_link_race(
     ids_repo, user: dict, provider_type: str, tenant_id: str, subject: str
-) -> tuple[dict | None, str | None]:
+) -> tuple[dict | None, str | None, str | None]:
     """Race rule: on a unique violation from a concurrent first login,
     re-read by this login's identity and proceed when the winner matches;
     otherwise refuse with the same conflict error."""
     winner = ids_repo.get_by_subject(provider_type, tenant_id, subject)
     if winner and winner["user_id"] == user["id"]:
         ids_repo.touch_last_login(user["id"])
-        return user, None
+        return user, None, None
     logger.warning(
         "sso identity link race for user %s lost to a conflicting binding (subject %s) — refusing sign-in",
         user["id"],
         subject,
     )
-    return None, "sso_identity_conflict"
+    return None, "sso_identity_conflict", None
 
 
 def preview_binding(*, provider_type: str, subject: str, tenant_id: str, email: str) -> dict[str, Any]:
-    """Read-only mirror of :func:`bind_external_identity` for the admin test
-    sign-in: what a REAL sign-in with these validated claims would do, with
-    no user row, identity write, ``last_login_at`` touch, or audit row.
-
-    Returns ``{"outcome", "refusal", "account_email"}`` where ``outcome`` is
-    ``sign_in`` (subject already bound), ``attach`` (first SSO sign-in links
-    an existing account), ``replace`` (the account holds a stale binding
-    from a re-pointed tenant/protocol which a real sign-in replaces —
-    barring a concurrent-login race, which the real flow resolves by
-    refusing), ``create`` (a new account would be provisioned), or
-    ``refused`` (with ``refusal`` carrying the same error code the real
-    callback would redirect with). Kept in lockstep with the binding
-    algorithm — a rule added there belongs here too, or the test page lies.
-    """
     from src.repositories import users_repo
 
     ids_repo = user_external_identities_repo()
@@ -554,7 +623,13 @@ def preview_binding(*, provider_type: str, subject: str, tenant_id: str, email: 
             return {"outcome": "refused", "refusal": "sso_identity_conflict", "account_email": None}
         if not bool(bound.get("active", True)):
             return {"outcome": "refused", "refusal": "deactivated", "account_email": bound["email"]}
-        return {"outcome": "sign_in", "refusal": None, "account_email": bound["email"]}
+        follow, reason = _email_follow(bound, email)
+        return {
+            "outcome": "rename" if follow else "sign_in",
+            "refusal": None,
+            "account_email": bound["email"],
+            "rename_refusal": reason,
+        }
 
     existing_user = users_repo().get_by_email_ci(email)
     if existing_user is None:
@@ -719,7 +794,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
 
         # Synchronous Postgres reads/writes — off the event loop, like the
         # keboola provider's provisioning path.
-        bound_user, bind_error = await run_in_threadpool(
+        bound_user, bind_error, follow_to = await run_in_threadpool(
             bind_external_identity,
             provider_type=provider_type,
             subject=subject,
@@ -727,8 +802,10 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
             email=email,
             name=str(user_info.get("name") or ""),
         )
-        if bind_error:
-            return RedirectResponse(url=login_error_url(bind_error, request.session.get("login_next")))
+        if bind_error or bound_user is None:
+            return RedirectResponse(
+                url=login_error_url(bind_error or "sso_oauth_failed", request.session.get("login_next"))
+            )
 
         if _entra_group_sync_on(cfg):
             await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
@@ -743,17 +820,25 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
 
         target = await sign_in_landing(request, bound_user["id"], target, provider="sso")
 
-        from starlette.background import BackgroundTask
+        from starlette.background import BackgroundTasks
 
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain
         from src.sharepoint_access.sign_in import on_identity_bound
 
-        response = RedirectResponse(
-            url=target,
-            status_code=302,
-            background=BackgroundTask(on_identity_bound, bound_user["id"], provider_type),
-        )
+        background = BackgroundTasks()
+        background.add_task(on_identity_bound, bound_user["id"], provider_type)
+        if follow_to:
+            background.add_task(
+                follow_idp_email,
+                bound_user["id"],
+                follow_to,
+                request,
+                provider_type=provider_type,
+                tenant_id=realm,
+                subject=subject,
+            )
+        response = RedirectResponse(url=target, status_code=302, background=background)
         response.set_cookie(
             key="access_token",
             value=jwt_token,
@@ -812,5 +897,6 @@ def _render_test_result(
         "binding_outcome": binding.get("outcome"),
         "binding_refusal": binding.get("refusal"),
         "binding_account_email": binding.get("account_email"),
+        "binding_rename_refusal": binding.get("rename_refusal"),
     }
     return RedirectResponse(url="/admin/sso/test-result", status_code=303)

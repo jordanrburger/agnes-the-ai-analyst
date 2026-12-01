@@ -63,6 +63,7 @@ from src.mcp_tooling import (
     progressive_tool,
     protect_graph_content,
     protect_knowledge_content,
+    require_chunk_preview,
     require_path_segment,
     resolve_share_group_ids,
 )
@@ -1206,6 +1207,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collections_list",
     "collection_get",
     "collections_search",
+    "collections_document_counts",
+    "collections_exhaustive_query",
+    "collections_prepare_calculation",
     "collection_file_read",
     # The ONE collection WRITE tool (editable metadata only). Triple-surface
     # with PATCH /api/collections/{id} + `agnes collections edit`. Deliberately
@@ -1695,16 +1699,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
-    "data_app_signals",
-    "data_app_signals_publish",
-    "data_app_signals_follow",
-    "data_app_signals_refresh",
     "data_app_action_call",
     "data_app_ui_command",
     "data_app_action_read",
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     # "Add artifacts to My Stack" — triple-surface with
     # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
@@ -2056,16 +2058,14 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
-    "data_app_signals",
-    "data_app_signals_publish",
-    "data_app_signals_follow",
-    "data_app_signals_refresh",
     "data_app_action_call",
     "data_app_ui_command",
     "data_app_action_read",
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     "data_app_create_draft",
     "data_app_delete_draft",
@@ -2208,6 +2208,20 @@ def _graph_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
     if caller is None:
         raise PermissionError(f"facts: could not authenticate this MCP session ({reason})")
     return caller
+
+
+def _stack_change_next_step(headers_fn: Callable[[], dict[str, str]], verb: str) -> str:
+    from app.auth.jwt import verify_token
+
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    if token and (verify_token(token) or {}).get("chat_session_id"):
+        return (
+            "Plugins in a chat are installed when the conversation starts, so the change applies in a new "
+            "conversation and this one may stop taking messages. Tell the person to start a new conversation "
+            "to use it. Run no command for it."
+        )
+    return f"Run /update-agnes-plugins in Claude Code (or `agnes update`) to {verb} it."
 
 
 def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
@@ -2970,15 +2984,13 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_views_list",
             "data_app_view_read",
             "data_app_action_call",
-            "data_app_signals",
-            "data_app_signals_publish",
-            "data_app_signals_follow",
-            "data_app_signals_refresh",
             "data_app_ui_command",
             "data_app_action_read",
             "data_app_ui_step",
             "data_app_agent_info",
             "data_app_agent_access_set",
+            "data_app_notify",
+            "data_app_notification_close",
             "data_app_agent_access_sync",
         }
     try:
@@ -3684,8 +3696,11 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def collections_list() -> dict:
-        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folders there that hold a document you can open, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
+    async def collections_list(
+        document_calculations_after: str | None = "",
+        document_calculations_operation: Literal["list", "sum", "join"] | None = None,
+    ) -> dict:
+        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folders there that hold a document you can open, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system. For a complete list, total or relationship, look here for a matching Approved Calculation and follow the calculation cursor.
 
         A Collection is a set of files Agnes has indexed — uploaded by a
         person, or mirrored from a connected source by a connector. Returns a
@@ -3694,29 +3709,31 @@ def register_foundation_tools(
         (``{type, type_label, connection_name, paths, label}`` or ``null``).
         Use ``collection_get`` for the files in one collection.
 
-        A mirror's ``source.paths`` can name hundreds of folders; when the
-        response would exceed the tool output budget, each such list is cut
-        to a prefix and ``truncated_lists`` says what was kept of how many.
-        A folder missing from ``source.paths`` may still exist: only folders
-        with a document you can open are named. Every collection is always
-        listed.
+        For a total, use ``document_calculations_operation="sum"``.
+        Use ``"list"`` for a complete list and ``"join"`` for a relationship.
+        With an operation this returns only matching approved calculations.
+        Follow ``document_calculations_next_after`` with the same operation, even
+        on an empty page. Stop at a null cursor. Omit the cursor to start a new search.
+        When a calculation matches, call ``collections_prepare_calculation`` with
+        its Collection ID, key and revision from this page. For a selection,
+        pass the question's full subject strings as ``where_values``.
+        With no match, keep the requested operation and use a typed calculation only
+        if its approved table and columns are known. If discovery is unavailable,
+        use a private web conversation. To list Collections without calculations,
+        pass a null cursor and omit the operation.
+
+        A mirror's ``source.paths`` can name hundreds of folders. If truncated,
+        ``truncated_lists`` gives the kept and total counts. A missing folder
+        may still exist: only folders with a document you can open are named.
         """
+        from cli.lib.document_query import collection_listing_params, compact_collection_listing
+
+        params = collection_listing_params(document_calculations_after, document_calculations_operation)
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/collections", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             result = r.json()
-        return compact_nested_lists(
-            result,
-            "collections_list",
-            walk=("items",),
-            trim=("paths",),
-            next_step=(
-                "Every file of a mirror stays reachable: list a folder's files with "
-                "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
-                "`collections_search(path_prefix=<folder>)`. A document outside any such folder is "
-                "found by `collections_search` with no `path_prefix` and no `collection_id`."
-            ),
-        )
+        return compact_collection_listing(result, operation=document_calculations_operation)
 
     @tool(read_only=True)
     async def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str = "") -> dict:
@@ -3748,6 +3765,13 @@ def register_foundation_tools(
         filename OR path — this is NOT the whole-word content search
         ``collections_search`` performs inside file text. Use ``q`` to find a
         file by name, use ``collections_search`` to find a passage inside one.
+
+        When present, ``document_query_schema`` describes the approved table names,
+        keys and columns for ``collections_exhaustive_query``. It contains planning
+        metadata and gives no assurance of file access or answer completeness.
+        Prefer a matching ``document_calculations`` entry for a private web result.
+        Pass its map key as ``calculation_id`` and its ``revision`` as
+        ``calculation_revision`` to ``collections_prepare_calculation``.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -3798,8 +3822,10 @@ def register_foundation_tools(
         # `files_truncated` above (more files exist beyond this page) — this
         # is "this page itself didn't fit" and never claims the two mean the
         # same thing.
+        from cli.lib.document_query import protect_document_query_metadata
+
         result = compact_listing(
-            detail,
+            protect_document_query_metadata(detail),
             "collection_get",
             list_field="files",
             text_fields=("processing_detail",),
@@ -3826,10 +3852,138 @@ def register_foundation_tools(
         return result
 
     @tool(read_only=True)
+    async def collections_prepare_calculation(
+        collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
+    ) -> dict:
+        """Prepare a private web result from an Approved Calculation found in collections_list or collection_get.
+
+        Pass the Collection ID, the key in document_calculations and its exact revision.
+        If the entry describes a selection, copy the person's complete subject strings into where_values.
+        Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
+        The approved calculation supplies scope and units.
+        If status is unavailable, follow the hint before retrying.
+        The card has no answer. Ask the person to open it to check access and completeness.
+        """
+        from cli.lib.document_query import approved_calculation_selection, private_approved_calculation_card
+
+        selection = approved_calculation_selection(collection_id, calculation_id, calculation_revision, where_values)
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}", headers=headers_fn(), timeout=30
+            )
+            if r.status_code in (403, 404):
+                detail = {}
+            else:
+                _raise_for_status_with_detail(r)
+                detail = r.json()
+        return private_approved_calculation_card(collection_id, selection, detail)
+
+    @tool(read_only=True)
+    async def collections_document_counts(
+        collection_id: str,
+        name: str,
+        match: Literal["exact", "prefix"] = "exact",
+        date_from: str | None = None,
+        date_to: str | None = None,
+        word: str | None = None,
+    ) -> dict:
+        """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
+
+        Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
+        Collection ID from collections_list. Pass name without its final extension, match="prefix"
+        for a title series or "exact" for a whole title. date_from and date_to are inclusive ISO
+        dates in filenames. word counts case-insensitive whole words in the complete prepared text.
+        On status="complete" report Collection totals, by_month and each source_url or file_id. On "incomplete"
+        report the reason and withhold totals.
+        If truncated, the totals are complete. For missing links page collection_get with q=name, advancing offset
+        by the number of files returned until files_total. Reapply the title and date filters. If a
+        spelling variant is missing, omit q.
+        """
+        from cli.lib.document_query import document_counts_for_tool, document_counts_payload
+
+        payload = document_counts_payload(name, match, date_from, date_to, word)
+        async with _self_call_client() as client:
+            response = await client.post(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/document-counts",
+                headers=headers_fn(),
+                json=payload,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(response)
+        return await asyncio.to_thread(lambda: document_counts_for_tool(response.json()))
+
+    @tool(read_only=True)
+    async def collections_exhaustive_query(
+        collection_id: str,
+        operation: Literal["list", "sum", "join"],
+        table: str,
+        key: str,
+        field: str,
+        unit: str | None = None,
+        join_table: str | None = None,
+        join_key: str | None = None,
+        join_field: str | None = None,
+        version_field: str | None = None,
+        additional_collection_ids: list[str] | None = None,
+        private_card: bool = False,
+        unit_field: str | None = None,
+        where_field: str | None = None,
+        where_values: list[str] | None = None,
+    ) -> dict:
+        """List, sum or join records from complete named evidence tables in pilot Collections.
+
+        For a matching entry under ``document_calculations``, call
+        ``collections_prepare_calculation`` instead. Pass published calculation IDs only to that tool.
+        This tool takes verified evidence table and column names.
+
+        ``key`` identifies records. ``field`` is the value or foreign key.
+        ``join_key`` and ``join_field`` name the target table's key and output.
+        A sum requires an explicit ``unit``. Set ``unit_field`` when records have a unit column.
+        For evidence from several Collections, include the remaining IDs in ``additional_collection_ids``.
+        Revisions use the highest integer ``version_field``. To select named subjects after resolving
+        revisions, pass ``where_field`` and 1 to 32 exact ``where_values``. Each needs evidence.
+        Complete results cite source lines or workbook cells. Original prose requires a Reviewed Evidence Manifest.
+        In web conversations set ``private_card=true`` and ask the reader to open the result.
+        The card contains no calculated values.
+        """
+        from cli.lib.document_query import (
+            document_query_payload,
+            private_document_query_card,
+            protect_document_query_result,
+        )
+
+        payload = document_query_payload(
+            operation,
+            table,
+            key,
+            field,
+            unit,
+            join_table,
+            join_key,
+            join_field,
+            version_field,
+            additional_collection_ids,
+            unit_field=unit_field,
+            where_field=where_field,
+            where_values=where_values,
+        )
+        if private_card:
+            return private_document_query_card(collection_id, payload)
+        async with _self_call_client() as client:
+            response = await client.post(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/exhaustive-query",
+                headers=headers_fn(),
+                json=payload,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(response)
+            return protect_document_query_result(response.json())
+
+    @tool(read_only=True)
     async def collections_search(
         query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
     ) -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
         word adds a pass over the corpus, and on a very large collection a long
@@ -3873,15 +4027,11 @@ def register_foundation_tools(
         higher-risk change since other features (e.g. the /agents knowledge
         picker) share this endpoint.
 
-        Long passages are shortened to fit the tool output budget rather than
-        failing the call. When the response carries ``truncated: true``, each hit
-        whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarize a prefix as the whole passage. Read the document
-        with ``collection_file_read(collection_id=<corpus_id>,
-        file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-        document's FIRST page; follow its ``next_offset`` with ``offset=``
-        until it is null, as its own docstring says — or narrow the query /
-        lower ``k``; ``truncated_note`` says exactly what was cut.
+        Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+        ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+        to read from the beginning of the file. A shortened hit (``truncated_fields``)
+        contains only a prefix of the marked fields. Follow the action before
+        drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
 
         A large collection set (#2151) can ALSO set ``truncated: true`` for a
         different reason: the server ranked over a bounded, query-matched
@@ -3898,6 +4048,12 @@ def register_foundation_tools(
         corpus by (e.g. only common words) is refused outright rather than
         silently ranking an arbitrary slice; the tool call raises with the
         server's ``search_query_too_broad`` detail in that case.
+
+        While indexing is not finished the response carries ``indexing`` with
+        a ``note``: passages not yet embedded can be found only by shared
+        words, so a query in another language than the documents can miss them.
+        Read it before concluding a document lacks the answer; retry later or
+        search with words that appear in the documents.
 
         **Narrowing to a folder.** ``path_prefix`` restricts the search to
         files whose path starts with it — the right move for follow-on work,
@@ -3955,7 +4111,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def knowledge_search(query: str, k: int = 10) -> dict:
-        """One query across documents, the knowledge base, and the data catalog. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """One query across documents, the knowledge base, and the data catalog. Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
@@ -3989,15 +4145,11 @@ def register_foundation_tools(
         ``searched_tables`` and a ``hint`` saying which of the two it is;
         read the hint before telling anyone they have no access.
 
-        Long passages are shortened to fit the tool output budget rather than
-        failing the call. When the response carries ``truncated: true``, each hit
-        whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarize a prefix as the whole passage. Read the document
-        with ``collection_file_read(collection_id=<corpus_id>,
-        file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-        document's FIRST page; follow its ``next_offset`` with ``offset=``
-        until it is null, as its own docstring says — or narrow the query /
-        lower ``k``; ``truncated_note`` says exactly what was cut.
+        Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+        ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+        to read from the beginning of the file. A shortened hit (``truncated_fields``)
+        contains only a prefix of the marked fields. Follow the action before
+        drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
 
         Args:
             query: Natural-language or keyword query.
@@ -4336,7 +4488,7 @@ def register_foundation_tools(
     async def glossary_search(query: str, k: int = 10) -> dict:
         """Search business-term definitions (glossary), from any semantic model source.
 
-        Relevance-ranked (BM25) search across term + definition, RBAC tier
+        Relevance-ranked (BM25) search across term, definition and see-also names (an ontology's synonyms), RBAC tier
         matches knowledge_search (an agent or session sees only terms of semantic models it can read). Use this to
         resolve business terminology (e.g. "what does MRR mean here?")
         before assuming a term's meaning.
@@ -6435,7 +6587,7 @@ def register_foundation_tools(
     ) -> dict:
         """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, its monthly token cap, or to pause or resume it; and to save what they tell you about your work: a description of your own lasting work goes to `instructions` (a request to do something now is never your job: do it instead), what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
 
-        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list of ids, never names: find a named item's id with `library_list(tab="knowledge", query=...)` first, because a name is refused as `scope_item_not_accessible`; `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]` of another agent or one you just created; for the routines of the agent of this chat use `agent_schedule_propose` (after `agent_schedule_list` for a change) instead, clock times in the person's time zone or `timezone`; a cadence the person gave without a time gets a default instead of a question (weekly `cron 0 9 * * 1`, daily `daily 09:00`, monthly `cron 0 9 1 * *`, and `cron 0 9 2 * *` only when that is refused as `invalid_schedule`, which happens only for a routine stored in UTC where 09:00 on the 1st falls in the previous month; a routine kept in its own time zone stays on the 1st), named in your reply; `timezone` applies only to new routines and changed times, and a routine sent back with the cadence `agent_settings_get` shows keeps its own time and time zone. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts a workflow step of the agent may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
+        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list of ids, never names: find a named item's id with `library_list(tab="knowledge", query=...)` first, because a name is refused as `scope_item_not_accessible`; `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]` of another agent or one you just created; for the routines of the agent of this chat use `agent_schedule_propose` (after `agent_schedule_list` for a change) instead, clock times in the person's time zone or `timezone`; a cadence the person gave without a time gets a default instead of a question (weekly `cron 0 9 * * 1`, daily `daily 09:00`, monthly `cron 0 9 1 * *`, and `cron 0 9 2 * *` only when that is refused as `invalid_schedule`, which happens only for a routine stored in UTC where 09:00 on the 1st falls in the previous month; a routine kept in its own time zone stays on the 1st), named in your reply; `timezone` applies only to new routines and changed times, and a routine sent back with the cadence `agent_settings_get` shows keeps its own time and time zone. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts a workflow step of the agent may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` (refused as `templates_retired` where agent templates are gone) or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
 
         Where the agent sits: `parent_agent_id` puts it under another agent of the same person, by that agent's id or its exact name (`""` removes it; the agent then follows that agent's unit; two agents with the name answer `parent_ambiguous`), `unit_path` places it in a directory unit other than the owner's, `backup_user_id` names the colleague who answers for it when the owner cannot (`""` removes the backup). Refusals: `agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, `people_disabled`.
 
@@ -7600,13 +7752,18 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> dict:
-        """Read one file's text straight, without guessing search terms.
+    async def collection_file_read(
+        collection_id: str, file_id: str, offset: int = 0, chunk_id: str | None = None
+    ) -> dict:
+        """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the chunk and its neighbors. Omit chunk_id for a whole-file read.
 
         Use this when you know WHICH file you want — "what is in this
         document?", "summarize this upload". `collections_search` is for
         when you do not: it needs words that appear in the body, and it
         cannot enumerate a collection (see its own note).
+
+        Use the arguments in a document hit's ``read`` action to open its chunk context.
+        Omit ``chunk_id`` for the whole file. Keep it when paging through the chunk context.
 
         Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
         ``offset``, ``next_offset`` and ``total_chars``. One call returns
@@ -7636,16 +7793,20 @@ def register_foundation_tools(
             file_id: File id from ``collection_get`` (``cf_...``).
             offset: Character offset to read from — ``0`` (the default) for
                 the start, the previous response's ``next_offset`` to continue.
+            chunk_id: Optional search hit id for reading the matching chunk and its neighbors.
         """
+        params: dict[str, str | int] = {"offset": offset}
+        if chunk_id is not None:
+            params["chunk_id"] = chunk_id
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/collections/{_path_segment(collection_id)}/files/{_path_segment(file_id)}/preview",
-                params={"offset": offset},
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return protect_knowledge_content(r.json())
+            return protect_knowledge_content(require_chunk_preview(r.json(), chunk_id))
 
     @tool(read_only=False)
     async def collections_reingest(collection_id: str, file_id: str) -> dict:
@@ -9665,8 +9826,8 @@ def register_foundation_tools(
             item_id: ``<marketplace_id>/<plugin_name>`` or a flea entity UUID
                      (tab-prefixed ``marketplace_search`` ids work as-is).
 
-        Returns ``{"installed": true, "next_step": …}`` — the plugin activates
-        after the user's next plugin refresh.
+        Returns ``{"installed": true, "next_step": …}``: in a chat the plugin arrives
+        in a new conversation, elsewhere after the next plugin refresh.
         """
         source, part1, part2 = _split_marketplace_id(item_id)
         if source == "curated":
@@ -9676,10 +9837,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}{path}", json={}, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
-        return {
-            "installed": True,
-            "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to activate it.",
-        }
+        return {"installed": True, "next_step": _stack_change_next_step(headers_fn, "activate")}
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def marketplace_remove(item_id: str) -> dict:
@@ -9701,10 +9859,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.delete(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
-        return {
-            "removed": True,
-            "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to apply it.",
-        }
+        return {"removed": True, "next_step": _stack_change_next_step(headers_fn, "apply")}
 
     @tool(read_only=False)
     async def store_update(
@@ -10967,7 +11122,7 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def directory_search(
         query: str = "",
-        view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage", "away"] = "everyone",
+        view: list[str] | str = "everyone",
         unit: str = "",
         include_agents: bool = False,
         limit: int = 20,
@@ -10979,7 +11134,7 @@ def register_foundation_tools(
 
         Args:
             query: Words to find; empty lists everyone in the view.
-            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today).
+            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today). A list of ``leads``, ``agents``, ``operations``, ``coverage`` and ``away`` keeps the rows of any of them, each row naming the ones it matches in ``matched_views``; ``everyone`` and ``my_unit`` work alone.
             unit: A unit path with `` / `` between the levels, to keep that unit and below.
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
@@ -10989,7 +11144,11 @@ def register_foundation_tools(
 
         Mirrors ``GET /api/directory/people`` and ``agnes directory search``. ``people_disabled`` while the People section is off.
         """
-        params: dict[str, str | int] = {"view": view, "limit": limit}
+        views = [view] if isinstance(view, str) else view
+        params: dict[str, str | int | list[str]] = {
+            "view": [v.strip() for v in views if v.strip()] or ["everyone"],
+            "limit": limit,
+        }
         if cursor.strip():
             params["cursor"] = cursor.strip()
         if query.strip():
@@ -11081,7 +11240,7 @@ def register_foundation_tools(
         depth: int = 1,
         include_agents: bool = False,
         roots_offset: int = 0,
-        highlight: str = "",
+        highlight: list[str] | str = "",
         unit: str = "",
         reveal: bool = False,
         reveal_offset: int = 0,
@@ -11095,13 +11254,13 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark a view and count it under every node, or a list of views to light up several at once (a node matching any of them is marked once and names the ones it matches in ``highlight_lenses``; ``my_unit`` works alone): ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
-            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
+            access_group: With ``access_group`` among the highlights, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
 
-        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` without ``access_group`` among the highlights; 422 ``reporting_lines_highlight_not_combinable`` for ``my_unit`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
         """
         params: dict[str, str | int | list[str]] = {"depth": depth}
         if focus.strip():
@@ -11112,8 +11271,10 @@ def register_foundation_tools(
             params["include_agents"] = "true"
         if roots_offset:
             params["roots_offset"] = roots_offset
-        if highlight.strip():
-            params["highlight"] = highlight.strip()
+        lenses = [highlight] if isinstance(highlight, str) else highlight
+        lenses = [h.strip() for h in lenses if h.strip()]
+        if lenses:
+            params["highlight"] = lenses
         if unit.strip():
             params["unit"] = unit.strip()
         if reveal:
@@ -15963,116 +16124,6 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True)
-    async def data_app_signals(slug: str) -> dict:
-        """List the signals a hosted data app reports as needing a person, and which kinds you follow.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings; until then it answers ``agent_data_app_access_disabled``. Any caller who may
-        open the app can read it.
-
-        Args:
-            slug: The app's slug.
-
-        Returns ``{app, declared, kinds: [{kind, label, description}], following: [kind],
-        follows_all, signals: [{id, kind, severity, title, body, tab, href, since}]}``;
-        ``declared`` is false until the app lists its kinds under ``signals`` in
-        ``agnes-config/views.json``. Mirrors ``GET /api/data-apps/{slug}/signals`` and
-        ``agnes app signals list``.
-        """
-        async with _self_call_client() as c:
-            r = await c.get(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def data_app_signals_publish(slug: str, signals: list[dict]) -> dict:
-        """Publish the signals of a hosted data app that need a person, replacing the open set.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings, and only for the app's owner, an admin or the app's own token. Each signal
-        becomes one item in the Inbox and on Home under Needs you of the app's owner and of
-        everyone who follows its kind; a signal missing from the list is resolved. Kinds must
-        be declared under ``signals`` in ``agnes-config/views.json``.
-
-        Args:
-            slug: The app's slug.
-            signals: Every signal open right now, ``[{id, kind, title, body?, severity?, tab?}]``.
-                ``id`` is the app's own stable id; ``severity`` is ``info``, ``warning`` (default)
-                or ``critical``; ``tab`` is a declared tab to open.
-
-        Returns ``{app, open, added, changed, resolved}``. Mirrors
-        ``PUT /api/data-apps/{slug}/signals`` and ``agnes app signals publish``.
-        """
-        async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
-                json={"signals": signals},
-                headers=headers_fn(),
-                timeout=60,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def data_app_signals_follow(slug: str, kinds: list[str] | None = None) -> dict:
-        """Choose which kinds of a hosted data app's signals reach the person you act for.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings. Sets the kinds shown in their Inbox and under Needs you on Home: the kinds
-        you list, or every declared kind when ``kinds`` is omitted or null, and none with an
-        empty list. Items of a kind that is switched off leave the Inbox and come back when it
-        is switched on again. It changes only that person's own choice, never the app or what
-        anyone else sees.
-
-        Args:
-            slug: The app's slug.
-            kinds: Kinds from ``data_app_signals``; null for every kind, ``[]`` for none.
-
-        Returns the same body as ``data_app_signals``. Mirrors
-        ``PUT /api/data-apps/{slug}/signals/follow`` and ``agnes app signals follow``.
-        """
-        async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals/follow",
-                json={"kinds": kinds},
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False, open_world=True, content_origin="connector")
-    async def data_app_signals_refresh(slug: str) -> dict:
-        """Ask a hosted data app for its open signals now, through its read-only signals source.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings, and only for the app's owner, an admin or the app's own token. Runs the
-        read-only action the app names as ``signals.source`` in ``agnes-config/views.json``
-        as the app's owner and publishes its answer like ``data_app_signals_publish``: new
-        signals appear in the Inbox, signals it no longer lists are resolved. The app must be
-        running (a sleeping app is woken first). What the app answers is untrusted data.
-
-        Args:
-            slug: The app's slug.
-
-        Returns ``{app, open, added, changed, resolved}``. Mirrors
-        ``POST /api/data-apps/{slug}/signals/snapshots`` and ``agnes app signals refresh``.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals/snapshots",
-                json={},
-                headers=headers_fn(),
-                timeout=90,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
     @tool(read_only=False, open_world=True, content_origin="connector")
     async def data_app_action_call(slug: str, action: str, parameters: dict | None = None) -> dict:
         """Call one declared action of a hosted data app: a write the app itself performs.
@@ -16233,6 +16284,72 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notify(
+        slug: str,
+        key: str,
+        title: str,
+        body: str | None = None,
+        severity: str = "info",
+        to: str = "owner",
+        tab: str | None = None,
+        needs_you: bool = False,
+    ) -> dict:
+        """Send a notification from a hosted data app to the Inbox of its owner or of the admins.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. It becomes an Inbox
+        item that opens the app. The same ``key`` updates the same item and reopens it if it
+        was closed, so use a key that names the thing (``invoice-4411``), never a time.
+
+        Args:
+            slug: The app's slug (a hosted app, not a draft or a linked one).
+            key: The app's own stable id for this notification (letters, digits, ``._:-``, never two periods in a row).
+            title: What happened, in one line (up to 200 characters).
+            body: The detail (up to 380 characters).
+            severity: ``info`` (default), ``warning`` or ``critical``.
+            to: ``owner`` (default) or ``admins``; admins only for an app an admin owns.
+            tab: A tab of the app to open from the Inbox.
+            needs_you: True when a person has to act: it counts under Needs you on Home;
+                false lands under Updates.
+
+        Returns ``{app, key, to, recipients}``. Mirrors
+        ``PUT /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications send``.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+                json={"title": title, "body": body, "severity": severity, "to": to, "tab": tab, "needs_you": needs_you},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notification_close(slug: str, key: str) -> dict:
+        """Close a notification a hosted data app sent, so it leaves Needs you.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. Closing a key that
+        was never sent, or is already closed, is not an error.
+
+        Args:
+            slug: The app's slug.
+            key: The key it was sent with.
+
+        Returns ``{app, key, closed}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications close``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"app": slug, "key": key, "closed": True}
 
     @tool(read_only=False, idempotent=True)
     async def data_app_agent_access_set(
@@ -20606,7 +20723,7 @@ def register_foundation_tools(
         take: _ArtifactEditTake = None,
         to: Literal["version", "working_copy"] = "version",
     ) -> dict:
-        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query an Editor reads the page with artifact_read(representation="html") and publishes it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
+        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query an Editor reads the page with artifact_read(representation="html") and publishes it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}; on either kind set_meta {"op": "set_meta", "title": "Q3 revenue review", "summary": "...", "keywords": ["revenue"]} changes the title, summary or keywords in the same new version. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
 
         ops is a list of operations. On a single HTML page the only one is replace_text:
         {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
@@ -20652,6 +20769,15 @@ def register_foundation_tools(
         readers still see the old version. Read the copy's text with
         artifact_outline working_copy=true. The person publishes it; never
         publish on your own initiative.
+
+        {"op": "set_meta", "title"?, "summary"?, "keywords"?} (at most one per
+        edit, single HTML and composed alike, alone or with other operations)
+        sets the published version's title, summary or keywords. A field left
+        out keeps the newest version's value, never from_version's; an empty
+        summary or keywords clears it; an empty title is refused with
+        invalid_edit. It never changes access, data, mode or design, and sending a
+        title needs Editor access. The receipt's metadata_changed lists the
+        fields that changed. It does not apply to to="working_copy".
         """
         resolved = await _artifact_id(artifact_id)
         return await _artifact_call(

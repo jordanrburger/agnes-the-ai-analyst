@@ -39,6 +39,11 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
+    "account_email_change_and_merge": (
+        "gates the POST routes that change an account's email or merge two accounts; they need a super admin "
+        "when super admin mode is on, which the admin persona need not be, and a shared instance has no "
+        "account the sweep may rename or merge"
+    ),
     "unit_groups": (
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
@@ -202,6 +207,7 @@ SWEEP: dict[str, SweptFlag] = {
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
     "bge_m3_default": SweptFlag(("features", "bge_m3_default")),
+    "keboola_gpu_search": SweptFlag(("features", "keboola_gpu_search")),
     "artifact_search_index": SweptFlag(("features", "artifact_search_index"), inert_while_off=("better_search",)),
     "studio": SweptFlag(
         ("studio", "enabled"),
@@ -557,6 +563,18 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
     ),
     "brain_autopilot": SweptFlag(("features", "brain_autopilot"), inert_while_off=("corporate_memory_v2",)),
+    "brain_learned_page": SweptFlag(
+        ("features", "brain_learned_page"),
+        (StatusProbe("analyst_a", "/api/brain-pages/learned", (404,), (200,)),),
+        surface_needs_on=(
+            "corporate_memory_v2",
+            "artifacts",
+            "brain_pages",
+            "artifact_space_reader",
+            "artifact_viewer",
+            "artifact_knowledge_spaces",
+        ),
+    ),
     "memory_use_judge": SweptFlag(("corporate_memory_v2", "use_judge"), inert_while_off=("corporate_memory_v2",)),
     "memory_use_report": SweptFlag(("corporate_memory_v2", "use_report"), inert_while_off=("corporate_memory_v2",)),
     "memory_question_routing": SweptFlag(
@@ -608,6 +626,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_write_time_resolution": SweptFlag(("features", "graph_write_time_resolution")),
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
+    "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
@@ -619,6 +638,7 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_views": SweptFlag(("features", "chat_views")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
+    "agent_builder_retired": SweptFlag(("features", "agent_builder_retired")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
@@ -716,6 +736,7 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
     "artifact_offline_copies": SweptFlag(("features", "artifact_offline_copies")),
+    "artifact_prepared_numbers": SweptFlag(("features", "artifact_prepared_numbers")),
     "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),
     "artifact_guests": SweptFlag(("features", "artifact_guests")),
     "artifact_recently_opened": SweptFlag(

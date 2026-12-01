@@ -558,7 +558,11 @@ def _classify(statement: str) -> frozenset[str] | None:
         return None
     table, after = target
     rest = words[after:]
-    allowed: set[int] = set()
+    allowed: set[int] = {
+        at
+        for at, word in enumerate(rest)
+        if word == "UPDATE" and rest[at - 3 : at + 3] == ["FOR", "NO", "KEY", "UPDATE", "SKIP", "LOCKED"]
+    }
     if first == "INSERT" and "CONFLICT" in rest:
         conflict = rest.index("CONFLICT")
         for at in range(conflict + 1, len(rest) - 1):

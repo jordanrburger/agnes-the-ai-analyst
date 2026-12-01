@@ -62,6 +62,19 @@ HTTPS address. Without them, changes arrive only with the crawl schedule
 
 ## Choose what to connect
 
+Each scope has a document preparation profile. **Standard** keeps the existing
+converter. **Docling on CPU** adds offline OCR for pages that lack usable text.
+It uses the same text extraction for other PDF pages. The instance operator
+installs the isolated CPU OCR worker. Without it or a matching staged result,
+scanned pages that need OCR cause the file to report a conversion failure.
+Anonymized scopes still anonymize the prepared text before indexing.
+
+Changing between Standard and Docling causes the next scheduled crawl to revisit the
+connected scope. Later crawls prepare new or changed files. A previously
+saved GPU choice now uses the CPU worker. The instance operator can use
+separate GPU processing for the first batch and stage its results for that
+crawl. The crawl verifies the staged results against the current files.
+
 Connect the folders that hold finished documents people rely on: policies, a
 project library, a knowledge base, contract templates. Avoid connecting a
 whole site full of everyone's working files: drafts and old versions make
@@ -171,7 +184,8 @@ change travels, and what hides a document, is in
    crawls run in the server's extraction service; if a crawl never starts,
    ask whoever runs the server.
 2. **Connect.** On [Data sources](/admin/data-sources) choose **Add
-   source**, then **SharePoint** and **Continue**. Fill in **Tenant ID** and
+   source**, then **SharePoint** and **Continue**. If **Connection method**
+   appears, choose **Connect a SharePoint tenant**. Fill in **Tenant ID** and
    **Client (application) ID**, choose **Upload certificate** under
    **Credential** and paste or upload the certificate and its private key.
    **Server certificate** is listed only when the server's operator has
@@ -210,7 +224,11 @@ change travels, and what hides a document, is in
    on the source card only after that). Wait until every library is *ready*,
    then switch the setting. See [SharePoint document permissions](#sharepoint-document-permissions)
    and [SharePoint read model](#sharepoint-read-model) below.
-8. **Optional: facts for the knowledge graph.** **Extract facts from
+8. **Optional and deprecated: facts for the knowledge graph.** The ontology no
+   longer takes part in a crawl: documents are converted, chunked and embedded
+   without it, and the ontology helps search at question time instead (see
+   [How the ontology helps search](/documentation/ontology-search-map)). This
+   step stays only until that replaces it. **Extract facts from
    documents** in [Instance settings](/admin/server-config) (off by default,
    and it also needs the node graph turned on) reads every document with an
    AI model and records the entities it mentions. It is the one step that
@@ -401,6 +419,27 @@ with them. A collection that still holds a file someone uploaded by hand stays i
 the Library with just those files: under the *Collection* read model the groups
 you granted it to keep reading it, under the *Document* read model only admins do.
 A collection another SharePoint connection still uses is left as it is.
+
+## SharePoint documents pilot
+
+When **SharePoint with reader access** is enabled for your instance, open
+[Data sources](/admin/data-sources), choose **Add source**, then select **SharePoint**
+and continue. If **Connection method** appears, choose **Use an existing SharePoint folder**.
+Choose an existing SharePoint connection and one of its eligible folders.
+Enter the SharePoint site hostname and the Entra application client ID, then select a separate
+destination collection for the pilot. The ordinary SharePoint connection continues its own crawl.
+When the ordinary SharePoint crawler is disabled, you can still select eligible folders that
+were already confirmed on an existing connection.
+Pick a folder with supported documents within the instance's size limits. If a visible file cannot
+be verified or prepared, the refresh stops before making any files from that run available.
+
+Under **Reader access**, select the team member and enter their linked Entra object ID. Ask your
+identity administrator to provision the client secret and a delegated refresh token for that person
+with Microsoft Graph `Files.Read`, `User.Read` and `offline_access`. Enter those credentials in
+the reader form and run a refresh. Confirm that the member can read both the original and the
+destination collection. Each reader's search results follow the files SharePoint allowed that account
+to open during its most recent verification. The verification lasts five minutes, and a new refresh
+can temporarily suspend access while it checks the folder.
 
 ## SharePoint read model
 

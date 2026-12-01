@@ -69,6 +69,7 @@ function idleLimit(seconds: number): string | null {
 }
 
 const MESSAGES: Record<string, Message> = {
+  item_changed: 'This fact changed since the page loaded. Reload the page to see what it says now.',
   full_data_access_required:
     'This needs Full data access, which only a super admin grants. Ask one of them if your work needs it.',
   access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
@@ -243,6 +244,28 @@ const MESSAGES: Record<string, Message> = {
   data_app_files_unavailable: (info) => filesUnavailableMessage(info.reason),
   object_store_error: 'The file storage did not accept the request. Try again in a moment.',
   file_not_found: 'That file no longer exists. Reload the page to see the current files.',
+  draft_not_found: 'That draft no longer exists. Reload the page and try again.',
+  draft_changed:
+    'The types changed while the proposal ran, so your changes were kept and the proposal was not applied. Propose again if you still want it.',
+  draft_not_empty:
+    'The draft already has types. Reload the page, then confirm that you want them replaced.',
+  collection_not_found:
+    'That collection no longer exists, or you cannot open it. Reload the page to see what is current.',
+  invalid_yaml:
+    'That is not a readable ontology file. Check that it is valid YAML with names at the top level, then try again.',
+  translation_failed:
+    'The ontology could not be read. Check that every type has the expected fields, then try again.',
+  empty_draft: 'Add at least one entity type or relationship type first.',
+  invalid_document:
+    'That does not make a valid semantic model. Check the names and descriptions, then try again.',
+  no_readable_documents:
+    'None of these documents has readable text yet. Pick other documents, or wait until they are indexed.',
+  llm_not_configured:
+    'No language model is set up on this instance. Ask an admin to configure one in Server config, AI.',
+  llm_extraction_failed: 'The language model did not answer. Try again in a moment.',
+  empty_proposal:
+    'The model proposed no types from these documents. Pick other documents and try again.',
+  document_has_no_text: 'That document has no readable text yet. Pick another one.',
   file_locked: 'That file is being changed by someone else. Try again in a moment.',
   empty_file: 'That file is empty. Choose a file with content.',
   file_too_large: (info) => {

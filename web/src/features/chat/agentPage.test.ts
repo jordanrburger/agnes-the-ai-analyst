@@ -55,7 +55,7 @@ describe('agentPageMenu', () => {
     [
       'the owner of their personal agent',
       PERSONAL,
-      ['Agent settings', 'Edit agent', 'Save as template…', 'Duplicate', 'Delete…'],
+      ['Artifact watching', 'Edit agent', 'Save as template…', 'Duplicate', 'Delete…'],
     ],
   ])('offers %s the actions they may take', (_who, agent, expected) => {
     expect(labels(agent)).toEqual(expected)

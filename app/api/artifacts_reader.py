@@ -4613,6 +4613,7 @@ def _embed_code_context(
         "cms": int(binding.get("issued_ms") or 0),
         "cadm": str(binding.get("admin") or ""),
         "org": dict(binding["origin"]),
+        "pur": mode,
     }
     if mode == "embed":
         return ReaderContext(
@@ -6025,6 +6026,11 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
     manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
+    from src.artifacts import prepared_numbers
+
+    prepared = None if hold or ctx.user is None else prepared_numbers.manifest_flag(ctx.artifact, ctx.claims, ctx.user)
+    if prepared is not None:
+        manifest["prepared"] = prepared
     return _data_json(manifest)
 
 
@@ -6385,6 +6391,9 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
                     status_code=202,
                 )
         answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
+        from src.artifacts import prepared_numbers
+
+        prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
 
@@ -6445,6 +6454,139 @@ def data_refresh_progress(
     if (ctx.artifact.get("data_mode") or "none") != "viewer":
         raise ArtifactError("refresh_run_unknown", 404, "no such refresh for this page")
     return _data_body(_viewer_progress_answer(request, ctx, live, run_id, after))
+
+
+def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:
+    from src.artifacts import prepared_numbers
+
+    prepared_numbers.require_enabled()
+    if (ctx.artifact.get("data_mode") or "none") != "viewer":
+        raise ArtifactError("not_per_reader", 409, "only a report where each reader sees their own data has this")
+    prepared_numbers.require_reader_presence(ctx.claims, ctx.user, request)
+    live.require_person_session(ctx.artifact, ctx.user, request)
+
+
+@router.get("/p/{share_id}/prepared", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_read(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """The reader's own prepared numbers of this report, for their browser only.
+
+    Answers only the reader's own signed-in browser session (a data token
+    minted under their reader-host cookie, not a personal access token, an
+    agent, a chat session, a view-as or a public link), and only after every
+    check a kept result takes: access, the version's security check, the
+    author's approval, certification, table and tool permissions and the
+    binding. ``{prepared_at, expires_at, snapshots, refused}``, or
+    ``{prepared_at: null}`` when nothing valid is kept.
+    """
+    from src.artifacts import prepared_numbers
+
+    _prepared_gate(request, ctx, live)
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    taken = prepared_numbers.take(live, ctx.artifact, ctx.user)
+    if taken is None:
+        return _data_json({"prepared_at": None, "expires_at": None, "snapshots": {}, "refused": {}})
+    snapshots: dict[str, Any] = {}
+    refused: dict[str, Any] = {}
+    for name, entry in (taken.get("results") or {}).items():
+        snapshot = _served_snapshot(ctx, name, entry if isinstance(entry, dict) else None)
+        capped = row_cap.refused_snapshot(snapshot) if snapshot is not None else None
+        if snapshot is None or capped is not None or not isinstance(snapshot.get("rows"), list):
+            refused[name] = _refusal(capped or _no_snapshot(ctx))
+        else:
+            snapshots[name] = snapshot
+    return _data_json(
+        {
+            "prepared_at": taken["prepared_at"],
+            "expires_at": taken["expires_at"],
+            "snapshots": snapshots,
+            "refused": refused,
+        }
+    )
+
+
+@router.get("/p/{share_id}/prepared/state", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_state(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """Whether this reader keeps their numbers of this report ready. Never a number."""
+    from src.artifacts import prepared_numbers
+
+    prepared_numbers.require_enabled()
+    if prepared_numbers.reader_presence_refusal(ctx.claims, ctx.user, request) is not None:
+        return _data_json({"available": False, "reason": "reader_only", "consent": False, "state": None})
+    consent_url = f"/p/{quote(ctx.artifact['share_id'], safe='')}/prepared/consent"
+    return _data_json(prepared_numbers.reader_host_state(live, ctx.artifact, ctx.user, consent_url))
+
+
+def _prepared_consent_response(
+    request: Request, ctx: ReaderContext, *, state: dict, done: bool = False, error: str | None = None
+) -> Response:
+    token = "" if done else mint_csrf(request)
+    response = HTMLResponse(
+        pages.prepared_numbers_consent_page(ctx.share_id, csrf_token=token, state=state, done=done, error=error)
+    )
+    if token:
+        set_csrf_cookie(response, request, token)
+    apply_chrome_headers(response)
+    response.headers["content-security-policy"] = GATE_CSP
+    response.headers["cross-origin-opener-policy"] = "same-origin"
+    response.headers["cache-control"] = "private, no-store"
+    _allow_own_form_origin(response)
+    return response
+
+
+def _prepared_consent_reader(ctx: ReaderContext) -> tuple[dict, dict]:
+    from src.artifacts import prepared_numbers
+    from src.repositories import users_repo
+
+    prepared_numbers.require_enabled()
+    if (ctx.artifact.get("data_mode") or "none") != "viewer" or not prepared_numbers.may_consent_on_reader_host(ctx):
+        raise NotFound("no such page")
+    user = users_repo().get_by_id(str(ctx.actor["id"])) if ctx.actor else None
+    if user is None or not prepared_numbers.granted_reader(user, ctx.artifact):
+        raise NotFound("no such page")
+    from src.artifacts.code_review import reader_view
+
+    return reader_view(ctx.artifact), user
+
+
+@router.get("/p/{share_id}/prepared/consent", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_consent(request: Request, ctx: ReaderContext = _READ, live=_LIVE) -> Response:
+    """The trusted page where a reader switches Keep my numbers ready on or off.
+
+    Rendered by the server outside the author's sandbox under the reader-host
+    session; a GET changes nothing.
+    """
+    from src.artifacts import prepared_numbers
+
+    artifact, user = _prepared_consent_reader(ctx)
+    return _prepared_consent_response(request, ctx, state=prepared_numbers.state_of(live, artifact, str(user["id"])))
+
+
+@router.post("/p/{share_id}/prepared/consent", dependencies=[Depends(_require_host_scope)])
+def prepared_numbers_consent_choose(
+    request: Request, csrf_token: str = Form(""), choice: str = Form(""), ctx: ReaderContext = _READ, live=_LIVE
+) -> Response:
+    """Store the reader's choice from the trusted page, with the page's CSRF token."""
+    from src.artifacts import prepared_numbers
+
+    artifact, user = _prepared_consent_reader(ctx)
+    if not csrf_ok(request, csrf_token):
+        return reader_error_response(request, 403, "This form expired. Open it again.")
+    if choice not in ("on", "off"):
+        return reader_error_response(request, 422, "Choose Keep my numbers ready or Stop.")
+    error = None
+    if choice == "on":
+        try:
+            prepared_numbers.give_consent(live, artifact, user, surface="consent_page")
+        except ArtifactError as exc:
+            error = exc.message
+    else:
+        prepared_numbers.withdraw(artifact, str(user["id"]), surface="consent_page")
+    state = prepared_numbers.state_of(live, artifact, str(user["id"]))
+    return _prepared_consent_response(request, ctx, state=state, done=error is None, error=error)
 
 
 @read_once_per_request

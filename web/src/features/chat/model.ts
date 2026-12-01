@@ -191,6 +191,7 @@ export type TranscriptItem =
   | { kind: 'message'; message: ChatMessage }
   | { kind: 'notice'; notice: ChatNotice }
   | { kind: 'cleared'; cleared: ContextCleared }
+  | { kind: 'continued'; continued: ContinuedFrom }
   | AdminChangeDoneItem
 
 export interface AdminChangeDoneItem {
@@ -200,6 +201,14 @@ export interface AdminChangeDoneItem {
   status: number | null
   failed: boolean
   turnId?: string
+}
+
+export interface ContinuedFrom {
+  id: string
+  sourceSessionId: string
+  sourceMessageId: string
+  sourceTitle: string
+  at: string
 }
 
 export interface ContextCleared {

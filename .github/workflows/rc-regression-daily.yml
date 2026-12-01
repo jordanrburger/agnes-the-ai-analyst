@@ -1,0 +1,208 @@
+name: Daily regression dispatch
+
+on:
+  workflow_run:
+    workflows: ["Promote :daily"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc-regression-daily
+  cancel-in-progress: false
+
+env:
+  RC_DAILY_WAIT_ATTEMPTS: "12"
+  RC_DAILY_WAIT_DELAY_S: "300"
+  RC_VERSION_TIMEOUT_S: "20"
+  RC_REGRESSION_WORKFLOW: rc-regression.yml
+  RC_RECENT_RUNS: "50"
+  RC_PROMOTION_WORKFLOW: promote-daily.yml
+  RC_PROMOTION_ARTIFACT: daily-promotion
+
+jobs:
+  dispatch:
+    name: Dispatch the daily regression
+    if: >-
+      github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.path == '.github/workflows/promote-daily.yml'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.head_branch == github.event.repository.default_branch
+        && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Respect the release hold
+        id: hold
+        env:
+          RC_DAILY_HOLD: ${{ vars.RC_DAILY_HOLD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RC_DAILY_HOLD}" ]; then
+            echo "::error::the repository variable RC_DAILY_HOLD is not set; set it to none, or to the UTC time a release hold ends (YYYY-MM-DDTHH:MM:SSZ)"
+            exit 1
+          fi
+          if [ "${RC_DAILY_HOLD}" = "none" ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [[ ! "${RC_DAILY_HOLD}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ! until="$(date -u -d "${RC_DAILY_HOLD}" +%s)"; then
+            echo "::error::RC_DAILY_HOLD is '${RC_DAILY_HOLD}', neither none nor a UTC time YYYY-MM-DDTHH:MM:SSZ"
+            exit 1
+          fi
+          if [ "$(date -u +%s)" -lt "${until}" ]; then
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "Skipped: a release holds the daily regression until ${RC_DAILY_HOLD} (RC_DAILY_HOLD)" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+            echo "The release hold ended at ${RC_DAILY_HOLD}; running" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Check out the workflow's scripts
+        if: steps.hold.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the build the promotion put on :daily
+        id: build
+        if: steps.hold.outputs.run == 'true'
+        env:
+          PROMOTION_RUN_ID: ${{ github.event.workflow_run.id }}
+          PROMOTION_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          run_id="${PROMOTION_RUN_ID}"
+          attempt="${PROMOTION_RUN_ATTEMPT}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            run_id="$(gh run list --workflow "${RC_PROMOTION_WORKFLOW}" --branch "${DEFAULT_BRANCH}" --status success --limit 1 \
+              --json databaseId,attempt,event,headBranch,status,conclusion \
+              | jq -r --arg branch "${DEFAULT_BRANCH}" \
+                '[.[] | select(.headBranch == $branch and .status == "completed" and .conclusion == "success" and (.event == "schedule" or .event == "workflow_dispatch")) | "\(.databaseId) \(.attempt)"][0] // ""')"
+            attempt="${run_id#* }"
+            run_id="${run_id%% *}"
+          fi
+          if [ -z "${run_id}" ]; then
+            echo "::error::no successful ${RC_PROMOTION_WORKFLOW} run on ${DEFAULT_BRANCH} from a schedule or a manual dispatch; run Promote :daily first"
+            exit 1
+          fi
+          if [[ ! "${attempt}" =~ ^[0-9]+$ ]]; then
+            echo "::error::run ${run_id} of ${RC_PROMOTION_WORKFLOW} names no attempt number"
+            exit 1
+          fi
+          if ! gh run download "${run_id}" --name "${RC_PROMOTION_ARTIFACT}-${attempt}" --dir promotion; then
+            echo "::error::attempt ${attempt} of run ${run_id} of ${RC_PROMOTION_WORKFLOW} holds no ${RC_PROMOTION_ARTIFACT}-${attempt} artifact (expired or never written); run Promote :daily again"
+            exit 1
+          fi
+          tag="$(jq -er .tag promotion/daily-promotion.json)"
+          digest="$(jq -er .digest promotion/daily-promotion.json)"
+          commit="$(jq -er .commit promotion/daily-promotion.json)"
+          python3 scripts/rc/candidate_inputs.py --candidate-tag "${tag}" --candidate-digest "${digest}" \
+            --candidate-commit "${commit}"
+          {
+            echo "tag=${tag}"
+            echo "digest=${digest}"
+            echo "commit=${commit}"
+          } >> "${GITHUB_OUTPUT}"
+          echo ":daily is ${tag} (${digest}, commit ${commit}), promoted in run ${run_id}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Skip a build the daily regression already ran on
+        id: fresh
+        if: steps.hold.outputs.run == 'true'
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          last="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --event workflow_dispatch --branch "${GITHUB_REF_NAME}" --status success \
+            --limit "${RC_RECENT_RUNS}" --json databaseId,displayTitle \
+            --jq '[.[] | select(.displayTitle | endswith(" on daily")) | "\(.databaseId) \(.displayTitle)"][0] // ""')"
+          last_id="${last%% *}"
+          last_tag="$(sed -n 's/^Release regression \(.*\) on daily$/\1/p' <<< "${last#* }")"
+          verdict=""
+          if [ -n "${last_id}" ] && [ "${last_tag}" = "${TAG}" ] \
+            && gh run download "${last_id}" --name rc-regression-semaphore --dir last-semaphore; then
+            verdict="$(jq -r '.verdict // ""' last-semaphore/result.json 2>/dev/null)" || verdict=""
+          fi
+          if [ "${last_tag}" = "${TAG}" ] && [[ "${verdict}" =~ ^(GREEN|AMBER|RED)$ ]]; then
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "Skipped: the last daily regression already reached a ${verdict} verdict on ${TAG}; nothing new reached :daily" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Leave the shared instances to a regression already queued or running
+        id: idle_before
+        if: steps.fresh.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          busy=0
+          for status in requested waiting pending queued in_progress; do
+            count="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --status "${status}" --json databaseId --jq length)"
+            busy=$((busy + count))
+          done
+          if [ "${busy}" -gt 0 ]; then
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "Skipped: ${busy} ${RC_REGRESSION_WORKFLOW} run(s) are queued or running; they share qa-baseline, and a queued daily run would replace a queued release run" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Wait for the daily instance to run the build
+        if: steps.fresh.outputs.run == 'true' && steps.idle_before.outputs.run == 'true'
+        env:
+          RC_DAILY_URL: ${{ vars.RC_DAILY_URL }}
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 scripts/rc/require_config.py --https-var RC_DAILY_URL --purpose "the daily regression"
+          mkdir -p rc-out
+          for attempt in $(seq 1 "${RC_DAILY_WAIT_ATTEMPTS}"); do
+            if python3 scripts/rc/instance_version.py --url "${RC_DAILY_URL}" --out rc-out/version-daily.json \
+              --expect-build-tag "${TAG}" --attempts 1 --delay-s 0 --timeout-s "${RC_VERSION_TIMEOUT_S}"; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt "${RC_DAILY_WAIT_ATTEMPTS}" ]; then
+              sleep "${RC_DAILY_WAIT_DELAY_S}"
+            fi
+          done
+          echo "::error::the daily instance did not reach ${TAG} after ${RC_DAILY_WAIT_ATTEMPTS} checks ${RC_DAILY_WAIT_DELAY_S}s apart"
+          exit 1
+
+      - name: Check the shared instances again right before the dispatch
+        id: idle
+        if: steps.fresh.outputs.run == 'true' && steps.idle_before.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          busy=0
+          for status in requested waiting pending queued in_progress; do
+            count="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --status "${status}" --json databaseId --jq length)"
+            busy=$((busy + count))
+          done
+          if [ "${busy}" -gt 0 ]; then
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "Skipped: ${busy} ${RC_REGRESSION_WORKFLOW} run(s) are queued or running; they share qa-baseline, and a queued daily run would replace a queued release run" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Dispatch the regression on the daily build
+        if: steps.fresh.outputs.run == 'true' && steps.idle_before.outputs.run == 'true' && steps.idle.outputs.run == 'true'
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          COMMIT: ${{ steps.build.outputs.commit }}
+        run: |
+          set -euo pipefail
+          gh workflow run "${RC_REGRESSION_WORKFLOW}" --ref "${GITHUB_REF_NAME}" -f candidate_tag="${TAG}" -f candidate_digest="${DIGEST}" -f candidate_commit="${COMMIT}" -f target=daily
+          echo "Dispatched ${RC_REGRESSION_WORKFLOW} on ${TAG} with target daily" >> "${GITHUB_STEP_SUMMARY}"

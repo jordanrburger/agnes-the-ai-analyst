@@ -151,6 +151,8 @@ def cached_collection_facts_summary(
 ) -> dict:
     from src.rbac import _credential_surface
 
+    if not scope.results_cacheable:
+        return facts_repo_.collection_graph_summary(scope, corpus_id, limit=limit, offset=offset)
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
     key: tuple = (corpus_id, user.get("id") or "", _credential_surface(user), offset, version)
     if scope.sp_enforced or scope.source_anchors_exist:

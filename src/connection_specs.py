@@ -8,8 +8,18 @@ see a denormalized config (e.g. a trailing-slash stack URL).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Tuple
+from uuid import UUID
+
+from src.ingest.document_source_config import ConfluenceConfig, DOCUMENT_SOURCE_CONFIGS
+
+DOCUMENT_SYNC_DEFAULT_SCHEDULE = "every 6h"
+GOOGLE_DRIVE_DEFAULT_SCHEDULE = DOCUMENT_SYNC_DEFAULT_SCHEDULE
+DOCUMENT_SYNC_MIN_INTERVAL_MINUTES = 15
+GOOGLE_DRIVE_CONFIG_KEYS = frozenset({"folder_id", "collection_id", "recursive", "schedule", "folder_name"})
+_DRIVE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
 @dataclass(frozen=True)
@@ -177,7 +187,93 @@ def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "backfill_days": backfill_days, "refresh_days": refresh_days}
 
 
+def _document_sync_schedule(value: Any) -> str:
+    from src.scheduler import is_valid_schedule, shortest_gap_minutes
+
+    schedule = str(value or "").strip()
+    if schedule and schedule.lower() != "manual":
+        gap = shortest_gap_minutes(schedule)
+        too_frequent = gap is not None and gap < DOCUMENT_SYNC_MIN_INTERVAL_MINUTES
+        if not is_valid_schedule(schedule) or schedule.lower() == "on_change" or too_frequent:
+            raise ValueError(
+                "config.schedule must be 'manual' or a schedule like 'every 6h', 'daily 03:00' or a cron line, "
+                f"at least {DOCUMENT_SYNC_MIN_INTERVAL_MINUTES} minutes apart"
+            )
+    return schedule
+
+
+def _validate_google_drive(config: Dict[str, Any]) -> Dict[str, Any]:
+    unknown = sorted(set(config) - GOOGLE_DRIVE_CONFIG_KEYS - {"sync"})
+    if unknown:
+        raise ValueError(f"google_drive connection does not accept config.{', config.'.join(unknown)}")
+    folder_id = str(config.get("folder_id") or "").strip()
+    if not folder_id:
+        raise ValueError("google_drive connection requires config.folder_id")
+    if not _DRIVE_ID.fullmatch(folder_id):
+        raise ValueError("config.folder_id may hold only letters, digits, '-' and '_' (the id from the folder's URL)")
+    collection_id = str(config.get("collection_id") or "").strip()
+    if not collection_id:
+        raise ValueError("google_drive connection requires config.collection_id")
+    recursive = config.get("recursive", False)
+    if not isinstance(recursive, bool):
+        raise ValueError("config.recursive must be true or false")
+    out: Dict[str, Any] = {"folder_id": folder_id, "collection_id": collection_id, "recursive": recursive}
+    folder_name = str(config.get("folder_name") or "").strip()
+    if folder_name:
+        out["folder_name"] = folder_name[:200]
+    schedule = _document_sync_schedule(config.get("schedule"))
+    if schedule:
+        out["schedule"] = schedule
+    return out
+
+
+_CONFLUENCE_SERVICE_REQUIRED = ("site_url", "cloud_id", "space_id", "service_account_email", "collection_id")
+
+
+def _validate_confluence_service(config: Dict[str, Any]) -> Dict[str, Any]:
+    if set(config) - {*_CONFLUENCE_SERVICE_REQUIRED, "schedule"}:
+        raise ValueError("unexpected Confluence service connection configuration field")
+    area = ConfluenceConfig.validate_config(
+        {
+            "site_url": config.get("site_url"),
+            "space_ids": [config.get("space_id")],
+            "collection_id": config.get("collection_id"),
+        }
+    )
+    try:
+        cloud_id = str(UUID(str(config.get("cloud_id") or "").strip()))
+    except ValueError:
+        raise ValueError("config.cloud_id must be the Atlassian Cloud ID UUID") from None
+    email = str(config.get("service_account_email") or "").strip()
+    if len(email) > 254 or not re.fullmatch(r"[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+", email):
+        raise ValueError("config.service_account_email must be an email address")
+    return {
+        "site_url": area["site_url"],
+        "cloud_id": cloud_id,
+        "space_id": area["space_ids"][0],
+        "service_account_email": email,
+        "collection_id": area["collection_id"],
+        "schedule": _document_sync_schedule(config.get("schedule")) or DOCUMENT_SYNC_DEFAULT_SCHEDULE,
+    }
+
+
 _SPECS: Dict[str, ConnectionSpec] = {
+    **{
+        name: ConnectionSpec(
+            name,
+            config_class.validate_config,
+            required=tuple(key for key, field_info in config_class.model_fields.items() if field_info.is_required()),
+            optional=tuple(
+                key for key, field_info in config_class.model_fields.items() if not field_info.is_required()
+            ),
+            hints={"root_id": "Set root_id or drive_id to select the sync scope"}
+            if name == "google_drive_documents"
+            else {},
+            secret_help="Provision each reader's delegated credential in the document source vault.",
+            uses_connection_secret=False,
+        )
+        for name, config_class in DOCUMENT_SOURCE_CONFIGS.items()
+    },
     "keboola": ConnectionSpec(
         "keboola",
         _validate_keboola,
@@ -230,6 +326,35 @@ _SPECS: Dict[str, ConnectionSpec] = {
         secret_help="agnes admin connection secret <id> --from-file cert.pem  "
         "(the certificate AND its private key in one PEM), or the Entra client secret "
         "for auth_method=client_secret",
+    ),
+    "google_drive": ConnectionSpec(
+        "google_drive",
+        _validate_google_drive,
+        required=("folder_id", "collection_id"),
+        optional=("recursive", "schedule", "folder_name"),
+        hints={
+            "folder_id": "the id in the folder's Drive URL; its Google Docs are synced as text",
+            "collection_id": "the Collection that receives the documents",
+            "recursive": "also read sub-folders, defaults to false",
+            "schedule": "'manual' or e.g. 'every 6h' (the default), at least 15 minutes apart",
+        },
+        secret_help="agnes admin connection secret <id> --from-file key.json  (a service account's JSON key; "
+        "share the folder with its client_email)",
+    ),
+    "confluence_service": ConnectionSpec(
+        "confluence_service",
+        _validate_confluence_service,
+        required=_CONFLUENCE_SERVICE_REQUIRED,
+        optional=("schedule",),
+        hints={
+            "site_url": "the Confluence Cloud site URL, without /wiki",
+            "cloud_id": "the Atlassian Cloud ID of the site",
+            "space_id": "the numeric ID of one Confluence space",
+            "service_account_email": "the email address of the Atlassian service account",
+            "collection_id": "the dedicated empty Collection that receives the documents",
+            "schedule": "'manual' or e.g. 'every 6h' (the default), at least 15 minutes apart",
+        },
+        secret_help="agnes admin connection secret <id>  (the Atlassian service account's scoped API token)",
     ),
     "claude_enterprise": ConnectionSpec(
         "claude_enterprise",
@@ -295,7 +420,7 @@ _SECRET_VALUE_FIELDS: frozenset[str] = frozenset(
 )
 
 
-def reject_secret_values(config: Dict[str, Any]) -> None:
+def reject_secret_values(config: Dict[str, Any], *, per_reader: bool = False) -> None:
     """Raise ``ValueError`` if ``config`` carries a credential VALUE.
 
     Applies to every source type, before that type's own validator, because
@@ -306,6 +431,8 @@ def reject_secret_values(config: Dict[str, Any]) -> None:
     """
     offenders = sorted(k for k in config if k.lower() in _SECRET_VALUE_FIELDS)
     if offenders:
+        if per_reader:
+            raise ValueError("config must not contain credential values; provision delegated credentials per reader")
         raise ValueError(
             f"config must not contain credential values ({', '.join(offenders)}) — "
             "config is stored in the clear and travels on argv; store the credential with "
@@ -315,7 +442,7 @@ def reject_secret_values(config: Dict[str, Any]) -> None:
 
 def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
     spec = connection_spec(source_type)
-    reject_secret_values(config)
+    reject_secret_values(config, per_reader=source_type in DOCUMENT_SOURCE_CONFIGS)
     validated = spec.validate(config)
     _reject_pinned_endpoint_override(source_type, validated)
     return validated
