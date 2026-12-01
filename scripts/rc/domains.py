@@ -104,7 +104,10 @@ def normalize(test_id: str) -> str:
     path, rest = _split(test_id.strip())
     path = path.replace("\\", "/").removeprefix("./")
     marker = "/" + SUITE_PREFIX
-    if _is_absolute(path) and marker in path:
+    checkout = REPO_ROOT.as_posix().rstrip("/") + "/"
+    if path.startswith(checkout):
+        path = path.removeprefix(checkout)
+    elif _is_absolute(path) and marker in path:
         path = SUITE_PREFIX + path.rsplit(marker, 1)[1]
     if not path.startswith(SUITE_PREFIX):
         path = SUITE_PREFIX + path
@@ -136,8 +139,8 @@ def _prefix_problem(prefix: str) -> str | None:
 
 def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
     try:
-        raw = yaml.load(path.read_text(), Loader=_UniqueKeyLoader)
-    except (OSError, yaml.YAMLError) as exc:
+        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
         raise DomainError(f"cannot read {path}: {type(exc).__name__}") from exc
     except DomainError as exc:
         raise DomainError(f"{path.name}: {exc}") from exc
