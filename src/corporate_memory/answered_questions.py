@@ -71,7 +71,7 @@ def resembles(question: str, fact: str) -> bool:
     return bool(asked) and shared >= MIN_SHARED_WORDS and shared / len(asked) >= MIN_SHARE
 
 
-def candidates(fact_text: str, questions: Sequence[Any]) -> list[Any]:
+def candidates(fact_text: str, questions: Sequence[Any], near: Sequence[str] = ()) -> list[Any]:
     scored = []
     for group in questions:
         wordings = [group.subject, *(w.subject for w in getattr(group, "wordings", []) or [])]
@@ -79,7 +79,16 @@ def candidates(fact_text: str, questions: Sequence[Any]) -> list[Any]:
             asked = _words(group.subject)
             scored.append((len(asked & _words(fact_text)), group))
     scored.sort(key=lambda pair: (-pair[0], str(pair[1].question_id)))
-    return [group for _, group in scored[:MAX_QUESTIONS_PER_FACT]]
+    chosen = [group for _, group in scored[:MAX_QUESTIONS_PER_FACT]]
+    by_id = {str(group.question_id): group for group in questions}
+    chosen += [by_id[q] for q in near if q in by_id and by_id[q] not in chosen]
+    return chosen
+
+
+def _near_questions(fact_text: str, questions: Sequence[Any]) -> list[str]:
+    from src.corporate_memory.item_vectors import QUESTION_KIND, nearest
+
+    return nearest(QUESTION_KIND, fact_text, [str(q.question_id) for q in questions], limit=MAX_QUESTIONS_PER_FACT)
 
 
 def build_prompt(question: str, facts: Sequence[tuple[str, str]]) -> str:
@@ -183,7 +192,8 @@ def check_fact(
     if item.get("status") not in (None, "active") or str(item.get("scope") or "all") != "all":
         return []
     found: list[Answered] = []
-    for question in candidates(_fact_text(item), questions):
+    text = _fact_text(item)
+    for question in candidates(text, questions, _near_questions(text, questions)):
         others = [c for c in nearest(question.subject) if c.id != item["id"]][:MAX_OTHER_FACTS]
         facts = [(str(item["id"]), _fact_text(item)), *((str(c.id), c.text) for c in others)]
         verdict = ask(extractor, question, facts)

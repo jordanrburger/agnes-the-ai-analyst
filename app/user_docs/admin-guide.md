@@ -1831,7 +1831,10 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. When your organization has turned on **Route open
+  merged until you choose to. Look-alikes include questions and source gaps
+  that mean the same thing in other words, not only ones that share words. The
+  same meaning match also helps {{ brand }} find open questions a stored fact
+  answers. When your organization has turned on **Route open
   questions and source gaps to domain owners**, a question with no domain shows a
   **Suggested** domain, taken from the source gaps found in the same
   conversations or from the domain whose description and knowledge match its

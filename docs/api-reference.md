@@ -12891,7 +12891,9 @@ are alike when they share at least two content words and those make up at
 least 60% of the shorter one's content words, after common question words are
 dropped and simple plural and tense endings stripped, and a wording with a
 negation (not, no, never, without) is never alike one without. A row names
-only questions alike one of its own wordings, at most six, closest first. Nothing is merged until an admin merges it; empty
+only questions alike one of its own wordings, at most six, closest first,
+then open groups close in meaning (their stored bge-m3 embeddings, built in or
+through the embedding endpoint, at cosine 0.75 or more, same negation rule) to fill the six. Nothing is merged until an admin merges it; empty
 otherwise. History carries across signals prompt versions: each conversation
 counts with the signals of the newest prompt version that captured it, and
 `versions` maps a prompt version to the signals it contributes. `topics` lists
@@ -13001,7 +13003,8 @@ rather than asks, such as "no definition exists for …"; those are left out of
 the open count and the curated list) and `linked_gaps` (`{gap_id, title}` of
 the open source gaps asked in the same conversations or worded alike).
 `suggested_merges` then names every other open group in the same cluster of
-alike wordings, most people first. A suggested domain is shown to admins only:
+alike wordings, most people first, followed by the open groups close in
+meaning. A suggested domain is shown to admins only:
 `GET /api/memory/curated-questions` lists a group only once an admin set or
 confirmed its domain, or, while question asks are on (`memory_question_routing`),
 once its suggested domain clears the confidence bar (`domain_confident`: it
@@ -13071,7 +13074,9 @@ dismissed}}`. `domain` is `{domain_id, name}`, set by the improvement run or
 an admin, or suggested from the wording when neither set one
 (`domain_suggested`). `linked_questions` lists `{question_id, subject}` of the
 open knowledge questions the gap would answer, and on an open gap
-`suggested_merges` lists `{gap_id, title}` of the other open gaps worded alike.
+`suggested_merges` lists `{gap_id, title}` of the other open gaps worded alike,
+then of those close in meaning (stored bge-m3 embeddings at cosine 0.75 or
+more, at most six).
 `PUT /api/memory/source-gaps/{gap_id}/domain` (`{"domain_id"}`, `null` clears
 it) sets an open gap's domain and returns the gap (`422 unknown_domain`, `404
 gap_not_found`, `409 gap_not_open`). `POST /api/memory/source-gaps/merge`

@@ -14,6 +14,7 @@ from src.corporate_memory.curator_routing import (
     gap_wordings,
     strict_gap_merges_on,
 )
+from src.corporate_memory.item_vectors import GAP_KIND, neighbours
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
@@ -32,6 +33,7 @@ GAP_STATUSES: dict[str, tuple[str, ...]] = {
 }
 PROMOTED = "promoted"
 PERSON_SET_KEY = "domain_set_by_person"
+SUGGESTED_NEIGHBOURS = 6
 
 
 class SourceGapError(Exception):
@@ -99,18 +101,36 @@ def _status_of(row: dict[str, Any]) -> GapStatus:
     return "dismissed"
 
 
-def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> list[RoutedGap]:
+def _rows(statuses: tuple[str, ...]) -> list[dict[str, Any]]:
     from src.repositories import improvement_proposals_repo
 
     repo = improvement_proposals_repo()
     reader = MemoryReader.organisation()
-    rows = [
+    return [
         row
         for view in statuses
         for status in GAP_STATUSES[view]
         for row in repo.list(target_kind=TARGET_KIND_SOURCE_GAP, status=status, limit=None, reader=reader)
         if _status_of(row) == view
     ]
+
+
+def _text(row: dict[str, Any]) -> str:
+    payload = row.get("payload") or {}
+    title = str(payload.get("title") or row.get("subject") or "")
+    return f"{title}. {payload.get('statement') or ''}".strip()
+
+
+def open_gap_texts() -> dict[str, str]:
+    return {str(row["id"]): _text(row) for row in _rows(("open",))}
+
+
+def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> list[RoutedGap]:
+    from src.repositories import improvement_proposals_repo
+
+    repo = improvement_proposals_repo()
+    reader = MemoryReader.organisation()
+    rows = _rows(statuses)
     ids = [str(row["id"]) for row in rows]
     summary = repo.evidence_summary(ids, reader=reader)
     threads = repo.evidence_threads(ids, reader=reader)
@@ -170,8 +190,11 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
         titles = {gap.gap_id: gap.title for gap in gaps}
         peers = cluster_peers({gap.gap_id: gap.ref().wordings for gap in gaps}, complete=strict_gap_merges_on())
         named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
+        near = neighbours(GAP_KIND, list(titles), limit=SUGGESTED_NEIGHBOURS)
         for gap in gaps:
-            gap.suggested_merges = [(other, titles[other]) for other in peers.get(gap.gap_id, [])]
+            words = peers.get(gap.gap_id, [])
+            alike = [*words, *(other for other in near.get(gap.gap_id, []) if other not in words)]
+            gap.suggested_merges = [(other, titles[other]) for other in alike]
             if gap.domain_id is None:
                 found = domain_from_neighbours([[named[o]] for o in peers.get(gap.gap_id, []) if o in named])
                 if found is not None:
