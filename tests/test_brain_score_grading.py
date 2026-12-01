@@ -91,6 +91,12 @@ def test_number_outcomes():
     refused = grade("I cannot find that data.")
     assert (refused.grade, refused.detail["refusal_kind"]) == ("wrong", "missing_data")
     assert grade("Do you mean store revenue or region revenue?").grade == "asked_back"
+    team = _checks(values=[ExpectedValue("headcount", Decimal("12"), None, None, Decimal("0"))])
+    for text in ("The team has 13 people. Do you want the list by role?", "The team has 13 people."):
+        counted = grade_answer(text, team, "", judge=_Judge())
+        assert (counted.grade, counted.detail["values"][0]["status"]) == ("wrong", "mismatch")
+    unlabelled = _Judge(JudgeVerdict(True, [("The answer states revenue as 1250400.", True)], ""))
+    assert (grade_answer("It was 1 250 400 CZK.", checks, "", judge=unlabelled).grade, unlabelled.calls) == ("right", 1)
 
 
 def test_refusals_and_leaks():
@@ -392,3 +398,6 @@ def test_review_text_hides_spelled_out_figures():
         "Bonus je [figure] procent, tedy [figure] Kč."
     )
     assert _figures_out("It was 27 thousand CZK in a data set.", []) == "It was [figure] CZK in a data set."
+    assert _figures_out("No one in finance sees one percent or one hundred.", []) == (
+        "No one in finance sees [figure] percent or [figure]."
+    )

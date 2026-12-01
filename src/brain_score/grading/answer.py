@@ -326,7 +326,7 @@ def _other_period(token: _PeriodToken | None, period: str | None) -> bool:
     return month is not None and token.month is not None and token.month != month
 
 
-def _value_status(v: ExpectedValue, reading: _Reading) -> tuple[str, Amount | None]:
+def _value_status(v: ExpectedValue, reading: _Reading, lone: bool) -> tuple[str, Amount | None]:
     usable = [a for a in reading.amounts if _compatible(a, v.unit)]
     bound = [a for a, label in zip(reading.amounts, reading.labels) if label == v.label and _compatible(a, v.unit)]
     if bound:
@@ -339,6 +339,8 @@ def _value_status(v: ExpectedValue, reading: _Reading) -> tuple[str, Amount | No
     for a in usable:
         if rounded_match(a, v.value):
             return "rounded", a
+    if lone and usable:
+        return "mismatch", usable[0]
     return "absent", None
 
 
@@ -453,8 +455,9 @@ class _Grading:
         self.text = self.reading.text
         self.rows: list[dict[str, Any]] = []
         self.unbound: list[ExpectedValue] = []
+        lone = checks.kind == "number" and len(checks.values) == 1
         for v in checks.values:
-            status, amount = _value_status(v, self.reading)
+            status, amount = _value_status(v, self.reading, lone)
             if status == "unbound":
                 self.unbound.append(v)
             self.rows.append(

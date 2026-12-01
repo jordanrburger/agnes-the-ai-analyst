@@ -41,13 +41,22 @@ _NUMBER_WORDS = sorted(
 _NUMBER_WORD = "(?:" + "|".join(re.escape(w) for w in _NUMBER_WORDS) + ")"
 _JOIN = r"(?:[\s-]+(?:(?:and|a)[\s-]+)?)"
 _SPELLED = re.compile(rf"(?<!\w){_NUMBER_WORD}(?:{_JOIN}(?:{_NUMBER_WORD}|set(?!\w)))*(?!\w)", re.IGNORECASE)
+_PRONOUNS = frozenset({"one", "jeden", "jedna", "jedno"})
+_PERCENT_AFTER = re.compile(r"\s*(?:%|per\s?cent|procent)", re.IGNORECASE)
 _RUN = re.compile(rf"{re.escape(FIGURE)}(?:[\s-]+{re.escape(FIGURE)})+")
+
+
+def _spelled(match: re.Match[str]) -> str:
+    alone = match.group().lower() in _PRONOUNS
+    if alone and not _PERCENT_AFTER.match(match.string, match.end()):
+        return match.group()
+    return FIGURE
 
 
 def _figures_out(text: str, forbidden: list[str]) -> str:
     for value in sorted({v.strip() for v in forbidden if v and v.strip()}, key=len, reverse=True):
         text = re.sub(re.escape(value), FIGURE, text, flags=re.IGNORECASE)
-    return _RUN.sub(FIGURE, _NUMBER.sub(FIGURE, _SPELLED.sub(FIGURE, text)))
+    return _RUN.sub(FIGURE, _NUMBER.sub(FIGURE, _SPELLED.sub(_spelled, text)))
 
 
 def _title(text: str) -> str:
