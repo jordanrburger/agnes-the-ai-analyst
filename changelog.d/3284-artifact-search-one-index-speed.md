@@ -1,2 +1,0 @@
-### Fixed
-- **Artifact search from the one search index answers within its deadline more often.** With `features.artifact_search_index` on, sections are scored from the section table instead of the index copy, so a section with an outdated copy is no longer left out. The second nearest-section pass takes 2,000 sections, and an artifact not yet copied into the index can be found by the exact pass. With the switch on or off, an exact pass cut by the deadline now answers with the nearest artifacts, marked partial, instead of falling back to word search.

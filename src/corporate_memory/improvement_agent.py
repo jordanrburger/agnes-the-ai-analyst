@@ -1,21 +1,20 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import ALL, MemoryReader
-
 import logging
 import time
-from dataclasses import replace
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
-from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_report
+from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
 from src.corporate_memory.backlog_regroup import regroup_backlog
 from src.corporate_memory.briefs import ACCESS_SUBJECT, join_brief
 from src.corporate_memory.check_recovery import same_as_item
+from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
     STATEMENT_AUTHOR_KEY,
@@ -36,6 +35,7 @@ from src.corporate_memory.conflict_reports import (
     open_conflict_ids,
     shareable,
 )
+from src.corporate_memory.evidence_attach import add_evidence_in, announce_gave_way
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
     MAX_STATEMENT_CHARS,
@@ -64,9 +64,6 @@ from src.corporate_memory.knowledge_scope import (
     team_scope_reason,
 )
 from src.corporate_memory.personal_capture import route_pending_personal
-from src.corporate_memory.promotion import settle_promotions_quietly
-from src.corporate_memory.question_join import QuestionGroups, join_question
-from src.corporate_memory.remark_sort import Placement, sort_remark
 from src.corporate_memory.policy import (
     AUTO_ACTIONS,
     CONFLICT_AWARE_KEY,
@@ -79,6 +76,7 @@ from src.corporate_memory.policy import (
     SCOPE_KEEPING_ACTIONS,
     TEAM_EVIDENCE_KEY,
 )
+from src.corporate_memory.promotion import settle_promotions_quietly
 from src.corporate_memory.proposal_combine import (
     COMBINABLE_ACTION,
     MAX_COMBINE_CANDIDATES,
@@ -86,22 +84,23 @@ from src.corporate_memory.proposal_combine import (
     judge_combination,
     merge_enabled,
 )
+from src.corporate_memory.question_join import QuestionGroups, join_question
+from src.corporate_memory.remark_sort import Placement, sort_remark
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
-from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed, combine_into
-from src.corporate_memory.team_pick import pick_team
-from src.corporate_memory.evidence_attach import add_evidence_in, announce_gave_way
+from src.corporate_memory.scope import ALL, MemoryReader
 from src.corporate_memory.source_gaps import (
+    DEFINITIONS_UNREADABLE,
     GAP_FIX,
     GAP_KNOWLEDGE,
     SOURCE_GAP,
     belongs_to_semantic_layer,
     defined_terms_named,
-    DEFINITIONS_UNREADABLE,
     gap_kind,
     load_defined_terms,
     load_semantic_coverage,
 )
+from src.corporate_memory.team_pick import pick_team
 from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
@@ -122,8 +121,8 @@ from src.repositories.improvement_proposals_pg import (
     EVIDENCE_KIND_PROMOTION,
     OPEN_STATUSES,
     PROMOTION_WITHDRAWN,
-    SIGNAL_WITHDRAWN,
     REOPENS_PROPOSAL_KEY,
+    SIGNAL_WITHDRAWN,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
     normalise_statement,
@@ -219,7 +218,9 @@ def _as_contradiction(decision: Decision, signal: dict) -> dict:
 
 def _fix_gap(decision: Decision, signal: dict) -> Decision:
     filed = fallback_decision(signal, decision.reason)
-    return replace(filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False)
+    return replace(
+        filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False
+    )
 
 
 def _gap_route(statement_kind: str, entities: list[str], subject_kind: str | None = None) -> dict[str, Any]:
@@ -585,8 +586,8 @@ class _Run:
         def in_scope(candidate: Candidate) -> bool:
             return candidate.scope in scopes or candidate.scope == self._picked_scope(author, candidate.domain_ids)
 
-        return lambda candidate: in_scope(candidate) and (
-            not candidate.domain_ids or bool(readable & set(candidate.domain_ids))
+        return lambda candidate: (
+            in_scope(candidate) and (not candidate.domain_ids or bool(readable & set(candidate.domain_ids)))
         )
 
     def _picked_scope(self, author: AuthorScope, domain_ids: tuple[str, ...]) -> str | None:
@@ -640,7 +641,9 @@ class _Run:
         if hold:
             payload[DEFINED_TERMS_KEY] = hold
             named = ", ".join(hold)
-            payload["reason"] = f"{payload['reason']} Touches agreed definitions ({named}), so a person decides.".strip()
+            payload["reason"] = (
+                f"{payload['reason']} Touches agreed definitions ({named}), so a person decides.".strip()
+            )
         held_reason = self._scope_held_reason(decision, author)
         if held_reason:
             payload[SCOPE_HELD_KEY] = True
@@ -684,7 +687,9 @@ class _Run:
             self.stats["source_gaps"] += 1
             return
         self.index.add(
-            Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids), payload["scope"])
+            Candidate(
+                "proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids), payload["scope"]
+            )
         )
         self.stats["created"] += 1
         self._after_write(proposal["id"])
@@ -773,9 +778,7 @@ class _Run:
         decided = proposal.get("decided_at")
         when = f" on {decided.date().isoformat()}" if decided else ""
         why = (
-            "suggested again on purpose"
-            if deliberate
-            else f"taught again by {new_users} other people in conversations"
+            "suggested again on purpose" if deliberate else f"taught again by {new_users} other people in conversations"
         )
         reason = f"Reopens rejected proposal {proposal_id}: {why} after it was rejected{when}."
         note = redact_contact_details(collapse(proposal.get("decision_note"), 300))
@@ -858,7 +861,9 @@ class _Run:
             self._write_unless_finding(decision, signal, reopen)
         elif decision.action == "attach" and self._joins_open_conflict(decision.target_id, signal):
             pass
-        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
+        elif decision.action == "no_change" or (
+            decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY
+        ):
             self.stats["no_change"] += 1
         elif self._same_as_item(decision):
             self.stats["same_as_item"] += 1
@@ -928,6 +933,11 @@ class _Run:
             return sort_remark(self.extractor, signal, self.tables, timeout_s=remaining)
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc
+        except ACCOUNT_LEVEL_LLM_ERRORS:
+            raise
+        except Exception:
+            logger.exception("memory-improvement: the sort call for signal %s failed", signal.get("id"))
+            return None
 
     def _store(self, signal: dict, placement: Placement, proposal_id: str | None = None) -> None:
         memory_signal_placements_repo().place(
@@ -1125,7 +1135,9 @@ class _Run:
         return {**self.stats, "uses_embeddings": self.index.uses_embeddings, "proposal_ids": list(self.touched)}
 
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
-        with signals_repo.conversation_claim(source=conversation["source"], thread_id=conversation["thread_id"]) as held:
+        with signals_repo.conversation_claim(
+            source=conversation["source"], thread_id=conversation["thread_id"]
+        ) as held:
             current = (
                 signals_repo.unconsumed_conversation(
                     source=conversation["source"],
@@ -1149,7 +1161,12 @@ class _Run:
                 (kind, norm)
                 for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
                 for norm in self.proposals.handled_statements(
-                    source=source, thread_id=thread_id, include_unconfirmed=False, target_kind=kind, reader=MemoryReader.organisation())
+                    source=source,
+                    thread_id=thread_id,
+                    include_unconfirmed=False,
+                    target_kind=kind,
+                    reader=MemoryReader.organisation(),
+                )
             }
             for signal in signals:
                 proposal_ids[signal["id"]] = self.handle(
@@ -1198,7 +1215,10 @@ class _Run:
                     proposal_id = self.handle({**signal, DIRECT_SIGNAL_KEY: signal["id"]}, set())
                 except ValueError as exc:
                     if str(exc) not in (PROMOTION_WITHDRAWN, SIGNAL_WITHDRAWN):
-                        logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                        logger.exception(
+                            "memory-improvement: direct signal %s failed; it will be released at the end of the run",
+                            signal["id"],
+                        )
                         failed.append(signal)
                         continue
                     proposal_id = None
@@ -1210,13 +1230,18 @@ class _Run:
                     self._release(signals_repo, claimed[index:], refund=True)
                     raise
                 except Exception:
-                    logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                    logger.exception(
+                        "memory-improvement: direct signal %s failed; it will be released at the end of the run",
+                        signal["id"],
+                    )
                     failed.append(signal)
                     continue
                 if not signals_repo.mark_direct_consumed(
                     signal["id"], claimed_until=signal["claimed_until"], proposal_id=proposal_id
                 ):
-                    logger.warning("memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"])
+                    logger.warning(
+                        "memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"]
+                    )
                     continue
                 self.stats["direct_signals"] += 1
                 budget -= 1
@@ -1234,7 +1259,10 @@ class _Run:
         left_unconsumed = 0
         while budget > 0:
             page = signals_repo.unconsumed_conversations(
-                prompt_version=SIGNALS_PROMPT_VERSION, limit=CONVERSATION_PAGE_SIZE + left_unconsumed, reader=MemoryReader.organisation())
+                prompt_version=SIGNALS_PROMPT_VERSION,
+                limit=CONVERSATION_PAGE_SIZE + left_unconsumed,
+                reader=MemoryReader.organisation(),
+            )
             fresh = [c for c in page if (c["source"], c["thread_id"]) not in attempted]
             if not fresh:
                 return
@@ -1245,7 +1273,9 @@ class _Run:
                 signals = signals_repo.signals_for_conversation(
                     source=conversation["source"],
                     thread_id=conversation["thread_id"],
-                    prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+                    prompt_version=SIGNALS_PROMPT_VERSION,
+                    reader=MemoryReader.organisation(),
+                )
                 if len(signals) > budget and budget < max_signals:
                     return
                 attempted.add((conversation["source"], conversation["thread_id"]))

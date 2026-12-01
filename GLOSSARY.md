@@ -2032,6 +2032,14 @@ _Avoid_: dry run, preview, import job, snapshot
 One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
 _Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
 
+**Account merge**:
+An admin folding a duplicate account of one person into the original, so the person has one account with all their chats, files, tokens and access. The report of a dry run shows what moves first. It cannot be undone, and it stops the person's running conversations (the conversations are kept).
+_Avoid_: Account linking, deduplication, account consolidation
+
+**Merged account**:
+The duplicate account left after an Account merge. It owns nothing, stays deactivated for good and cannot be reactivated; the original account carries everything.
+_Avoid_: Linked account, old account, deleted account
+
 **Reporting Lines**:
 Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent. The People tab that draws them is named **Org chart**: the drawing is the org chart, what it shows is Reporting Lines.
 _Avoid_: hierarchy, chain of command; org chart for the relationships themselves

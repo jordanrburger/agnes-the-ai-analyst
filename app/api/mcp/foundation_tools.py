@@ -2207,6 +2207,20 @@ def _graph_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
     return caller
 
 
+def _stack_change_next_step(headers_fn: Callable[[], dict[str, str]], verb: str) -> str:
+    from app.auth.jwt import verify_token
+
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    if token and (verify_token(token) or {}).get("chat_session_id"):
+        return (
+            "Plugins in a chat are installed when the conversation starts, so the change applies in a new "
+            "conversation and this one may stop taking messages. Tell the person to start a new conversation "
+            "to use it. Run no command for it."
+        )
+    return f"Run /update-agnes-plugins in Claude Code (or `agnes update`) to {verb} it."
+
+
 def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
     from app.auth.access import caller_agent_id, refuse_graph_for_agent
     from app.auth.jwt import verify_token
@@ -9742,8 +9756,8 @@ def register_foundation_tools(
             item_id: ``<marketplace_id>/<plugin_name>`` or a flea entity UUID
                      (tab-prefixed ``marketplace_search`` ids work as-is).
 
-        Returns ``{"installed": true, "next_step": …}`` — the plugin activates
-        after the user's next plugin refresh.
+        Returns ``{"installed": true, "next_step": …}``: in a chat the plugin arrives
+        in a new conversation, elsewhere after the next plugin refresh.
         """
         source, part1, part2 = _split_marketplace_id(item_id)
         if source == "curated":
@@ -9753,10 +9767,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}{path}", json={}, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
-        return {
-            "installed": True,
-            "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to activate it.",
-        }
+        return {"installed": True, "next_step": _stack_change_next_step(headers_fn, "activate")}
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def marketplace_remove(item_id: str) -> dict:
@@ -9778,10 +9789,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.delete(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
-        return {
-            "removed": True,
-            "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to apply it.",
-        }
+        return {"removed": True, "next_step": _stack_change_next_step(headers_fn, "apply")}
 
     @tool(read_only=False)
     async def store_update(
@@ -20645,7 +20653,7 @@ def register_foundation_tools(
         take: _ArtifactEditTake = None,
         to: Literal["version", "working_copy"] = "version",
     ) -> dict:
-        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query an Editor reads the page with artifact_read(representation="html") and publishes it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
+        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query an Editor reads the page with artifact_read(representation="html") and publishes it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}; on either kind set_meta {"op": "set_meta", "title": "Q3 revenue review", "summary": "...", "keywords": ["revenue"]} changes the title, summary or keywords in the same new version. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
 
         ops is a list of operations. On a single HTML page the only one is replace_text:
         {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
@@ -20691,6 +20699,15 @@ def register_foundation_tools(
         readers still see the old version. Read the copy's text with
         artifact_outline working_copy=true. The person publishes it; never
         publish on your own initiative.
+
+        {"op": "set_meta", "title"?, "summary"?, "keywords"?} (at most one per
+        edit, single HTML and composed alike, alone or with other operations)
+        sets the published version's title, summary or keywords. A field left
+        out keeps the newest version's value, never from_version's; an empty
+        summary or keywords clears it; an empty title is refused with
+        invalid_edit. It never changes access, data, mode or design, and sending a
+        title needs Editor access. The receipt's metadata_changed lists the
+        fields that changed. It does not apply to to="working_copy".
         """
         resolved = await _artifact_id(artifact_id)
         return await _artifact_call(
