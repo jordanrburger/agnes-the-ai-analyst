@@ -13,7 +13,7 @@ ALWAYS_ASKS = (
     "Leave this step out of the schedule, or do it yourself when the run's result arrives.",
 )
 UNKNOWN_TOOL = (
-    "No connected tool or Agnes tool of this agent has this name.",
+    "No connected tool or built-in tool of this agent has this name.",
     "Use the exact tool name from your tool list.",
 )
 CHECK_FAILED = (
@@ -44,6 +44,12 @@ def _blocker(name: str, source: str | None, code: str, text: tuple[str, str]) ->
     return {"name": name, "source": source, "code": code, "message": text[0], "remedy": text[1]}
 
 
+def _brand() -> str:
+    from app.instance_config import get_instance_brand_short
+
+    return get_instance_brand_short()
+
+
 def _foundation(bare: str, result: ScheduleTools, requested: str) -> bool:
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
     from app.chat import approval_level
@@ -52,9 +58,9 @@ def _foundation(bare: str, result: ScheduleTools, requested: str) -> bool:
     if bare not in FOUNDATION_TOOL_NAMES:
         return False
     if approval_level.is_critical(bare, None):
-        result.blockers.append(_blocker(requested, "Agnes", "always_asks", ALWAYS_ASKS))
+        result.blockers.append(_blocker(requested, _brand(), "always_asks", ALWAYS_ASKS))
     elif bare in approvable_native_foundation_tool_names():
-        result.grants.append({"key": f"agnes:{bare}", "name": bare, "source": "Agnes", "mutating": True})
+        result.grants.append({"key": f"agnes:{bare}", "name": bare, "source": _brand(), "mutating": True})
     return True
 
 
