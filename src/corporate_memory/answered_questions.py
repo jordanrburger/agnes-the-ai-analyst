@@ -21,6 +21,7 @@ MIN_SHARE = 0.4
 MAX_TOKENS = 600
 MAX_REASON_CHARS = 300
 SWEEP_FACTS = 20
+SWEEP_EXAMINED = 100
 SWEEP_WINDOW = timedelta(days=14)
 TIMEOUT_SECONDS = 45.0
 
@@ -182,18 +183,23 @@ def _close(question: Any, item: dict, reason: str) -> bool:
     return True
 
 
+def _shortlist(item: dict, questions: Sequence[Any]) -> list[Any]:
+    text = _fact_text(item)
+    return candidates(text, questions, _near_questions(text, questions))
+
+
 def check_fact(
     item: dict,
     questions: list[Any],
     *,
     extractor: Any,
     nearest: Callable[[str], list],
+    shortlist: list[Any] | None = None,
 ) -> list[Answered]:
     if item.get("status") not in (None, "active") or str(item.get("scope") or "all") != "all":
         return []
     found: list[Answered] = []
-    text = _fact_text(item)
-    for question in candidates(text, questions, _near_questions(text, questions)):
+    for question in shortlist if shortlist is not None else _shortlist(item, questions):
         others = [c for c in nearest(question.subject) if c.id != item["id"]][:MAX_OTHER_FACTS]
         facts = [(str(item["id"]), _fact_text(item)), *((str(c.id), c.text) for c in others)]
         verdict = ask(extractor, question, facts)
@@ -271,7 +277,7 @@ def sweep(
     proposal_ids = [str(r["proposal_id"]) for r in rows if r.get("proposal_id")]
     proposals = {str(p["id"]): p for p in improvement_proposals_repo().by_ids(proposal_ids, reader=_reader())}
     waiting = [
-        (r, asked)
+        (r, asked, _checked_at(proposals[str(r["proposal_id"])]))
         for r in rows
         if r.get("proposal_id") and str(r["proposal_id"]) in proposals
         for asked in [_asked_since(questions, _checked_at(proposals[str(r["proposal_id"])]))]
@@ -279,23 +285,29 @@ def sweep(
     ]
     if not waiting:
         return []
-    current = items_repo.current_many([str(r["item_id"]) for r, _ in waiting], reader=_reader())
+    waiting.sort(key=lambda entry: (entry[2] is not None, entry[2] or moment))
+    waiting = waiting[:SWEEP_EXAMINED]
+    current = items_repo.current_many([str(r["item_id"]) for r, _, _ in waiting], reader=_reader())
     found: list[Answered] = []
     judged = 0
-    for row, asked in waiting:
+    for row, asked, _ in waiting:
         if deadline is not None and time.monotonic() >= deadline:
             break
         item = current.get(str(row["item_id"]))
+        if item is None or int(item.get("revision") or 0) != int(row["revision"]):
+            continue
         still_open = {str(q.question_id) for q in questions}
         open_asked = [q for q in asked if str(q.question_id) in still_open]
-        if item is not None and int(item.get("revision") or 0) == int(row["revision"]):
-            if candidates(_fact_text(item), open_asked):
-                if judged >= limit:
-                    break
-                judged += 1
-                answered = check_fact(item, open_asked, extractor=judging.model(), nearest=judging.nearest)
-                found += answered
-                closed = {done.question_id for done in answered}
-                questions[:] = [q for q in questions if str(q.question_id) not in closed]
-                _mark(str(row["proposal_id"]), loaded)
+        shortlist = _shortlist(item, open_asked)
+        if shortlist:
+            if judged >= limit:
+                break
+            judged += 1
+            answered = check_fact(
+                item, open_asked, extractor=judging.model(), nearest=judging.nearest, shortlist=shortlist
+            )
+            found += answered
+            closed = {done.question_id for done in answered}
+            questions[:] = [q for q in questions if str(q.question_id) not in closed]
+        _mark(str(row["proposal_id"]), loaded)
     return found
