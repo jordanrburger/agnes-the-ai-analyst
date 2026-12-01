@@ -15,8 +15,6 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    if not op.get_context().as_sql and sa.inspect(op.get_bind()).has_table("app_menu_sections"):
-        return
     op.create_table(
         "app_menu_sections",
         sa.Column("app_slug", sa.String(), nullable=False),
@@ -28,6 +26,7 @@ def upgrade() -> None:
             "updated_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
         sa.PrimaryKeyConstraint("app_slug"),
+        if_not_exists=True,
     )
 
 

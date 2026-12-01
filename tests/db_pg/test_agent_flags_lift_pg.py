@@ -153,3 +153,16 @@ def test_a_database_restamped_to_the_two_revisions_upgrades_to_head_and_keeps_it
     _assert_at_head_with_every_table(pg_engine)
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT title FROM agent_flags WHERE id = 'f1'")).scalar() == "Check this"
+
+
+def test_the_ensure_revision_exports_as_idempotent_sql():
+    import io
+
+    from alembic import command
+
+    buffer = io.StringIO()
+    cfg = _cfg("postgresql://unused")
+    cfg.output_buffer = buffer
+    command.upgrade(cfg, "0700_clear_false_outside_marks:0700_ensure_app_menu_sections", sql=True)
+
+    assert "CREATE TABLE IF NOT EXISTS app_menu_sections" in buffer.getvalue()
