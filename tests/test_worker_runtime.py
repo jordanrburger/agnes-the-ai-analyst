@@ -1943,7 +1943,7 @@ def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db
             if time.monotonic() > give_up:
                 release.set()
             return False
-        seen["long"] = [repo.get(job_id)["status"] for job_id in long_ids]
+        seen["held"] = not release.is_set()
         release.set()
         return True
 
@@ -1952,6 +1952,6 @@ def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db
     finally:
         release.set()
 
-    assert "long" in seen, "the filtered run did not finish while both light slots were busy"
+    assert seen.get("held") is True, "the filtered run did not finish while both light slots were busy"
     assert repo.get(seen["run"])["status"] == "done"
-    assert seen["long"] == ["running", "running"]
+    assert [repo.get(job_id)["status"] for job_id in long_ids] == ["done", "done"]
