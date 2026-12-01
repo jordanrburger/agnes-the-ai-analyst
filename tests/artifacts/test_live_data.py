@@ -1575,6 +1575,13 @@ def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_register
             },
             [],
         ),
+        (
+            {
+                "sql": "WITH RECURSIVE a AS (SELECT * FROM b), b AS (SELECT 1 AS id) "
+                "SELECT * FROM a CROSS JOIN `project.dataset.orders`"
+            },
+            [],
+        ),
         ({"sql": "SELECT count(*) AS n FROM agnes_sessions"}, ["agnes_sessions (not in the table catalog)"]),
         (
             {"sql": "", "metric": {"id": "m1"}, "pin": {"table": "dropped_table"}},
