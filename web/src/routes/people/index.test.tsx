@@ -208,16 +208,20 @@ describe('the People toolbar', () => {
 })
 
 describe('the People Display', () => {
-  it('lights up with switches, at most one at a time, and has no Nothing', async () => {
+  it('lights up several switches together, each turning off on its own, and has no Nothing', async () => {
     mount('/people?view=chart&who=mine&hl=leads')
     await userEvent.click(await screen.findByRole('button', { name: /^Display · My unit · Leads/ }))
     const light = await screen.findByRole('group', { name: 'Light up' })
     expect(within(light).queryByText('Nothing')).toBeNull()
     expect(within(light).getByRole('switch', { name: /^Leads/ })).toBeChecked()
-    await userEvent.click(within(light).getByRole('switch', { name: /^Agents/ }))
-    expect(await screen.findByRole('button', { name: /^Display · My unit · Agents/ })).toBeTruthy()
-    expect(within(light).getByRole('switch', { name: /^Leads/ })).not.toBeChecked()
-    await userEvent.click(within(light).getByRole('switch', { name: /^Agents/ }))
+    await userEvent.click(within(light).getByRole('switch', { name: /^Away/ }))
+    expect(
+      await screen.findByRole('button', { name: /^Display · My unit · Leads, Away/ }),
+    ).toBeTruthy()
+    expect(within(light).getByRole('switch', { name: /^Leads/ })).toBeChecked()
+    await userEvent.click(within(light).getByRole('switch', { name: /^Leads/ }))
+    expect(await screen.findByRole('button', { name: /^Display · My unit · Away/ })).toBeTruthy()
+    await userEvent.click(within(light).getByRole('switch', { name: /^Away/ }))
     expect(await screen.findByRole('button', { name: 'Display · My unit' })).toBeTruthy()
     expect(within(light).queryAllByRole('switch', { checked: true })).toEqual([])
   })
@@ -292,6 +296,60 @@ describe('the List highlighted', () => {
             url.pathname === '/api/directory/people' &&
             url.searchParams.get('view') === 'leads' &&
             url.searchParams.get('unit') === 'Sales',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('asks the directory for every lit view at once and says what each row is lit for', async () => {
+    search.body = {
+      ...SEARCH,
+      data: [
+        {
+          kind: 'person',
+          key: 'lea@x.test',
+          email: 'lea@x.test',
+          name: 'Lea Lead',
+          in_directory: true,
+          title: null,
+          unit: null,
+          unit_path: null,
+          user_id: null,
+          manager: null,
+          accountable: null,
+          under: null,
+          responsibilities: [],
+          matched_responsibility: null,
+          agent_count: 0,
+          agent: null,
+          status: 'active',
+          matched_views: ['leads', 'away'],
+        },
+      ],
+      total: 1,
+    }
+    mount('/people?view=list&hl=leads,away')
+    await waitFor(() =>
+      expect(
+        requested.some(
+          (url) =>
+            url.pathname === '/api/directory/people' &&
+            url.searchParams.getAll('view').join(',') === 'leads,away',
+        ),
+      ).toBe(true),
+    )
+    expect(await screen.findByRole('columnheader', { name: 'Lit for' })).toBeTruthy()
+    expect(screen.getByText('Leads, Away')).toBeTruthy()
+  })
+
+  it('asks the chart for every lit highlight at once', async () => {
+    mount('/people?view=chart&hl=leads,away')
+    await waitFor(() =>
+      expect(
+        requested.some(
+          (url) =>
+            url.pathname === '/api/directory/reporting-lines' &&
+            url.searchParams.getAll('highlight').join(',') === 'leads,away',
         ),
       ).toBe(true),
     )

@@ -34,8 +34,8 @@ import {
   type PeopleSearch,
 } from './peopleView'
 import { PeopleTabs } from './PeopleTabs'
-import { effectiveHighlight, includeAgents, listScope } from './peopleScope'
-import { whyColumn, rowOfMember } from './peopleWhy'
+import { effectiveHighlights, includeAgents, listScope } from './peopleScope'
+import { whyColumns, rowOfMember } from './peopleWhy'
 import { usePeopleAside } from './PersonPanel'
 import { useFixingRows } from './useFixingRows'
 import type { GroupsLayer } from './useGroupsLayer'
@@ -88,29 +88,40 @@ export function usePeopleListPage({
   const searchRef = useRef<HTMLInputElement | null>(null)
   const go = (next: PeopleSearch) =>
     void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
-  const hl = effectiveHighlight(search, isAdmin)
+  const lit = effectiveHighlights(search, isAdmin)
   const mine = useMineUnit(email, enabled && search.who === 'mine')
   const scope = listScope(search, { isAdmin, mine })
   const outside = search.who === 'unit' && search.unit === NOT_IN_DIRECTORY_PARAM
+  const withGroups = scope.clients.includes('groups')
+  const withFixing = scope.clients.includes('fixing')
+  const onClient = scope.clients.length > 0
+  const settled = !scope.waiting && !scope.unavailable
   const fixing = useFixingRows({
-    enabled: enabled && scope.client === 'fixing' && !scope.waiting && !scope.unavailable,
+    enabled: enabled && withFixing && settled,
     unit: outside ? undefined : scope.unit,
     includeAgents: includeAgents(search),
   })
-  const placing = enabled && scope.client === 'groups' && !outside
+  const placing = enabled && withGroups && !outside
   const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled: placing })
   const unitTree = units.data?.units
-  const remote = enabled && scope.client === undefined && !scope.waiting
+  const remote = enabled && !onClient && !scope.waiting
+  const views = scope.views
   const query = {
     q: search.q,
-    view: scope.view,
+    views,
     unit: outside ? undefined : scope.unit,
     includeAgents: includeAgents(search),
   }
+  const mixed = enabled && onClient && scope.views.length > 0 && settled
+  const union = useQuery({
+    queryKey: [...peopleKey(query), 'union', SEARCH_EVERY_BOUND],
+    enabled: mixed,
+    queryFn: () => searchAll(query, SEARCH_EVERY_BOUND),
+  })
   const everyone = useQuery({
-    queryKey: [...peopleKey({ q: search.q, view: scope.view }), 'outside', SEARCH_EVERY_BOUND],
+    queryKey: [...peopleKey({ q: search.q, views }), 'outside', SEARCH_EVERY_BOUND],
     enabled: remote && outside,
-    queryFn: () => searchAll({ q: search.q, view: scope.view }, SEARCH_EVERY_BOUND),
+    queryFn: () => searchAll({ q: search.q, views }, SEARCH_EVERY_BOUND),
   })
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),
@@ -124,25 +135,59 @@ export function usePeopleListPage({
   const noUnit = scope.unavailable === true || first?.view_unavailable === 'not_in_directory'
   const unavailable = noUnit ? 'not_in_directory' : (first?.view_unavailable ?? null)
   const groupRows = useMemo(() => layer.rows.map(rowOfMember), [layer.rows])
-  const clientRows = scope.unavailable
-    ? []
-    : scope.client === 'groups'
-      ? narrow(groupRows, { q: search.q, unit: scope.unit, outside, units: unitTree ?? [] })
-      : scope.client === 'fixing'
-        ? narrow(fixing.data?.rows ?? [], { q: search.q, unit: undefined, outside, units: [] })
-        : undefined
-  const clientTruncated = scope.unavailable
-    ? false
-    : scope.client === 'groups'
-      ? layer.truncated
-      : scope.client === 'fixing'
-        ? fixing.data?.truncated === true
-        : false
-  const clientQuery = scope.unavailable
-    ? { isError: false, error: null, refetch: () => undefined }
-    : scope.client === 'groups'
-      ? { isError: layer.failed, error: layer.error, refetch: layer.retry }
-      : { isError: fixing.isError, error: fixing.error, refetch: () => void fixing.refetch() }
+  const clientRows = useMemo<PeopleSearchRow[] | undefined>(() => {
+    if (!onClient) return undefined
+    if (scope.unavailable) return []
+    const merged = new Map<string, PeopleSearchRow>()
+    const keep = (rows: readonly PeopleSearchRow[]) =>
+      rows.forEach((row) => {
+        const key = `${row.kind}:${row.key}`
+        if (!merged.has(key)) merged.set(key, row)
+      })
+    if (mixed) keep(union.data?.items ?? [])
+    if (withGroups)
+      keep(narrow(groupRows, { q: search.q, unit: scope.unit, outside, units: unitTree ?? [] }))
+    if (withFixing)
+      keep(narrow(fixing.data?.rows ?? [], { q: search.q, unit: undefined, outside, units: [] }))
+    return narrow([...merged.values()], {
+      q: undefined,
+      unit: undefined,
+      outside: false,
+      units: [],
+    })
+  }, [
+    onClient,
+    scope.unavailable,
+    scope.unit,
+    mixed,
+    union.data,
+    withGroups,
+    groupRows,
+    search.q,
+    outside,
+    unitTree,
+    withFixing,
+    fixing.data,
+  ])
+  const clientTruncated =
+    !scope.unavailable &&
+    ((withGroups && layer.truncated) ||
+      (withFixing && fixing.data?.truncated === true) ||
+      (mixed && (union.data?.more ?? 0) > 0))
+  const failures = [
+    withGroups && layer.failed ? layer.error : undefined,
+    withFixing && fixing.isError ? fixing.error : undefined,
+    mixed && union.isError ? union.error : undefined,
+  ].filter((error) => error !== undefined)
+  const clientQuery = {
+    isError: !scope.unavailable && failures.length > 0,
+    error: failures[0] ?? null,
+    refetch: () => {
+      if (withGroups) layer.retry()
+      if (withFixing) void fixing.refetch()
+      if (mixed) void union.refetch()
+    },
+  }
   const rows = useMemo<PeopleSearchRow[] | undefined>(
     () =>
       outside
@@ -150,22 +195,20 @@ export function usePeopleListPage({
         : list.data?.pages.flatMap((page) => page.data),
     [list.data, everyone.data, outside],
   )
-  const source = scope.client === 'fixing' ? fixing : outside ? everyone : list
-  const clientPending = scope.unavailable
-    ? false
-    : scope.client === 'groups'
-      ? layer.loading || (placing && Boolean(scope.unit) && units.isPending)
-      : scope.client === 'fixing'
-        ? fixing.isPending
-        : false
+  const source = outside ? everyone : list
+  const clientPending =
+    !scope.unavailable &&
+    ((withGroups && (layer.loading || (placing && Boolean(scope.unit) && units.isPending))) ||
+      (withFixing && fixing.isPending) ||
+      (mixed && union.isPending))
   const cut = outside && (everyone.data?.more ?? 0) > 0
-  const narrowed = !noUnit && Boolean(search.q || search.who || hl)
+  const narrowed = !noUnit && Boolean(search.q || search.who || lit.length > 0)
   const nobody =
     directoryEmpty &&
     rows?.length === 0 &&
     !search.q &&
     !search.who &&
-    !hl &&
+    lit.length === 0 &&
     !includeAgents(search)
   const panelOf = (row: PeopleSearchRow) =>
     row.kind === 'person'
@@ -268,7 +311,7 @@ export function usePeopleListPage({
           row: panelOf,
           person: (picked) => personPanelHref(search, 'list', picked),
         },
-        whyColumn(hl, { membership: layer.membership, reasons }),
+        whyColumns(lit, { membership: layer.membership, reasons }),
         clientRows ? 'placement' : 'all',
       ),
       rowKey: (row: PeopleSearchRow) => `${row.kind}:${row.key}`,

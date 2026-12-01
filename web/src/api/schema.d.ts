@@ -46225,6 +46225,7 @@ export interface components {
             manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             matched_capability?: number | null;
             matched_responsibility?: number | null;
+            matched_views?: ("leads" | "agents" | "operations" | "coverage" | "away")[];
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
@@ -48061,6 +48062,7 @@ export interface components {
             fix_reason?: ("manager_not_listed" | "manager_cycle" | "deactivated" | "not_reported" | "no_manager" | "accountable_not_listed") | null;
             has_photo: boolean;
             highlight_below: number;
+            highlight_lenses?: ("my_unit" | "leads" | "agents" | "operations" | "coverage" | "access_group" | "away" | "needs_fixing")[];
             highlight_match: boolean;
             id: string;
             kind: "person" | "agent";
@@ -107457,7 +107459,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away";
+                view?: ("everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away")[];
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -107603,7 +107605,7 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away") | null;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away")[];
                 unit?: string;
                 access_group?: string[];
                 reveal?: boolean;

@@ -1,3 +1,4 @@
+import { Badge } from '@keboola/design'
 import { StatusMark } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
@@ -21,6 +22,7 @@ import {
 import { awayLine } from './away'
 import { AgentBadge, PersonFace } from './PeopleTable'
 import type { PeopleGroup } from './peopleView'
+import { HIGHLIGHT_LABELS, HIGHLIGHT_OF_LENS } from './peopleScope'
 import type { LayerGroup } from './useGroupsLayer'
 
 const NAMED_GROUPS = 2
@@ -32,19 +34,25 @@ export interface ChartLayer {
 
 export interface ChartLens {
   layer?: ChartLayer
-  group?: PeopleGroup
+  groups?: readonly PeopleGroup[]
   accessGroups?: readonly string[]
   unit?: string
   onOpenPerson?: (email: string) => void
   onOpenAgent?: (id: string) => void
 }
 
+export const lensGroups = (lens: ChartLens | undefined): readonly PeopleGroup[] =>
+  (lens?.groups ?? []).filter((group) => group !== 'access_group' || lens?.accessGroups?.length)
+
 export const lensOn = (lens: ChartLens | undefined): boolean =>
-  Boolean(
-    lens &&
-    !(lens.group === 'access_group' && !lens.accessGroups?.length) &&
-    (lens.unit || lens.group),
-  )
+  Boolean(lens && (lens.unit || lensGroups(lens).length > 0))
+
+const onlyLens = (lens: ChartLens | undefined): PeopleGroup | undefined => {
+  const groups = lensGroups(lens)
+  return groups.length === 1 ? groups[0] : undefined
+}
+
+export const SEVERAL_NOUNS = ['match', 'matches'] as const
 
 export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {
   access_group: ['member', 'members'],
@@ -59,7 +67,9 @@ export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]>
 }
 
 export function lensNoun(lens: ChartLens | undefined): readonly [string, string] {
-  return LENS_NOUNS[lens?.group ?? 'unit']
+  const groups = lensGroups(lens)
+  if (groups.length > 1) return SEVERAL_NOUNS
+  return LENS_NOUNS[groups[0] ?? 'unit']
 }
 
 const FIX_WORDS: Record<string, string> = {
@@ -185,16 +195,27 @@ function chartNode(
     node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
   const sub = chartSub(node)
   const on = lensOn(lens)
-  const fix =
-    lens?.group === 'needs_fixing'
-      ? fixWords(node)
-      : lens?.group === 'coverage'
-        ? coverageWords(node)
-        : lens?.group === 'operations'
-          ? questionsWord(node)
-          : lens?.group === 'away'
-            ? awayLine(node.away)
-            : undefined
+  const lenses = lensGroups(lens)
+  const single = onlyLens(lens)
+  const matched = new Set(node.highlight_lenses ?? [])
+  const by = (group: PeopleGroup): boolean =>
+    lenses.includes(group) && (single === group || matched.has(group))
+  const fix = by('needs_fixing')
+    ? fixWords(node)
+    : by('coverage')
+      ? coverageWords(node)
+      : by('operations')
+        ? questionsWord(node)
+        : by('away')
+          ? awayLine(node.away)
+          : undefined
+  const litFor =
+    lenses.length > 1 && node.highlight_match
+      ? (node.highlight_lenses ?? []).flatMap((name) => {
+          const hl = HIGHLIGHT_OF_LENS[name]
+          return hl ? [HIGHLIGHT_LABELS[hl]] : []
+        })
+      : []
   const [one, many] = lensNoun(lens)
   const below =
     on && (node.highlight_below ?? 0) > 0
@@ -235,6 +256,11 @@ function chartNode(
         {node.kind === 'agent' && !unit && !slim && <AgentBadge />}
         {word && <StatusMark quiet tone="needs-you" label={word} />}
         {node.away?.today && <StatusMark quiet tone="paused" label="Away" />}
+        {litFor.map((label) => (
+          <Badge key={label} variant="tag" color="gray-inverse">
+            {label}
+          </Badge>
+        ))}
       </>
     ),
     avatar: <Mark node={node} size={slim ? 20 : 28} />,
@@ -253,12 +279,12 @@ function chartNode(
     subtitle: sub,
     note,
     noteTone:
-      lens?.group === 'operations' || (lens?.group === 'away' && fix)
+      single === 'operations' || (single === 'away' && fix)
         ? undefined
         : fix || personStatusLabel(node)
           ? 'warning'
           : undefined,
-    heat: lens?.group === 'operations' ? heatOf(node.operations_count) : undefined,
+    heat: single === 'operations' ? heatOf(node.operations_count) : undefined,
     muted: layer ? !lit : on && !node.highlight_match,
     dots: groupDots(memberOf),
     dotsLabel,

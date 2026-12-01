@@ -120955,6 +120955,21 @@
             "description": "The index of the Responsibility the query matched, when one did.",
             "title": "Matched Responsibility"
           },
+          "matched_views": {
+            "description": "The views asked for in `view` that this row matches, in a fixed order; empty with `everyone` or `my_unit`.",
+            "items": {
+              "enum": [
+                "leads",
+                "agents",
+                "operations",
+                "coverage",
+                "away"
+              ],
+              "type": "string"
+            },
+            "title": "Matched Views",
+            "type": "array"
+          },
           "name": {
             "anyOf": [
               {
@@ -133435,6 +133450,24 @@
             "description": "With `highlight` or `unit`, how many matching nodes sit below this one at any depth, whether or not this answer includes them; 0 without either.",
             "title": "Highlight Below",
             "type": "integer"
+          },
+          "highlight_lenses": {
+            "description": "The highlights asked for in `highlight` that this node matches, in a fixed order; empty when it matches none.",
+            "items": {
+              "enum": [
+                "my_unit",
+                "leads",
+                "agents",
+                "operations",
+                "coverage",
+                "access_group",
+                "away",
+                "needs_fixing"
+              ],
+              "type": "string"
+            },
+            "title": "Highlight Lenses",
+            "type": "array"
           },
           "highlight_match": {
             "default": false,
@@ -189596,7 +189629,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -273586,24 +273619,26 @@
             }
           },
           {
-            "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
+            "description": "Repeat it to keep the rows of several views at once (`leads`, `agents`, `operations`, `coverage`, `away`), each row naming the ones it matches in `matched_views`; `everyone` and `my_unit` do not combine (`422 people_view_not_combinable`). `my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
             "in": "query",
             "name": "view",
             "required": false,
             "schema": {
-              "default": "everyone",
-              "description": "`my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
-              "enum": [
-                "everyone",
-                "my_unit",
-                "leads",
-                "agents",
-                "operations",
-                "coverage",
-                "away"
-              ],
+              "description": "Repeat it to keep the rows of several views at once (`leads`, `agents`, `operations`, `coverage`, `away`), each row naming the ones it matches in `matched_views`; `everyone` and `my_unit` do not combine (`422 people_view_not_combinable`). `my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them; `away` keeps the people who are away today.",
+              "items": {
+                "enum": [
+                  "everyone",
+                  "my_unit",
+                  "leads",
+                  "agents",
+                  "operations",
+                  "coverage",
+                  "away"
+                ],
+                "type": "string"
+              },
               "title": "View",
-              "type": "string"
+              "type": "array"
             }
           },
           {
@@ -273964,31 +273999,27 @@
             }
           },
           {
-            "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
+            "description": "Mark the nodes of one or more views and count them under every node; repeat it to light up several at once, and a node matching any of them is marked once, with `highlight_lenses` naming the ones it matches (`my_unit` does not combine with others): `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
             "in": "query",
             "name": "highlight",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "my_unit",
-                    "leads",
-                    "agents",
-                    "needs_fixing",
-                    "operations",
-                    "coverage",
-                    "access_group",
-                    "away"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
-              "title": "Highlight"
+              "description": "Mark the nodes of one or more views and count them under every node; repeat it to light up several at once, and a node matching any of them is marked once, with `highlight_lenses` naming the ones it matches (`my_unit` does not combine with others): `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`), `away` (people who are away today, from the approved absences the directory imports).",
+              "items": {
+                "enum": [
+                  "my_unit",
+                  "leads",
+                  "agents",
+                  "needs_fixing",
+                  "operations",
+                  "coverage",
+                  "access_group",
+                  "away"
+                ],
+                "type": "string"
+              },
+              "title": "Highlight",
+              "type": "array"
             }
           },
           {

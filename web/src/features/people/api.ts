@@ -55,6 +55,7 @@ export const PEOPLE_PAGE = 50
 export interface PeopleQuery {
   q?: string
   view?: PeopleView
+  views?: readonly PeopleView[]
   unit?: string
   includeAgents?: boolean
   limit?: number
@@ -93,6 +94,7 @@ function searchPath(query: PeopleQuery): string {
   const params = new URLSearchParams()
   if (query.q) params.set('q', query.q)
   if (query.view && query.view !== 'everyone') params.set('view', query.view)
+  query.views?.forEach((view) => params.append('view', view))
   if (query.unit) params.set('unit', query.unit)
   if (query.includeAgents) params.set('include_agents', 'true')
   params.set('limit', String(query.limit ?? PEOPLE_PAGE))
@@ -137,7 +139,7 @@ export interface LinesQuery {
   focus?: string
   includeAgents?: boolean
   rootsOffset?: number
-  highlight?: string
+  highlights?: readonly string[]
   accessGroups?: readonly string[]
   unit?: string
   reveal?: boolean
@@ -153,7 +155,7 @@ function linesPath(query: LinesQuery): string {
   if (query.focus) params.set('focus', query.focus)
   if (query.includeAgents) params.set('include_agents', 'true')
   if (query.rootsOffset) params.set('roots_offset', String(query.rootsOffset))
-  if (query.highlight) params.set('highlight', query.highlight)
+  query.highlights?.forEach((lens) => params.append('highlight', lens))
   query.accessGroups?.forEach((id) => params.append('access_group', id))
   if (query.unit) params.set('unit', query.unit)
   if (query.reveal) params.set('reveal', 'true')
