@@ -199,7 +199,8 @@ The read model is one setting for the whole instance, chosen by an admin. The
 *Document* model needs every reader to sign in with Microsoft. See
 [Which read model to choose](/documentation/admin-sharepoint#which-read-model-to-choose).
 
-A collection name needs at least one visible character.
+A collection name needs at least one visible character. You can rename an
+existing collection whose name looks blank or edit its other details.
 
 **A collection you create is private to you** until you share it (an
 instance can be set to share collections that admins create with *Everyone*

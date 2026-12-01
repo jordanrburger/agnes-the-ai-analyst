@@ -23,6 +23,7 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from app.web.csrf import link_page_csrf_refusal
 from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
+from src.plain_text import has_visible_character
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -904,6 +905,10 @@ async def setup_confirm(
     if not bool(user.get("active", True)) or not identity_active:
         return _form_error("This account is deactivated.")
 
+    display_name = name.strip()
+    if display_name and not has_visible_character(display_name):
+        return _form_error("Display name cannot be empty.")
+
     ph = PasswordHasher()
     password_hash = ph.hash(password)
     won = repo.consume_setup_token(
@@ -911,7 +916,7 @@ async def setup_confirm(
         token=hash_token(token),
         cutoff=datetime.now(UTC) - SETUP_TOKEN_TTL,
         password_hash=password_hash,
-        name=name.strip() or None,
+        name=display_name or None,
     )
     if not won:
         return _form_error("Invalid or expired setup link.")

@@ -38,8 +38,7 @@ from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
 A group name needs at least one visible character, is at most 120 characters
-and must differ from every other
-group's name by more than letter case: with `Finance` or the built-in
+and must differ from every other group's name by more than letter case: with `Finance` or the built-in
 **Everyone** in place, `FINANCE` and `everyone` are refused, on create and on
 rename. Groups that already share a name apart from case keep working and can
 be renamed apart.

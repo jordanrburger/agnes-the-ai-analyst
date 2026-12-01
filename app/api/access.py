@@ -1147,9 +1147,11 @@ async def update_group(
         raise HTTPException(status_code=404, detail="Group not found")
     guard_group_write(g, user, confirmed)
     name = payload.name.strip() if payload.name is not None and payload.name != g["name"] else None
+    if name == g["name"]:
+        name = None
     if name is not None and not has_visible_character(name):
         raise HTTPException(status_code=400, detail="Group name is required")
-    if g.get("is_system") and name is not None and name != g["name"]:
+    if g.get("is_system") and name is not None:
         # System groups: block renames (the canonical names "Admin" /
         # "Everyone" are referenced from app.auth.access and the
         # marketplace filter), but description edits are cosmetic and
@@ -1161,7 +1163,7 @@ async def update_group(
             detail="System groups cannot be renamed",
         )
     updates: dict = {}
-    if name is not None and name != g["name"]:
+    if name is not None:
         guard_protected_group(g, user, conn)
         updates["name"] = name
     if payload.description is not None:
