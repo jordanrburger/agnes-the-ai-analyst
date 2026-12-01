@@ -713,7 +713,7 @@ A typed value, such as the From and To dates of a period or a list of accounts, 
 _Avoid_: Variable, prompt, input field
 
 **Click to filter**:
-A bar chart or table in an Artifact that sets a Reader parameter from the bar or row a reader clicks, so the report's other numbers follow; the clicked chart or table keeps its own bars or rows and marks the picked ones, and *Clear* returns to the published default. Each click is a Filtered run of the affected queries. In markup it is the `drill` attribute; in prose say "click to filter".
+A bar chart or table in an Artifact that sets a Reader parameter from the bar or row a reader clicks, so the report's other numbers follow; the clicked chart or table keeps its own bars or rows and marks the picked ones, and *Reset* returns to the published default. Each click is a Filtered run of the affected queries. In markup it is the `drill` attribute; in prose say "click to filter".
 _Avoid_: Drill-down, cross-filter, slicer
 
 **Execution scope**:

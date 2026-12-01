@@ -1417,26 +1417,39 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   when this source's parameter changes; a loop or a name nothing on the
   page sets disables the source), checks it against every affected target
   (type, `allowed`, date `min`/`max` and calendar validity, 100 members,
-  4,096 bytes, backslashes) and against any multi-select filter on a
-  changed parameter that holds unapplied ticks, writes everything, drops
-  every affected component's in-flight answer at once, and runs each
-  affected component once after a 250 ms trailing pause, so no intermediate
-  combination is ever requested. A source never filters itself by the
+  4,096 bytes, backslashes; a filter choice that fails is refused with a
+  message and nothing is written), checks that no control touched by the
+  change, cascades included, covers a partly overlapping set of numbers,
+  and refuses when another multi-select filter whose value would change
+  holds unapplied ticks (a filter's own *Reset* always discards its own
+  ticks), writes everything, drops every affected component's in-flight
+  answer at once, and runs each affected component once after a 250 ms
+  trailing pause; a period change or data event on a held component joins
+  that same run, so no intermediate combination is ever requested. A filter
+  or drill source connected or re-attached later takes the current choice
+  of the controls it shares numbers with. A source never filters itself by the
   parameter it drives (persistent: request construction, report replay on
   reconnect and filter writes all skip it); it highlights the picked marks
-  instead (outline and pressed state, not colour alone). A click sets one
+  instead (outline in `--agnes-selected-line`/`--ds-state-selected-line`,
+  repainted when the theme changes, and pressed state, not colour alone);
+  the state line and the status name the picked mark by its shown label
+  while the request carries the raw value. Other sources whose choice the
+  change moved get an empty status line, never a stale one. A click sets one
   value, a click on the only picked value clears it, Ctrl/Cmd-click toggles
   a member of a list parameter, and removing the last member returns to the
   declared default (`[]` is never sent by a click). A drill and an
   `<agnes-filter>` on the same parameter must drive the same targets or
-  none in common (partial overlap disables the drill); when they share
+  none in common (partial overlap disables the drill). A disabled drill
+  (author mistake, overlap, missing column) shows only its note and is
+  filtered by its own parameter like any other component; when they share
   targets they show the same value, and a single-select filter holding
   several clicked values says *N selected*. Null, unconvertible or
   out-of-bounds values and a chart label that hides rows with different
   values are not clickable. The source keeps a stable bar outside its
-  result (state, *Clear*, author notes, a `role="status"` line, and on a
-  chart a *Choose values* list with search), so clearing works after an
-  error or an empty result. Ask Agnes pick mode takes precedence over a
+  result (state, *Reset*, author notes, a `role="status"` line, and on a
+  chart a *Choose values* list with search, 200 buttons at a time with
+  *Show more*), so resetting works after an error or an empty result, and
+  focus moves into that bar when the focused result or *Reset* goes away. Ask Agnes pick mode takes precedence over a
   click. Each click is a filtered run per affected component through the
   same admission, cache and hourly limit as any filter (shared and viewer
   modes alike); a superseded run that was already admitted still counts.

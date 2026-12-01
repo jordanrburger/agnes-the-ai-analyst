@@ -280,7 +280,7 @@ same parameter on the same components, both show the same choice.
 | `drill-clears` | comma-separated parameters reset to their default whenever this one changes (account clears campaign); a loop or a name nothing on the page sets turns the click off |
 
 - A click sets one value (a one-value list for a list parameter); clicking
-  the picked value again, or *Clear* in the line above the component,
+  the picked value again, or *Reset* in the line above the component,
   returns to the published default. Ctrl or Cmd-click adds or removes a
   value of a list parameter.
 - The clicked component never filters itself by its own parameter; it marks

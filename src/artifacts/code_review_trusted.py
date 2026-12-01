@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "33febce22b0680f139f6074131ee185f7a4d123a78bb3eea307d9cc02a18c935",
+        "baf8bfd05d22222ec2397632d88192eaad168f8d188bfbb2092c085382466f6e",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -30,12 +30,14 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "table cells (with a row's key value also in the row's data-agnes-key attribute when the key attribute "
         "is set), a select's option labels, a checkbox list's labels, or a Chart.js canvas. "
         "A bar <agnes-chart> or an <agnes-table> with a drill attribute also renders, with textContent, a line "
-        "naming the picked value, a Clear button, a status line, author notes, buttons in its table cells and, on a "
-        "chart, a Choose values list of buttons with a search box; a click on one of those buttons, a table row or "
-        "a bar (found through Chart.js's own hit test, ignored when another handler already called "
-        "preventDefault) sets that reader parameter on the other components, which re-request through Agnes.run "
-        "after a short pause, and outlines the picked bars by setting Chart.js border widths and the element's "
-        "computed text colour. "
+        "naming the picked value, a Reset button, a status line, author notes, buttons in its table cells and, on a "
+        "chart, a Choose values list of buttons with a search box and a Show more button; a click on one of those "
+        "buttons, a table row or a bar (found through Chart.js's own hit test, ignored when another handler already "
+        "called preventDefault) sets that reader parameter on the other components, which re-request through "
+        "Agnes.run after a short pause, and outlines the picked bars by setting Chart.js border widths and a colour "
+        "read from the element's computed --agnes-selected-line or --ds-state-selected-line value, repainted when a "
+        "prefers-color-scheme media query or a MutationObserver on the root element's data-theme, class or style "
+        "attribute reports a theme change. "
         "It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "

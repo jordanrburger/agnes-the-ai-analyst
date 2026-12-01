@@ -134,7 +134,7 @@ refresh and nothing would show it.
 
 Readers click an account bar to narrow the campaigns and ad groups, then a
 campaign row to narrow the ad groups. Every parameter is `string[]` with
-default `[]` and the `IS NULL` guard, so *Clear* means all.
+default `[]` and the `IS NULL` guard, so *Reset* means all.
 
 ```json
 {"schema": 1, "queries": [

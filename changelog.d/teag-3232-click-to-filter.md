@@ -3,7 +3,7 @@
   `<agnes-table>` with `drill="<param>"` sets that reader parameter from the clicked value (`drill-column`
   picks the raw column, `drill-for` limits the targets, `drill-clears` resets child choices such as the
   campaign when the account changes). The clicked component keeps all its own bars or rows and marks the
-  picked ones; a line above it shows the choice with *Clear*, which works even after an error or an empty
+  picked ones; a line above it shows the choice with *Reset*, which works even after an error or an empty
   result, and a chart lists its bars under *Choose values* for keyboard and phone readers. Clicks and
   `<agnes-filter>` changes are applied as one step after a short pause, so no in-between combination is ever
   run and an earlier answer never replaces a newer one. Each click is a filtered run under the artifact's

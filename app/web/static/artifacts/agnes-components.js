@@ -35,6 +35,8 @@
   var DRILL_DELAY_MS = 250;
   var held = [];
   var flushTimer = null;
+  var validity = new Map();
+  var themeWatched = false;
 
   var registry = [];
   var waiting = [];
@@ -97,9 +99,10 @@
     ".agnes-drill-pick[aria-pressed=true]{font-weight:600;outline:2px solid var(--agnes-selected-line,var(--ds-state-selected-line,currentColor));outline-offset:1px}",
     ".agnes-drill-pick:disabled{cursor:default;text-decoration:none;opacity:.6}",
     "agnes-table tr.agnes-drill-row{cursor:pointer}",
-    "agnes-table tr.agnes-drill-picked td{background:var(--agnes-selected,var(--ds-state-selected-bg,color-mix(in srgb,currentColor 12%,transparent)))}",
+    "agnes-table tr.agnes-drill-row:hover td,agnes-table tr.agnes-drill-row:focus-within td{background:var(--agnes-hover,var(--ds-state-hover,color-mix(in srgb,currentColor 6%,transparent)))}",
+    "agnes-table tr.agnes-drill-row.agnes-drill-picked td{background:var(--agnes-selected,var(--ds-state-selected-bg,color-mix(in srgb,currentColor 12%,transparent)))}",
     "agnes-table tr.agnes-drill-picked td:first-child{box-shadow:inset 3px 0 0 var(--agnes-selected-line,var(--ds-state-selected-line,currentColor))}",
-    "@media (pointer:coarse){.agnes-drill-pick,.agnes-drill-bar button{min-height:44px;min-width:44px}}"
+    "@media (pointer:coarse){.agnes-drill-choices .agnes-drill-pick,.agnes-drill-choices>button,.agnes-drill-bar>button{min-height:44px;min-width:44px}agnes-table tr.agnes-drill-row td{height:44px}}"
   ].join("\n");
 
   function installStyle() {
@@ -193,7 +196,7 @@
   }
 
   function entryInfo(name) {
-    return typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
+    return window.Agnes && typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
   }
 
   function rangeOf(info) {
@@ -686,12 +689,16 @@
       }
       render(el, results);
       decorate(el, results);
-      if (el._shell) { paintDrill(el); }
+      if (el._shell) {
+        validity = new Map();
+        paintDrill(el);
+      }
     }
 
     window.customElements.define(tag, class extends HTMLElement {
       connectedCallback() {
         installStyle();
+        validity = new Map();
         if (isDrill(this)) { drillShell(this); }
         if (registry.indexOf(this) < 0) { registry.push(this); }
         syncReport(this);
@@ -706,6 +713,8 @@
       disconnectedCallback() {
         var index = registry.indexOf(this);
         if (index >= 0) { registry.splice(index, 1); }
+        validity = new Map();
+        if (this._drill) { this._drill.adopted = false; }
         if (teardown) { teardown(this); }
       }
 
@@ -795,10 +804,12 @@
 
       update() {
         var self = this;
+        if (flushTimer && held.indexOf(this) >= 0) {
+          this.hold();
+          return;
+        }
         var ticket = (this._ticket || 0) + 1;
         this._ticket = ticket;
-        var waiting = held.indexOf(this);
-        if (waiting >= 0) { held.splice(waiting, 1); }
         var dataset = attr(this, "data").slice(0, 64);
         if (dataset) {
           var staticResults = [datasetResult(dataset)];
@@ -896,6 +907,7 @@
   }
 
   function wakeParamFilters(component) {
+    validity = new Map();
     paramFilters.slice().forEach(function (filter) {
       if (filter.isConnected && aimedAt(filter, component) && targetSpecs(component, attr(filter, "param")).length) {
         loadParam(filter);
@@ -912,8 +924,10 @@
 
   function replace(el, child) {
     var host = bodyOf(el);
+    var was = el._shell ? activeIn(host) : null;
     while (host.firstChild) { host.removeChild(host.firstChild); }
     host.appendChild(child);
+    if (was) { refocus(child, was._drillKey, shellFocus(el)); }
   }
 
   function renderKpi(el, results) {
@@ -1027,6 +1041,7 @@
         var button = node("button", "agnes-drill-pick", text === "" ? "(empty)" : text);
         button.type = "button";
         button._drillKey = mark.key;
+        mark.label = button.textContent;
         button.addEventListener("click", function (event) { drillPick(el, mark, event); });
         cell.appendChild(button);
         tr.appendChild(cell);
@@ -1047,11 +1062,8 @@
     if (result.rows.length > TABLE_ROW_LIMIT) {
       wrap.appendChild(node("div", "agnes-note", "Showing the first " + TABLE_ROW_LIMIT + " of " + result.rows.length + " rows"));
     }
-    var was = el._shell ? activeIn(el._shell.body) : null;
-    var wasKey = was ? was._drillKey : undefined;
     if (el._shell) { el._marks = marks; }
     replace(el, wrap);
-    if (was) { refocus(wrap, wasKey, el._shell.clear.hidden ? null : el._shell.clear); }
   }
 
   function chartColor(i) {
@@ -1378,6 +1390,7 @@
   }
 
   function manifestLoaded() {
+    if (!window.Agnes) { return false; }
     if (typeof window.Agnes.freshness !== "function") { return true; }
     var state;
     try { state = window.Agnes.freshness() || {}; } catch (err) { return true; }
@@ -1450,7 +1463,7 @@
 
   function planProblem(steps) {
     for (var s = 0; s < steps.length; s++) {
-      var problem = valueProblem(steps[s].value);
+      var problem = valueProblem(steps[s].value) || declarationProblem(steps[s]);
       if (problem) { return problem; }
     }
     var affected = [];
@@ -1488,6 +1501,13 @@
     return longest > MAX_PARAMS_BYTES ? "This selection is too long to send. Pick fewer or shorter values." : "";
   }
 
+  function declarationProblem(step) {
+    if (step.value === undefined) { return ""; }
+    var specs = specsOf(step.targets, step.name);
+    var misfit = specs.some(function (spec) { return !fitsSpec(spec, step.value); });
+    return misfit ? "That choice is outside what this report allows for " + step.name + ". Pick another value." : "";
+  }
+
   function sendProblem(el, name, value) {
     return planProblem([{ name: name, value: value, targets: paramTargets(el), report: driverReport(el) }]);
   }
@@ -1510,7 +1530,7 @@
       if (filter.isConnected && attr(filter, "param") === name && !paramAuthorProblem(filter)) { found.push(filter); }
     });
     registry.forEach(function (source) {
-      if (source._shell && attr(source, "drill") === name) { found.push(source); }
+      if (source._shell && attr(source, "drill") === name && drillValid(source)) { found.push(source); }
     });
     return found;
   }
@@ -1592,23 +1612,40 @@
         queue = queue.concat(clearsOf(channel));
       });
     }
+    var problem = channelProblem(origin, steps);
+    if (problem) { return problem; }
     for (var s = 0; s < steps.length; s++) {
       for (var d = 0; d < steps[s].drivers.length; d++) {
         var driver = steps[s].drivers[d];
-        if (driver !== origin && isFilterDriver(driver) && draftDirty(driver)) {
+        var now = driverState(driver);
+        var moves = now.has !== (steps[s].value !== undefined) || setKey(now.value) !== setKey(steps[s].value);
+        if (driver !== origin && moves && isFilterDriver(driver) && draftDirty(driver)) {
           return "Apply or reset your " + driverLabel(driver) + " changes first.";
         }
       }
     }
-    if (!isFilterDriver(origin) && value !== undefined) {
-      var specs = specsOf(first.targets, first.name);
-      if (!specs.length || specs.some(function (spec) { return !fitsSpec(spec, value); })) {
-        return "That value cannot be used to filter " + first.name + ".";
-      }
-    }
-    var problem = planProblem(steps);
+    problem = planProblem(steps);
     if (problem) { return problem; }
     commit(steps, cleared, origin);
+    return "";
+  }
+
+  function channelProblem(origin, steps) {
+    if (!isFilterDriver(origin) && !drillValid(origin)) { return drillConfig(origin).problem || "This click is turned off"; }
+    for (var i = 0; i < steps.length; i++) {
+      for (var j = i + 1; j < steps.length; j++) {
+        var a = steps[i];
+        var b = steps[j];
+        if (a.name === b.name && sharesAny(a.targets, b.targets) && !sameMembers(a.targets, b.targets)) {
+          return "Controls for " + a.name + " on this page cover overlapping sets of numbers, so it cannot be changed here";
+        }
+      }
+      var drills = steps[i].drivers.filter(function (driver) { return !isFilterDriver(driver); });
+      for (var k = 0; k < drills.length; k++) {
+        var cfg = drillConfig(drills[k]);
+        if (!cfg.ok && !cfg.loading) { return cfg.problem; }
+      }
+    }
     return "";
   }
 
@@ -1644,14 +1681,16 @@
     var copy = value === undefined ? undefined : JSON.parse(JSON.stringify(value));
     if (!isFilterDriver(driver)) {
       driver._drill = { has: value !== undefined, value: copy, adopted: true };
+      if (!origin) { driver._shell.status.textContent = ""; }
       paintDrill(driver);
       return;
     }
     var st = driver._param;
     if (!st) { return; }
+    var moves = st.has !== (value !== undefined) || setKey(st.applied) !== setKey(value);
     st.has = value !== undefined;
     st.applied = copy;
-    if (origin) { return; }
+    if (origin || !moves) { return; }
     st.draft = null;
     if (st.shape && st.rendered) { renderParam(driver); }
   }
@@ -1680,7 +1719,31 @@
   }
 
   function drives(el, name) {
-    return !!name && name !== "from" && name !== "to" && isDrill(el) && attr(el, "drill") === name;
+    return !!name && name !== "from" && name !== "to" && isDrill(el) && attr(el, "drill") === name && drillValid(el);
+  }
+
+  function drillValid(el) {
+    if (validity.has(el)) { return validity.get(el); }
+    if (!validity.size) {
+      var turn = validity;
+      Promise.resolve().then(function () { if (validity === turn) { validity = new Map(); } });
+    }
+    validity.set(el, true);
+    var cfg = drillConfig(el);
+    var valid = (!!cfg.ok || !!cfg.loading) && !el._drillMissing;
+    validity.set(el, valid);
+    return valid;
+  }
+
+  function followFilters(el) {
+    var name = attr(el, "drill");
+    syncReport(el);
+    paramFilters.forEach(function (filter) {
+      var st = filter._param;
+      if (filter.isConnected && attr(filter, "param") === name && st && st.has && paramTargets(filter).indexOf(el) >= 0) {
+        el.setParam(name, st.applied, reportScope(filter));
+      }
+    });
   }
 
   function nounOf(el) {
@@ -1689,10 +1752,6 @@
 
   function drillText(value) {
     return value === "" ? "(empty)" : String(value);
-  }
-
-  function memberText(value) {
-    return (Array.isArray(value) ? value : [value]).map(drillText).join(", ");
   }
 
   function clearsLoop(start) {
@@ -1719,11 +1778,16 @@
     return visit(start);
   }
 
+  function namedAnywhere(name) {
+    return paramFilters.some(function (filter) { return filter.isConnected && attr(filter, "param") === name; })
+      || registry.some(function (source) { return !!source._shell && attr(source, "drill") === name; });
+  }
+
   function clearsProblem(el) {
     var names = csv(attr(el, "drill-clears")).filter(Boolean);
     for (var i = 0; i < names.length; i++) {
       if (names[i] === "from" || names[i] === "to") { return "drill-clears cannot name from or to; the period stays"; }
-      if (names[i] !== attr(el, "drill") && !paramDrivers(names[i]).length) {
+      if (names[i] !== attr(el, "drill") && !namedAnywhere(names[i])) {
         return "drill-clears names " + names[i] + ", which no filter, chart or table on this page sets";
       }
     }
@@ -1769,21 +1833,41 @@
     return named ? attr(named, "label") : titleCase(name);
   }
 
+  function settled(driver) {
+    if (isFilterDriver(driver)) { return !!(driver._param && driver._param.adopted && driver._param.shape); }
+    return !!(driver._drill && driver._drill.adopted);
+  }
+
+  function channelState(el, name, report) {
+    var peers = channelOf(el).drivers.filter(function (driver) { return driver !== el && settled(driver); });
+    for (var i = 0; i < peers.length; i++) {
+      var state = driverState(peers[i]);
+      if (state.has) { return { has: true, value: JSON.parse(JSON.stringify(state.value)) }; }
+    }
+    if (peers.length) { return { has: false, value: undefined }; }
+    if (report && Object.prototype.hasOwnProperty.call(reportParams, name)) {
+      return { has: true, value: JSON.parse(JSON.stringify(reportParams[name])) };
+    }
+    return report ? { has: false, value: undefined } : null;
+  }
+
   function adoptDrill(el, cfg) {
     el._drill.adopted = true;
-    var peers = channelOf(el).drivers;
-    for (var i = 0; i < peers.length; i++) {
-      var state = peers[i] === el ? null : driverState(peers[i]);
-      if (state && state.has) {
-        el._drill.has = true;
-        el._drill.value = JSON.parse(JSON.stringify(state.value));
-        return;
-      }
+    var state = channelState(el, cfg.name, driverReport(el));
+    if (state) {
+      el._drill.has = state.has;
+      el._drill.value = state.value;
     }
-    if (driverReport(el) && Object.prototype.hasOwnProperty.call(reportParams, cfg.name)) {
-      el._drill.has = true;
-      el._drill.value = JSON.parse(JSON.stringify(reportParams[cfg.name]));
-    }
+  }
+
+  function adoptFilter(el) {
+    var st = el._param;
+    st.adopted = true;
+    var state = channelState(el, attr(el, "param"), reportScope(el));
+    if (!state || (state.has === st.has && setKey(state.value) === setKey(st.applied))) { return; }
+    st.has = state.has;
+    st.applied = state.value;
+    st.draft = null;
   }
 
   function markFor(cfg, raw) {
@@ -1800,6 +1884,14 @@
     var st = el._drill;
     if (!st || !st.has) { return []; }
     return (Array.isArray(st.value) ? st.value : [st.value]).map(valueKey);
+  }
+
+  function labelText(el, value) {
+    return (Array.isArray(value) ? value : [value]).map(function (member) {
+      var key = valueKey(member);
+      var mark = (el._marks || []).filter(function (item) { return item.ok && item.key === key; })[0];
+      return mark && mark.label !== undefined ? drillText(mark.label) : drillText(member);
+    }).join(", ");
   }
 
   function activeIn(container) {
@@ -1823,37 +1915,82 @@
     if (target && typeof target.focus === "function") { target.focus(); }
   }
 
+  function shellFocus(el) {
+    var shell = el._shell;
+    if (!shell) { return null; }
+    if (!shell.reset.hidden) { return shell.reset; }
+    if (shell.choices && !shell.choices.hidden) { return shell.summary; }
+    return shell.state;
+  }
+
+  function repaintCharts() {
+    registry.forEach(function (source) {
+      if (source._shell && source._chart) { paintDrill(source); }
+    });
+  }
+
+  function watchTheme() {
+    if (themeWatched) { return; }
+    themeWatched = true;
+    if (typeof window.matchMedia === "function") {
+      var scheme = window.matchMedia("(prefers-color-scheme: dark)");
+      if (scheme && typeof scheme.addEventListener === "function") { scheme.addEventListener("change", repaintCharts); }
+    }
+    if (typeof window.MutationObserver === "function" && document.documentElement) {
+      new window.MutationObserver(repaintCharts).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    }
+  }
+
   function drillShell(el) {
     if (el._shell) { return; }
     var controls = node("div", "agnes-drill-bar");
     var state = node("span");
-    var clear = node("button", null, "Clear");
-    clear.type = "button";
-    clear.hidden = true;
-    clear.addEventListener("click", function (event) {
+    state.setAttribute("tabindex", "-1");
+    var reset = node("button", null, "Reset");
+    reset.type = "button";
+    reset.hidden = true;
+    reset.addEventListener("click", function (event) {
       if (event && event.defaultPrevented) { return; }
       drillChoose(el, undefined);
     });
     controls.appendChild(state);
-    controls.appendChild(clear);
-    var shell = { controls: controls, state: state, clear: clear, choices: null, list: null, search: null, shown: null, find: { search: "" } };
+    controls.appendChild(reset);
+    var shell = { controls: controls, state: state, reset: reset, choices: null, summary: null, list: null, search: null, shown: null, more: null, page: 1, find: { search: "" } };
     if (el.tagName === "AGNES-CHART") {
       var choices = node("details", "agnes-drill-choices");
-      choices.appendChild(node("summary", null, "Choose values"));
-      var search = searchField(shell.find, function () { paintDrill(el); });
+      var summary = node("summary", null, "Choose values");
+      choices.appendChild(summary);
+      var search = searchField(shell.find, function () {
+        shell.page = 1;
+        paintDrill(el);
+      });
       var list = node("div", "agnes-filter-list");
       list.setAttribute("role", "group");
       list.setAttribute("aria-label", "Values to filter by");
+      var more = node("button", null, "Show more");
+      more.type = "button";
+      more.hidden = true;
+      more.addEventListener("click", function () {
+        var first = SEARCH_SHOWN * shell.page;
+        shell.page += 1;
+        paintDrill(el);
+        var next = list.children[first];
+        if (next && typeof next.focus === "function") { next.focus(); }
+      });
       var shown = node("span", "agnes-note");
       choices.appendChild(search);
       choices.appendChild(list);
+      choices.appendChild(more);
       choices.appendChild(shown);
       choices.hidden = true;
       controls.appendChild(choices);
       shell.choices = choices;
+      shell.summary = summary;
       shell.search = search;
       shell.list = list;
+      shell.more = more;
       shell.shown = shown;
+      watchTheme();
     }
     shell.note = node("span", "agnes-note");
     shell.status = node("span", "agnes-note");
@@ -1871,26 +2008,48 @@
     el._drillMissing = "";
   }
 
+  function settleValidity(el, valid) {
+    var known = el._valid;
+    el._valid = valid;
+    if (known === undefined || known === valid) { return; }
+    var name = attr(el, "drill");
+    if (valid) {
+      el._drill.adopted = false;
+      if (el._selection) {
+        delete el._selection.params[name];
+        delete el._selection.reportNames[name];
+      }
+    } else {
+      el._drill = { has: false, value: undefined, adopted: true };
+      el._shell.status.textContent = "";
+      followFilters(el);
+    }
+    schedule([el]);
+  }
+
   function paintDrill(el) {
     var shell = el._shell;
     if (!shell) { return; }
     var cfg = drillConfig(el);
-    if (cfg.ok && !el._drill.adopted) { adoptDrill(el, cfg); }
+    var valid = drillValid(el);
+    settleValidity(el, valid);
+    if (cfg.ok && valid && !el._drill.adopted) { adoptDrill(el, cfg); }
     var problem = cfg.problem || (cfg.ok && el._drillMissing ? "Column " + el._drillMissing + " is not in this query's result" : "");
     var live = !!cfg.ok && !problem;
-    var has = el._drill.has;
+    var has = live && el._drill.has;
     var label = cfg.ok ? channelLabel(el, cfg.name) : titleCase(attr(el, "drill"));
     var word = resetWord(cfg);
+    var resetFocused = !!shell.reset && document.activeElement === shell.reset;
     shell.note.textContent = problem;
     if (has) {
-      shell.state.textContent = "Selected " + label + ": " + memberText(el._drill.value);
+      shell.state.textContent = "Selected " + label + ": " + labelText(el, el._drill.value);
     } else if (live) {
       shell.state.textContent = label + ": " + word + " · " + (el.tagName === "AGNES-CHART" ? "click a bar to filter" : "click a row to filter");
     } else {
       shell.state.textContent = "";
     }
-    shell.clear.hidden = !has;
-    shell.clear.setAttribute("aria-label", "Clear " + label + ", back to " + word);
+    shell.reset.hidden = !has;
+    shell.reset.setAttribute("aria-label", "Reset " + label + ", back to " + word);
     var picked = live ? pickedKeys(el) : [];
     el._marks.forEach(function (mark) {
       var on = live && mark.ok && picked.indexOf(mark.key) >= 0;
@@ -1905,6 +2064,7 @@
       fillChoices(el, live, picked);
       paintChart(el, picked);
     }
+    if (resetFocused && shell.reset.hidden) { refocus(shell.controls, undefined, shellFocus(el)); }
   }
 
   function fillChoices(el, live, picked) {
@@ -1915,8 +2075,11 @@
     while (list.firstChild) { list.removeChild(list.firstChild); }
     var labels = el._marks.map(function (mark) { return drillText(mark.label); });
     shell.search.hidden = labels.length <= SEARCH_THRESHOLD;
-    var visible = visibleIndexes(labels, shell.search.hidden ? "" : shell.find.search, []);
-    visible.indexes.forEach(function (i) {
+    var query = shell.search.hidden ? "" : shell.find.search;
+    var matched = [];
+    labels.forEach(function (label, i) { if (!query || matchesTerms(label, query)) { matched.push(i); } });
+    var limit = SEARCH_SHOWN * shell.page;
+    matched.slice(0, limit).forEach(function (i) {
       var mark = el._marks[i];
       var button = node("button", "agnes-drill-pick", labels[i]);
       button.type = "button";
@@ -1927,15 +2090,23 @@
       button.addEventListener("click", function (event) { drillPick(el, mark, event); });
       list.appendChild(button);
     });
-    shell.shown.textContent = labels.length && !visible.total ? "No option matches" : shownNote(visible.total);
-    if (was) { refocus(list, wasKey, shell.clear.hidden ? shell.search : shell.clear); }
+    shell.more.hidden = matched.length <= limit;
+    shell.shown.textContent = labels.length && !matched.length ? "No option matches" : matched.length > limit ? "Showing " + limit + " of " + matched.length : "";
+    if (was) { refocus(list, wasKey, shell.reset.hidden ? shell.search : shell.reset); }
+  }
+
+  function selectedLine(el) {
+    var style;
+    try { style = window.getComputedStyle(el); } catch (err) { return ""; }
+    if (!style) { return ""; }
+    var read = function (name) { return typeof style.getPropertyValue === "function" ? String(style.getPropertyValue(name) || "").trim() : ""; };
+    return read("--agnes-selected-line") || read("--ds-state-selected-line") || style.color || "";
   }
 
   function paintChart(el, picked) {
     var chart = el._chart;
     if (!chart || !chart.data || !Array.isArray(chart.data.datasets)) { return; }
-    var outline = "";
-    try { outline = window.getComputedStyle(el).color || ""; } catch (err) { outline = ""; }
+    var outline = selectedLine(el);
     chart.data.datasets.forEach(function (dataset) {
       var fill = dataset.backgroundColor;
       dataset.borderWidth = el._marks.map(function (mark) { return mark.ok && picked.indexOf(mark.key) >= 0 ? 3 : 0; });
@@ -1971,18 +2142,18 @@
 
   function drillChoose(el, next) {
     var cfg = drillConfig(el);
-    if (next !== undefined && !cfg.ok) {
+    if (!cfg.ok || !drillValid(el)) {
       el._shell.status.textContent = cfg.problem || "";
       return;
     }
     var problem = transact(el, next);
-    var label = cfg.ok ? channelLabel(el, cfg.name) : titleCase(attr(el, "drill"));
+    var label = channelLabel(el, cfg.name);
     if (problem) {
       el._shell.status.textContent = problem;
     } else if (next === undefined) {
       el._shell.status.textContent = label + ": back to " + resetWord(cfg);
     } else {
-      el._shell.status.textContent = "Filtering by " + label + ": " + memberText(next);
+      el._shell.status.textContent = "Filtering by " + label + ": " + labelText(el, next);
     }
   }
 
@@ -2001,6 +2172,7 @@
 
   function problemBox(el, text) {
     if (el._param) { el._param.rendered = null; }
+    if (text === "Loading options") { el.setAttribute("aria-busy", "true"); } else { el.removeAttribute("aria-busy"); }
     var box = node("div", "agnes-filter-box");
     var label = node("label");
     label.appendChild(node("span", null, attr(el, "label") || attr(el, "param") || "Filter"));
@@ -2097,7 +2269,7 @@
         var member = shape.list ? (Array.isArray(current) && current.length === 1 ? current[0] : undefined) : current;
         var at = member === undefined ? -1 : values.map(valueKey).indexOf(valueKey(member));
         if (at >= 0) { choice = "o" + at; }
-        if (shape.list && Array.isArray(current) && current.length > 1) { choice = "m"; }
+        if (st.has && shape.list && Array.isArray(current) && current.length > 1) { choice = "m"; }
       }
     }
     var withAll = shape.list && shape.all;
@@ -2223,6 +2395,10 @@
     });
     fill();
     check();
+    if (st.notice) {
+      why.textContent = st.notice;
+      st.notice = "";
+    }
     if (search) { stack.appendChild(search); }
     stack.appendChild(list);
     stack.appendChild(shown);
@@ -2231,23 +2407,21 @@
     actions.appendChild(apply);
     actions.appendChild(why);
     paramBox(el, stack, function () {
-      var problem = transact(el, undefined);
-      if (problem) {
-        why.textContent = problem;
-        return;
-      }
       st.draft = null;
+      st.notice = transact(el, undefined);
       renderParam(el);
     }, actions);
   }
 
   function renderParam(el) {
     var st = el._param;
+    el.removeAttribute("aria-busy");
     if (el.hasAttribute("multiple")) { renderMultiple(el, st); } else { renderSingle(el, st); }
   }
 
   function loadParam(el) {
     var st = el._param;
+    validity = new Map();
     st.ticket += 1;
     var ticket = st.ticket;
     var shape = paramShape(el);
@@ -2266,6 +2440,10 @@
         return;
       }
       var rendered = JSON.stringify([shape, found.values]);
+      if (!st.adopted) {
+        adoptFilter(el);
+        st.rendered = null;
+      }
       if (st.rendered === rendered) { return; }
       st.shape = shape;
       st.values = found.values;
@@ -2281,6 +2459,7 @@
       return;
     }
     if (!el._param) { el._param = { has: false, applied: undefined, draft: null, values: [], shape: null, ticket: 0, search: "", rendered: null }; }
+    el._param.adopted = false;
     problemBox(el, "Loading options");
     whenReady().then(function (available) {
       if (!available) {
@@ -2299,6 +2478,14 @@
         subscribing = false;
       }
       loadParam(el);
+      repaintDrills();
+    });
+  }
+
+  function repaintDrills() {
+    validity = new Map();
+    registry.slice().forEach(function (source) {
+      if (source._shell) { paintDrill(source); }
     });
   }
 
@@ -2306,6 +2493,7 @@
     disconnectedCallback() {
       var index = paramFilters.indexOf(this);
       if (index >= 0) { paramFilters.splice(index, 1); }
+      repaintDrills();
     }
 
     connectedCallback() {

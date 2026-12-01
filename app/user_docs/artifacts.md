@@ -1786,10 +1786,10 @@ declares `accounts` when a reader clicks a bar or a row (`drill-for="id,id"`
 limits it to those components, `drill-column` names the column the value
 comes from). The chart or table itself keeps all its bars and rows and
 marks the picked ones; a line above it says what is selected and offers
-*Clear*, which returns to the published default. A second click on the
+*Reset*, which returns to the published default. A second click on the
 picked value also clears it, and Ctrl or Cmd-click adds or removes one
 value of a list. On a chart, *Choose values* lists every bar as a button
-for keyboard and phone readers. For a path such as account, campaign, ad
+for keyboard and phone readers (200 at a time, then *Show more*). For a path such as account, campaign, ad
 group, add `drill-clears="campaigns"` to the account chart so picking
 another account also clears the campaign choice. Each click runs the
 affected queries again with the same access, cache and hourly limit as any
