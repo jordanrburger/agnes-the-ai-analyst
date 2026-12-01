@@ -93,8 +93,24 @@ def test_a_database_stamped_at_an_old_app_menu_id_is_repaired_to_head(pg_under_a
     with pg_under_app.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
             script.get_revision(LIFTED).module.upgrade()
+        conn.execute(sa.text("INSERT INTO app_menu_sections (app_slug, label) VALUES ('demo-app', 'Financial')"))
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
 
     ensure_pg_at_head()
 
     _assert_at_head_with_menu_table(pg_under_app)
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT label FROM app_menu_sections WHERE app_slug = 'demo-app'")).scalar() == "Financial"
+
+
+def test_the_lifted_migration_can_be_exported_as_sql_without_a_database():
+    import io
+
+    from alembic import command
+
+    buffer = io.StringIO()
+    cfg = _cfg("postgresql://unused")
+    cfg.output_buffer = buffer
+    command.upgrade(cfg, f"{RELEASE_HEAD}:{LIFTED}", sql=True)
+
+    assert "CREATE TABLE app_menu_sections" in buffer.getvalue()

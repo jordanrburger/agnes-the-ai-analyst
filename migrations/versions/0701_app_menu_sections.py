@@ -11,7 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    if sa.inspect(op.get_bind()).has_table("app_menu_sections"):
+    if not op.get_context().as_sql and sa.inspect(op.get_bind()).has_table("app_menu_sections"):
         return
     op.create_table(
         "app_menu_sections",
