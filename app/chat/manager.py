@@ -6376,6 +6376,8 @@ class ChatManager:
                 return
             if still_wanted is not None and not still_wanted():
                 return
+            if live.linger_task is asyncio.current_task():
+                live.linger_task = None
             needs_kill = await self._pause_live_locked(
                 live, kill_on_failure=kill_on_failure, interrupt_reason=interrupt_reason
             )
@@ -6538,14 +6540,19 @@ class ChatManager:
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
-            await self._resume_live_unnoted(live)
+            resumed = await self._resume_live_unnoted(live)
         except Exception as exc:
             self._note_chat_start_failure(live.chat_id, exc)
             raise
-        if live.state == SessionState.ACTIVE and live.current_pump is not None:
+        if (
+            resumed
+            and live.state == SessionState.ACTIVE
+            and live.current_pump is not None
+            and not live.current_pump.done()
+        ):
             live.last_activity = datetime.now(UTC)
 
-    async def _resume_live_unnoted(self, live: LiveSession) -> None:
+    async def _resume_live_unnoted(self, live: LiveSession) -> bool:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
 
         Concurrency: this method is reachable from THREE concurrent call
@@ -6584,9 +6591,9 @@ class ChatManager:
             if live.state != SessionState.PAUSED:
                 # Another caller already resumed this session while we were
                 # waiting for the lock — nothing left to do.
-                return
+                return False
             if self._leaving_computer(live, None):
-                return
+                return False
             session = self._repo.get_session(live.chat_id)
             if session is not None and session.relay_protocol_version == 5:
                 live.expected_runner_protocol = 5
@@ -6635,10 +6642,10 @@ class ChatManager:
                 if not refs_cleared:
                     self._revoke_native_tickets(live.chat_id)
                 await self._respawn_fresh(live)
-                return
+                return True
             if session.sandbox_id is None or session.runner_pid is None:
                 await self._respawn_fresh(live)
-                return
+                return True
             import time as _t
 
             try:
@@ -6655,7 +6662,7 @@ class ChatManager:
                 if not refs_cleared:
                     self._repo.clear_sandbox_ref(live.chat_id)
                 await self._respawn_fresh(live)
-                return
+                return True
             await self._install_runner(live, handle)
             live.state = SessionState.ACTIVE
             live.active_since = _t.monotonic()
@@ -6677,6 +6684,7 @@ class ChatManager:
             # out (TCRD-290). Retry now: nothing else would, since a finished
             # turn is not replayed.
             self._retry_auto_title_if_untitled(live)
+            return True
 
     async def _destroy_old_sandbox(self, session: ChatSession) -> bool:
         sandbox_id = getattr(session, "sandbox_id", None)
