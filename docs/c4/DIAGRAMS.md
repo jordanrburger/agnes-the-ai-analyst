@@ -192,6 +192,7 @@ flowchart TB
     e_fetchSqlRunner["Artifact fetch SQL runner<br/>[Container: Python, DuckDB]"]
     e_sheetEngineWorker["Sheet engine worker<br/>[Container: Python, IronCalc]"]
     e_xlsxParser["Excel ingest parser<br/>[Container: Python, openpyxl, DuckDB]"]
+    e_httpErrorWorker["HTTP error JSON worker<br/>[Container: Python, AnyIO]"]
     e_dataApp["Hosted data app<br/>[Container: Docker]"]
     e_coordination["Coordination backend<br/>[Container: in-process #124; Redis]"]
     e_appState[("App state<br/>[Container: PostgreSQL #124; DuckDB]")]
@@ -229,6 +230,7 @@ flowchart TB
   e_api -->|"Answers read-only queries; some requests rebuild one source [DuckDB]"| e_analytics
   e_api -->|"Serves the parquet downloads Caddy does not; writes Jira, collection…"| e_extracts
   e_api -->|"Rate limits, caches, leases, notifications [in-process or Redis]"| e_coordination
+  e_api -->|"Sends large error JSON and its request ID and receives the annotated bytes…"| e_httpErrorWorker
   e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
   e_api -->|"Queues jobs [job queue]"| e_worker
   e_api -->|"MCP tools' chat, agent and session-file calls on an instance split into…"| e_gateway
@@ -236,12 +238,14 @@ flowchart TB
   e_gateway -->|"Starts the computer; runs the session; stdin and frame stream [HTTP]"| e_computersRunner
   e_gateway -->|"Chat sessions, messages, agent runs and usage [SQL]"| e_appState
   e_gateway -->|"Routing leases, replay streams, notification pub/sub [in-process or Redis]"| e_coordination
+  e_gateway -->|"Sends large error JSON and its request ID and receives the annotated bytes…"| e_httpErrorWorker
   e_gateway -->|"Per-user and per-session workspaces [File]"| e_stateDisk
   e_gateway -->|"In-process calls into shared api code: broker policy, artifacts, repositories…"| e_api
   e_worker -->|"Claims jobs; writes catalog, knowledge, facts and audit rows [SQL]"| e_appState
   e_worker -->|"Connectors write the extract.duckdb contract [File]"| e_extracts
   e_worker -->|"Rebuilds master views under the rebuild mutex [DuckDB]"| e_analytics
   e_worker -->|"Singleton leases for some job kinds; publishes notify:{user} [in-process or…"| e_coordination
+  e_worker -->|"Sends large error JSON and its request ID and receives the annotated bytes…"| e_httpErrorWorker
   e_worker -->|"Marketplace clones, packaged knowledge, collected sessions [File]"| e_stateDisk
   e_worker -->|"Starts, polls, stops and removes App job containers; checks the preview…"| e_appsRunner
   e_scheduler -->|"Calls run-* and other endpoints on offset cadences [HTTP + bearer]"| e_api
@@ -306,7 +310,7 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_xlsxParser,e_dataApp ephemeral
+  class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_xlsxParser,e_httpErrorWorker,e_dataApp ephemeral
   class e_caddy,e_documentOcrRunner,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_coordination infra
   class e_businessUser,e_administrator person
 ```
@@ -834,6 +838,7 @@ flowchart LR
   e_wkAnonymize["Anonymization<br/>[Component in role: worker: Python]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMarketplaceSync["Marketplace sync<br/>[Component in role: worker: Python, git]"]
+  e_httpErrorWorker["HTTP error JSON worker<br/>[Container in Agnes: Python, AnyIO]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_analytics[("Analytics plane<br/>[Container in Agnes: DuckDB #124; DuckLake]")]
@@ -872,6 +877,7 @@ flowchart LR
   e_apiMiddleware -->|"Opens a per-request enforcement snapshot [in-process]"| e_apiSourceAccess
   e_apiMiddleware -->|"Writes the route's declared audit action when the handler wrote none [SQL]"| e_appState
   e_apiMiddleware -->|"Request audit context, declared route posture and fallback writes [in-process]"| e_apiAudit
+  e_apiMiddleware -->|"Sends error JSON above 1 MiB with the request ID for annotation [stdio]"| e_httpErrorWorker
   e_apiTelemetry -->|"OTLP export setup per entry point [in-process]"| e_apiLlmObservability
   e_apiTelemetry -->|"Queued-job gauge [SQL]"| e_appState
   e_apiTelemetry -->|"Coordination health collector [in-process or Redis]"| e_coordination
@@ -924,9 +930,11 @@ flowchart LR
   e_wkMarketplaceSync -->|"Fetches external marketplace assets through the SSRF-safe client [in-process]"| e_apiEgressSafety
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
+  classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiAppFactory,e_apiConfig,e_apiMiddleware,e_apiTelemetry,e_apiEgressSafety,e_apiAudit,e_apiPatResolver,e_apiAccess,e_apiIdentityApi,e_apiDirectory,e_apiPeople,e_apiRepositories,e_apiAppStateSchema,e_apiDuckdbSessions,e_apiSourceAccess,e_apiSourceConnections,e_apiSemanticApi,e_apiSemanticEngine,e_apiSharepointAccess,e_apiAgentsApi,e_apiBroker,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactsReader,e_apiArtifactsPreparedNumbers,e_apiArtifactsBlobStore,e_apiMarketplaceApi,e_apiDataApps,e_apiVaultSecrets,e_apiSessionTelemetry,e_apiLlmObservability,e_apiProductEvents,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWeb,e_gwChatManager,e_wkRuntime,e_wkProductEventsJobs,e_wkOpsExport,e_wkKeboola,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkMirror,e_wkAnonymize,e_wkLlmClient,e_wkMarketplaceSync component
   class e_appState,e_analytics,e_stateDisk datastore
+  class e_httpErrorWorker ephemeral
   class e_coordination infra
 ```
 

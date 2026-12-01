@@ -544,7 +544,8 @@ def test_unexpected_buy_failure_is_audited(env, monkeypatch):
 
     monkeypatch.setattr("app.api.wallet_access.buy_access", boom)
     r = env["client"].post(_API, headers=_agent_pat(), json=_buy_body())
-    assert r.status_code == 503 and r.json() == {"error": "purchase_failed"}
+    assert r.status_code == 503
+    assert r.json() == {"error": "purchase_failed", "request_id": r.headers["x-request-id"]}
     audit = _audit(env, "wallet.access.buy")
     assert [row["params"]["refusal"] for row in audit] == ["purchase_failed"]
     assert "secret detail" not in json.dumps(audit[0]["params"])
