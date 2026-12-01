@@ -1,6 +1,11 @@
 import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AGENTS_SHAPE_SCRIPT, AgentListSkeleton, compactFromLocation } from './skeletons'
+import {
+  AGENTS_SHAPE_SCRIPT,
+  AgentListSkeleton,
+  compactFromLocation,
+  displayFromLocation,
+} from './skeletons'
 
 describe('compact list skeleton', () => {
   afterEach(() => window.history.replaceState(null, '', '/'))
@@ -40,5 +45,16 @@ describe('compact list skeleton', () => {
     expect(firstPaint('?preview=hide')).toBe(true)
     expect(firstPaint('?view=scheduled', 'data-no-display')).toBe(true)
     expect(firstPaint('', 'data-no-display')).toBe(false)
+    const bootstrap = document.createElement('script')
+    bootstrap.id = 'agnes-bootstrap'
+    bootstrap.type = 'application/json'
+    bootstrap.textContent = JSON.stringify({ switches: { simple_agents_list: true } })
+    document.body.appendChild(bootstrap)
+    try {
+      expect(firstPaint('?view=templates', 'data-no-display')).toBe(false)
+      expect(displayFromLocation()).toBe(true)
+    } finally {
+      bootstrap.remove()
+    }
   })
 })
