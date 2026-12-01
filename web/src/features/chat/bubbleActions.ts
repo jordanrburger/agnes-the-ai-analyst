@@ -10,6 +10,7 @@ export interface BubbleTarget {
 }
 
 export interface BubbleActionsApi {
+  canReact: boolean
   author: string
   quick: readonly string[]
   more: readonly string[]
@@ -25,6 +26,21 @@ const BubbleActionsContext = createContext<BubbleActionsApi | null>(null)
 export const BubbleActionsProvider = BubbleActionsContext.Provider
 
 export const useBubbleActions = () => useContext(BubbleActionsContext)
+
+export const COPY_ONLY_BUBBLES: BubbleActionsApi = {
+  canReact: false,
+  author: '',
+  quick: [],
+  more: [],
+  reactionOf: () => null,
+  react: () => undefined,
+  reply: () => undefined,
+  downTurn: null,
+  clearDown: () => undefined,
+}
+
+export const canReactTo = (api: BubbleActionsApi, target: BubbleTarget) =>
+  api.canReact && target.turnId !== ''
 
 export const reactionKey = (turnId: string, anchor: string) => `${turnId} ${anchor}`
 
@@ -61,6 +77,11 @@ export const bubbleTarget = (
   shown: string = text,
 ): BubbleTarget | null => {
   const quote = quoteOf(text)
-  if (!turnId || !plainBubbleText(quote)) return null
-  return { turnId, anchor: bubbleAnchor(text), text: quote, copy: stripTrailerFences(shown).trim() }
+  if (!plainBubbleText(quote)) return null
+  return {
+    turnId: turnId ?? '',
+    anchor: bubbleAnchor(text),
+    text: quote,
+    copy: stripTrailerFences(shown).trim(),
+  }
 }

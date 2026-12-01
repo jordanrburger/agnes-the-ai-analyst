@@ -545,6 +545,18 @@ shown as locked blocks and kept exactly as written. Where focused artifact
 settings are enabled, a **Final** artifact remains editable and updates retain
 its Final status. Otherwise, reopen it as Draft before editing.
 
+## Publishing from a scheduled agent
+
+An agent whose run nobody watches, such as a schedule, cannot publish with `agnes artifact
+create` or `agnes artifact update` in a shell command: a shell command always waits for an
+approval card nobody answers. It publishes with the `artifact_create_from_file` and
+`artifact_update_from_file` tools instead. The agent writes the page to a file in its
+sandbox and passes the path, so a large report never has to fit in a tool argument; the file is
+read inside the sandbox. The tools call the same routes as the command line, so the same rules hold: an
+agent can only add versions to artifacts it can edit, an artifact starts private unless the agent
+asks for wider reach, and making it visible to everyone still waits for a person. List the tools
+when you ask for the schedule and they are approved for its unattended runs when it is saved.
+
 ## Let an agent edit content
 
 As an artifact's owner, you can explicitly let an agent edit its content.

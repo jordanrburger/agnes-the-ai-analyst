@@ -3,6 +3,7 @@ import { sectionTabsFor } from '../../../bootstrap'
 import { ListPanePage, SectionTabs } from '../../../patterns'
 import { useAccessByPerson } from '../../../features/admin-access/AccessByPerson'
 import { ACCESS_HEADER } from '../../../features/admin-access/header'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type PeopleSearch = { q?: string; person?: string }
 
@@ -18,7 +19,7 @@ export const Route = createFileRoute('/admin/access/people')({
 
 function AccessPeopleRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const view = useAccessByPerson({
     api,

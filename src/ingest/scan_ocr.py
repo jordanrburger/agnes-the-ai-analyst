@@ -200,6 +200,10 @@ class ScanOcrUnavailable(RuntimeError):
     """
 
 
+class ScanOcrCapped(ScanOcrUnavailable):
+    pass
+
+
 class _PageFailed(RuntimeError):
     """Internal: one page could not be rendered or transcribed."""
 
@@ -1572,7 +1576,7 @@ class ScanTranscriber:
         if capped is not None:
             reason, message = capped
             if not self.run_scoped:
-                raise ScanOcrUnavailable(message)
+                raise ScanOcrCapped(message)
             _mark_run_disabled(
                 reason=reason,
                 message=message,

@@ -165,7 +165,9 @@ class TestActionDeclaration:
         assert "path" not in action.public()
 
     def test_an_app_can_declare_more_than_twenty_actions(self):
-        actions = [{"name": f"act-{i}", "description": "Do it.", "method": "POST", "path": f"/api/a{i}"} for i in range(60)]
+        actions = [
+            {"name": f"act-{i}", "description": "Do it.", "method": "POST", "path": f"/api/a{i}"} for i in range(60)
+        ]
         declaration = parse_views_file(_actions_file(actions=actions))
         assert len(declaration.actions) == 60
 
@@ -256,22 +258,60 @@ class TestAuditSurface:
 
 
 class TestAgentAllowlist:
-    def test_the_limit_is_saved_before_agent_access_is_turned_on(self, monkeypatch):
-        calls: list[str] = []
+    def test_the_limit_and_the_switch_are_saved_in_one_write(self, monkeypatch):
+        calls: list[dict] = []
 
         class Recorder(_FakeAccessRepo):
-            def set_allowed_agents(self, app_id, agent_ids, updated_by):
-                calls.append("agents")
-                super().set_allowed_agents(app_id, agent_ids, updated_by)
-
-            def set_enabled(self, app_id, enabled, updated_by):
-                calls.append("enabled")
-                super().set_enabled(app_id, enabled, updated_by)
+            def set_access(self, app_id, **fields):
+                calls.append(fields)
+                return super().set_access(app_id, **fields)
 
         monkeypatch.setattr(views_service, "_repo", lambda: Recorder({}))
         monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
         views_service.set_agent_access({"id": "a1", "slug": "demo"}, True, "u1", agents=None)
-        assert calls == ["agents", "enabled"]
+        assert calls == [
+            {
+                "enabled": True,
+                "agent_ids": None,
+                "set_agents": True,
+                "updated_by": "u1",
+                "append_agent_ids": None,
+                "set_append": False,
+                "append_add": None,
+                "append_remove": None,
+                "append_keep": [],
+            }
+        ]
+
+    def test_a_writer_already_listed_is_kept_without_the_owner_being_able_to_run_it(self, monkeypatch):
+        calls: list[dict] = []
+
+        class Recorder(_FakeAccessRepo):
+            def set_access(self, app_id, **fields):
+                calls.append(fields)
+                return super().set_access(app_id, **fields)
+
+        class Agents:
+            def get_runnable_by_slug(self, user_id, ref):
+                return {"id": "m1", "deleted_at": None} if ref == "mine" else None
+
+            def get_by_ids(self, ids, include_managed=False):
+                return {}
+
+        store = {"a1": {"enabled": False, "append_agent_ids": ["private1"]}}
+        monkeypatch.setattr(views_service, "_repo", lambda: Recorder(store))
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
+        monkeypatch.setattr("src.repositories.agents_repo", lambda: Agents())
+        row = {"id": "a1", "slug": "demo"}
+        views_service.set_agent_access(row, None, "u1", append_add=["mine"], append_remove=["private1"])
+        assert calls[0]["append_add"] == ["m1"] and calls[0]["append_remove"] == ["private1"]
+        for same in (["mine"], ["private1"]):
+            with pytest.raises(views_service.ViewAccessError) as overlap:
+                views_service.set_agent_access(row, None, "u1", append_add=same, append_remove=same)
+            assert overlap.value.code == "overlapping_append_agents" and overlap.value.status == 422
+        with pytest.raises(views_service.ViewAccessError) as refused:
+            views_service.set_agent_access(row, None, "u1", append_add=["stranger"])
+        assert refused.value.detail == {"agents": ["stranger"]}
 
     def test_only_the_listed_agents_may_read(self, monkeypatch):
         store: dict = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1"]}}
@@ -524,6 +564,29 @@ class _FakeAccessRepo:
 
     def set_allowed_agents(self, app_id, agent_ids, updated_by):
         self.store.setdefault(app_id, {"enabled": False})["allowed_agent_ids"] = agent_ids
+
+    def set_access(
+        self,
+        app_id,
+        *,
+        enabled,
+        agent_ids,
+        set_agents,
+        updated_by,
+        append_agent_ids=None,
+        set_append=False,
+        append_add=None,
+        append_remove=None,
+        append_keep=None,
+    ):
+        entry = self.store.setdefault(app_id, {"enabled": False})
+        if enabled is not None:
+            entry["enabled"] = enabled
+        if set_agents:
+            entry["allowed_agent_ids"] = agent_ids
+        if set_append:
+            entry["append_agent_ids"] = append_agent_ids
+        return dict(entry)
 
     def mark_synced(self, app_id, manifest_sha, synced_by):
         entry = self.store.setdefault(app_id, {"enabled": False})
@@ -797,7 +860,20 @@ class TestAgentAccessRoutes:
             "actions",
             "ui_targets",
             "allowed_agents",
+            "append_agents",
         }
+
+    def test_the_write_list_is_separate_from_the_read_list(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        h = _auth("u1", "owner@test.com")
+        assert api.get("/api/data-apps/demo/agent-access", headers=h).json()["append_agents"] == []
+        saved = api.put("/api/data-apps/demo/agent-access", json={"append_agents": []}, headers=h).json()
+        assert saved["append_agents"] == []
+        refused = api.put("/api/data-apps/demo/agent-access", json={"append_agents": ["no-such-agent"]}, headers=h)
+        assert refused.status_code == 422
+        assert refused.json()["detail"]["agents"] == ["no-such-agent"]
+        read_only = api.put("/api/data-apps/demo/agent-access", json={"allowed_agents": []}, headers=h).json()
+        assert read_only["append_agents"] == []
 
     def test_agent_list_is_set_by_the_owner_and_defaults_to_every_agent(self, api, monkeypatch):
         _switch(monkeypatch, True)

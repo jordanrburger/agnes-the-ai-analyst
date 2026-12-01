@@ -15,6 +15,7 @@ import {
   type DecisionSearch,
 } from '../../features/decisions/types'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const STATUSES = ['pending', 'all'] as const
 
@@ -47,7 +48,7 @@ function emptyMessage(search: DecisionSearch, status: string): string {
 function DecisionsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => decisionsApi(api), [api])
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
   const status = search.status ?? 'active'

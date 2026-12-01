@@ -7141,6 +7141,15 @@
             "title": "App",
             "type": "string"
           },
+          "append_agents": {
+            "description": "The agents allowed to write to the app's own tables, for its owner and admins; empty means none, and is also what everyone else sees. Separate from allowed_agents, which only lets an agent read.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Append Agents",
+            "type": "array"
+          },
           "charts": {
             "items": {
               "additionalProperties": true,
@@ -55336,6 +55345,21 @@
             "title": "Can Edit",
             "type": "boolean"
           },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "rendered"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
           "cover_url": {
             "anyOf": [
               {
@@ -56841,6 +56865,21 @@
           "can_edit": {
             "title": "Can Edit",
             "type": "boolean"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "rendered"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
           },
           "cover_url": {
             "anyOf": [
@@ -125521,6 +125560,22 @@
             "title": "Action",
             "type": "string"
           },
+          "apps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slugs of the hosted data apps whose tables the schedule's runs append to; required with `data_app_table_append` in `tools`.",
+            "title": "Apps"
+          },
           "name": {
             "anyOf": [
               {
@@ -127428,6 +127483,33 @@
             "default": false,
             "title": "Truncated",
             "type": "boolean"
+          },
+          "truncated_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated Limit"
+          },
+          "truncated_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "limit",
+                  "row_ceiling",
+                  "size_cap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated Reason"
           }
         },
         "required": [
@@ -188059,6 +188141,51 @@
             ],
             "description": "Agent ids allowed to read the app; null lets every agent read it. Omit to leave it unchanged.",
             "title": "Allowed Agents"
+          },
+          "append_agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids or slugs allowed to write to the app's own tables; an empty list or null lets none. Separate from allowed_agents: reading never grants writing. Omit to leave it unchanged.",
+            "title": "Append Agents"
+          },
+          "append_agents_add": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids or slugs to add to the write list, applied to the list as it is stored now, so a grant saved meanwhile is kept. Not with append_agents.",
+            "title": "Append Agents Add"
+          },
+          "append_agents_remove": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids or slugs to remove from the write list, applied to the list as it is stored now. Not with append_agents.",
+            "title": "Append Agents Remove"
           },
           "enabled": {
             "anyOf": [
@@ -267280,6 +267407,70 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/screenshot": {
+      "get": {
+        "description": "The app screenshot taken of a hosted app's first screen after a deployment: a 1200x900 JPEG.\n\nServed only to someone who may open the app, while the app has no uploaded cover, still runs the same deployed code and reads data as the same identity it had when the screenshot was taken, and the screenshot switch is on; otherwise 404. Revalidated on every use (``ETag``); ``cover_url`` carries it with an ``h`` query parameter that changes with the picture.",
+        "operationId": "get_data_app_screenshot_api_data_apps__slug__screenshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The caller's copy is current"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Screenshot",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/secrets": {
       "get": {
         "description": "Names of the secrets stored for an app, never their values \u2014 owner, Admin or collaborator.",
@@ -307530,7 +307721,7 @@
     },
     "/api/v1/agent-schedule-proposals": {
       "post": {
-        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`, `tools`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: \"applied\"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: \"pending\"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A `create` needs `tools`, and an `update` may give it (an `update` that gives only `tools` keeps the terms and settles the schedule's approvals): every connected-service and built-in tool the schedule's runs call, by its exact name (an empty list when it calls none). Each is checked the way a run nobody watches sees it; a tool that would ask is listed in the answer's `tools` and approved for the agent's unattended runs when the change is applied (`tools_granted` names the approvals that were new, and a tool an approval the agent already holds covers is listed with `standing: true` and adds nothing; Undo reverses the schedule change and keeps the approvals, which the owner manages in the agent's unattended approvals). `400 tools_required` without `tools` on a create, `409 schedule_tools_blocked` with `tools` (each `name`, `source`, `code`, `message`, `remedy`) when a tool can never run unattended (an action that always asks a person, a missing sign-in, no grant, a tool outside the agent's connections, a name two connections share, a tool that works only in a live chat, an unknown name), and `503 tools_check_failed`; nothing is recorded then. An applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken`, `409 schedule_changed` or `409 schedule_tools_changed` (an approval it relies on was removed meanwhile), and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
+        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`, `tools`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: \"applied\"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`), unless the change adds an approval or a data app write permission the agent does not hold yet: that always waits for the owner's button, whatever the level. Otherwise (Always ask, or new grants) the answer has `status: \"pending\"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A `create` needs `tools`, and an `update` may give it (an `update` that gives only `tools` keeps the terms and settles the schedule's approvals): every connected-service and built-in tool the schedule's runs call, by its exact name (an empty list when it calls none). Each is checked the way a run nobody watches sees it; a tool that would ask is listed in the answer's `tools` and approved for the agent's unattended runs when the change is applied (`tools_granted` names the approvals that were new, and a tool an approval the agent already holds covers is listed with `standing: true` and adds nothing; Undo reverses the schedule change and keeps the approvals, which the owner manages in the agent's unattended approvals). `400 tools_required` without `tools` on a create, `409 schedule_tools_blocked` with `tools` (each `name`, `source`, `code`, `message`, `remedy`) when a tool can never run unattended (an action that always asks a person, a missing sign-in, no grant, a tool outside the agent's connections, a name two connections share, a tool that works only in a live chat, an unknown name), and `503 tools_check_failed`; nothing is recorded then. A schedule whose runs append rows to hosted data apps lists `data_app_table_append` in `tools` and names the apps' slugs in `apps` (`400 apps_required` without them, `400 apps_without_tool` for `apps` without the tool). Each app is checked as the owner (a published hosted app, agent access to data apps on, the owner able to edit it; else `409 schedule_tools_blocked` with `app_not_found`, `app_switch_off` or `app_not_editable`) and listed in the answer's `tools` as a data app (`key` `app_append:<app id>`); applying the change adds the agent to each app's write list (`standing: true` when it is already there, `tools_granted` names the ones added), which Undo keeps. An applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken`, `409 schedule_changed` or `409 schedule_tools_changed` (an approval it relies on was removed meanwhile), and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
         "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
         "parameters": [
           {

@@ -11,6 +11,7 @@ import {
 import type { PasswordOutcomeMessage } from '../../features/login/passwordForms'
 import { validateLoginSearch } from '../../features/login/search'
 import { SignInBackLink, SignInPage } from '../../patterns/SignInPage'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/login/password')({
   validateSearch: validateLoginSearch,
@@ -19,7 +20,7 @@ export const Route = createFileRoute('/login/password')({
 
 function PasswordLoginRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { next = '', error = '', tab } = Route.useSearch()
+  const { next = '', error = '', tab } = useValidatedSearch(Route)
   const options = usePasswordLoginOptions(api, next, error)
   const mode = passwordMode(tab)
   const [requested, setRequested] = useState<PasswordOutcomeMessage | null>(null)

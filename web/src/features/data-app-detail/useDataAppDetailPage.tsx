@@ -28,25 +28,25 @@ const ADMIN_BACK = { href: ADMIN_APPS_PAGE, label: 'Apps' }
 
 export interface DataAppDetailSearch {
   file?: string
+  view?: string
   return?: string
 }
 
 export function validateDataAppDetailSearch(search: Record<string, unknown>): DataAppDetailSearch {
   return {
     ...(typeof search.file === 'string' && search.file ? { file: search.file } : {}),
-    ...(typeof search.return === 'string' ? { return: search.return } : {}),
+    ...(typeof search.view === 'string' && search.view ? { view: search.view.slice(0, 128) } : {}),
+    ...(typeof search.return === 'string' && /^\/artifacts(?:[?#]|$)/.test(search.return)
+      ? { return: search.return }
+      : {}),
   }
-}
-
-function returnTo(): string | null {
-  const target = new URLSearchParams(window.location.search).get('return')
-  return target && /^\/artifacts(?:[?#]|$)/.test(target) ? target : null
 }
 
 export function useDataAppDetailPage(
   slug: string,
   api: ApiClient,
   bootstrap: Bootstrap,
+  search: DataAppDetailSearch,
   admin: boolean,
 ): { props: DetailPageProps<DataAppDetail>; body: ReactNode } {
   const client = dataAppDetailApi(api)
@@ -112,7 +112,7 @@ export function useDataAppDetailPage(
     bootstrap.artifacts?.viewer === true,
     bootstrap.switches?.data_app_viewer === true,
   )
-  const fromList = admin ? null : returnTo()
+  const fromList = admin ? undefined : search.return
   const back = admin
     ? ADMIN_BACK
     : fromList
@@ -182,6 +182,7 @@ export function useDataAppDetailPage(
             agentAccess,
             summaries,
             openShare: actions?.openShare,
+            codeSearch: search,
             codeOpen,
             onCodeOpenChange: setCodeOpen,
           }),
