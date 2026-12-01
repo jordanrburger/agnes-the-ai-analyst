@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
+import logging
 import math
 import threading
 from collections.abc import Callable
@@ -15,8 +16,11 @@ from src.artifacts import row_cap
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Manifest, Query
 
+logger = logging.getLogger(__name__)
+
 UNAVAILABLE = "row_check_unavailable"
 DEADLINE_DEFAULT_S = 20
+NOT_STARTED = "the check could not start on this server"
 VIEWER_REASON = (
     "the row cap was not checked at publish because each reader sees their own rows; "
     "a reader whose result is over the cap sees an error"
@@ -49,7 +53,8 @@ def deadline_s(limits: dict) -> int:
 
 
 def check(
-    live: Any,
+    live: Callable[[], Any],
+    limits: dict,
     *,
     data_mode: str | None,
     identity_user_id: str | None,
@@ -66,16 +71,28 @@ def check(
         return [warning(None, VIEWER_REASON)]
     if before_run is not None:
         before_run()
-    budget = deadline_s(live.limits)
+    budget = deadline_s(limits)
     ends = monotonic() + budget
     progress = _Progress()
-    future = _EXECUTOR.submit(contextvars.copy_context().run, _run_all, live, identity_user_id, queries, ends, progress)
+    future = _EXECUTOR.submit(
+        contextvars.copy_context().run, _run_all, live, identity_user_id, queries, budget, ends, progress
+    )
     try:
         return future.result(timeout=budget)
     except FutureTimeout:
-        return progress.snapshot() + [
-            warning(query.name, _late(budget)) for query in queries if query.name not in progress.settled()
-        ]
+        return _unsettled(progress, queries, _late(budget))
+    except row_cap.PartialResult as exc:
+        if exc.code == row_cap.CODE:
+            raise
+        return _unsettled(progress, queries, exc.message)
+    except Exception:
+        logger.warning("artifacts: the row check at publish could not run", exc_info=True)
+        return _unsettled(progress, queries, NOT_STARTED)
+
+
+def _unsettled(progress: _Progress, queries: list[Query], reason: str) -> list[dict[str, Any]]:
+    settled = progress.settled()
+    return progress.snapshot() + [warning(query.name, reason) for query in queries if query.name not in settled]
 
 
 class _Progress:
@@ -104,9 +121,14 @@ def _late(budget: float) -> str:
 
 
 def _run_all(
-    live: Any, identity_user_id: str | None, queries: list[Query], ends: float, progress: _Progress
+    live_of: Callable[[], Any],
+    identity_user_id: str | None,
+    queries: list[Query],
+    budget: int,
+    ends: float,
+    progress: _Progress,
 ) -> list[dict[str, Any]]:
-    budget = deadline_s(live.limits)
+    live = live_of()
     try:
         identity = live.row_check_identity(identity_user_id)
     except ArtifactError as exc:

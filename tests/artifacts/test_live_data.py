@@ -2979,3 +2979,41 @@ def test_a_spent_daily_version_quota_refuses_before_any_query_runs(svc, repos, r
 
     assert exc.value.code == "quota_exceeded"
     assert runner.calls == []
+
+
+def test_a_working_copy_publish_never_runs_the_row_check(svc, repos, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    _publish(svc, pub, [QUERIES[0], {"name": "regions", "sql": "SELECT 3 AS n FROM orders"}])
+    svc.set_head(actor={"id": "u1"}, artifact_id=pub["id"], mode="pinned", number=1)
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    runner.calls.clear()
+
+    written = svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>c</p>"},
+        note=None,
+        base_version=2,
+        title=None,
+        design_system_ref=None,
+        check_row_cap=False,
+    )
+
+    assert written["number"] == 3 and "warnings" not in written
+    assert runner.calls == []
+
+
+def test_a_row_check_that_cannot_start_lets_the_publish_through(svc, repos, live, runner, monkeypatch):
+    pub = _artifact(svc, repos, mode="shared")
+
+    def broken(identity_user_id):
+        raise RuntimeError("no live data service on this server")
+
+    monkeypatch.setattr(live, "row_check_identity", broken)
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
+    [warning] = written["warnings"]
+    assert (warning["code"], warning["query"]) == ("row_check_unavailable", "revenue")
+    assert runner.calls == []

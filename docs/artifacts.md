@@ -1064,8 +1064,9 @@ because each reader's rows differ; a publish that changed queries carries one
 warning with `query: null` saying so. The bundle compared is the one the
 version will carry, so a publish that sends no `queries` on an older base
 (`require_head=false`) is checked against the head like any other; one on
-the head's own version (text-only, the web editor, pages, workflows) runs
-nothing. The deadline bounds the whole check, which runs on a worker thread:
+the head's own version (text-only, pages, workflows) runs nothing, and a
+web editor working copy, which holds its publish locks, never runs it. A
+check that cannot start on the server publishes with a warning. The deadline bounds the whole check, which runs on a worker thread:
 when it runs out the publish proceeds with a warning for every query not yet
 checked, and a query that finished after it counts as not checked. Before
 any query runs, the daily version quota and the live version cap are

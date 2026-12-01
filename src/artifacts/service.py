@@ -1830,8 +1830,9 @@ class ArtifactsService:
         candidate: Manifest | None,
         head: Callable[[], Manifest | None] | None,
         before_run: Callable[[], None] | None = None,
+        check: bool = True,
     ) -> list[dict[str, Any]]:
-        if candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
+        if not check or candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
             return []
         from src.artifacts import publish_row_check
 
@@ -1840,7 +1841,8 @@ class ArtifactsService:
         except ArtifactError:
             current = None
         return publish_row_check.check(
-            self.live_data,
+            lambda: self.live_data,
+            self.limits,
             data_mode=data_mode,
             identity_user_id=identity_user_id,
             candidate=candidate,
@@ -1979,6 +1981,7 @@ class ArtifactsService:
         inherit_design: bool = False,
         look: tuple[str, str] | None = None,
         section_source_kind: str | None = None,
+        check_row_cap: bool = True,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2108,6 +2111,7 @@ class ArtifactsService:
             None if unchanged else manifest,
             lambda: self._head_manifest(artifact),
             before_run=lambda: self._precheck_version_room(artifact_id, actor),
+            check=check_row_cap,
         )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
