@@ -1765,9 +1765,10 @@ or unassigned.
   transcript lacks, such as subagent model calls; for Codex the uploaded
   transcript replaces the telemetry rows. When telemetry came through a
   proxy that hides request ids, each of the transcript's model calls
-  replaces the telemetry call with the same input and cache token counts. Opening such a session shows
-  the uploaded transcript, and its token totals include the calls only
-  telemetry recorded; downloading it returns the uploaded file.
+  replaces the telemetry call with the same input and cache token counts.
+  Opening such a session shows the uploaded transcript, and its token totals
+  include the calls only telemetry recorded; downloading it returns the
+  uploaded file.
 - When the telemetry and the transcript of one session belong to two
   different verified accounts (a shared machine), they stay two rows. A
   transcript whose name is not its session's own, such as a resumed session
