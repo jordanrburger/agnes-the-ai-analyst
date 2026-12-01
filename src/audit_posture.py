@@ -2439,6 +2439,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/agent-access": "exempt:ui_support",
     "GET /api/data-apps/{slug}/ui-commands": "exempt:noise",
     "GET /api/data-apps/{slug}/files": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/screenshot": "exempt:ui_support",
     "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
     "GET /api/data-apps/{slug}/alerts": "data_app.alerts_read",
     "GET /api/data-apps/{slug}/alerts/deliveries": "data_app.alerts_read",

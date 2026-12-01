@@ -748,7 +748,8 @@ save configuration changes.
 
 For API patches, unknown settings and unknown keys inside declared
 objects are refused with HTTP 422. You can still remove a previously
-saved unknown key by sending `null`.
+saved unknown key by sending `null`. When a numeric setting is outside
+its allowed range, the save error names the setting and the values it accepts.
 
 If the overview lists stored settings that need attention, choose
 **Review stored settings**. In **Server & operations**, choose **Remove**
@@ -1898,7 +1899,7 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   Candidates are a starting point to look at, not a confirmed count. Searched and cited are told apart only
   in chat, and the searched, cited and candidate numbers need transcript access.
   With **Memory use judge** on, a super admin can check those numbers with a model:
-  `agnes admin memory use-judge --max-usd 2` says how many calls a run would make and what they cost at most,
+  `agnes admin memory use-judge --max-usd 2` (a cap from 0.01 to 50 US dollars) says how many calls a run would make and what they cost at most,
   and adding `--confirm` starts it. The run stops before it would pass the cap, reads only each
   conversation's summary and final answer, never a private conversation, and changes nothing in memory.
   `agnes admin memory use-judge-result JOB_ID` shows, per item, how often it applied and was used when it

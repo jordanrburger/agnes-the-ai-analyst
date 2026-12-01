@@ -3,6 +3,7 @@ import { ViewerPage } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { stateAction } from '../../patterns/IndexBody'
 import { useCodePage } from '../../features/data-app-code/useCodePage'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/apps/detail/$slug_/code')({
   validateSearch: (search: Record<string, unknown>): { file?: string; view?: string } => ({
@@ -15,7 +16,7 @@ export const Route = createFileRoute('/apps/detail/$slug_/code')({
 
 function DataAppCodeRoute() {
   const { slug } = Route.useParams()
-  const { file, view } = Route.useSearch()
+  const { file, view } = useValidatedSearch(Route)
   const { api } = Route.useRouteContext()
   const { page, overlays } = useCodePage({
     api,

@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { useState, type MouseEvent } from 'react'
 import { unwrap } from '../../../api/errors'
 import type { ApiClient } from '../../../api/client'
@@ -18,6 +18,7 @@ import {
   pluralize,
 } from '../../../patterns'
 import type { NotificationItem } from '../api'
+import { MAX_FIND } from '../inboxSearch'
 import { QuestionAskPanel } from './QuestionAskPanel'
 
 type DigestItem = components['schemas']['OwnerDigestItemOut']
@@ -26,6 +27,7 @@ export interface OwnerDigestPanelProps {
   api: ApiClient
   item: NotificationItem
   now: Date
+  query?: string
   onOpenPage: (item: NotificationItem, href: string) => void
 }
 
@@ -35,8 +37,13 @@ function sub(entry: DigestItem): string {
   return parts.join(' · ')
 }
 
-export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPanelProps) {
-  const query = (useSearch({ strict: false }) as { find?: string }).find ?? ''
+export function OwnerDigestPanel({
+  api,
+  item,
+  now,
+  query = '',
+  onOpenPage,
+}: OwnerDigestPanelProps) {
   const [askId, setAskId] = useState<string | null>(null)
   const [draft, setDraft] = useState(false)
   const [confirmBack, setConfirmBack] = useState(false)
@@ -44,7 +51,10 @@ export function OwnerDigestPanel({ api, item, now, onOpenPage }: OwnerDigestPane
   const setQuery = (find: string) =>
     void navigate({
       to: '.',
-      search: (prev: Record<string, unknown>) => ({ ...prev, find: find || undefined }),
+      search: (prev: Record<string, unknown>) => ({
+        ...prev,
+        find: find.slice(0, MAX_FIND) || undefined,
+      }),
       replace: true,
     })
   const digest = useQuery({

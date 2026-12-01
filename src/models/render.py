@@ -77,3 +77,26 @@ class ArtifactPreview(Base):
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DataAppScreenshot(Base):
+    __tablename__ = "data_app_screenshots"
+    __table_args__ = (Index("ix_data_app_screenshots_status_created", "status", "created_at"),)
+
+    app_id: Mapped[str] = mapped_column(Text, ForeignKey("data_apps.id", ondelete="CASCADE"), primary_key=True)
+    deployment_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    deployed_sha: Mapped[str] = mapped_column(Text, server_default=text("''"), nullable=False)
+    outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    authority: Mapped[Any] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -319,7 +319,7 @@ export function useArtifactViewer(
   bootstrap: Bootstrap,
   id: string,
   enabled = true,
-  search: SpaceSearch = {},
+  search: SpaceSearch & { q?: string } = {},
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
   const narrow = useNarrow('(max-width: 767px)')
@@ -2801,6 +2801,7 @@ export function useArtifactViewer(
             shareId={a.share_id}
             trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
             first={spaceHome.data}
+            q={search.q}
             summary={a.head_summary}
             onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
             staticPreviews={bootstrap.artifacts?.static_previews === true}

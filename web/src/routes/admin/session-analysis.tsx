@@ -46,6 +46,7 @@ import { useHistory, useSnapshots } from '../../features/admin-session-analysis/
 import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 function needsPostgres(error: unknown): boolean {
   return error instanceof ApiError && error.status === 501
@@ -57,7 +58,7 @@ export const Route = createFileRoute('/admin/session-analysis')({
 })
 
 function SessionAnalysisRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => sessionAnalysisApi(api), [api])
@@ -66,7 +67,9 @@ function SessionAnalysisRoute() {
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
   const [confirmingRun, setConfirmingRun] = useState(false)
-  const { term: changesTerm, setTerm: setChangesTerm } = useUrlSearchTerm('changes_q')
+  const { term: changesTerm, setTerm: setChangesTerm } = useUrlSearchTerm('changes_q', {
+    search: { q: search.changes_q },
+  })
 
   const status = useQuery({
     queryKey: ['admin-session-analysis', 'status'],

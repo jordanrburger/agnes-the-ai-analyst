@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import {
   AppLink,
   ChatCard,
@@ -113,8 +112,6 @@ export function ScheduleProposalCard({
   const row = query.data
   const actions = useProposalActions(client, row, 'small')
   useAppliedRefresh(row)
-  const [asked, setAsked] = useState(false)
-  if (row?.status === 'pending' && !asked) setAsked(true)
 
   if (!row) {
     return (
@@ -159,7 +156,7 @@ export function ScheduleProposalCard({
       </ChatCardActions>
     </ChatCard>
   )
-  if (row.status === 'pending' || (asked && row.status === 'applied')) return card
+  if (row.status === 'pending') return card
   return (
     <ChatFold
       summary={

@@ -45,6 +45,7 @@ import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtit
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
 import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
@@ -78,7 +79,7 @@ function QuestionsRoute() {
   const decisions = useMemo(() => decisionsApi(api), [api])
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const readOnly = !(bootstrap.user.is_admin && bootstrap.user.can_read_transcripts)
   const routing = curatorRoutingOn(bootstrap)

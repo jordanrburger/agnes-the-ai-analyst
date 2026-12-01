@@ -10,6 +10,7 @@ import type { CertifiedQuery, QuerySearch } from '../../features/certified-queri
 import { CERTIFIED_QUERIES_PATH, certifiedQueryPath } from '../../features/certified-queries/url'
 import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const OWNERS = ['mine'] as const
 const STATES = ['certified', 'stale', 'uncertified'] as const
@@ -38,7 +39,7 @@ function viewHref(search: QuerySearch, state: string): string {
 function CertifiedQueriesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => certifiedQueriesApi(api), [api])
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
   const ownerSelection: FacetSelection = search.owner ? { owner: [OWNER_FACET_VALUE] } : {}

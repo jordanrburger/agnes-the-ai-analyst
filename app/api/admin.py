@@ -18,6 +18,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
@@ -2432,9 +2433,14 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
 
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
+_MIN_POSITIVE_FLOAT = math.nextafter(0.0, math.inf)
+_MAX_FINITE_FLOAT = math.nextafter(math.inf, 0.0)
+_MAX_INT_CONVERTIBLE_TO_FLOAT = int(_MAX_FINITE_FLOAT) + int(math.ulp(_MAX_FINITE_FLOAT)) // 2 - 1
+
+_BoundedNumberRule = tuple[type | Literal["coerced_int", "coerced_float"], float, float | None]
 
 
-def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
+def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
@@ -2468,7 +2474,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     from src.mcp_images import SETTINGS as MCP_IMAGE_SETTINGS
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
-    rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    rules: dict[tuple[str, ...], _BoundedNumberRule] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("auth", "cli_elevation_max_minutes")] = (int, MIN_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
@@ -2576,6 +2582,87 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
 
     for key, (_default, lo, hi) in TOKEN_SETTING_BOUNDS.items():
         rules[(SETTINGS_SECTION, key)] = (int, lo, hi)
+
+    for key in ("min_lexical", "min_cosine"):
+        rules[("knowledge", "retrieval", key)] = ("coerced_float", 0.0, 1.0)
+    rules[("knowledge", "retrieval", "max_candidate_chunks")] = ("coerced_int", 1, None)
+    rules[("knowledge", "packaging", "max_chunks")] = ("coerced_int", 0, None)
+
+    for key in (
+        "max_concurrent_calls",
+        "agent_max_concurrent_calls",
+        "max_call_minutes",
+        "agent_monthly_minutes",
+        "user_daily_minutes",
+        "drain_timeout_s",
+        "context_turns",
+        "context_max_chars",
+    ):
+        rules[("voice", key)] = ("coerced_int", 0, None)
+    rules[("voice", "connect_timeout_s")] = ("coerced_int", 1, None)
+    rules[("voice", "outbound", "max_calls_per_day")] = ("coerced_int", 0, None)
+    rules[("voice", "outbound", "telephony_usd_per_minute")] = (Decimal, 0.0, None)
+
+    for key in (
+        "unresolved_alert_minutes",
+        "reconciliation_stale_minutes",
+        "reconciliation_urgent_minutes",
+        "attention_window_days",
+        "access_call_timeout_seconds",
+        "access_provision_timeout_seconds",
+        "access_max_result_bytes",
+        "access_max_receive_bytes",
+        "access_rate_limit_per_minute",
+        "access_expiry_notice_hours",
+        "access_balance_poll_minutes",
+        "access_recovery_retention_days",
+        "access_usage_unknown_after_seconds",
+        "access_operation_lease_seconds",
+        "export_max_concurrent",
+        "export_timeout_seconds",
+    ):
+        rules[("wallet", key)] = ("coerced_int", 1, None)
+    rules[("wallet", "manifest_refetch_seconds")] = ("coerced_int", 0, None)
+
+    for connector in ("bigquery", "databricks", "snowflake"):
+        rules[("data_source", connector, "max_bytes_per_materialize")] = ("coerced_int", 0, None)
+    rules[("data_source", "bigquery", "bq_max_scan_bytes")] = ("coerced_int", 0, None)
+    for key in ("query_timeout_ms", "session_pool_size"):
+        rules[("data_source", "bigquery", key)] = ("coerced_int", 0, None)
+    rules[("data_source", "bigquery", "materialize_fetch_timeout_seconds")] = ("coerced_float", 0.0, None)
+    rules[("data_source", "keboola", "remote_max_rows")] = ("coerced_int", 0, None)
+    rules[("data_source", "keboola", "local_rows_warning_threshold")] = (int, 0, None)
+    rules[("data_source", "databricks", "max_bytes_per_remote_query")] = ("coerced_int", 0, None)
+    rules[("data_source", "databricks", "scan_timeout_seconds")] = ("coerced_float", 0.0, None)
+    for key in ("statement_timeout_seconds", "remote_query_timeout_seconds"):
+        rules[("data_source", "databricks", key)] = ("coerced_float", _MIN_POSITIVE_FLOAT, None)
+
+    for key in (
+        "min_description_chars",
+        "min_command_description_chars",
+        "min_distinct_words",
+        "min_body_chars",
+        "lint_audit_min_interval_hours",
+        "lint_duplicate_top_n",
+        "lint_max_body_chars",
+    ):
+        rules[("guardrails", key)] = ("coerced_int", 1, None)
+    for key in (
+        "blocked_quota_per_day",
+        "dryrun_reviews_per_hour",
+        "blocked_bundle_ttl_days",
+        "stuck_review_grace_seconds",
+    ):
+        rules[("guardrails", key)] = ("coerced_int", 0, None)
+
+    for key in ("internal_max_concurrent", "internal_memory_limit_mb", "internal_max_queued"):
+        rules[("query", key)] = ("coerced_int", 1, _MAX_INT_CONVERTIBLE_TO_FLOAT)
+    for key in ("max_sql_bytes", "max_inspected_sql_bytes", "max_result_bytes"):
+        rules[("query", key)] = ("coerced_int", 1, None)
+    for key in ("timeout_s", "internal_queue_timeout_s"):
+        rules[("query", key)] = ("coerced_float", _MIN_POSITIVE_FLOAT, None)
+    for key in ("web_journeys_days", "session_transcripts_days"):
+        rules[("retention", key)] = ("coerced_int", 0, None)
     return rules
 
 
@@ -2587,18 +2674,38 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
         if node is None:
             continue
         name = ".".join(path)
-        if kind is int:
-            ok = isinstance(node, int) and not isinstance(node, bool)
+        value: Any = node
+        if kind is int or kind == "coerced_int":
+            if kind == "coerced_int" and (isinstance(node, str) or (isinstance(node, float) and node.is_integer())):
+                try:
+                    value = int(node)
+                except ValueError:
+                    pass
+            ok = isinstance(value, int) and not isinstance(value, bool)
             noun = "a whole number"
-        else:
+        elif kind is Decimal:
             try:
-                ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
-            except OverflowError:
+                value = Decimal(str(node))
+                ok = value.is_finite()
+            except InvalidOperation:
                 ok = False
             noun = "a number"
-        if ok and node >= lo and (hi is None or node <= hi):
+        else:
+            try:
+                if kind == "coerced_float" and isinstance(node, str):
+                    value = float(node)
+                ok = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+            except (ValueError, OverflowError):
+                ok = False
+            noun = "a number"
+        if ok and value >= lo and (hi is None or value <= hi):
             continue
-        span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
+        if lo == _MIN_POSITIVE_FLOAT:
+            span = "above 0"
+        elif hi is not None:
+            span = f"from {lo} to {hi}"
+        else:
+            span = f"{lo} or more"
         raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
 
 
@@ -8884,6 +8991,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request; a save applies without a restart."
             ),
         },
+        "max_rows": {
+            "kind": "int",
+            "hint": (
+                "Maximum rows per /api/query answer. Larger request limits are clamped to this ceiling. "
+                "Default 1000000. When unset, an existing AGNES_MAX_QUERY_ROWS value still applies. "
+                "A save takes effect on the next request without a restart."
+            ),
+        },
         "max_result_bytes": {
             "kind": "int",
             "default": 268_435_456,
@@ -14298,7 +14413,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Client-side deadline on a materialize statement; on expiry "
                         "the statement is cancelled on the warehouse and the row "
-                        "errors. 0 disables. Default 900."
+                        "errors. Must be above 0. Default 900."
                     ),
                 },
                 "max_bytes_per_remote_query": {
@@ -15612,9 +15727,11 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
+    from app.api.query import _default_max_query_rows
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
+    fields["query"]["max_rows"]["default"] = _default_max_query_rows()
     fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
@@ -16652,6 +16769,9 @@ def update_server_config(
     _validate_graph_section(sections)
     _validate_search_section(sections)
     _validate_certified_queries_section(sections)
+    query_rows = (sections.get("query") or {}).get("max_rows")
+    if query_rows is not None and (type(query_rows) is not int or query_rows < 1):
+        raise HTTPException(status_code=422, detail="query.max_rows must be a positive integer")
     _validate_access_requests_section(sections)
     _validate_email_section(sections)
 

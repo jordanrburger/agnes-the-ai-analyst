@@ -19,6 +19,7 @@ SUITE_DIR = "tests/remote"
 EXIT_OK = 0
 EXIT_BAD = 1
 EXIT_USAGE = 2
+PYTEST_NO_TESTS_COLLECTED = 5
 
 SHARD_KEYS = frozenset({"id", "paths", "markers", "exclusive"})
 
@@ -46,8 +47,17 @@ class Shard:
 
 def load_shards(path: Path = DEFAULT_SHARDS) -> list[Shard]:
     try:
-        raw = yaml.safe_load(path.read_text())
-    except (OSError, yaml.YAMLError) as exc:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (
+        OSError,
+        ValueError,
+        LookupError,
+        ArithmeticError,
+        AttributeError,
+        TypeError,
+        RecursionError,
+        yaml.YAMLError,
+    ) as exc:
         raise ShardError(f"cannot read {path}: {type(exc).__name__}") from exc
     rows = raw.get("shards") if isinstance(raw, dict) else None
     if not isinstance(rows, list) or not rows:
@@ -58,7 +68,7 @@ def load_shards(path: Path = DEFAULT_SHARDS) -> list[Shard]:
             raise ShardError(f"{path.name}: every shard needs exactly the keys {sorted(SHARD_KEYS)}")
         shard_id, paths, markers, exclusive = row["id"], row["paths"], row["markers"], row["exclusive"]
         if not isinstance(shard_id, str) or not shard_id.isalnum() or shard_id != shard_id.lower():
-            raise ShardError(f"{path.name}: shard id {shard_id!r} must match [a-z0-9]+")
+            raise ShardError(f"{path.name}: every shard id must match [a-z0-9]+")
         if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
             raise ShardError(f"{path.name}: shard {shard_id!r} needs a non-empty list of paths")
         if not isinstance(markers, str) or not markers.strip():
@@ -116,6 +126,8 @@ def collect_node_ids(root: Path = REPO_ROOT) -> list[str]:
         "no:cacheprovider",
     ]
     result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+    if result.returncode == PYTEST_NO_TESTS_COLLECTED:
+        return []
     if result.returncode != 0:
         raise ShardError(f"collecting {SUITE_DIR} failed (pytest exit {result.returncode})")
     return [line.strip() for line in result.stdout.splitlines() if "::" in line and not line.startswith(" ")]

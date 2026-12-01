@@ -1,7 +1,7 @@
 """agent flags: findings and actions an agent puts in front of a person or a group
 
 Revision ID: 0698_agent_flags
-Revises: 0697_passthrough_tool_names
+Revises: 0696_user_agent_admin_tools, 0697_passthrough_tool_names
 Create Date: 2026-11-30
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0698_agent_flags"
-down_revision: str | Sequence[str] | None = "0697_passthrough_tool_names"
+down_revision: str | Sequence[str] | None = ("0696_user_agent_admin_tools", "0697_passthrough_tool_names")
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

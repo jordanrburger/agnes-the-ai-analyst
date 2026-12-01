@@ -16,10 +16,21 @@ function parseValue(value: string): unknown {
   }
 }
 
+function parseFilePath(raw: string): string {
+  const decoded = parseValue(raw)
+  if (
+    typeof decoded === 'string' &&
+    JSON.stringify(decoded) === raw &&
+    parseValue(decoded) !== decoded
+  )
+    return decoded
+  return raw
+}
+
 export function parseSearch(searchStr: string): Record<string, unknown> {
   const search: Record<string, unknown> = Object.create(null)
   for (const [key, raw] of new URLSearchParams(searchStr)) {
-    const value = parseValue(raw)
+    const value = key === 'file' ? parseFilePath(raw) : parseValue(raw)
     const previous = search[key]
     if (previous === undefined) search[key] = value
     else if (Array.isArray(previous)) previous.push(value)

@@ -581,7 +581,7 @@ def _run_materialized_pass(
     except (TypeError, ValueError):
         logger.warning(
             "data_source.databricks.statement_timeout_seconds is not numeric "
-            "(%r); using the 900s default. Set a number of seconds or 0 to disable.",
+            "(%r); using the 900s default. Set a positive number of seconds.",
             raw_dbx_timeout,
         )
         t = 900.0

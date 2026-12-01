@@ -257,7 +257,7 @@ flowchart TB
   e_renderBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_renderEgressProxy
   e_renderEgressProxy -->|"Artifact version pages and assets on the reader host, opened with a render…"| e_api
   e_appsRunner -->|"Creates the preview network and the long-lived preview browser, runs one…"| e_previewBrowser
-  e_appsRunner -->|"Creates the preview egress proxy with the reader host allowlist and removes it…"| e_previewEgressProxy
+  e_appsRunner -->|"Creates the preview egress proxy with the reader host or app host allowlist…"| e_previewEgressProxy
   e_previewBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_previewEgressProxy
   e_previewEgressProxy -->|"Artifact version pages, assets and shared data snapshots on the reader host…"| e_api
   e_appsRunner -->|"Creates the step's internal network and its egress proxy with the step's…"| e_stepEgressProxy
@@ -2005,6 +2005,9 @@ flowchart LR
   e_apiStackApi -->|"Sharing a Library item also grants artifact access [in-process]"| e_apiArtifactsSharing
   e_apiMarketplaceApi -->|"Renders content-system skills and lists available systems [in-process]"| e_apiContentSystems
   e_apiStore -->|"Validates content-system payloads [in-process]"| e_apiContentSystems
+  e_apiDataApps -->|"Queues an app screenshot after a succeeded deployment, checks the job-bound…"| e_apiRender
+  e_apiRender -->|"Takes one app screenshot at a time with a job-bound grant cookie and a ready…"| e_appsRunner
+  e_apiRender -->|"Stores and deletes app screenshots in the data-app files store [S3]"| e_objectStore
   e_apiVoice -->|"The agent reads artifacts during a call [in-process]"| e_apiArtifactsService
   e_apiWeb -->|"Artifact attention conditions for the admin dashboard Needs fixing signals…"| e_apiArtifacts
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
@@ -2192,6 +2195,7 @@ flowchart LR
   e_apiQuery["Query API<br/>[Component in role: api: FastAPI, DuckDB]"]
   e_apiBroker["Secret broker<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
+  e_apiRender["Render service<br/>[Component in role: api: FastAPI, Python]"]
   e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
@@ -2219,6 +2223,7 @@ flowchart LR
   e_apiBroker -->|"Data-app control-plane replay [in-process]"| e_apiDataApps
   e_apiWorkflows -->|"Starts the one granted service app job of an app.run_job step with its step…"| e_apiDataApps
   e_apiDataApps -->|"Up, stop, resume, status and logs; starts an App job run by hand [HTTP]"| e_appsRunner
+  e_apiDataApps -->|"Queues an app screenshot after a succeeded deployment, checks the job-bound…"| e_apiRender
   e_apiDataApps -->|"Proxies /apps/#lt;slug#gt; and bridges WebSockets [HTTP / WebSocket]"| e_dataApp
   e_apiDataApps -->|"App secrets [in-process]"| e_apiConfig
   e_apiDataApps -->|"Wake lease and last-request touch [in-process or Redis]"| e_coordination
@@ -2250,7 +2255,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiQuery,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiDataApps,e_apiDataAppViews,e_apiNavPins,e_apiDataAppTables,e_wkRuntime,e_wkOrchestrator,e_wkExtractContract,e_cliMcp,e_cliPublish component
+  class e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiQuery,e_apiBroker,e_apiMcp,e_apiRender,e_apiWorkflows,e_apiDataApps,e_apiDataAppViews,e_apiNavPins,e_apiDataAppTables,e_wkRuntime,e_wkOrchestrator,e_wkExtractContract,e_cliMcp,e_cliPublish component
   class e_appState,e_extracts,e_stateDisk datastore
   class e_dataApp ephemeral
   class e_appsRunner,e_coordination infra

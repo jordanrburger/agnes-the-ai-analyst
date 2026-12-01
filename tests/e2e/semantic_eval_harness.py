@@ -385,6 +385,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "metric_governance": {"enabled": False},
         "how_to_talk": HOW_TO_TALK,
         "answer_card": {"enabled": False},
+        "artifacts": {"enabled": False},
         "quick_choices": {"enabled": False},
         "agent_chat_setup": {"enabled": False},
         "chief_of_staff": {"enabled": False},

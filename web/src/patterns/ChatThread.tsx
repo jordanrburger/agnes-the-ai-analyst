@@ -22,8 +22,10 @@ import { AgentAvatar } from './AgentAvatar'
 import { AppLink } from './AppLink'
 import { ListRow } from './ListRow'
 import { useLookNext } from './look'
+import { dateTime, dayAndClock, daysFrom, toDate } from './moment'
 import { ThinkingOrb, type ThinkingMoment } from './motion'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import { Timestamp } from './Timestamp'
 import './ChatThread.css'
 
 export const chatColumn: CSSProperties = { maxWidth: 752 }
@@ -56,13 +58,22 @@ export function ChatAnswerFrame({
   )
 }
 
-export function ChatAnswerActions({ time, children }: { time?: ReactNode; children: ReactNode }) {
+export function ChatTimeMark({ value, now = new Date() }: { value: string; now?: Date }) {
+  const at = toDate(value)
+  if (!at) return null
   return (
-    <div className="chat-answer-actions">
-      {time && <span className="chat-answer-actions__time">{time}</span>}
-      {children}
+    <div className="chat-time-mark">
+      <Timestamp
+        value={value}
+        label={daysFrom(at, now) > -7 ? dayAndClock(at, now) : dateTime(at, now)}
+        focusable={false}
+      />
     </div>
   )
+}
+
+export function ChatAnswerActions({ children }: { children: ReactNode }) {
+  return <div className="chat-answer-actions">{children}</div>
 }
 
 export function ChatThinking({
