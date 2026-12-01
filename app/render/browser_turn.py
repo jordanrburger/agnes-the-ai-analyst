@@ -28,6 +28,7 @@ def hand_over(kind: str, to: str) -> None:
         _yielding[kind] = time.monotonic() + YIELD_S
 
 
-def take_back(kind: str) -> None:
+def take_back(kind: str) -> bool:
     with _lock:
-        _yielding.pop(kind, None)
+        until = _yielding.pop(kind, None)
+    return until is not None and time.monotonic() < until

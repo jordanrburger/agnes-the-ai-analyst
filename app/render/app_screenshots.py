@@ -157,8 +157,8 @@ def _drain_then_release() -> None:
             failed = True
             logger.warning("app screenshots: the worker stopped on an error", exc_info=True)
         finally:
-            browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS)
-            if (progressed or failed) and _previews_waiting():
+            released = browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS)
+            if (progressed or failed or released) and _previews_waiting():
                 previews.kick()
             _drain_lock.release()
         if not _again.is_set() or not _drain_lock.acquire(blocking=False):
@@ -576,10 +576,10 @@ def sweep() -> dict[str, Any]:
     if not _on_pg():
         return {"skipped": "duckdb"}
     repo = _repo()
-    blobs = reconcile_blobs() if _store_blocked() is None else 0
     if not grants.screenshots_enabled():
         cancelled = repo.cancel_pending("cancelled_disabled")
         _audit_closed(cancelled)
+        blobs = reconcile_blobs() if _store_blocked() is None else 0
         return {"cancelled": len(cancelled), "blobs_deleted": blobs}
     exhausted = repo.fail_exhausted(max_attempts=MAX_ATTEMPTS)
     _audit_closed(exhausted)
@@ -600,6 +600,7 @@ def sweep() -> dict[str, Any]:
     global _runner_down_until
     _runner_down_until = 0.0
     kick()
+    blobs = reconcile_blobs()
     return {"failed": failed, "queued_backfill": added, "blobs_deleted": blobs}
 
 

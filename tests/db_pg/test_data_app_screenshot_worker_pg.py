@@ -801,3 +801,21 @@ def test_idle_workers_do_not_wake_each_other_forever_while_another_job_holds_the
     assert kicks["app"] <= 2 and kicks["previews"] <= 1
     assert pg.specs == []
     assert artifact_previews_repo().get(artifact_id, 1)["status"] == "queued"
+
+
+def test_a_worker_that_gets_a_handoff_with_nothing_left_to_do_still_wakes_the_one_that_yielded(pg, monkeypatch):
+    from app.render import app_screenshots, browser_turn, previews
+    from src.repositories import artifact_previews_repo
+
+    artifact_id = _artifact_not_yet_queued(pg, monkeypatch)
+    monkeypatch.setattr(app_screenshots, "kick", pg.real_kick)
+    assert artifact_previews_repo().enqueue(artifact_id, 1, "new_version")
+    browser_turn.hand_over(browser_turn.ARTIFACT_PREVIEWS, browser_turn.APP_SCREENSHOTS)
+    previews.kick()
+    _wait_until(lambda: not previews._drain_lock.locked())
+    assert artifact_previews_repo().get(artifact_id, 1)["status"] == "queued"
+
+    app_screenshots.kick()
+
+    _wait_until(lambda: artifact_previews_repo().get(artifact_id, 1)["status"] == "done" and _workers_idle())
+    assert [spec for spec in pg.specs if spec.get("cookies")] == []
