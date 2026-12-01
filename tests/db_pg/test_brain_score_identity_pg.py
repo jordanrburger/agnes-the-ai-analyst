@@ -324,6 +324,19 @@ def test_mint_is_persona_with_claim_and_closed_gate_and_mcp_cache_is_per_attempt
     assert refused.value.status_code == 401 and refused.value.detail == "scoring_authority_lost"
 
 
+def test_content_principal_is_the_persona_and_fails_closed(scoring_world):
+    from app.chat.session_identity import content_principal
+    from src.repositories import chat_session_repo
+    from src.source_access.principal import is_view_as
+
+    session = chat_session_repo().get_session(scoring_world.session_id)
+    principal = content_principal(session, scoring_world.runner)
+    assert principal["id"] == PERSONA
+    assert is_view_as(principal)
+    remove_admin_membership(INITIATOR)
+    assert content_principal(session, scoring_world.runner) is None
+
+
 def test_mint_refuses_a_non_passthrough_or_foreign_agent(scoring_world):
     from app.api import broker, sandbox_foundation
     from src.repositories import agents_repo

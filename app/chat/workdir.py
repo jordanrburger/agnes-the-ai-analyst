@@ -351,6 +351,20 @@ def session_dir_for(user_email: str, chat_id: str) -> Path:
     return _contained_session_dir(get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions", chat_id)
 
 
+def _scoring_base() -> Path:
+    from app.utils import get_data_dir
+
+    return get_data_dir() / "scoring"
+
+
+def scoring_root(chat_id: str) -> Path:
+    return _contained_session_dir(_scoring_base(), chat_id)
+
+
+class ScoringPersonaUnavailable(RuntimeError):
+    pass
+
+
 _PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 _UPLOAD_ID_RE = re.compile(r"^cup_[0-9a-f]{16}$")
 
@@ -608,7 +622,8 @@ class WorkdirManager:
         sentinel = ws / ".claude" / "init-complete"
         if not sentinel.exists() or self.needs_reinit(user_email):
             early_admission.mark_startup("workspace_init_begin")
-            self.run_init(user_email, ws)
+            template_sha = self.run_init(user_email, ws)
+            self._record_workdir_init(user_email, template_sha)
             early_admission.mark_startup("workspace_init_done")
         sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")
@@ -695,7 +710,7 @@ class WorkdirManager:
         record_user_delivery(user_email)
         early_admission.mark_startup("memory_record_done")
 
-    def run_init(self, user_email: str, workspace: Path | None = None) -> None:
+    def run_init(self, user_email: str, workspace: Path | None = None) -> str | None:
         ws = workspace or self.user_workspace(user_email)
         status = self._get_template_status()
         template_sha = None
@@ -752,7 +767,9 @@ class WorkdirManager:
                         "run_init: workspace-prompt render failed for %s; keeping static CLAUDE.md",
                         user_email,
                     )
+        return template_sha
 
+    def _record_workdir_init(self, user_email: str, template_sha: str | None) -> None:
         stamp = self._roster_stamp_path(user_email)
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(self._roster_fingerprint(user_email), encoding="utf-8")
@@ -875,11 +892,14 @@ class WorkdirManager:
         return sdir
 
     def _session_marketplace_identity(self, session):
+        from app.auth.scoring_identity import session_is_scoring
         from app.chat.session_identity import content_principal
         from src.repositories import users_repo
 
         from src.source_access.channel_reach import is_channel_session
 
+        if session_is_scoring(session):
+            return content_principal(session, None)
         if not session.agent_id and not is_channel_session(session):
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
@@ -1374,6 +1394,84 @@ class WorkdirManager:
         (root / "work").mkdir()
         (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
         return root
+
+    @staticmethod
+    def _remove_scoring_root(chat_id: str) -> None:
+        import shutil
+
+        validate_chat_session_id(chat_id)
+        entry = _scoring_base() / chat_id
+        if entry.is_symlink():
+            entry.unlink()
+            return
+        target = scoring_root(chat_id)
+        if target.is_dir():
+            shutil.rmtree(target)
+
+    def prepare_scoring_session_dir(self, session) -> Path:
+        import shutil
+
+        from app.chat.session_identity import content_principal
+
+        chat_id = session.id
+        self._remove_scoring_root(chat_id)
+        persona = content_principal(session, None)
+        persona_email = persona.get("email") if isinstance(persona, dict) else None
+        if not isinstance(persona_email, str) or not persona_email:
+            raise ScoringPersonaUnavailable(chat_id)
+        root = scoring_root(chat_id)
+        ws = root / "workspace"
+        ws.mkdir(parents=True)
+        self.run_init(persona_email, ws)
+        sync_workspace_views_rails(ws)
+        _reconcile_feature_gated_skills(
+            ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
+        )
+        self._reconcile_marketplace(ws, persona_email)
+        if self._materialize_memory_rules is not None:
+            try:
+                self._materialize_memory_rules(persona_email, ws)
+            except Exception:
+                logger.warning(
+                    "workdir: corporate-memory materialize failed for scoring session %s", chat_id, exc_info=True
+                )
+        (ws / "snapshots").mkdir(exist_ok=True)
+        (ws / UPLOADS_DIRNAME).mkdir(exist_ok=True)
+        sdir = root / "sessions" / chat_id
+        sdir.mkdir(parents=True)
+        stored = self._repo.get_session(chat_id) if self._native_session_context else None
+        managed_marketplace = stored is not None and self._export_marketplace is not None
+        claude_src = ws / ".claude"
+        if claude_src.is_dir():
+            shutil.copytree(
+                claude_src,
+                sdir / ".claude",
+                symlinks=True,
+                ignore=lambda src, names: (
+                    {"agnes-marketplace"} if managed_marketplace and Path(src) == claude_src else set()
+                ),
+            )
+        for entry in WORKSPACE_LINK_ENTRIES:
+            if entry in (".claude", "CLAUDE.local.md"):
+                continue
+            if entry == UPLOADS_DIRNAME:
+                (sdir / entry).mkdir()
+                continue
+            target = ws / entry
+            if target.exists():
+                (sdir / entry).symlink_to(target)
+        (sdir / "work").mkdir()
+        if stored is not None:
+            from app.chat.session_context import materialize_session_context
+
+            materialize_session_context(
+                stored, sdir, workspace=ws, conn=self._repo._conn, exclude_marketplace=managed_marketplace
+            )
+            self.refresh_session_marketplace(stored, sdir)
+        return sdir
+
+    def purge_scoring_session_dir(self, chat_id: str) -> None:
+        self._remove_scoring_root(chat_id)
 
     def channel_session_ids(self) -> list[str]:
         root = self._data_dir / "channel_sessions"

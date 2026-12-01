@@ -6517,7 +6517,8 @@ CATALOG: dict[str, AuditEvent] = {
         "brain_score.authority_lost",
         "auth",
         "A Brain Score attempt stopped acting as its person: the admin who started it is no longer an active "
-        "admin allowed to view as that person, or the person is gone or deactivated.",
+        "admin allowed to view as that person, the person is gone or deactivated, the attempt's conversation "
+        "is closed, or the credential no longer matches the attempt it was issued for.",
     ),
 }
 

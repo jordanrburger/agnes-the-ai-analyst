@@ -3532,6 +3532,20 @@ class ChatManager:
 
         return self._workdir_mgr.prepare_channel_session_dir(session.id, channel_claude_md(session), reuse=True)
 
+    async def _prepare_scoring_session_dir(self, session: ChatSession) -> Path:
+        from app.chat.workdir import ScoringPersonaUnavailable
+
+        self._refuse_if_shutting_down("prepare a workspace")
+        prepared_session = copy.deepcopy(session)
+        try:
+            return await self._workspace_preparations.run(
+                f"brain_score:{session.id}",
+                lambda: self._workdir_mgr.prepare_scoring_session_dir(prepared_session),
+                offload=True,
+            )
+        except ScoringPersonaUnavailable as exc:
+            raise SessionRuntimeUnavailable("brain_score_persona_unavailable") from exc
+
     async def create_session(
         self,
         *,
@@ -5553,7 +5567,11 @@ class ChatManager:
         early_admission.mark_startup("load_agent_done")
         companion: CompanionResolution | None = None
         channel_seat = bool(getattr(session, "channel_thread_id", None))
-        if is_action_mode_session(session):
+        from app.auth.scoring_identity import session_is_scoring
+
+        if session_is_scoring(session):
+            session_dir = await self._prepare_scoring_session_dir(session)
+        elif is_action_mode_session(session):
             session_dir = self._prepare_action_session_dir(session)
         elif getattr(session, "channel_thread_id", None):
             session_dir = self._prepare_channel_session_dir(session)
@@ -6939,7 +6957,13 @@ class ChatManager:
                     return None
                 session = refreshed
             return await self._spawn_live(session)
-        if self._action_resume_rejected(session) or getattr(session, "channel_thread_id", None):
+        from app.auth.scoring_identity import session_is_scoring
+
+        if (
+            session_is_scoring(session)
+            or self._action_resume_rejected(session)
+            or getattr(session, "channel_thread_id", None)
+        ):
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
                 self._repo.clear_sandbox_ref(session.id)
@@ -7085,8 +7109,12 @@ class ChatManager:
             raise AgentRunCancelled(live.chat_id, cancelled_run)
         session_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
         if session_dir is None:
+            from app.auth.scoring_identity import session_is_scoring
+
             session_dir = live.session_dir
-            if session_dir is None:
+            if session_dir is None and session_is_scoring(session):
+                session_dir = await self._prepare_scoring_session_dir(session)
+            elif session_dir is None:
                 prepared_session = copy.deepcopy(session)
                 session_dir = await self._run_workspace_preparation(
                     session, lambda: self._prepare_user_session_dir(prepared_session)
@@ -7261,7 +7289,11 @@ class ChatManager:
         # pushed).
         if not refs_cleared:
             self._revoke_native_tickets(chat_id)
-        if is_action_mode_session(session):
+        from app.auth.scoring_identity import session_is_scoring
+
+        if session_is_scoring(session):
+            session_dir = await self._prepare_scoring_session_dir(session)
+        elif is_action_mode_session(session):
             session_dir = self._prepare_action_session_dir(session)
         elif getattr(session, "channel_thread_id", None):
             session_dir = self._prepare_channel_session_dir(session)

@@ -102,12 +102,13 @@ def routed_path(scope) -> str:
     """The path the ROUTER will match, i.e. with any ASGI ``root_path`` prefix
     removed.
 
-    Only used to recognise the exit route. Getting it wrong in the strict
-    direction (not recognising it) would strand an admin in a mode they cannot
-    leave until the ticket expires, on any deployment mounted under a
-    sub-path — and the check must stay an exact match on the ROUTED path, so
-    that nothing but the exit route itself can ever slip through the one hole
-    in the read-only guard.
+    Three readers match on it: this guard recognises the view-as exit route,
+    ``nul_character`` picks the POST routes whose body it scans, and
+    ``scoring_readonly`` decides which routes a Brain Score attempt may call.
+    Each match must stay exact on the ROUTED path. Getting it wrong in the
+    strict direction here would strand an admin in a mode they cannot leave
+    until the ticket expires, on any deployment mounted under a sub-path; in
+    the loose direction a route could slip through a read-only guard.
     """
     path = scope.get("path") or ""
     root = scope.get("root_path") or ""

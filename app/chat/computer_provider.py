@@ -538,6 +538,12 @@ class ComputerSandboxProvider:
         session_id = (env.get("AGNES_SESSION_ID") or "").strip()
         if not session_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn in a computer")
+        from app.auth.scoring_identity import session_id_is_scoring
+
+        if await asyncio.to_thread(session_id_is_scoring, session_id):
+            from app.chat.manager import SessionRuntimeUnavailable
+
+            raise SessionRuntimeUnavailable("brain_score_runtime_unsupported")
         if computer.get("status") != "running":
             computer = await asyncio.to_thread(computers_service.start, computer)
         self._stage_runner(workdir)

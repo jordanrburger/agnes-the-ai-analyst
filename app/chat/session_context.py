@@ -75,9 +75,10 @@ def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any]
     started_at = getattr(session, "started_at", None)
     if not user_email or started_at is None:
         return {}
+    from app.auth.scoring_identity import session_is_scoring
     from src.source_access.channel_reach import is_channel_session
 
-    if getattr(session, "agent_id", None) or is_channel_session(session):
+    if getattr(session, "agent_id", None) or is_channel_session(session) or session_is_scoring(session):
         if owner is None:
             return {}
         from app.chat.session_identity import content_principal, narrows_the_caller

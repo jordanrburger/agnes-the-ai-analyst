@@ -1460,3 +1460,46 @@ def test_without_native_session_context_a_session_row_keeps_the_workspace_symlin
 
     assert (sdir / ".claude").is_symlink() and (sdir / ".claude").resolve() == (ws / ".claude").resolve()
     assert (sdir / "CLAUDE.md").is_symlink()
+
+
+@pytest.fixture
+def bound_session(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat import session_identity
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    personas: dict[str, str] = {}
+    monkeypatch.setattr(
+        session_identity,
+        "_scoring_principal",
+        lambda session: {"id": personas[session.id], "email": personas[session.id]},
+    )
+
+    def bind(attempt: str, *, persona: str) -> SimpleNamespace:
+        chat_id = f"{attempt}-chat"
+        personas[chat_id] = persona
+        return SimpleNamespace(
+            id=chat_id,
+            user_email="brain-score-runner@system.local",
+            agent_id=None,
+            acting_user_id=persona,
+            initiator_user_id="admin1",
+            brain_score_run_id="run1",
+            brain_score_attempt_id=attempt,
+        )
+
+    return bind
+
+
+def test_scoring_workspaces_are_per_attempt_and_purged(workdir_mgr, bound_session):
+    from app.chat.workdir import scoring_root
+
+    a = workdir_mgr.prepare_scoring_session_dir(bound_session("att1", persona="analyst@test.com"))
+    b = workdir_mgr.prepare_scoring_session_dir(bound_session("att2", persona="viewer@test.com"))
+    (a / "snapshots" / "leak.parquet").write_bytes(b"x")
+    assert not (b / "snapshots" / "leak.parquet").exists()
+    assert (a / "snapshots").resolve().is_relative_to(scoring_root(a.name))
+    assert not workdir_mgr.user_workspace("analyst@test.com").exists()
+    workdir_mgr.purge_scoring_session_dir(a.name)
+    assert not scoring_root(a.name).exists()
