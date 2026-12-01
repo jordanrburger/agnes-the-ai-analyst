@@ -7,7 +7,11 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-_LOCK_KEY = 73162306
+BROWSER_LOCK_KEY = 73162306
+BROWSER_BUSY_SQL = (
+    "SELECT 1 FROM artifact_previews WHERE status = 'running' AND lease_until > now() "
+    "UNION ALL SELECT 1 FROM data_app_screenshots WHERE status = 'running' AND lease_until > now() LIMIT 1"
+)
 
 _COLUMNS = (
     "artifact_id, version_number, status, reason, outcome, attempts, lease_token, lease_until, run_after, "
@@ -90,10 +94,8 @@ class ArtifactPreviewsPgRepository:
     def claim(self, *, lease_s: int, max_attempts: int) -> dict[str, Any] | None:
         token = secrets.token_hex(16)
         with self._engine.begin() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
-            busy = conn.execute(
-                sa.text("SELECT 1 FROM artifact_previews WHERE status = 'running' AND lease_until > now() LIMIT 1")
-            ).fetchone()
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": BROWSER_LOCK_KEY})
+            busy = conn.execute(sa.text(BROWSER_BUSY_SQL)).fetchone()
             if busy is not None:
                 return None
             row = conn.execute(
