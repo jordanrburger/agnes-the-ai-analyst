@@ -338,9 +338,9 @@ def _require_avatars_enabled() -> None:
 
 
 def _avatar_writer(user: dict[str, Any]) -> str | None:
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
-    return None if active_ticket() is not None else str(user["id"])
+    return None if is_view_as(user) else str(user["id"])
 
 
 def _avatar_for(
@@ -1890,10 +1890,10 @@ def agent_avatar_looks(
     (`builtin:<slug>`). The default agent is left out: it draws Agnes's own mark. Answers 404 while the
     avatar switch is off.
     """
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
     _require_avatars_enabled()
-    return looks_payload_for_user(user, write=active_ticket() is None)
+    return looks_payload_for_user(user, write=not is_view_as(user))
 
 
 @router.put(

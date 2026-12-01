@@ -36,7 +36,6 @@ from app.api.mcp_policy import (
     tool_error_text,
     upstream_failure_text,
 )
-from app.auth.scoring_identity import SCORING_VIA
 from app.chat import slack_post_approval
 from app.services.slack_mcp import is_slack_source
 from connectors.mcp.client import (
@@ -55,7 +54,6 @@ from src.mcp_images import NO_IMAGES, ImageOutcome, effective_is_error, image_po
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 from src.request_memo import operation_memo, without_request_memo
-from src.source_access.session_origin import BRAIN_SCORE_HINT
 
 logger = logging.getLogger(__name__)
 
@@ -235,11 +233,6 @@ def _gate(
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         return PassthroughOutcome(UNAVAILABLE, "tool_not_found", "passthrough tool not found")
-    if authority.read_via == SCORING_VIA and tool.get("mutating") is not False:
-        _deny(authority, tool_id, "mutating_tool")
-        return PassthroughOutcome(
-            FORBIDDEN, "mutating_tool", "this tool can change data, so a Brain Score attempt cannot call it", tool=tool
-        )
     if ctx.reader_only and ctx.attribution is not None and tool.get("mutating") is not False:
         _deny(authority, tool_id, "mutating_tool")
         return PassthroughOutcome(
@@ -278,12 +271,6 @@ def _gate(
             f"{source.get('name') or source['id']} does not sign in with each person's own account",
             source_id=source["id"],
             tool=tool,
-        )
-
-    if authority.read_via == SCORING_VIA and (source.get("scope") or "shared").lower() == "per_user":
-        _deny(authority, tool_id, "view_as_personal_credential")
-        return PassthroughOutcome(
-            FORBIDDEN, "view_as_personal_credential", BRAIN_SCORE_HINT, source_id=source["id"], tool=tool
         )
 
     try:

@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.auth.jwt import create_access_token, verify_token
 from app.auth.scoring_identity import ScoringAuthorityLost, ScoringBinding, revalidate
+from src.source_access.session_origin import BRAIN_SCORE_HINT
 
 pytestmark = pytest.mark.pg_only
 
@@ -14,6 +15,7 @@ INITIATOR = "admin1"
 PERSONA = "analyst1"
 SECOND_PERSONA = "viewer1"
 TOOL_ID = "src_crm.crm_query"
+WRITE_TOOL_ID = "src_shared.update_note"
 
 
 def _admin_group_id() -> str:
@@ -90,6 +92,17 @@ def _seed_personal_source(*group_ids: str) -> None:
     for group_id in group_ids:
         tools.add_grant(TOOL_ID, group_id)
     per_user_secrets_repo().upsert("src_crm", PERSONA, "analyst-token")
+    mcp_sources_repo().upsert(id="src_shared", name="shared", transport="http", url="https://shared.example.com/mcp")
+    tools.upsert(
+        tool_id=WRITE_TOOL_ID,
+        source_id="src_shared",
+        original_name="update_note",
+        exposed_name="update_note",
+        mode=PASSTHROUGH,
+        mutating=True,
+    )
+    for group_id in group_ids:
+        tools.add_grant(WRITE_TOOL_ID, group_id, allow_mutating=True)
 
 
 @pytest.fixture
@@ -152,7 +165,7 @@ def scoring_world(state_backend, seeded_app_both, monkeypatch):
         user_id, email, groups = _resolve_identity(persona, table_id="orders")
         return user_id, email, sorted(groups())
 
-    def call_passthrough(name: str, session: str | None = None):
+    def call_passthrough(tool_id: str, session: str | None = None) -> SimpleNamespace:
         from app.api import mcp_streamable
         from app.api.mcp_policy import agent_call_authority, credential_agent_id
         from app.services.passthrough_call import PassthroughContext, check_passthrough
@@ -163,7 +176,27 @@ def scoring_world(state_backend, seeded_app_both, monkeypatch):
         caller = mcp_streamable._current_passthrough_caller()
         assert isinstance(caller, dict) and caller["id"] != runner["id"]
         authority = agent_call_authority(caller, credential_agent_id(caller, chat_session_id=bound))
-        return check_passthrough(f"src_crm.{name}", {}, PassthroughContext(authority=authority))
+        outcome = check_passthrough(tool_id, {}, PassthroughContext(authority=authority))
+        return SimpleNamespace(reason=outcome.reason, streamable=authorize_streamable(caller, tool_id, bound))
+
+    def authorize_streamable(caller: object, tool_id: str, bound: str | None = None) -> str:
+        from app.api.mcp import tools_generator
+
+        try:
+            call = tools_generator._authorize_call(
+                source=None,
+                original_name=None,
+                arguments={},
+                caller=caller,
+                tool_id=tool_id,
+                caller_agent_id=None,
+                row=None,
+                headers=None,
+                chat_session_id=bound,
+            )
+        except tools_generator.PassthroughRefusal as refused:
+            return f"refused: {refused}"
+        return f"admitted as {call.forward_user_id}"
 
     return SimpleNamespace(
         client=client,
@@ -176,6 +209,7 @@ def scoring_world(state_backend, seeded_app_both, monkeypatch):
         query=query,
         policy_identity=policy_identity,
         call_passthrough=call_passthrough,
+        authorize_streamable=authorize_streamable,
     )
 
 
@@ -292,11 +326,14 @@ def test_persona_private_sessions_and_personal_credentials_are_refused(scoring_w
     body = listed.json()
     rows = body["sessions"] if isinstance(body, dict) else body
     assert scoring_world.private_session_id not in {s["id"] for s in rows}
-    assert scoring_world.call_passthrough("crm_query").reason in {"sign_in_refused", "view_as_personal_credential"}
+    personal = scoring_world.call_passthrough(TOOL_ID)
+    assert personal.reason in {"sign_in_refused", "view_as_personal_credential"}
+    assert personal.streamable == f"refused: {BRAIN_SCORE_HINT}"
+    assert scoring_world.authorize_streamable(PERSONA, TOOL_ID) == f"admitted as {PERSONA}"
     token = scoring_world.chat_headers()["Authorization"].split(" ", 1)[1]
     persona, _ = resolve_token_to_user(None, token)
     certified_input = PassthroughContext(authority=caller_authority(persona), reader_credential_only=True)
-    assert check_passthrough(TOOL_ID, {}, certified_input).reason == "view_as_personal_credential"
+    assert check_passthrough(TOOL_ID, {}, certified_input).reason == "sign_in_refused"
     credentials = scoring_world.client.get("/api/source-credentials", headers=scoring_world.chat_headers())
     assert credentials.status_code == 403
 
@@ -308,10 +345,9 @@ def test_scoring_as_yourself_still_refuses_personal_credentials(scoring_world):
     session = scoring_world.bind_second_session(persona=INITIATOR, attempt="att3")
     headers = scoring_world.chat_headers(session)
     assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 200
-    assert scoring_world.call_passthrough("crm_query", session=session).reason in {
-        "sign_in_refused",
-        "view_as_personal_credential",
-    }
+    personal = scoring_world.call_passthrough(TOOL_ID, session=session)
+    assert personal.reason in {"sign_in_refused", "view_as_personal_credential"}
+    assert personal.streamable == f"refused: {BRAIN_SCORE_HINT}"
 
 
 def test_demoted_initiator_or_deactivated_persona_makes_the_next_request_fail(scoring_world):
@@ -363,3 +399,39 @@ def test_admin_powers_are_off_even_for_an_admin_persona(scoring_world):
     headers = scoring_world.chat_headers(scoring_world.bind_second_session(persona=INITIATOR, attempt="att4"))
     assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 200
     assert scoring_world.client.get("/api/users", headers=headers).status_code == 403
+
+
+def test_a_mutating_tool_is_refused_on_every_passthrough_path(scoring_world):
+    assert scoring_world.authorize_streamable(PERSONA, WRITE_TOOL_ID) == "admitted as analyst1"
+    write = scoring_world.call_passthrough(WRITE_TOOL_ID)
+    assert write.reason == "mutating_not_allowed"
+    assert write.streamable.startswith("refused: ") and "Brain Score attempt cannot call it" in write.streamable
+
+
+def test_the_sse_door_and_the_oauth_connect_get_refuse_a_scoring_token(scoring_world):
+    import asyncio
+
+    from app.api.mcp_http import PRINCIPAL_WRONG_SURFACE, _AuthMiddleware
+
+    reached: list[bool] = []
+
+    async def inner(scope, receive, send):
+        reached.append(True)
+
+    sent: list[dict] = []
+
+    async def send(message):
+        sent.append(message)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    token = scoring_world.chat_headers()["Authorization"]
+    scope = {"type": "http", "headers": [(b"authorization", token.encode())]}
+    asyncio.run(_AuthMiddleware(inner)(scope, receive, send))
+    assert reached == [] and sent[0]["status"] == 401
+    assert PRINCIPAL_WRONG_SURFACE.encode() in sent[1]["body"]
+    connect = scoring_world.client.get(
+        "/api/mcp/sources/src_crm/oauth/authorize", headers=scoring_world.chat_headers(), follow_redirects=False
+    )
+    assert connect.status_code == 403

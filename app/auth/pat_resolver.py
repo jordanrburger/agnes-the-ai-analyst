@@ -33,11 +33,11 @@ from app.auth.admin_gate import ADMIN_CHANGE_CLAIM, verified_admin_change
 from app.auth.jwt import verify_token_with_expiry
 from app.auth.scoring_identity import (
     SCORING_CLAIM,
+    SCORING_VIA,
     ScoringAuthorityLost,
     binding_from_claims,
     binding_of_session,
     checked_binding,
-    scoring_persona,
 )
 
 if TYPE_CHECKING:
@@ -815,6 +815,8 @@ def resolve_token_to_user(
             session = chat_session_repo().get_session(chat_session_id)
             if session is None:
                 return None, "invalid_token"
+            if binding_of_session(session) is not None:
+                return None, "scoring_authority_lost"
             agent_id = getattr(session, "agent_id", None)
             if not agent_id:
                 return None, "invalid_token"
@@ -1086,24 +1088,19 @@ def _resolve_scoring(
     payload: dict[str, Any], user: dict[str, Any], request: Request | None
 ) -> tuple[dict[str, Any] | None, ResolutionReason | None]:
     from src.repositories import chat_session_repo
+    from src.source_access.principal import with_read_actor
 
     claims_binding = binding_from_claims(payload)
     session_id = payload.get("chat_session_id")
-    if (
-        payload.get("typ") in _PAT_LIKE_TYPES
-        or payload.get("scope") != "chat"
-        or not isinstance(session_id, str)
-        or not session_id
-        or claims_binding is None
-    ):
+    if payload.get("scope") != "chat" or not isinstance(session_id, str) or not session_id or claims_binding is None:
         return None, "invalid_token"
     try:
         binding = checked_binding(chat_session_repo().get_session(session_id), claims_binding)
-        if str(user.get("id")) != binding.acting_user_id:
-            return None, "invalid_token"
-        persona = scoring_persona(binding)
     except ScoringAuthorityLost:
         return None, "scoring_authority_lost"
+    if str(user.get("id")) != binding.acting_user_id:
+        return None, "invalid_token"
+    persona = with_read_actor(user, actor_user_id=binding.initiator_user_id, via=SCORING_VIA)
     persona["credential_surface"] = "stack"
     persona["admin_gate_closed"] = True
     _carry_reader_session(persona, payload)

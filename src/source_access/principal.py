@@ -66,6 +66,10 @@ def is_view_as(user: object) -> bool:
 
 def refuse_view_as(user: object) -> SourceAccessRefusal:
     actor = read_actor(user)
+    if actor is not None and actor.via == SCORING_VIA:
+        from src.source_access.session_origin import BRAIN_SCORE_HINT
+
+        return _refuse(actor.actor_user_id, BRAIN_SCORE_HINT)
     return _refuse(actor.actor_user_id if actor is not None else None, VIEW_AS_HINT)
 
 

@@ -3569,7 +3569,7 @@ def sync_manifest(
     homepage card.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
     # ``last_pull_at`` / the audit row belong to a HUMAN pull. A restricted
     # principal (co-session or agent-session sandbox) has no user row to
@@ -3594,7 +3594,7 @@ def sync_manifest(
     # this mode owes. Only the two writes with no such interception are
     # skipped: the stamp on the target's row, and the usage event under their
     # name.
-    viewing_as = active_ticket() is not None
+    viewing_as = is_view_as(user)
     if not isinstance(user, PRINCIPAL_TYPES):
         try:
             if not viewing_as:

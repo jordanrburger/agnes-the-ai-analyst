@@ -1015,9 +1015,9 @@ def _record_open_if_tracked(
         return
     if not usage.is_document_navigation(request.method, request.headers):
         return
-    from app.auth.view_as import active_ticket
+    from src.source_access.principal import is_view_as
 
-    if active_ticket() is not None:
+    if is_view_as(user):
         return
     named = usage.tracking_enabled(row)
     if not named and not usage.counts_every_open():
