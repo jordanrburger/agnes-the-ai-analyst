@@ -2932,12 +2932,11 @@ def reingest_file(
     """Re-run ingestion for one file (after a fix, a new extractor, or a
     pre-status-honesty backfill).
 
-    Purges the file's derived artifacts first — the derived table_registry
-    row/parquet for tabular files (chunks are cleared by the ingest itself,
-    which is idempotent) — then resets the row to ``pending`` and re-runs
-    ``ingest_file``. Returns 202 with the pending row. A tabular file then
-    stays ``processing`` until one rebuild of its collection, shared with the
-    files queued alongside it, makes its table queryable.
+    Returns 202 with the pending row. A tabular file stays ``processing``
+    until the collection rebuild makes its table queryable. Excel tables keep
+    their existing column types during re-ingest. If an Excel replacement
+    contains an incompatible value, the previous table stays queryable.
+    Other tabular files purge the old table before re-ingest.
 
     Worker-role process (single-box ``all``) → purge runs inline, then
     ``ingest_file`` is scheduled as a FastAPI BackgroundTask — unchanged from
