@@ -55,6 +55,7 @@ _RUN_FIELDS = frozenset(
         "plan",
         "estimate_usd",
         "budget_usd",
+        "cost_usd",
     }
 )
 _ATTEMPT_FIELDS = frozenset(
@@ -78,6 +79,12 @@ _ATTEMPT_FIELDS = frozenset(
         "started_at",
         "finished_at",
     }
+)
+
+_RECENT_COSTS = (
+    "SELECT a.cost_usd FROM brain_score_attempts a JOIN brain_score_runs r ON r.id = a.run_id "
+    "WHERE r.set_id = :s AND a.status = 'done' AND a.cost_usd > 0 "
+    "ORDER BY a.finished_at DESC NULLS LAST, a.id DESC LIMIT :limit"
 )
 
 
@@ -641,6 +648,29 @@ class BrainScoreRepository:
         values = _checked(fields, _RUN_FIELDS)
         with self._engine.begin() as conn:
             conn.execute(sa.update(self._runs).where(self._runs.c.id == run_id).values(status=status, **values))
+
+    def transition_run(self, run_id: str, from_statuses: tuple[str, ...], to_status: str, **fields: Any) -> bool:
+        values = _checked(fields, _RUN_FIELDS)
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.update(self._runs)
+                .where(self._runs.c.id == run_id, self._runs.c.status.in_(list(from_statuses)))
+                .values(status=to_status, **values)
+                .returning(self._runs.c.id)
+            ).first()
+        return row is not None
+
+    def median_attempt_cost_usd(self, set_id: str, limit: int = 200) -> Decimal | None:
+        sql = "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY cost_usd) FROM (" + _RECENT_COSTS + ") recent"
+        with self._engine.connect() as conn:
+            value = conn.execute(sa.text(sql), {"s": set_id, "limit": limit}).scalar_one()
+        return None if value is None else Decimal(str(value))
+
+    def highest_attempt_cost_usd(self, set_id: str, limit: int = 200) -> Decimal | None:
+        sql = "SELECT max(cost_usd) FROM (" + _RECENT_COSTS + ") recent"
+        with self._engine.connect() as conn:
+            value = conn.execute(sa.text(sql), {"s": set_id, "limit": limit}).scalar_one()
+        return None if value is None else Decimal(value)
 
     def reserve(self, run_id: str, usd: Decimal) -> bool:
         with self._engine.begin() as conn:

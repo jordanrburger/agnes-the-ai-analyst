@@ -6567,6 +6567,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a persona from a Brain Score set.",
     ),
+    "brain_score.run.start": AuditEvent(
+        "brain_score.run.start",
+        "mutation",
+        "An admin priced a Brain Score run, or confirmed it as a paid run.",
+    ),
+    "brain_score.run.cancel": AuditEvent(
+        "brain_score.run.cancel",
+        "mutation",
+        "An admin cancelled a Brain Score run.",
+    ),
 }
 
 

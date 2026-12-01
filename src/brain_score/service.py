@@ -11,6 +11,7 @@ from app.auth.access import is_user_admin
 from app.auth.super_admin import group_display_name, holds_full_data_access, super_admin_mode
 from app.auth.view_as import viewer_still_permitted
 from app.instance_config import get_brain_score_settings
+from src.brain_score import plan as planning
 from src.brain_score.access import may_use_persona, visible_fields
 from src.brain_score.checks import NoCheckableClaim, derive_checks
 from src.brain_score.types import DerivedChecks
@@ -63,6 +64,7 @@ class BrainScoreRefusal(Exception):
         *,
         field: str | None = None,
         persona_id: str | None = None,
+        run_id: str | None = None,
     ) -> None:
         super().__init__(code)
         self.status = status
@@ -70,6 +72,7 @@ class BrainScoreRefusal(Exception):
         self.message = message
         self.field = field
         self.persona_id = persona_id
+        self.run_id = run_id
 
 
 def _invalid(field: str, message: str) -> BrainScoreRefusal:
@@ -180,14 +183,14 @@ def _set_out(row: dict) -> dict:
     }
 
 
-def _persona_out(row: dict, may_view: bool) -> dict:
+def _persona_out(row: dict, may_view: bool, run_blocked_reason: str | None) -> dict:
     return {
         "id": row["id"],
         "user_id": row["user_id"],
         "label": row["label"],
         "reach_note": row["reach_note"],
         "may_view": may_view,
-        "run_blocked_reason": None,
+        "run_blocked_reason": run_blocked_reason,
     }
 
 
@@ -452,14 +455,17 @@ def set_detail(caller: dict, set_id: str) -> dict:
     questions = [_question_out(q, by_question[q["id"]], visible, names) for q in repo.list_questions(set_id)]
     runs = repo.list_runs(set_id, limit=RUNS_SHOWN)
     settings = get_brain_score_settings()
+    plan = planning.build_plan(set_id, caller_user_id=caller["id"], persona_ids=None)
+    per_answer, estimate = planning.estimate_plan(set_id, len(plan.slots))
+    blocked = {b["persona_id"]: b["reason"] for b in plan.blocked_personas}
     return {
         "set": _set_out(found),
         "questions": questions,
-        "personas": [_persona_out(p, visible[p["id"]]) for p in personas],
+        "personas": [_persona_out(p, visible[p["id"]], blocked.get(p["id"])) for p in personas],
         "cost": {
-            "next_estimate_usd": None,
-            "next_answers": None,
-            "per_answer_usd": None,
+            "next_estimate_usd": _usd(estimate),
+            "next_answers": len(plan.slots),
+            "per_answer_usd": _usd(per_answer),
             "budget_usd": settings.default_budget_usd,
             "last_run_usd": _usd(runs[0]["cost_usd"]) if runs else None,
             "month_usd": _usd(repo.month_cost_usd()),
@@ -734,7 +740,7 @@ def add_persona(caller: dict, set_id: str, user_id: str, label: str | None) -> d
         if str(exc) == "persona_exists":
             raise BrainScoreRefusal(409, "persona_exists", "This person is already a persona of the set.") from None
         raise BrainScoreRefusal(404, "set_not_found", "There is no Brain Score set with this id.") from None
-    return _persona_out(row, True)
+    return _persona_out(row, True, planning.persona_agent_blocked(user_id, label=row["label"]))
 
 
 def remove_persona(caller: dict, persona_id: str) -> None:

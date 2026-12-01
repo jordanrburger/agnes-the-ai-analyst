@@ -6321,6 +6321,15 @@ _EXEMPT: dict[str, str] = {
         "Brain Score authoring: the Should use picker; the CLI resolves `agnes brain-score questions add "
         "--should-use` through it. No MCP tool: authoring and persona choice stay with people (spec §7)."
     ),
+    "/api/admin/brain-score/sets/{set_id}/runs": (
+        "POST starts a paid run as other people; CLI `agnes brain-score run`; no MCP tool under the "
+        "spending-authority exemption (CONTRIBUTING.md → API coverage). GET: CLI `agnes brain-score runs list`; "
+        "MCP reads runs through `brain_score_run_show`."
+    ),
+    "/api/admin/brain-score/runs/{run_id}/cancel": (
+        "stops a paid run started as other people; CLI `agnes brain-score runs cancel`; no MCP tool under the "
+        "spending-authority exemption (CONTRIBUTING.md → API coverage)."
+    ),
 }
 
 

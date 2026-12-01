@@ -33600,6 +33600,39 @@
         "title": "BrainScoreAttentionOut",
         "type": "object"
       },
+      "BrainScoreBlockedPersonaOut": {
+        "properties": {
+          "code": {
+            "enum": [
+              "may_not_view",
+              "agent_narrowed",
+              "persona_inactive"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "persona_id": {
+            "title": "Persona Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "persona_id",
+          "label",
+          "code",
+          "reason"
+        ],
+        "title": "BrainScoreBlockedPersonaOut",
+        "type": "object"
+      },
       "BrainScoreCostOut": {
         "properties": {
           "budget_usd": {
@@ -34179,6 +34212,62 @@
         "title": "BrainScoreReorderIn",
         "type": "object"
       },
+      "BrainScoreRunCancelOut": {
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "cancelled"
+        ],
+        "title": "BrainScoreRunCancelOut",
+        "type": "object"
+      },
+      "BrainScoreRunListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreRunOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "title": "BrainScoreRunListOut",
+        "type": "object"
+      },
       "BrainScoreRunOut": {
         "properties": {
           "budget_usd": {
@@ -34334,6 +34423,75 @@
           "started_by_name"
         ],
         "title": "BrainScoreRunOut",
+        "type": "object"
+      },
+      "BrainScoreRunPlanOut": {
+        "properties": {
+          "answers": {
+            "title": "Answers",
+            "type": "integer"
+          },
+          "blocked_personas": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreBlockedPersonaOut"
+            },
+            "title": "Blocked Personas",
+            "type": "array"
+          },
+          "budget_usd": {
+            "title": "Budget Usd",
+            "type": "number"
+          },
+          "estimate_usd": {
+            "title": "Estimate Usd",
+            "type": "number"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "per_answer_usd": {
+            "title": "Per Answer Usd",
+            "type": "number"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "answers",
+          "questions",
+          "people",
+          "estimate_usd",
+          "per_answer_usd",
+          "budget_usd",
+          "blocked_personas"
+        ],
+        "title": "BrainScoreRunPlanOut",
+        "type": "object"
+      },
+      "BrainScoreRunStartedOut": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "BrainScoreRunStartedOut",
         "type": "object"
       },
       "BrainScoreSetAttentionOut": {
@@ -140387,6 +140545,60 @@
         "title": "RunStart",
         "type": "object"
       },
+      "RunStartBody": {
+        "additionalProperties": false,
+        "properties": {
+          "budget_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Usd"
+          },
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "persona_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona Ids"
+          }
+        },
+        "title": "RunStartBody",
+        "type": "object"
+      },
       "RunTranscriptMessageOut": {
         "properties": {
           "created_at": {
@@ -197386,6 +197598,71 @@
         ]
       }
     },
+    "/api/admin/brain-score/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a queued or running run; a run that already ended answers `cancelled: false` with its status.",
+        "operationId": "cancel_run_api_admin_brain_score_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreRunCancelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
     "/api/admin/brain-score/sets": {
       "get": {
         "description": "Every Brain Score set (archived ones with `archived=true`), each with its newest run's score.",
@@ -197997,6 +198274,181 @@
           }
         },
         "summary": "Reorder Questions",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/sets/{set_id}/runs": {
+      "get": {
+        "description": "The set's runs, newest first, as `{data, has_more, next_cursor}`.",
+        "operationId": "list_runs_api_admin_brain_score_sets__set_id__runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreRunListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "brain-score"
+        ]
+      },
+      "post": {
+        "description": "Price a run of a set, or with `confirm: true` start it as a paid background run.\n\nWithout `confirm` it answers 200 with the answers it would ask, the estimate and the personas left out.\nWith `confirm` it answers 202 `{run_id, job_id, deduped}`; the same `idempotency_key` returns the same run.\nThe run stops at `budget_usd` even when the estimate is higher. `422 nothing_to_run` when no persona remains,\n`409 run_in_progress` (with `run_id`) while another run of the set is queued or running.",
+        "operationId": "start_run_api_admin_brain_score_sets__set_id__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunStartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BrainScoreRunPlanOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BrainScoreRunStartedOut"
+                    }
+                  ],
+                  "title": "Response Start Run Api Admin Brain Score Sets  Set Id  Runs Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Run",
         "tags": [
           "brain-score"
         ]

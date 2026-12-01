@@ -1777,6 +1777,39 @@ With the `brain_score` kill switch off every route answers 404
 typed 501 `requires_postgres_backend` before the body is validated.
 CLI: `agnes brain-score sets|questions|personas ...`. No MCP tool for authoring.
 
+### `/api/admin/brain-score` — Brain Score runs
+
+- /api/admin/brain-score/sets/{set_id}/runs
+- /api/admin/brain-score/runs/{run_id}/cancel
+
+Admin only, with the same kill switch, errors and typed 501 as authoring. A
+run asks every question of a set as each persona, so it spends money and needs
+a person's own credential.
+
+- `POST /sets/{set_id}/runs` `{confirm?, budget_usd?, idempotency_key?,
+  persona_ids?}` without `confirm` answers 200 with the price: `{answers,
+  questions, people, estimate_usd, per_answer_usd, budget_usd,
+  blocked_personas}`. Before a set has finished answers the estimate is $0.43
+  per answer; after, the median cost of its last 200 paid answers.
+  `blocked_personas` lists each persona a run leaves out, with `code`
+  `persona_inactive`, `may_not_view` (the caller may not view as them) or
+  `agent_narrowed` (their default assistant is limited), and a readable
+  `reason`. With `confirm: true` it answers 202 `{run_id, job_id, deduped}`
+  and queues the `brain-score-run` job; the same `idempotency_key` returns the
+  same run and job. `budget_usd` defaults to `brain_score.default_budget_usd`;
+  a run stops at its budget even when the estimate is higher. 422
+  `nothing_to_run` when no persona remains, 422 `plan_too_large` above 500
+  answers, 409 `run_in_progress` (with `run_id`) while another run of the set
+  is queued or running, 409 `set_archived` for an archived set.
+- `GET /sets/{set_id}/runs?limit=&cursor=` lists the set's runs, newest first,
+  as `{data, has_more, next_cursor}`.
+- `POST /runs/{run_id}/cancel` cancels a queued or running run and answers
+  `{run_id, status, cancelled}`; a run that already ended answers
+  `cancelled: false` with its status.
+
+`POST /api/jobs` refuses the `brain-score-run` kind: only a confirmed run
+queues it. No MCP tool starts or cancels a run.
+
 ### `/api/jobs` — Job queue (wave-2B worker runtime)
 
 - /api/jobs
