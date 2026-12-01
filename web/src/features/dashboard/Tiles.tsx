@@ -55,6 +55,7 @@ import {
   APPS_GROUP,
   APP_UNAVAILABLE,
   appHref,
+  appTileKey,
   appSearchText,
   appWhyQuestion,
   staleLabel,
@@ -249,7 +250,14 @@ function PinnedTile({
       ? 'Unpin and stop checking'
       : 'Unpin from Home'
   const href = pinHref(pin)
-  const retry = () => void data.refetch()
+  const queryClient = useQueryClient()
+  const retry = () => {
+    if (pin.kind !== 'app') return void data.refetch()
+    void client
+      .appData(pin.artifact_id, pin.query_name, true)
+      .then((fresh) => queryClient.setQueryData(appTileKey(pin.artifact_id, pin.query_name), fresh))
+      .catch(() => undefined)
+  }
   const broken = pin.kind === 'artifact' && data.data?.error ? data.data : undefined
   const fix = useCandidateFix({
     client,
@@ -417,7 +425,9 @@ function PinnedTile({
       problem={
         data.isError
           ? { text: 'Couldn’t refresh', action: <RetryButton onRetry={retry} /> }
-          : undefined
+          : value.stale
+            ? { text: 'Showing the last value', action: <RetryButton onRetry={retry} /> }
+            : undefined
       }
     />
   )

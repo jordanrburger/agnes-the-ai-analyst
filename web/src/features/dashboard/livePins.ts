@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { PINS_KEY, type HomePin, type TileCandidate, type homeDashboardApi } from './api'
-import { appTileKey } from './appTiles'
+import { APP_RETRY_MS, appTileKey } from './appTiles'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -34,6 +34,10 @@ function pinQuery(client: Client, pin: HomePin) {
     return {
       queryKey: appTileKey(pin.artifact_id, pin.query_name),
       queryFn: () => client.appData(pin.artifact_id, pin.query_name),
+      refetchInterval: (query: { state: { data?: { refusal?: { kind?: unknown } | null } } }) => {
+        const kind = query.state.data?.refusal?.kind
+        return kind === 'app_waking' || kind === 'app_starting' ? APP_RETRY_MS : false
+      },
     }
   return {
     queryKey: ['home-dashboard', 'tile', pin.artifact_id, pin.query_name],

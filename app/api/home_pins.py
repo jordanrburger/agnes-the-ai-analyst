@@ -580,16 +580,17 @@ async def app_number(
             resolved = apps.resolve(user, slug, metric)
         except apps.AppNumberUnavailable:
             raise HTTPException(status_code=404, detail={"error": "app_number_not_found"}) from None
-        return resolved, apps.current(user, pin, resolved, force=refresh)
+        reading = apps.current(user, pin, resolved, force=refresh)
+        from app.api.activity import audit_filtered_read
+
+        audit_filtered_read(user, "home.app_number.read", {"app": slug, "metric": metric})
+        return resolved, reading
 
     resolved, reading = await run_in_threadpool(read)
     if reading.needs_wake:
         from app.api.data_apps_proxy import _trigger_wake
 
         await _trigger_wake(resolved.row)
-    from app.api.activity import audit_filtered_read
-
-    audit_filtered_read(user, "home.app_number.read", {"app": slug, "metric": metric})
     return ArtifactQueryResult.model_validate(apps.result(resolved, reading))
 
 

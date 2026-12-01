@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import sqlalchemy as sa
 
 from app.services.home_metric_numbers import _number
 from src.data_apps import views_service
@@ -24,11 +27,14 @@ PERIOD_MAX_CHARS = 40
 UNIT_MAX_CHARS = 30
 _UNIT_WORDS = {"percent": "%"}
 
-NOT_READY = {"app_waking", "app_starting", "app_not_running", "app_not_deployed", "app_unreachable", "app_timed_out"}
+TRANSIENT = frozenset({"app_waking", "app_starting"})
+_FLIGHTS = tuple(threading.Lock() for _ in range(64))
 MESSAGES = {
     "app_waking": "The app was asleep and is starting. The number shows when it is up.",
     "app_starting": "The app is still starting. The number shows when it is up.",
     "app_not_running": "The app is stopped. Its owner has to start it.",
+    "app_failed": "The app failed to start. Its owner has to look at it.",
+    "app_error": "The app answered with an error.",
     "app_not_deployed": "The app isn't deployed yet.",
     "app_unreachable": "The app didn't answer.",
     "app_timed_out": "The app took too long to answer.",
@@ -237,12 +243,15 @@ def _run(user: Any, resolved: Resolved) -> tuple[dict[str, Any] | None, str | No
                 row, metric.action, {}, user, declaration=declaration, require_read_only=True
             )
             if not answer.get("ok"):
-                return None, "app_unreachable", False
+                return None, "app_error", False
     except views_service.ViewAccessError as exc:
-        if exc.code == "app_not_running" and exc.detail.get("state") in ("created", "building"):
+        state = exc.detail.get("state")
+        if exc.code == "app_not_running" and state in ("created", "building"):
             return None, "app_not_deployed", False
-        if exc.code == "app_not_running" and exc.detail.get("state") in ("sleeping", "deploying"):
-            return None, ("app_waking" if exc.detail.get("state") == "sleeping" else "app_starting"), False
+        if exc.code == "app_not_running" and state in ("sleeping", "deploying"):
+            return None, ("app_waking" if state == "sleeping" else "app_starting"), False
+        if exc.code == "app_not_running" and state == "error":
+            return None, "app_failed", False
         known = {"app_not_running", "app_unreachable", "app_timed_out", "acting_identity_unavailable"}
         return None, (exc.code if exc.code in known else ("no_access" if exc.status == 403 else "read_failed")), False
     except ViewsError:
@@ -260,6 +269,27 @@ def _run(user: Any, resolved: Resolved) -> tuple[dict[str, Any] | None, str | No
     return parsed, None, False
 
 
+def _reading_of(stored: dict[str, Any] | None) -> Reading:
+    if stored is None:
+        return Reading()
+    return Reading(
+        value=stored["value"],
+        previous=stored["previous"],
+        target=stored["target"],
+        period=stored["period"],
+        unit=stored["unit"],
+        fetched_at=stored["fetched_at"],
+        error=stored["last_error"],
+    )
+
+
+def _record(pin_id: str, **fields: Any) -> None:
+    try:
+        _values_repo().record_attempt(pin_id, **fields)
+    except sa.exc.IntegrityError:
+        logger.info("home pin %s was removed while its number was read", pin_id)
+
+
 def current(
     user: Any,
     pin: dict[str, Any],
@@ -269,50 +299,42 @@ def current(
     now: datetime | None = None,
     run: bool = True,
 ) -> Reading:
-    moment = now or datetime.now(UTC)
     repo = _values_repo()
-    stored = repo.get_value(pin["id"])
-    reading = Reading()
-    if stored is not None:
-        reading = Reading(
-            value=stored["value"],
-            previous=stored["previous"],
-            target=stored["target"],
-            period=stored["period"],
-            unit=stored["unit"],
-            fetched_at=stored["fetched_at"],
-            error=stored["last_error"],
-        )
     if not run:
-        return reading
-    if stored is not None:
-        spacing = timedelta(seconds=REFRESH_COOLDOWN_SECONDS) if force else window()
-        if moment - stored["attempted_at"] < spacing:
+        return _reading_of(repo.get_value(pin["id"]))
+    with _FLIGHTS[hash(pin["id"]) % len(_FLIGHTS)]:
+        moment = now or datetime.now(UTC)
+        stored = repo.get_value(pin["id"])
+        reading = _reading_of(stored)
+        if stored is not None:
+            spacing = timedelta(seconds=REFRESH_COOLDOWN_SECONDS) if force else window()
+            if moment - stored["attempted_at"] < spacing:
+                return reading
+        parsed, error, needs_wake = _run(user, resolved)
+        if error is not None:
+            if error not in TRANSIENT:
+                _record(pin["id"], now=moment, error=error)
+            reading.error = error
+            reading.needs_wake = needs_wake
             return reading
-    parsed, error, needs_wake = _run(user, resolved)
-    if error is not None:
-        repo.record_attempt(pin["id"], now=moment, error=error)
-        reading.error = error
-        reading.needs_wake = needs_wake
-        return reading
-    assert parsed is not None
-    repo.record_attempt(
-        pin["id"],
-        now=moment,
-        value=parsed["value"],
-        previous=parsed["previous"],
-        period=parsed["period"],
-        target=parsed["target"],
-        unit=parsed["unit"],
-    )
-    return Reading(
-        value=parsed["value"],
-        previous=parsed["previous"],
-        target=parsed["target"],
-        period=parsed["period"],
-        unit=parsed["unit"],
-        fetched_at=moment,
-    )
+        assert parsed is not None
+        _record(
+            pin["id"],
+            now=moment,
+            value=parsed["value"],
+            previous=parsed["previous"],
+            period=parsed["period"],
+            target=parsed["target"],
+            unit=parsed["unit"],
+        )
+        return Reading(
+            value=parsed["value"],
+            previous=parsed["previous"],
+            target=parsed["target"],
+            period=parsed["period"],
+            unit=parsed["unit"],
+            fetched_at=moment,
+        )
 
 
 def unit_of(resolved: Resolved) -> str | None:
@@ -333,7 +355,14 @@ def result(resolved: Resolved, reading: Reading, *, now: datetime | None = None)
     }
     if reading.value is None:
         code = reading.error or "read_failed"
-        return {**base, "columns": [], "rows": [], "row_count": 0, "error": MESSAGES.get(code, MESSAGES["read_failed"])}
+        return {
+            **base,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "error": MESSAGES.get(code, MESSAGES["read_failed"]),
+            "refusal": {"kind": code, "source": app_name(resolved.row)},
+        }
     out = {
         **base,
         "columns": COLUMNS,

@@ -236,6 +236,7 @@ _UNPROCESSABLE_CODES = frozenset(
         "metric_action_unknown",
         "metric_duplicate",
         "metric_invalid",
+        "metric_parameter_required",
         "metric_source_ambiguous",
         "metric_tab_unknown",
         "metric_view_unknown",

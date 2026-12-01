@@ -136,3 +136,82 @@ def test_the_result_is_a_number_the_monitoring_shaper_accepts():
     assert (shaped["value"], shaped["previous"], shaped["target"]) == (5.0, 4.0, 3.0)
     assert shaped["period"] == "202611"
     assert shaped["good"] == "down"
+
+
+class _Repo:
+    def __init__(self, stored=None, fail=False):
+        self.stored = stored
+        self.fail = fail
+        self.attempts = []
+
+    def get_value(self, pin_id):
+        return self.stored
+
+    def record_attempt(self, pin_id, **fields):
+        if self.fail:
+            import sqlalchemy as sa
+
+            raise sa.exc.IntegrityError("insert", {}, Exception("fk"))
+        self.attempts.append(fields)
+
+
+def _stub(monkeypatch, repo, outcomes):
+    calls = []
+    monkeypatch.setattr(apps, "_values_repo", lambda: repo)
+
+    def run(user, resolved):
+        calls.append(1)
+        return outcomes
+
+    monkeypatch.setattr(apps, "_run", run)
+    return calls
+
+
+def test_a_waking_app_is_asked_again_at_once_and_the_attempt_is_not_recorded(monkeypatch):
+    repo = _Repo()
+    calls = _stub(monkeypatch, repo, (None, "app_waking", True))
+    first = apps.current({}, {"id": "p"}, _resolved())
+    apps.current({}, {"id": "p"}, _resolved())
+    assert len(calls) == 2
+    assert repo.attempts == []
+    assert first.error == "app_waking"
+    assert first.needs_wake is True
+
+
+def test_a_stopped_app_is_not_asked_again_inside_the_window(monkeypatch):
+    now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    repo = _Repo()
+    calls = _stub(monkeypatch, repo, (None, "app_not_running", False))
+    apps.current({}, {"id": "p"}, _resolved(), now=now)
+    assert repo.attempts == [{"now": now, "error": "app_not_running"}]
+    repo.stored = {
+        "value": 7.0,
+        "previous": None,
+        "target": None,
+        "period": None,
+        "unit": None,
+        "fetched_at": now - timedelta(hours=3),
+        "attempted_at": now,
+        "last_error": "app_not_running",
+    }
+    again = apps.current({}, {"id": "p"}, _resolved(), now=now + timedelta(minutes=10))
+    assert len(calls) == 1
+    assert again.value == 7.0
+    assert again.error == "app_not_running"
+    apps.current({}, {"id": "p"}, _resolved(), now=now + timedelta(minutes=31))
+    assert len(calls) == 2
+
+
+def test_a_pin_removed_during_its_read_does_not_fail_the_read(monkeypatch):
+    repo = _Repo(fail=True)
+    parsed = {"value": 1.0, "previous": None, "target": None, "period": None, "unit": None}
+    _stub(monkeypatch, repo, (parsed, None, False))
+    assert apps.current({}, {"id": "gone"}, _resolved()).value == 1.0
+
+
+def test_a_metric_action_that_needs_input_is_refused_at_sync():
+    manifest = json.loads(_manifest(action="read"))
+    manifest["actions"][0]["parameters"] = [{"name": "period", "type": "string", "required": True}]
+    with pytest.raises(ViewsError) as raised:
+        parse_views_file(json.dumps(manifest))
+    assert raised.value.code == "metric_parameter_required"

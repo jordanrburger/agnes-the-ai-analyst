@@ -737,6 +737,9 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
             raise _invalid("metric_action_unknown", metric=metric.name, action=metric.action)
         if not source.read_only:
             raise _invalid("metric_action_not_read_only", metric=metric.name, action=metric.action)
+        needs = sorted(p.name for p in source.parameters if p.required and p.default is None)
+        if needs:
+            raise _invalid("metric_parameter_required", metric=metric.name, action=metric.action, parameters=needs)
     ui_targets = _parse_ui(data.get("ui"))
     tab_ids = {t.id for t in tabs}
     for kind, items in (

@@ -34,7 +34,7 @@ A manifest metric gets exactly one source, as `signals.source` already does:
 
 - `view`: a declared catalog view (today's field, unchanged).
 - `action`: a declared action with `read_only: true` (new). `422 metric_action_unknown | metric_action_not_read_only` at sync, `422 metric_source_ambiguous` when both are set.
-- Parameters: none. A metric whose view or action needs a parameter must give it a default in the declaration, so a tile can run it with no input. A parameter without a default is `422 metric_parameter_required` at sync.
+- Parameters: none. A metric whose view or action needs a parameter must give it a default in the declaration, so a tile can run it with no input. A parameter without a default is `422 metric_parameter_required` at sync for an `action`; a `view` that needs input is simply not offered, so manifests written before this stay valid.
 
 ### 2. Value contract
 
@@ -77,7 +77,7 @@ Home asks for pins with values as today. For an `app` pin the server:
 1. Reads the stored last value first and answers with it. Only when it is older than 30 minutes (or missing) does it run the source, as the person the request acts for, with a short timeout. For `action` it uses the read-only action call; for `view` the view read. The 30 minutes are per pin: a reload, a second tab or a second pin of the same app does not run it again inside the window. A person's explicit **Refresh** on the number is the one way past the window, at most once a minute.
 2. On success stores the number as the pin's last value.
 3. On `app_waking`, `app_starting`, `app_not_running`, `502`, `504` or a bad answer, returns the stored last value marked stale, with the reason. A sleeping or starting app is woken by the read (as by any read); a stopped one is never started by a read.
-4. A failed read does not reset the window: the next attempt comes after another 30 minutes, so an app that is down is not retried on every page load.
+4. A read that finds the app waking or starting is not recorded: the next request runs it again, and the web tile asks again every 30 seconds until the app answers. Any other failure (stopped, failed, no answer, bad answer) is recorded and does not reset the window, so an app that is down is not retried on every page load. A person's Refresh or Retry goes past the window, at most once a minute.
 
 The stored value is per pin, therefore per person, never per app. An app with `data_identity: viewer` can show two people two different numbers; sharing one stored value across viewers would leak the first viewer's number to the second. The cost is one small row per pin.
 
