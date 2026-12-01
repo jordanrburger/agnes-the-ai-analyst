@@ -196,7 +196,7 @@ def _newest(issues: Sequence[Issue]) -> Issue:
     return max(issues, key=lambda issue: issue.created_at)
 
 
-def _over_cap(creates: Sequence[Action], run: Run) -> list[Action]:
+def _over_cap(creates: Sequence[Action], run: Run, groups: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[Action]:
     by_domain: dict[str, list[Action]] = {}
     for action in creates:
         by_domain.setdefault(action.labels[-1], []).append(action)
@@ -211,11 +211,16 @@ def _over_cap(creates: Sequence[Action], run: Run) -> list[Action]:
         ]
         for action in group:
             regressed = f" (earlier fix regressed: {action.related_to.identifier})" if action.related_to else ""
-            lines.append(
-                f"- {CLASS_LABEL.get(action.cls, action.cls)}: `{action.keys[0]}`{regressed} "
-                f"{FINGERPRINT_PREFIX}{action.fingerprints[0]}"
-            )
-        lines += ["", *(_finding_marker(run, fp) for action in group for fp in action.fingerprints)]
+            for fp in action.fingerprints:
+                lines += [
+                    f"### {CLASS_LABEL.get(action.cls, action.cls)}: `{action.keys[0]}`{regressed}",
+                    "",
+                    *_group_lines(groups[fp]),
+                    "",
+                    f"{FINGERPRINT_PREFIX}{fp}",
+                    _finding_marker(run, fp),
+                    "",
+                ]
         capped.append(
             Action(
                 kind=CREATE_OVER_CAP,
@@ -305,7 +310,7 @@ def plan(
         )
     for grouped, action in comments.values():
         action.body = _comment_body(grouped, run)
-    actions += _over_cap(creates, run) if len(creates) > run.max_new else creates
+    actions += _over_cap(creates, run, groups) if len(creates) > run.max_new else creates
     return actions
 
 

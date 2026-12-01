@@ -19,7 +19,7 @@ env:
   RC_VERSION_TIMEOUT_S: "20"
   RC_REGRESSION_WORKFLOW: rc-regression.yml
   RC_RECENT_RUNS: "50"
-  RC_GITHUB_TIMEOUT_S: "30"
+  RC_PROMOTION_WORKFLOW: promote-daily.yml
   RC_PROMOTION_ARTIFACT: daily-promotion
 
 jobs:
@@ -79,19 +79,24 @@ jobs:
         if: steps.hold.outputs.run == 'true'
         env:
           PROMOTION_RUN_ID: ${{ github.event.workflow_run.id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           run_id="${PROMOTION_RUN_ID}"
-          if [ -z "${run_id}" ]; then
-            answer="$(python3 scripts/rc/runs.py artifact --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}" \
-              --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --name "${RC_PROMOTION_ARTIFACT}")"
-            run_id="$(sed -n 's/^run_id=//p' <<< "${answer}")"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            run_id="$(gh run list --workflow "${RC_PROMOTION_WORKFLOW}" --branch "${DEFAULT_BRANCH}" --status success --limit 1 \
+              --json databaseId,event,headBranch \
+              | jq -r --arg branch "${DEFAULT_BRANCH}" \
+                '[.[] | select(.headBranch == $branch and (.event == "schedule" or .event == "workflow_dispatch")) | .databaseId][0] // ""')"
           fi
           if [ -z "${run_id}" ]; then
-            echo "::error::no unexpired ${RC_PROMOTION_ARTIFACT} artifact; run Promote :daily first"
+            echo "::error::no successful ${RC_PROMOTION_WORKFLOW} run on ${DEFAULT_BRANCH} from a schedule or a manual dispatch; run Promote :daily first"
             exit 1
           fi
-          gh run download "${run_id}" --name "${RC_PROMOTION_ARTIFACT}" --dir promotion
+          if ! gh run download "${run_id}" --name "${RC_PROMOTION_ARTIFACT}" --dir promotion; then
+            echo "::error::run ${run_id} of ${RC_PROMOTION_WORKFLOW} holds no ${RC_PROMOTION_ARTIFACT} artifact (expired or never written); run Promote :daily again"
+            exit 1
+          fi
           tag="$(jq -er .tag promotion/daily-promotion.json)"
           digest="$(jq -er .digest promotion/daily-promotion.json)"
           commit="$(jq -er .commit promotion/daily-promotion.json)"

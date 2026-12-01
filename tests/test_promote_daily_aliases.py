@@ -90,6 +90,7 @@ def _run(tmp_path: Path, *, ar_enabled: bool, fail_dest: str = "") -> tuple[subp
         "STUB_STATE": str(state),
         "STUB_FAIL_DEST": fail_dest,
         "SOURCE": "rapid",
+        "DIGEST": SOURCE_DIGEST,
         "REPO_SLUG": "o/r",
         "AR_ENABLED": "true" if ar_enabled else "false",
         "AR_REPO": "eu-docker.pkg.dev/p/repo/agnes",

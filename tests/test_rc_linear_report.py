@@ -96,6 +96,16 @@ def test_fingerprint_is_the_short_sha256_of_the_key_only():
             [],
             [("create", None, None, ["QA", "Bug", "domain:cli"])],
         ),
+        (
+            [
+                _finding("pre_existing", browser="firefox"),
+                _finding("regression"),
+                _finding(key="tests/remote/test_cli.py::test_b"),
+                _finding(key="tests/remote/test_cli.py::test_c"),
+            ],
+            [],
+            [("create_over_cap", None, None, ["QA", "Bug", "domain:cli"])],
+        ),
     ],
     ids=[
         "open-comment",
@@ -108,6 +118,7 @@ def test_fingerprint_is_the_short_sha256_of_the_key_only():
         "flaky",
         "known-now-passing",
         "one-key-per-browser-grouped",
+        "over-cap-keeps-grouped-details",
     ],
 )
 def test_plan_decides_per_finding(findings, matches, expected):
@@ -123,7 +134,7 @@ def test_plan_decides_per_finding(findings, matches, expected):
     ]
     assert got == expected
     for action in actions:
-        if action.kind in ("create", "comment"):
+        if action.kind in ("create", "comment", "create_over_cap"):
             assert f"rc-run: {RUN.url} {FP}" in action.body.splitlines()
             assert f"Daily regression run {RUN.url}" in action.body
             assert action.body.splitlines().count(f"rc-run: {RUN.url} {FP}") == 1
