@@ -42,9 +42,11 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 
 For a second, parallel session, create the worktree with
 `scripts/dev/worktree-spawn.sh <branch> [base]`. It creates
-`.worktrees/<branch-slug>` off the base (default: the current `HEAD`) and
-symlinks `user/`, `.venv/`, `.env` and `data/` back to the main checkout, so
-the worktree has its own source files but shares the local state.
+`.worktrees/<branch-slug>` off the base (default: the current `HEAD`),
+symlinks `user/`, `.env` and `data/` back to the main checkout, so the worktree
+shares the local state, and gives it its own `.venv` synced from `uv.lock`.
+A shared venv has one editable install for every worktree, so a `uv sync` in
+one of them would make the others import its source.
 
 - DuckDB-backed local state has one writer at a time: do not run `agnes pull`,
   `agnes push`, migrations or other DuckDB-writing commands concurrently
@@ -57,18 +59,20 @@ the worktree has its own source files but shares the local state.
 - When the work is merged, remove the worktree (`git worktree remove
   .worktrees/<branch-slug>`) and delete the branch (`git branch -d <branch>`).
 
-Worktrees Claude Code creates on its own (`.claude/worktrees/<name>`, from the
-desktop app or `isolation: "worktree"`) get the same links: a `SessionStart`
-hook in `.claude/settings.json` runs `scripts/dev/worktree-link-shared.sh` on
-every session start (a no-op in the main checkout). The script is idempotent,
-links only what the worktree lacks and the main checkout has, and never
-replaces a real directory or file, so a worktree with its own `.venv` keeps it.
-Run it by hand to repair an older worktree:
+Worktrees other tools create (Claude Code's `.claude/worktrees/<name>`, T3
+Code, Codex) get the same setup: a `SessionStart` hook in
+`.claude/settings.json` and `.codex/hooks.json` runs
+`scripts/dev/worktree-link-shared.sh` on every session start (a no-op in the
+main checkout). The script is idempotent, links only what the worktree lacks
+and the main checkout has, and never replaces a real directory or file. It
+replaces a `.venv` that is a link to the main checkout's venv, the setup older
+worktrees got, with the worktree's own, so the first session start there takes
+a few seconds longer. Run it by hand to repair an older worktree:
 `scripts/dev/worktree-link-shared.sh <worktree-dir>`. A worktree that already
-holds a stub `.venv` (left by an earlier `uv run`, no `bin/` inside) is not
-relinked: `rm -rf .venv` in that worktree first. The links point at the same
+holds a stub `.venv` (left by an earlier `uv run`, no `bin/` inside) is left
+alone: `rm -rf .venv` in that worktree first. The links point at the same
 single-writer state as the main checkout, so the rules above apply to these
-worktrees too. Without a linked `.venv`, create one with the install line in
+worktrees too. Without `uv`, create the venv with the install line in
 [Dependencies](#dependencies--uvlock-is-what-ships).
 
 ## Shipped content
