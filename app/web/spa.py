@@ -167,6 +167,12 @@ def _topic_findings_available() -> bool:
     return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
+def _brain_learned_available() -> bool:
+    from src.brain_pages.learned import enabled
+
+    return enabled()
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -393,6 +399,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _corporate_memory_available,
     "cant_answer_reports": _cant_answer_reports_available,
     "topic_findings": _topic_findings_available,
+    "brain_learned": _brain_learned_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
@@ -428,6 +435,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 NOT_FOUND_GUARDS: Final = frozenset(
     {
         "knowledge",
+        "brain_learned",
         "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",

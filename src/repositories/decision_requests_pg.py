@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -104,6 +105,27 @@ class DecisionRequestsPgRepository:
     def get(self, request_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return self._one(conn, request_id)
+
+    def memory_conflicts(
+        self,
+        *,
+        statuses: Sequence[str],
+        since: datetime | None,
+        limit: int,
+        until: datetime | None = None,
+        by_settled: bool = False,
+    ) -> list[dict[str, Any]]:
+        t = self._t
+        settled = sa.func.coalesce(t.c.decided_at, t.c.closed_at, t.c.updated_at)
+        moment = settled if by_settled else t.c.requested_at
+        stmt = sa.select(t).where(t.c.origin == ORIGIN_MEMORY_CONFLICT, t.c.status.in_(list(statuses)))
+        if since is not None:
+            stmt = stmt.where(settled >= since)
+        if until is not None:
+            stmt = stmt.where(moment <= until)
+        stmt = stmt.order_by(moment.desc(), t.c.id).limit(limit)
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def find_open_for_key(self, question_key: str) -> dict[str, Any] | None:
         stmt = sa.select(self._t).where(self._t.c.question_key == question_key, self._t.c.status == OPEN)

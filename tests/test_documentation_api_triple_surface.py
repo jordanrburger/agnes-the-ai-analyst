@@ -4999,6 +4999,11 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/brain-pages/learned": (
+        "the What the Brain learned page in the web UI; the same changes are in the CLI (agnes admin memory "
+        "items, agnes admin memory proposals) and deliberately never MCP: an agent never undoes what goes into "
+        "its own memory"
+    ),
     "/api/brain-pages/pages/{artifact_id}/sentences": (
         "the viewer's list of a Brain Page's sentences, used only to place its margin dots; the page's "
         "text itself is the artifact's Markdown source, already readable through the CLI and MCP artifact reads"
