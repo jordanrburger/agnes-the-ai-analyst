@@ -540,3 +540,27 @@ def test_the_reader_switches_off_from_the_viewer_with_the_pages_csrf_token(main_
     answer = main_origin.delete(path, headers=_main_session())
     assert answer.status_code == 204, answer.text
     assert prepared.get_consent(stack["artifact"]["id"], READER) is None
+
+
+def test_a_kept_bundle_without_any_rows_is_reported_as_nothing_kept(client, stack, prepared):
+    from src.artifacts import prepared_numbers
+
+    consent = _consent(stack)
+    pointer_only = {
+        "refreshed_at": None,
+        "enforcement_mode": "service",
+        "results": {
+            "revenue": {
+                "columns": ["n"],
+                "row_count": 1,
+                "refreshed_at": datetime.now(UTC).isoformat(),
+                "run_id": "run-7",
+            }
+        },
+    }
+    assert prepared_numbers.keep(
+        stack["live"], stack["artifact"], {"id": READER}, pointer_only, generation=consent["generation"]
+    )
+    share = stack["artifact"]["share_id"]
+    answer = client.get(f"/p/{share}/prepared", headers=_person(stack)).json()
+    assert answer["prepared_at"] is None and answer["snapshots"] == {}
