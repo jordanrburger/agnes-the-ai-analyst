@@ -408,6 +408,7 @@ DATA_APP_VIEWER_SCOPE_PREFIX = "data-app-viewer:"
 DATA_APP_VIEWER_TYP = "data_app_viewer"
 TOKEN_SCOPES_CLAIM = "scopes"
 JOB_RUN_CLAIM = "job_run"
+
 _RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
 
 
