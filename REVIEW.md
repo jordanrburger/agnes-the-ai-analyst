@@ -456,29 +456,27 @@ passed. Full text in each linked playbook.
 
 **Flag:**
 
-- a query on a table that grows with content (chunks, vectors, messages,
-  audit, search) that applies a function to a vector, array, JSONB or long
-  text column in its filter, or a backlog query (`... IS NULL ORDER BY id
-  LIMIT`) without a partial index holding only the backlog, when the PR shows
-  no `EXPLAIN (ANALYZE, BUFFERS)` from a production-size local or staging copy
-  (an index-supported predicate is fine when the plan shows it)
+- a new or changed query on a table that grows with content (chunks,
+  vectors, messages, audit, search) whose work can grow with the table — a
+  scan, a filter that inspects a wide value per row, a backlog walk past
+  finished rows — when the PR shows no `EXPLAIN (ANALYZE, BUFFERS)` from a
+  production-size local or staging copy, or shows a plan that reads or filters
+  out rows in proportion to the table; an index lookup by key needs none
   ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
-- a cancel, stop, retry, revoke or similar action that changes state or
-  writes a domain record (a message, an event row) when there is nothing to act
-  on (no running turn, an already revoked token): it answers as the idle
-  success and changes nothing; the audit entry of the request itself stays. A
-  shared idle guard that already exists is used, not bypassed
+- a cancel, stop, retry, revoke or similar action that, when there is nothing
+  to act on (no running turn, an already revoked token), changes state or
+  writes a domain record (a message, an event row). It answers with its
+  documented response for that state — the idle success where the contract
+  says so, a documented refusal such as `409 task_not_failed` where it says
+  that — and the audit entry of the request itself stays. A shared idle guard
+  that already exists is used, not bypassed
   (`ChatManager.cancel(..., running_only=True)` from a public cancel route).
   Where the contract promises one record per action, racing calls claim it
   atomically;
-- a change to a renderer whose output is hashed, signed or compared after it
-  was stored (an export manifest `revision`, a stored checksum or signature)
-  without a stored format version, a frozen copy of the old renderer, or a
-  migration that verifies each stored value against the old format before
-  rewriting it
-  ([`migration.md`](.claude/skills/agnes-conventions/references/migration.md#persisted-renderings-are-schema-too));
-- a CLI or MCP command that prints a server response but drops a field in
-  which the server says something was hidden, omitted, skipped or truncated,
-  or a CLI parameter whose invalid value ends in an internal error instead of
-  a usage error naming the parameter
-  ([`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md)).
+- a change to a renderer whose output is hashed or signed and later verified
+  against a stored value (an export manifest `revision`, a stored checksum or
+  signature; not a cache validator such as an ETag) unless every reader picks
+  the renderer of the stored value's format for every stored shape: a stored
+  format version, a frozen copy of the old renderer, or a migration that
+  verifies each stored value against the old format before rewriting it
+  ([`migration.md`](.claude/skills/agnes-conventions/references/migration.md#persisted-renderings-are-schema-too)).

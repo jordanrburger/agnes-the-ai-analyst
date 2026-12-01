@@ -279,10 +279,12 @@ a pull request.
    fails the PR that adds a switch without either. A `StatusProbe` states
    each persona's status in both states, and a persona the switch leaves
    refused while on gets that refusal's code too (`on_code`); a switch that
-   another switch overrides names it (`surface_needs_off`). Run the probe
-   against a local instance with its prerequisite switches set, and see it run
-   (not skip) with the switch off and on before the PR is ready; the RC sweep
-   is not where its expectations are first checked.
+   another switch overrides names it (`surface_needs_off`). Before the PR is
+   ready, run the sweep once against a local instance with the switch itself
+   effectively off and its prerequisite switches set: the sweep turns it on,
+   checks both states and restores it, and skips when the switch is already
+   on. See it run, not skip; the RC sweep is not where its expectations are
+   first checked.
 7. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
    tracked row there too.
 

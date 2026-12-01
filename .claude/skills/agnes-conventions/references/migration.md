@@ -53,21 +53,27 @@ write, and `SCHEMA_VERSION` must not move.
 
 ## Persisted renderings are schema too
 
-A rendering whose bytes are hashed, signed or compared after they were stored
-(a workspace export manifest's `revision`, a stored checksum, an ETag or a
-signature kept in a row or a file) is a frozen format. Changing the renderer
-changes every stored hash: chat workspace exports hashed before 2026-11-04 were
-refused after a transcript header changed (agnes#8850). Change such a renderer
-only together with one of:
+A rendering whose bytes are hashed or signed and later verified against a
+stored value (a workspace export manifest's `revision`, a stored checksum or
+signature) is a frozen format. Changing the renderer changes what every stored
+value verifies against: chat workspace exports hashed before 2026-11-04 were
+refused after a transcript header changed (agnes#8850). A cache validator such
+as an ETag is not one: a mismatch is meant to send the new bytes.
 
-- a format version stored next to the hash, and a verifier that keeps every
-  older version's renderer;
+Change such a renderer only together with one of:
+
+- a format version stored next to the value, and a verifier that picks the
+  renderer of that version;
 - a fallback that recomputes with a frozen copy of the old renderer when the
-  current one does not match (how #8850 fixed it);
-- a migration that rewrites the stored hashes, which first verifies each
-  stored value against the old format and leaves a mismatch refused rather
-  than blessing it with a fresh hash.
+  current one does not match (how #8850 fixed it, for manifests that record a
+  history cursor);
+- a migration that rewrites the stored values, which first verifies each one
+  against the old format and leaves a mismatch refused rather than blessing it
+  with a fresh hash.
 
+Every reader of the stored value must use it, for every stored shape: a
+fallback on one path while another path still compares only the current
+rendering leaves old records failing there. A genuine mismatch stays refused.
 The PR names the stored values the old format produced and how each still
 verifies. Review only ([`REVIEW.md` section 12](../../../../REVIEW.md#12-defect-classes-a-test-database-hides)).
 
