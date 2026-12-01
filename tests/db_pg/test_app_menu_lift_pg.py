@@ -10,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 RELEASE_HEAD = "0692_session_claude_account"
 MAIN_BEFORE = "0700_clear_false_outside_marks"
+LIFTED_PASSTHROUGH = "0697_passthrough_tool_names"
 LIFTED = "0701_app_menu_sections"
 
 
@@ -57,12 +58,16 @@ def _assert_at_head_with_menu_table(engine) -> None:
 
 
 def test_patch_first_order_reaches_the_same_schema(pg_under_app):
+    import sqlalchemy as sa
     from alembic import command
 
     cfg = _cfg(str(pg_under_app.url))
     command.upgrade(cfg, RELEASE_HEAD)
+    command.upgrade(cfg, LIFTED_PASSTHROUGH)
+    assert _versions(pg_under_app) == {LIFTED_PASSTHROUGH}
     command.upgrade(cfg, LIFTED)
     assert _versions(pg_under_app) == {LIFTED}
+    assert not sa.inspect(pg_under_app).has_table("user_agent_admin_tools")
     command.upgrade(cfg, "heads")
     _assert_at_head_with_menu_table(pg_under_app)
 
@@ -111,6 +116,36 @@ def test_the_lifted_migration_can_be_exported_as_sql_without_a_database():
     buffer = io.StringIO()
     cfg = _cfg("postgresql://unused")
     cfg.output_buffer = buffer
-    command.upgrade(cfg, f"{RELEASE_HEAD}:{LIFTED}", sql=True)
+    command.upgrade(cfg, f"{LIFTED_PASSTHROUGH}:{LIFTED}", sql=True)
 
     assert "CREATE TABLE app_menu_sections" in buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("stranded", "base"),
+    [
+        ("0696_passthrough_tool_names", "0695_absences_view_one_account"),
+        ("0697_upload_collection_labels", "0696_user_agent_admin_tools"),
+    ],
+)
+def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(pg_under_app, stranded, base):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _cfg(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision(LIFTED_PASSTHROUGH).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    _assert_at_head_with_menu_table(pg_under_app)
+    assert sa.inspect(pg_under_app).has_table("user_agent_admin_tools")
