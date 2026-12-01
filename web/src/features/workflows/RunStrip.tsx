@@ -107,7 +107,6 @@ export function RunStatus({
   const sentence = runSentence(run, steps)
   const waiting = sentence?.startsWith('Waiting for') === true
   const mark = runMark(run)
-  const finished = run.state === 'succeeded'
   const outcome = runOutcome(run, steps)
   const ranOn = run.definition_version ?? null
   const name = runName(run, now, picker?.runs)
@@ -116,8 +115,7 @@ export function RunStatus({
       <div className="tw:flex tw:min-h-8 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm">
         <StatusMark
           size="md"
-          glyph
-          tone={waiting ? 'needs-you' : finished ? 'ready' : mark.tone}
+          tone={waiting ? 'needs-you' : mark.tone}
           label={waiting && sentence ? sentence : mark.label}
         />
         {!waiting && sentence && <span>{sentence}</span>}
