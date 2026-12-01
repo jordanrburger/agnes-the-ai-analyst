@@ -1314,7 +1314,8 @@ The knowledge graph can hold one client under several spellings, or fuse two
 different things into one entity. With **Knowledge Graph merge tools** on in
 **Server configuration**, you can repair both by hand. A merge keeps every name,
 quote and relationship, and each person still sees only what their collections
-allow.
+allow. A new instance created from the instance module starts with the setting
+on.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
 they work on entities whatever collection they came from. The token `agnes login`
@@ -1363,8 +1364,9 @@ undo.
 
 ### Keep one entity on one Node as documents are extracted
 
-Two settings in **Server configuration**, both off by default, stop duplicates
-from forming in the first place:
+Two settings in **Server configuration**, both off by default and both on for a
+new instance created from the instance module, stop duplicates from forming in
+the first place:
 
 - **Join new names to the Node they belong to.** When extraction writes a name
   the graph has not seen, it joins the existing entity whose name is the same
@@ -1393,7 +1395,7 @@ from forming in the first place:
   member; the groups that result become review items against each other.
 
 A third setting, **Match names that only start from a different word**, also
-off by default, adds one rule to both: a name of three or more words matches
+off by default and on for such a new instance, adds one rule to both: a name of three or more words matches
 one that differs only in which word it starts from, such as "Grade-B Ripstop
 Polyester" and "Ripstop Polyester Grade-B", or "West Orchard Garden Store" and
 "Garden Store West Orchard". Swapped inner words ("Rubber Cork Grade-B" against
