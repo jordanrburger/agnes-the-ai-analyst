@@ -9,6 +9,7 @@ import {
 } from '../../features/brain-learned/useLearnedPage'
 import { LoadFailed } from '../../patterns'
 import { LandingPage, LandingSkeletonRows } from '../../patterns/LandingPage'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type LearnedSearch = { view?: 'refused'; event?: string; page?: number }
 
@@ -22,7 +23,7 @@ export const Route = createFileRoute('/brain/learned')({
 })
 
 function BrainLearnedRoute() {
-  const { event, page } = Route.useSearch()
+  const { event, page } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const brand = brandNames(bootstrap.instance).short
