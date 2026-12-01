@@ -93,8 +93,10 @@ You can also repeat step 1 of **Set up your tools** on [Home](/home#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
-If `agnes init` rejects your token during setup, it shows the reason and
-points you to `/setup` on your instance to get a fresh token.
+If the server rejects your personal access token during `agnes init`, the CLI
+shows the reason the server reports and points you to `/setup` on your instance.
+The setup guide directs you to **Set up your tools** on [Home](/home#cli) to get
+a fresh token.
 
 Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old
