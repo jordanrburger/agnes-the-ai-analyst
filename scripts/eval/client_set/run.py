@@ -83,16 +83,28 @@ def load_attempts(out_dir: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def _usage_cost(raw: dict[str, Any]) -> float | None:
+def _usage(raw: dict[str, Any]) -> dict[str, Any] | None:
     for container in (raw, raw.get("result") if isinstance(raw.get("result"), dict) else None):
-        if not isinstance(container, dict):
-            continue
-        usage = container.get("usage")
-        if isinstance(usage, dict):
-            for key in ("cost_usd", "total_cost_usd", "cost"):
-                if isinstance(usage.get(key), (int, float)):
-                    return float(usage[key])
+        if isinstance(container, dict) and isinstance(container.get("usage"), dict):
+            return dict(container["usage"])
     return None
+
+
+class RunConflict(Exception):
+    pass
+
+
+def check_run_identity(plan: AskPlan) -> None:
+    path = plan.out_dir / MANIFEST
+    if not path.exists():
+        return
+    before = json.loads(path.read_text())
+    now = {"set_sha256": plan.qs.sha256, "base_url": plan.base_url, "agent_override": plan.agent_override}
+    changed = [k for k, v in now.items() if before.get(k) != v]
+    if changed:
+        raise RunConflict(
+            f"{plan.out_dir} holds a run with a different {', '.join(changed)}; use a new --out directory"
+        )
 
 
 def _tool_calls(surface: AgentSurface, result: dict[str, Any], token: str, timeout_s: float) -> list[dict] | None:
@@ -114,7 +126,6 @@ class AskPlan:
     out_dir: Path
     timeout_s: float = 300.0
     repeats: int | None = None
-    max_usd: float | None = None
     agent_override: str | None = None
     pause_s: float = 0.0
     handoff_wait_s: float = 300.0
@@ -202,7 +213,7 @@ def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan)
         "replies": [],
         "session_id": None,
         "tool_calls": None,
-        "cost_usd": None,
+        "usage": None,
         "error": None,
         "error_code": None,
     }
@@ -228,13 +239,14 @@ def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan)
             if isinstance(q, dict)
         ]
         row["replies"] = raw.get("replies") or []
-        row["cost_usd"] = _usage_cost(raw)
+        row["usage"] = _usage(raw)
         row["tool_calls"] = _tool_calls(surface, result, plan.token, min(plan.timeout_s, 60.0))
     row["latency_s"] = round(time.monotonic() - started, 1)
     return row
 
 
 def ask_set(plan: AskPlan, surfaces: SurfaceFactory, log: Callable[[str], None] = print) -> list[dict[str, Any]]:
+    check_run_identity(plan)
     plan.out_dir.mkdir(parents=True, exist_ok=True)
     done = {(a["check_id"], a["repeat"]) for a in load_attempts(plan.out_dir) if a.get("error") is None}
     manifest_path = plan.out_dir / MANIFEST
@@ -247,6 +259,7 @@ def ask_set(plan: AskPlan, surfaces: SurfaceFactory, log: Callable[[str], None] 
             "set_path": str(plan.qs.path),
             "base_url": plan.base_url,
             "agent_override": plan.agent_override,
+            "repeats": {c.id: plan.repeats or c.repeats for c in plan.checks},
             "started_at": _now(),
             "instance_version": instance_version(plan.base_url, plan.token),
             "checks": [c.id for c in plan.checks],
@@ -254,7 +267,6 @@ def ask_set(plan: AskPlan, surfaces: SurfaceFactory, log: Callable[[str], None] 
         manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
     total = sum(plan.repeats or c.repeats for c in plan.checks)
     log(f"[client_set] {len(plan.checks)} checks, {total} attempts, one at a time, against {plan.base_url}")
-    spent = 0.0
     new_rows: list[dict[str, Any]] = []
     with (plan.out_dir / ATTEMPTS).open("a") as sink:
         for check in plan.checks:
@@ -262,9 +274,6 @@ def ask_set(plan: AskPlan, surfaces: SurfaceFactory, log: Callable[[str], None] 
             for repeat in range(1, (plan.repeats or check.repeats) + 1):
                 if (check.id, repeat) in done:
                     continue
-                if plan.max_usd is not None and spent >= plan.max_usd:
-                    log(f"[client_set] stopped: known spend ${spent:.2f} reached --max-usd {plan.max_usd}")
-                    return new_rows
                 row = run_attempt(surface, check, repeat, plan)
                 for wait in RESTART_WAITS_S:
                     reason = _retryable(row)
@@ -276,7 +285,6 @@ def ask_set(plan: AskPlan, surfaces: SurfaceFactory, log: Callable[[str], None] 
                 if _handed_off(row) and plan.handoff_wait_s > 0:
                     log(f"[client_set] {check.id} #{repeat}: handed to another agent, waiting for its answer")
                 row = await_handoff(row, plan)
-                spent += row.get("cost_usd") or 0.0
                 sink.write(json.dumps(row, default=str) + "\n")
                 sink.flush()
                 new_rows.append(row)

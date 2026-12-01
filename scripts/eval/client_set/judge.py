@@ -73,7 +73,6 @@ class ClaudeCliJudge:
             json.dumps(_SCHEMA),
             "--output-format",
             "json",
-            self._prompt(question, answer, rows),
         ]
         env = dict(os.environ)
         if self.config_dir is not None:
@@ -83,7 +82,7 @@ class ClaudeCliJudge:
                 cmd,
                 cwd=tempfile.gettempdir(),
                 env=env,
-                stdin=subprocess.DEVNULL,
+                input=self._prompt(question, answer, rows),
                 capture_output=True,
                 text=True,
                 timeout=self.timeout_s,

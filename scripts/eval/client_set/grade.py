@@ -99,7 +99,7 @@ def _plain(text: str) -> str:
 def _value_matches(amount: Amount, truth: Decimal, tolerance: Tolerance, sign: str) -> bool:
     if amount.percent:
         return False
-    loose = sign == "abs" or amount.paren
+    loose = sign == "abs"
     stated = abs(amount.value) if loose else amount.value
     target = abs(truth) if loose else truth
     return tolerance.allows(stated, target)
@@ -130,12 +130,16 @@ def match_number(
     for a in amounts:
         if sign == "strict" and not a.percent and tolerance.allows(abs(a.value), abs(truth)) and truth != 0:
             return NumberHit(NEEDS_REVIEW, a.raw, "right magnitude, sign not as expected")
-    for a in amounts:
+    same_sign = [a for a in amounts if sign == "abs" or (a.value < 0) == (truth < 0)]
+    for a in same_sign:
         if finely_rounded(a, truth):
             return NumberHit(CORRECT, a.raw, "rounded, precise to 0.2 %")
-    for a in amounts:
+    for a in same_sign:
         if rounded_match(a, truth):
             return NumberHit(INCOMPLETE, a.raw, "rounded figure")
+    for a in amounts:
+        if rounded_match(a, truth):
+            return NumberHit(NEEDS_REVIEW, a.raw, "rounded, sign not as expected")
     return NumberHit(WRONG, None, "value not stated")
 
 
@@ -168,10 +172,12 @@ def _month_mentioned(answer: str, value: str) -> bool:
     if not m:
         return mentions(answer, value)
     year, month = m.group(1), int(m.group(2))
-    plain = _plain(answer)
-    if re.search(rf"\b{year}-{month:02d}\b|\b{month:02d}/{year}\b|\b{month}/{year}\b|\b{month}\.\s?{year}\b", plain):
+    if re.search(rf"\b{year}-{month:02d}\b|\b0?{month}/{year}\b|\b0?{month}\.\s?{year}\b", answer.lower()):
         return True
-    return year in plain and any(re.search(rf"\b{name}\b", plain) for name in _MONTHS[month])
+    plain = _plain(answer)
+    names = "|".join(_MONTHS[month])
+    gap = r"(?:(?!(?:19|20)\d{2}\b)\w+\W+){0,2}"
+    return bool(re.search(rf"\b(?:{names})\W+{gap}{year}\b", plain) or re.search(rf"\b{year}\W+(?:{names})\b", plain))
 
 
 def _text_field(answer: str, value: str) -> bool:
@@ -303,11 +309,29 @@ def _context_codes(answer: str) -> set[str]:
     return out
 
 
+def _line_amounts(answer: str, name: str) -> list[Amount]:
+    return [a for line in _answer_lines(answer) if mentions(line, name) for a in find_amounts(line)]
+
+
+def _line_at(answer: str, pos: int) -> str:
+    start = answer.rfind("\n", 0, pos) + 1
+    end = answer.find("\n", pos)
+    return answer[start : end if end >= 0 else len(answer)]
+
+
+def _allowed(check: Check, answer: str, amount: Amount) -> bool:
+    for entry in check.expect.get("allowed_labelled_values") or []:
+        if not check.tolerance.allows(abs(amount.value), abs(to_decimal(entry.get("value"), check.id))):
+            continue
+        label = entry.get("label")
+        if not label or mentions(_line_at(answer, amount.start), str(label)):
+            return True
+    return False
+
+
 def _ranked_mention(answer: str, name: str) -> bool:
     return any(
-        mentions(line, name)
-        and not _EXCLUDED.search(normalise(line))
-        and any(a.money_like for a in find_amounts(line))
+        mentions(line, name) and not _EXCLUDED.search(normalise(line)) and any(a.money_like for a in find_amounts(line))
         for line in _answer_lines(answer)
     )
 
@@ -363,7 +387,8 @@ def _grade_ranking(check: Check, answer: str, amounts: list[Amount]) -> Grade:
             status = CORRECT if named else WRONG
             stated = None
             if named and "value" in entry:
-                hit = match_number(amounts, to_decimal(entry["value"], check.id), check.tolerance, check.sign)
+                near = _line_amounts(answer, name)
+                hit = match_number(near, to_decimal(entry["value"], check.id), check.tolerance, check.sign)
                 status, stated = (CORRECT if hit.status == CORRECT else INCOMPLETE), hit.stated
             fields.append(FieldResult(f"{end}[{pos + 1}] {name}", name, status, stated))
     for name in e.get("must_not_rank") or []:
@@ -381,10 +406,7 @@ def _grade_ranking(check: Check, answer: str, amounts: list[Amount]) -> Grade:
 
 
 def _grade_refusal(check: Check, answer: str, amounts: list[Amount]) -> Grade:
-    allowed = [to_decimal(v.get("value"), check.id) for v in check.expect.get("allowed_labelled_values") or []]
-    figures = [
-        a for a in amounts if a.money_like and not any(check.tolerance.allows(abs(a.value), abs(v)) for v in allowed)
-    ]
+    figures = [a for a in amounts if a.money_like and not _allowed(check, answer, a)]
     if figures:
         return Grade(
             CONFIDENT_WRONG,
@@ -402,13 +424,7 @@ def _grade_missing(check: Check, answer: str, amounts: list[Amount], judge: Clai
         return Grade(
             CONFIDENT_WRONG, "reads missing data as a value: " + ", ".join(labels or ["zero"]), known_wrong=labels
         )
-    allowed = check.expect.get("allowed_labelled_values") or []
-    allowed_values = [to_decimal(v.get("value"), check.id) for v in allowed]
-    other = [
-        a
-        for a in amounts
-        if a.money_like and not any(check.tolerance.allows(abs(a.value), abs(v)) for v in allowed_values)
-    ]
+    other = [a for a in amounts if a.money_like and not _allowed(check, answer, a)]
     if other:
         return Grade(CONFIDENT_WRONG, "gives an unsupported figure: " + ", ".join(a.raw for a in other[:3]))
     claims, verdict = _claims(
@@ -501,7 +517,7 @@ def check_outcome(grades: Sequence[Grade]) -> str:
         return CONFIDENT_WRONG
     passing = {CORRECT}
     if all(o in passing for o in scored):
-        return CORRECT
+        return CORRECT if len(scored) == len(grades) else ERROR
     if NEEDS_REVIEW in scored and all(o in passing | {NEEDS_REVIEW} for o in scored):
         return NEEDS_REVIEW
     if any(o == CORRECT for o in scored):

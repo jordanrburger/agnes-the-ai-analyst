@@ -60,7 +60,10 @@ def resolve(check: Check, client: httpx.Client) -> dict[str, Any] | None:
     if check.kind == "number":
         live["value"] = first[0] if first else None
     else:
-        live = {name: first[columns.index(name)] for name in stored if name in columns}
+        missing = [name for name in stored if name not in columns]
+        if missing:
+            return {**row, "status": TRUTH_ERROR, "detail": "the truth query has no column for " + ", ".join(missing)}
+        live = {name: first[columns.index(name)] for name in stored}
     compared = {}
     drift = False
     for name, value in live.items():

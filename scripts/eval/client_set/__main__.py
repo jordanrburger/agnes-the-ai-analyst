@@ -6,6 +6,7 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
@@ -14,9 +15,34 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.eval.client_set.grade import grade
 from scripts.eval.client_set.judge import ClaudeCliJudge, SafeJudge
 from scripts.eval.client_set.report import describe, grade_attempts, write_report
-from scripts.eval.client_set.run import AskPlan, ask_set, default_surfaces, load_attempts
+from scripts.eval.client_set.run import (
+    AskPlan,
+    RunConflict,
+    ask_set,
+    check_run_identity,
+    default_surfaces,
+    load_attempts,
+)
 from scripts.eval.client_set.spec import SetError, load_set
 from scripts.eval.client_set.truth import resolve_all
+
+
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def _insecure(base_url: str) -> bool:
+    parts = urlsplit(base_url)
+    return not (parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOCAL_HOSTS))
+
+
+def _token(args: argparse.Namespace) -> str | None:
+    if _insecure(args.base_url):
+        print(f"error: {args.base_url} is not https; the token would be sent in clear text", file=sys.stderr)
+        return None
+    token = os.environ.get(args.token_env)
+    if not token:
+        print(f"error: environment variable {args.token_env} is empty", file=sys.stderr)
+    return token or None
 
 
 def _judge(args: argparse.Namespace) -> SafeJudge | None:
@@ -58,9 +84,8 @@ def _finish(qs, out_dir: Path, args: argparse.Namespace) -> int:
 
 def _cmd_ask(args: argparse.Namespace) -> int:
     qs = load_set(Path(args.set))
-    token = os.environ.get(args.token_env)
-    if not token:
-        print(f"error: environment variable {args.token_env} is empty", file=sys.stderr)
+    token = _token(args)
+    if token is None:
         return 2
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out_dir = Path(args.out) if args.out else Path(".client-set-runs") / qs.id / stamp
@@ -72,11 +97,15 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         out_dir=out_dir,
         timeout_s=args.timeout,
         repeats=args.repeats,
-        max_usd=args.max_usd,
         agent_override=args.agent,
         pause_s=args.pause,
         handoff_wait_s=args.handoff_wait,
     )
+    try:
+        check_run_identity(plan)
+    except RunConflict as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if not args.no_truth:
         _print_truth(resolve_all(plan.checks, args.base_url, token, out_dir))
     ask_set(plan, default_surfaces(args.base_url, args.agent))
@@ -95,9 +124,8 @@ def _print_truth(results: list[dict]) -> None:
 
 def _cmd_truth(args: argparse.Namespace) -> int:
     qs = load_set(Path(args.set))
-    token = os.environ.get(args.token_env)
-    if not token:
-        print(f"error: environment variable {args.token_env} is empty", file=sys.stderr)
+    token = _token(args)
+    if token is None:
         return 2
     results = resolve_all(qs.select(args.only), args.base_url, token, Path(args.out))
     _print_truth(results)
@@ -139,7 +167,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--only", nargs="*", default=None)
     p.add_argument("--repeats", type=int, default=None)
     p.add_argument("--timeout", type=float, default=300.0)
-    p.add_argument("--max-usd", type=float, default=None)
     p.add_argument("--pause", type=float, default=0.0)
     p.add_argument(
         "--handoff-wait",

@@ -67,15 +67,20 @@ def summarise(
     graded: list[dict[str, Any]],
     previous: dict[str, Any] | None,
     truth: dict[str, dict[str, Any]] | None = None,
+    planned: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     truth = truth or {}
+    planned = planned or {}
     latest = _latest(graded)
     per_check: dict[str, Any] = {}
     for check in qs.checks:
         attempts = [r for (cid, _), r in sorted(latest.items(), key=lambda kv: str(kv[0][1])) if cid == check.id]
         if not attempts:
             continue
-        outcome = check_outcome([Grade(r["outcome"], r["detail"]) for r in attempts])
+        grades = [Grade(r["outcome"], r["detail"]) for r in attempts]
+        missing = planned.get(check.id, check.repeats) - sum(r["outcome"] != ERROR for r in attempts)
+        grades += [Grade(ERROR, "not run")] * max(missing, 0)
+        outcome = check_outcome(grades)
         if (truth.get(check.id) or {}).get("status") == DRIFT:
             outcome = HELD
         labels = sorted({label for r in attempts for label in r.get("known_wrong") or []})
@@ -190,9 +195,10 @@ def write_report(out_dir: Path, qs: QuestionSet, graded: list[dict[str, Any]], c
     previous = None
     if compare is not None and (compare / SCORECARD_JSON).exists():
         previous = json.loads((compare / SCORECARD_JSON).read_text())
-    summary = summarise(qs, graded, previous, load_truth(out_dir))
     manifest_path = out_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
+    planned = (manifest or {}).get("repeats")
+    summary = summarise(qs, graded, previous, load_truth(out_dir), planned if isinstance(planned, dict) else None)
     (out_dir / SCORECARD_JSON).write_text(json.dumps(summary, indent=2, default=str))
     (out_dir / SCORECARD_MD).write_text(render(summary, manifest))
     return summary

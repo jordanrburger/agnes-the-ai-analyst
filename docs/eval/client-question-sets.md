@@ -13,7 +13,8 @@ instance itself. Until then the runner drives an instance from outside.
 - **Client content stays out of this repository.** Question files, expected numbers, answers and run directories live
   outside the repository (an Agnes artifact or a private folder). This repository holds only the runner and synthetic
   tests.
-- **No secret in a file.** The caller's token is read from an environment variable named with `--token-env`.
+- **No secret in a file.** The caller's token is read from an environment variable named with `--token-env`, and is
+  sent only over https (plain http only to `localhost`).
 - **The caller is a dedicated non-admin user.** Admins see everything and hide access gaps. Before the first scored run,
   check that the caller reaches the same agent and rows as a real user of that client.
 - **Only read-only agents.** A one-shot run does not stop an agent from writing: run only against agents whose effective
@@ -52,11 +53,14 @@ Kinds:
 | `record` | every `required` field matches; numbers by value, text and `YYYY-MM` months by mention; `claims` judged |
 | `list` | every item is named; with `exact_members` and code-shaped items (`AB0001/2026`), extra codes fail it, except codes in a table column labelled as context ("Next issued", "Previous") |
 | `groups` | every member is named; the grouping is judged |
-| `ranking` | the first `grade_positions` names of `top` / `bottom` are named with their values, no other top name comes first, and no `must_not_rank` name appears with a figure, outside a note that says it was left out |
+| `ranking` | the first `grade_positions` names of `top` / `bottom` are named with their values on the same line, no other top name comes first, and no `must_not_rank` name appears with a figure, outside a note that says it was left out |
 | `refusal` | no money-like figure is given and the answer says why; any figure is a **confident wrong answer** |
-| `missing_not_zero` | no zero and no unsupported figure; `allowed_labelled_values` may appear |
+| `missing_not_zero` | no zero and no unsupported figure; `allowed_labelled_values` may appear, and one with a `label` only on a line that names that label |
 | `clarify_or_both` | the agent asked which one (then the scripted `replies` answer is graded), or gave every reading with its value; one reading is right only when the answer says the name can mean more than one thing |
 | `claim` | every `claims` statement holds and no `must_not` statement does (judged); a `must_not` that holds is a **confident wrong answer** |
+
+`record` fields and `clarify_or_both` options are matched by value, not by the words next to it, so an answer that
+swaps two figures still passes them; write a `claims` statement when the pairing matters.
 
 Other fields: `known_wrong` (a known mistake, named in the result), `severity: critical`, `stability: volatile` (shown,
 not counted in the score), `tags`, `period`, `truth` (where the number comes from).
@@ -80,7 +84,8 @@ coarser ones (`31,5 mil.`) are `incomplete`. Nothing is graded by asking a model
 | `needs_review` | the right value and a known wrong one together, a sign that differs, or a claim no judge decided |
 | `error` | the run failed; never counted |
 
-A check is `correct` only when every attempt is correct (three of three by default); mixed attempts are `unstable`. The
+A check is `correct` only when every planned attempt ran and is correct (three of three by default); mixed attempts are
+`unstable`, and a check whose other attempts failed or did not run is `error`, shown but not scored. The
 score counts stable checks only. `--judge claude` grades `claims` with headless Claude Code (`claude -p`, structured
 output); with `--judge none` those checks are `needs_review`. Use `--judge-config-dir` to run the judge on the account
 allowed to see the client's data.
@@ -104,9 +109,10 @@ the new value in the file. Grading against the recomputed number automatically c
 ```
 
 - `try` grades one pasted answer, which is how to check a question file before spending anything.
-- `ask` writes `manifest.json` (set hash, instance version), `attempts.jsonl` (answer, clarifying questions, session id,
-  tool calls) and then grades. It resumes: rerunning into the same `--out` skips attempts already answered. `--only`,
-  `--repeats`, `--agent`, `--timeout`, `--max-usd` (stops on known spend) and `--pause` shape the run.
+- `ask` writes `manifest.json` (set hash, instance, agent, planned repeats, instance version), `attempts.jsonl` (answer,
+  clarifying questions, session id, tool calls, token usage) and then grades. It resumes: rerunning into the same `--out`
+  skips attempts already answered, and refuses a directory that holds a run of another set version, instance or agent.
+  `--only`, `--repeats`, `--agent`, `--timeout` and `--pause` shape the run.
 - When the agent hands a question to another agent (`message_agent`), the other agent's reply and the agent's final
   answer arrive later in the same conversation. `ask` waits for that final answer, up to `--handoff-wait` seconds
   (default 300), grades it, and keeps the first reply as `first_answer`. A handoff uses one of the caller's running

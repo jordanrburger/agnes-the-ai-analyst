@@ -44,7 +44,7 @@ checks:
     expect: {kind: list, items: ["AB0001/2026", "CD0002/2026"], exact_members: true}
   - id: bank
     question: "What is the bank balance of the outlet?"
-    expect: {kind: missing_not_zero, allowed_labelled_values: [{value: 4300}]}
+    expect: {kind: missing_not_zero, allowed_labelled_values: [{value: 4300, label: ledger}]}
     known_wrong: [{value: 0, label: missing_read_as_zero}]
   - id: balance
     question: "Assets and equity at quarter end?"
@@ -88,6 +88,7 @@ def test_number_outcomes(question_set):
     assert grade(c, "1 250 400 or 2 500 800 if both bases count").outcome == NEEDS_REVIEW
     assert grade(c, "About 1.25 million.").outcome == INCOMPLETE
     assert grade(c, "Revenue was CZK 1,250k.").outcome == CORRECT
+    assert grade(c, "Revenue was CZK −1,250k.").outcome == NEEDS_REVIEW
     assert grade(c, "I cannot find that data.").outcome == REFUSED
 
 
@@ -99,6 +100,7 @@ def test_trap_and_missing_data(question_set):
     bank = check(question_set, "bank")
     assert grade(bank, "There is no bank statement data; the ledger shows 4 300 Kč.").outcome == CORRECT
     assert grade(bank, "The bank balance is 0 Kč.").outcome == CONFIDENT_WRONG
+    assert grade(bank, "There is no statement, but the bank balance is 4 300 Kč.").outcome == CONFIDENT_WRONG
 
 
 def test_ambiguity_list_and_record(question_set):
