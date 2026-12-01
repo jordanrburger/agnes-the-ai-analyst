@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0708_drop_data_app_signals"
-down_revision = "0707_chat_message_copied_from"
+down_revision = "0698_agent_flags"
 branch_labels = None
 depends_on = None
 
