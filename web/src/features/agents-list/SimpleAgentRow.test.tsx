@@ -61,7 +61,6 @@ describe('SimpleAgentRow topic arrow', () => {
   })
 })
 
-
 describe('AgnesRow topic arrow', () => {
   it('gives the default agent the same arrow for its topics', async () => {
     const onToggle = vi.fn()

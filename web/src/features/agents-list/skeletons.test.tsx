@@ -1,11 +1,5 @@
-import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  AGENTS_SHAPE_SCRIPT,
-  AgentListSkeleton,
-  compactFromLocation,
-  displayFromLocation,
-} from './skeletons'
+import { AGENTS_SHAPE_SCRIPT, compactFromLocation, displayFromLocation } from './skeletons'
 
 describe('compact list skeleton', () => {
   afterEach(() => window.history.replaceState(null, '', '/'))

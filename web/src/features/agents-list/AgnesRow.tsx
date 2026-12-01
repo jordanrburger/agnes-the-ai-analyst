@@ -40,7 +40,9 @@ export function AgnesRow({
         action={
           hasMenu || topicToggle ? (
             <>
-              {topicToggle ? <TopicArrow name={brand} toggle={topicToggle} compact={false} /> : null}
+              {topicToggle ? (
+                <TopicArrow name={brand} toggle={topicToggle} compact={false} />
+              ) : null}
               {hasMenu ? <RowMenuAction name={brand} rowMenu={rowMenu} /> : null}
             </>
           ) : undefined
