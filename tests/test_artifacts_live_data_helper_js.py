@@ -136,6 +136,29 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async prepared_rows_yield_to_a_query_completed_mid_refresh() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    routes = {
+      'GET /': [manifest],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', snapshots: {a: {columns: ['n'], rows: [['old']]}}, refused: {}}]],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [[200, {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+        snapshots: {a: {columns: ['n'], rows: [['new']]}}}], [200, {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}}]],
+    };
+    const Agnes = load();
+    await settle();
+    const before = (await Agnes.data('a')).rows;
+    Agnes.refresh();
+    await settle();
+    let guard = 0;
+    while (guard++ < 3 && await runNext()) { }
+    const first = (await Agnes.data('a')).rows;
+    const second = (await Agnes.data('a')).rows;
+    const third = (await Agnes.data('a')).rows;
+    return {before, first, second, third, reads: count('GET /a')};
+  },
+
   async prepared_rows_serve_every_reader_of_a_query() {
     const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
     const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
@@ -1107,6 +1130,14 @@ def test_prepared_rows_are_never_served_after_an_audience_refusal():
         "third": [[7]],
         "dataReads": 0,
         "afterRefusal": "audience_exceeded",
+    }
+    completed = _run("prepared_rows_yield_to_a_query_completed_mid_refresh")
+    assert completed == {
+        "before": [["old"]],
+        "first": [["new"]],
+        "second": [["new"]],
+        "third": [["new"]],
+        "reads": 0,
     }
 
 

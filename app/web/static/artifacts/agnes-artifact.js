@@ -885,8 +885,6 @@
     if (seed && delivering) { delivering[name] = seed; }
     if (seed && pass) { pass.delivered[name] = seed; }
     if (seed) { return seedRead(seed, name); }
-    var prepared = preparedRead(name);
-    if (prepared) { return prepared; }
     if (pass && pass.progressive && !disconnected) {
       var kept = Object.prototype.hasOwnProperty.call(cache, name) && cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
       if (kept && !(kept.body.verification && seedLapsed(kept))) {
@@ -897,6 +895,8 @@
       }
       if (!pass.done[name] && pass.cold[name]) { return { promise: Promise.reject(notYetRun()), at: 0 }; }
     }
+    var prepared = preparedRead(name);
+    if (prepared) { return prepared; }
     return { promise: readRows(name), at: 0 };
   }
 
@@ -918,6 +918,7 @@
       var name = names[i];
       if (typeof name !== "string" || pass.done[name]) { continue; }
       pass.done[name] = true;
+      delete preparedRows[name];
       entryGeneration[name] = (entryGeneration[name] || 0) + 1;
       delete cache[name];
       delete rowReads[name];
