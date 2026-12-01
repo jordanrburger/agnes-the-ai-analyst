@@ -13,6 +13,7 @@ import {
 } from '../../../features/knowledge/TopicPage'
 import type { Topic } from '../../../features/knowledge/topics'
 import { DetailPage } from '../../../patterns'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/knowledge/topics/$topic')({
   validateSearch: (raw: Record<string, unknown>): { sel?: string } =>
@@ -23,7 +24,7 @@ export const Route = createFileRoute('/knowledge/topics/$topic')({
 function TopicRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const { topic } = Route.useParams()
-  const { sel } = Route.useSearch()
+  const { sel } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { query, usedFor, actions, role, topics } = useTopicPage(api, bootstrap, topic)
   const report = useReportOrAsk(api)

@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from app.render import grants, runner_client
+from app.render import browser_turn, grants, runner_client
 from app.render.policy import RenderRefused, plan_for_reader
 from app.render.settings import DEFAULT_WAIT_MS, GRANT_SLACK_S, preview_settings, previews_enabled, settings
 
@@ -52,14 +52,49 @@ def kick() -> None:
 
 
 def _drain_then_release() -> None:
+    from app.render import app_screenshots
+
+    while True:
+        progressed = 0
+        failed = False
+        try:
+            while _again.is_set():
+                _again.clear()
+                progressed += drain()
+        except Exception:  # noqa: BLE001
+            failed = True
+            logger.warning("artifact previews: the worker stopped on an error", exc_info=True)
+        finally:
+            released = browser_turn.take_back(browser_turn.APP_SCREENSHOTS)
+            if (progressed or failed or released) and _app_screenshots_waiting():
+                app_screenshots.kick()
+            _drain_lock.release()
+        if not _again.is_set() or not _drain_lock.acquire(blocking=False):
+            break
+
+
+def has_due_work() -> bool:
+    return _available() and not _runner_down() and _repo().has_due(max_attempts=MAX_ATTEMPTS)
+
+
+def _app_screenshots_waiting() -> bool:
+    from app.render import app_screenshots
+
     try:
-        while _again.is_set():
-            _again.clear()
-            drain()
+        return app_screenshots.has_due_work()
     except Exception:  # noqa: BLE001
-        logger.warning("artifact previews: the worker stopped on an error", exc_info=True)
-    finally:
-        _drain_lock.release()
+        logger.warning("artifact previews: could not read the app screenshot queue", exc_info=True)
+        return False
+
+
+def _hand_over() -> bool:
+    from app.render import app_screenshots
+
+    if not _app_screenshots_waiting():
+        return False
+    browser_turn.hand_over(browser_turn.ARTIFACT_PREVIEWS, browser_turn.APP_SCREENSHOTS)
+    app_screenshots.kick()
+    return True
 
 
 def _runner_down() -> bool:
@@ -73,13 +108,19 @@ def _mark_runner_down() -> None:
 
 def drain() -> int:
     processed = 0
-    while _available() and not _runner_down():
+    while _available() and not _runner_down() and browser_turn.may_claim(browser_turn.ARTIFACT_PREVIEWS):
         cfg = preview_settings()
         row = _repo().claim(lease_s=cfg.timeout_seconds + RUNNER_SLACK_S + LEASE_SLACK_S, max_attempts=MAX_ATTEMPTS)
         if row is None:
             return processed
-        process(row)
+        yielded = False
+        try:
+            process(row)
+        finally:
+            yielded = _hand_over()
         processed += 1
+        if yielded:
+            return processed
     return processed
 
 
@@ -201,7 +242,7 @@ def _spec(artifact: dict, number: int, lease_token: str, authority: dict[str, An
     }
 
 
-def _screenshot(result: dict[str, Any]) -> tuple[bytes | None, str | None]:
+def _screenshot(result: dict[str, Any], *, auth_errors: bool = True) -> tuple[bytes | None, str | None]:
     from src.artifacts.covers import is_blank
 
     if not result.get("ok"):
@@ -218,7 +259,7 @@ def _screenshot(result: dict[str, Any]) -> tuple[bytes | None, str | None]:
     if not isinstance(status, int) or status >= 400:
         return None, "http_status"
     failed = item.get("failed_requests") or []
-    if any(isinstance(f, dict) and f.get("status") in _AUTH_STATUSES for f in failed):
+    if auth_errors and any(isinstance(f, dict) and f.get("status") in _AUTH_STATUSES for f in failed):
         return None, "auth_error"
     try:
         png = base64.b64decode(str(item.get("png_b64") or ""), validate=True)

@@ -7,9 +7,10 @@ import httpx
 
 
 class RenderRunnerError(RuntimeError):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, sent: bool = True) -> None:
         super().__init__(code)
         self.code = code
+        self.sent = sent
 
 
 def _base() -> tuple[str, dict[str, str]]:
@@ -30,6 +31,8 @@ def _call(method: str, path: str, *, json: dict | None = None, params: dict | No
     url, headers = _base()
     try:
         response = httpx.request(method, f"{url}{path}", json=json, params=params, headers=headers, timeout=timeout)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise RenderRunnerError("runner_unavailable", sent=False) from exc
     except httpx.HTTPError as exc:
         raise RenderRunnerError("runner_unavailable") from exc
     if response.status_code >= 400:

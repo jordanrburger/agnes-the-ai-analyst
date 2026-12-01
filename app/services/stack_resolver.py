@@ -64,6 +64,7 @@ from typing import Any, Literal
 from fastapi import HTTPException
 
 from app.auth.group_sources import group_labels
+from app.auth.session_principal import Principal
 from app.resource_types import ResourceType
 
 logger = logging.getLogger(__name__)
@@ -438,16 +439,26 @@ class StackResolver:
             e.materialized = e.id in required_ids or e.id in materialized_ids
         return entries
 
-    def browse(self, user_id: str, resource_type: ResourceType) -> list[ResourceEntry]:
+    def browse(
+        self, user_id: str, resource_type: ResourceType, *, principal: Principal | None = None
+    ) -> list[ResourceEntry]:
         """All resources the user could see — required + available. Every
         entry is ``in_stack=True`` (auto-membership); ``materialized`` tells
         the UI whether it's ALSO downloaded locally, driving the
         Download/Remove-local-copy affordance. Admin uses
         :meth:`browse_admin` for the full list; this method stays
-        grants-based so non-admin browse is correct."""
+        grants-based so non-admin browse is correct.
+
+        For a restricted principal, the intersection supplies the visible
+        ids. The person's grants and subscriptions supply the display tier
+        and local-copy state for those rows."""
         groups = self._user_group_ids(user_id)
         required_ids, available_ids = self._grants(user_id, groups, resource_type)
-        all_ids = required_ids | available_ids
+        all_ids = (
+            set(principal.intersection.get(resource_type.value, ()))
+            if principal is not None
+            else required_ids | available_ids
+        )
         subscribed_ids = self._subscribed_ids(user_id, resource_type)
         entries = self._fetch_entries(resource_type, all_ids, required_ids)
         from app.instance_config import get_stack_auto_membership

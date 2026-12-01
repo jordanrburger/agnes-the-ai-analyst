@@ -31,6 +31,7 @@ import type { Topic } from '../../features/knowledge/topics'
 import { useTopics } from '../../features/knowledge/useTopics'
 import { layerOf, reachesWord } from '../../features/knowledge/memoryGroups'
 import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface AllSearch {
   q?: string
@@ -216,7 +217,7 @@ const facetsFor = (checks: boolean): Facet<AllRow>[] => [
 ]
 
 function AllRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { rows, data, api, bootstrap } = useRows()
   const [selection, setSelection] = useState<FacetSelection>({})
