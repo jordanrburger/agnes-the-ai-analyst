@@ -410,8 +410,11 @@ class TestBuildActivityLeaderboard:
             "u4@example.com": {"tokens": 0, "days": 0},
             "nobody@example.com": {"tokens": 5, "days": 1},
         }
-        rows = {r["user_id"]: r for r in act.build_activity_leaderboard("u1", 30, lambda: seat)["rows"]}
+        board = act.build_activity_leaderboard("u1", 30, lambda: seat)
+        rows = {r["user_id"]: r for r in board["rows"]}
         assert set(rows) == {"u1", "u2", "u3"}
+        assert board["with_seat"] is True
+        assert act.build_activity_leaderboard("u1", 30)["with_seat"] is False
         assert (rows["u1"]["tokens"], rows["u1"]["seat_tokens"], rows["u1"]["enterprise"]) == (
             base["u1"]["tokens"] + 40,
             40,

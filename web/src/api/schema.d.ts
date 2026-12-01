@@ -29052,6 +29052,7 @@ export interface components {
             state: "unavailable" | "empty" | "ready";
             teams: components["schemas"]["LeaderboardTeam"][];
             top_count?: number | null;
+            with_seat: boolean;
         };
         ActivityMilestone: {
             remaining?: number | null;

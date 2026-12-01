@@ -84,7 +84,7 @@ def read_seat_tokens_by_email(user: dict, period_days: int, conn: duckdb.DuckDBP
     params = {"since": period_start(period_days).date(), "me": str(user.get("email") or "").lower()}
     analytics = get_analytics_db_readonly()
     try:
-        governed = _governed_source(analytics, usage_row, user, USAGE_COLUMNS)
+        governed = _governed_source(analytics, usage_row, user, tuple(sorted(SEAT_TOKEN_COLUMNS)))
         if governed is None:
             return None
         source, bound, masked, numbers = governed

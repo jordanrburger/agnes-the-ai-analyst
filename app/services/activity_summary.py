@@ -639,6 +639,7 @@ def _build_activity_leaderboard(
         # promising ten rows and drawing fourteen.
         "top_count": len(top),
         "teams": team_rollup,
+        "with_seat": any(r.get("enterprise") for r in rows),
     }
 
 

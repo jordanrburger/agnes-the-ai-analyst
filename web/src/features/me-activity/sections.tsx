@@ -585,7 +585,7 @@ function leaderboardSections(
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
-  const withSeat = board.rows.some((row) => row.enterprise)
+  const withSeat = board.with_seat
   const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {

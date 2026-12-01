@@ -253,6 +253,7 @@ class ActivityLeaderboard(BaseModel):
     rows: list[LeaderboardRow]
     top_count: int | None = None
     teams: list[LeaderboardTeam]
+    with_seat: bool = False
 
 
 class SkillUsageRow(BaseModel):
