@@ -462,11 +462,20 @@ def _choose_search_model(seeded_app, value):
     [
         ({"search": {"keboola_gpu": _PRESET}}, search_preset.NOT_SWITCHED_ON),
         ({"features": {"keboola_gpu_search": True}}, search_preset.NOT_SET_UP),
+        (
+            {
+                "features": {"keboola_gpu_search": True},
+                "search": {"keboola_gpu": {**_PRESET, "reranker_model": ""}},
+            },
+            search_preset.NOT_SET_UP,
+        ),
     ],
 )
 def test_keboola_gpu_is_greyed_out_and_refused_without_the_switch_or_the_preset(seeded_app, overlay, reason):
     _write_overlay(overlay)
-    assert _settings(seeded_app)[_SEARCH_MODEL]["unavailable_options"] == {"keboola-gpu": reason}
+    row = _settings(seeded_app)[_SEARCH_MODEL]
+    assert row["unavailable_options"] == {"keboola-gpu": reason}
+    assert row["value"] != "keboola-gpu"
     response = _choose_search_model(seeded_app, "keboola-gpu")
     assert response.status_code == 422, response.text
     assert response.json()["detail"] == {"error": "search_model_unavailable", "message": reason}
@@ -475,14 +484,29 @@ def test_keboola_gpu_is_greyed_out_and_refused_without_the_switch_or_the_preset(
 
 def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gpu.example.com:443")
+    client, auth = seeded_app["client"], _auth(seeded_app)
+
+    def save(sections):
+        response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+        assert response.status_code == 200, response.text
+
+    without_reranker = {**_PRESET, "reranker_url": "", "reranker_model": ""}
+    old_reranker = {"url": "https://gpu.example.com/old/rerank", "model": "old/rerank"}
     _write_overlay(
         {
             "features": {"keboola_gpu_search": True},
-            "search": {"keboola_gpu": _PRESET, "embeddings": {"builtin_model": "bge-m3"}},
+            "search": {
+                "keboola_gpu": without_reranker,
+                "embeddings": {"builtin_model": "bge-m3"},
+                "reranker": old_reranker,
+            },
         }
     )
-    response = _choose_search_model(seeded_app, "keboola-gpu")
-    assert response.status_code == 200, response.text
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
+    assert reranker_config() is None
+
+    save({"search": {"keboola_gpu": _PRESET}})
+    save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
     row = _settings(seeded_app)[_SEARCH_MODEL]
     assert (row["value"], row["unavailable_options"]) == ("keboola-gpu", None)
     assert get_value("search", "embeddings", "builtin_model") == "bge-m3"
@@ -498,8 +522,14 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
         "qwen3",
     )
 
-    response = _choose_search_model(seeded_app, "bge-small")
-    assert response.status_code == 200, response.text
-    assert _settings(seeded_app)[_SEARCH_MODEL]["value"] == "bge-small"
-    assert endpoint_embeddings_config() is None
-    assert reranker_config() is None
+    save({"search": {"reranker": {"model": "own/rerank"}}})
+    save({"features": {"keboola_gpu_search": False}})
+    row = _settings(seeded_app)[_SEARCH_MODEL]
+    assert row["unavailable_options"] == {"keboola-gpu": search_preset.STILL_IN_USE}
+    own_url = "https://gpu.example.com/own/embeddings"
+    save({"search": {"embeddings": {"builtin_model": "bge-small", "url": own_url, "model": "own/embed"}}})
+    assert reranker_config().model == "own/rerank"
+    assert endpoint_embeddings_config().url == own_url
+
+    save({"search": {"embeddings": {"builtin_model": "bge-m3"}}})
+    assert endpoint_embeddings_config().url == own_url

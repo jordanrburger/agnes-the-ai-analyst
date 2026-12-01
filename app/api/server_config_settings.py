@@ -481,12 +481,13 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         unavailable_options: dict[str, str] | None = None
         if key == "search.embeddings.builtin_model":
             search = merged.get("search")
-            if search_preset.in_use(search):
+            in_use = search_preset.in_use(search)
+            if in_use:
                 value = search_preset.CHOICE
                 set_here = _dig(overlay, ["search", "embeddings", "url"]) is not _MISSING
                 source = "changed" if set_here else "config_file"
             if reason := search_preset.unavailable_reason(search):
-                unavailable_options = {search_preset.CHOICE: reason}
+                unavailable_options = {search_preset.CHOICE: search_preset.STILL_IN_USE if in_use else reason}
         settings.append(
             SettingEntry(
                 key=key,

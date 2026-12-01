@@ -6864,7 +6864,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the model address, name, vector length and re-ranker below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
