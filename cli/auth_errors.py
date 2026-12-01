@@ -35,7 +35,7 @@ import httpx
 import typer
 
 from cli.client import error_detail_object
-from cli.error_render import render_error
+from cli.error_render import plain_sentence, render_error
 from cli.lib.terminal_text import terminal_plain
 from cli.v2_client import V2ClientError
 from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL, REAUTH_FIXES_IT_DETAILS
@@ -191,7 +191,7 @@ def classify_401(body: Any, *, request: Any = None, include_recovery: bool = Tru
 
 def emit_setup_401(response: httpx.Response, server_url: str) -> NoReturn:
     error = classify_401({"detail": error_detail_object(response)}, include_recovery=False)
-    hint = f"{error.message} Get a fresh token at {server_url.rstrip('/')}/setup"
+    hint = f"{plain_sentence(error.message)} Get a fresh token at {server_url.rstrip('/')}/setup"
     typer.echo(render_error(401, {"detail": {"kind": "auth_failed", "hint": terminal_plain(hint)}}), err=True)
     raise typer.Exit(1)
 
