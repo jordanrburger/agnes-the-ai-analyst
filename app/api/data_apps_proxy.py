@@ -892,7 +892,13 @@ async def _serve_if_listening_again(
     return response
 
 
-async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
+async def _proxy(
+    request: Request,
+    slug: str,
+    path: str,
+    viewer_headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout | None = None,
+) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
     the caller's own `x-agnes-viewer*` headers have been stripped.
@@ -930,6 +936,7 @@ async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[st
             headers=headers,
             params=request.query_params,
             content=request.stream(),
+            timeout=timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT,
         )
         resp = await client.send(upstream_request, stream=True)
     except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -1039,8 +1046,19 @@ async def _audit_access(slug: str, user: dict) -> None:
     )
 
 
-def _screenshot_refusal(detail: str, status_code: int = 403) -> JSONResponse:
-    return JSONResponse({"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store"})
+_SCREENSHOT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "POST"})
+
+
+def _screenshot_refusal(detail: str, status_code: int = 403, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(
+        {"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store", **(headers or {})}
+    )
+
+
+def _screenshot_timeout() -> httpx.Timeout:
+    from app.render.settings import preview_settings
+
+    return httpx.Timeout(connect=5, read=preview_settings().timeout_seconds, write=30, pool=5)
 
 
 async def _check_screenshot(connection: Request | WebSocket, slug: str, token: str) -> AppShotPass | str:
@@ -1052,6 +1070,8 @@ async def _check_screenshot(connection: Request | WebSocket, slug: str, token: s
 
 
 async def _serve_screenshot_request(request: Request, slug: str, path: str, token: str) -> Response:
+    if request.method.upper() not in _SCREENSHOT_METHODS:
+        return _screenshot_refusal("method_not_allowed", 405, {"Allow": ", ".join(sorted(_SCREENSHOT_METHODS))})
     checked = await _check_screenshot(request, slug, token)
     if not isinstance(checked, AppShotPass):
         return _screenshot_refusal(checked)
@@ -1062,8 +1082,8 @@ async def _serve_screenshot_request(request: Request, slug: str, path: str, toke
         return _screenshot_refusal("app_not_running", 503)
     viewer_headers = await run_in_threadpool(build_screenshot_viewer_headers, row)
     try:
-        return await _proxy(request, slug, path, viewer_headers)
-    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return await _proxy(request, slug, path, viewer_headers, timeout=_screenshot_timeout())
+    except (httpx.ConnectError, httpx.TimeoutException):
         return _screenshot_refusal("app_not_running", 503)
 
 
@@ -1101,7 +1121,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     _feature_gate()
 
     shot_token = request.cookies.get(app_screenshot_grants.COOKIE_NAME)
-    if shot_token is not None:
+    if shot_token is not None and app_screenshot_grants.is_app_shot_token(shot_token):
         return await _serve_screenshot_request(request, slug, path, shot_token)
 
     # Subdomain-origin requests are rewritten by DataAppSubdomainMiddleware to
@@ -1325,7 +1345,7 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         return
 
     shot_token = websocket.cookies.get(app_screenshot_grants.COOKIE_NAME)
-    if shot_token is not None:
+    if shot_token is not None and app_screenshot_grants.is_app_shot_token(shot_token):
         await _proxy_screenshot_ws(websocket, slug, path, shot_token)
         return
 

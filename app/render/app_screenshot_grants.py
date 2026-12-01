@@ -4,6 +4,7 @@ import hashlib
 import itertools
 import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -21,7 +22,8 @@ COOKIE_NAME = APP_SHOT_COOKIE
 IDENTITY_FIELDS = ("data_identity", "owner_user_id", "service_account")
 REFUSED = "screenshot_refused"
 DISABLED = "screenshot_disabled"
-_MAX_TOKEN_CHARS = 128
+_TOKEN_BYTES = 32
+_TOKEN_SHAPE = re.compile(r"as\.[A-Za-z0-9_-]{43}")
 
 _ws_lock = threading.Lock()
 _ws_listeners: dict[str, dict[int, Callable[[], None]]] = {}
@@ -58,7 +60,7 @@ def grant_key(token: str) -> str:
 
 
 def is_app_shot_token(token: str | None) -> bool:
-    return bool(token) and str(token).startswith(TOKEN_PREFIX) and len(str(token)) <= _MAX_TOKEN_CHARS
+    return bool(token) and _TOKEN_SHAPE.fullmatch(str(token)) is not None
 
 
 def screenshots_enabled() -> bool:
@@ -140,7 +142,7 @@ def mint_app_screenshot(*, row: Mapping[str, Any], deployment_id: str, lease_tok
     host = app_host(str(row["slug"]))
     if not host or not deployment_id or not lease_token:
         raise AppShotRefused(REFUSED)
-    token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    token = TOKEN_PREFIX + secrets.token_urlsafe(_TOKEN_BYTES)
     expires_at = time.time() + int(ttl_s)
     authority = authority_of(row, deployment_id)
     ticket = {
