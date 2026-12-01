@@ -267015,7 +267015,7 @@
     },
     "/api/data-apps/{slug}/screenshot": {
       "get": {
-        "description": "The picture Agnes took of a hosted app's first screen after its last deployment: a 1200x900 JPEG.\n\nServed only to someone who may open the app, while the app has no uploaded cover, still reads data as the same identity it had when the picture was taken, and the screenshot switch is on; otherwise 404. Revalidated on every use (``ETag``); ``cover_url`` carries it with an ``h`` query parameter that changes with the picture.",
+        "description": "The app screenshot taken of a hosted app's first screen after a deployment: a 1200x900 JPEG.\n\nServed only to someone who may open the app, while the app has no uploaded cover, still runs the same deployed code and reads data as the same identity it had when the screenshot was taken, and the screenshot switch is on; otherwise 404. Revalidated on every use (``ETag``); ``cover_url`` carries it with an ``h`` query parameter that changes with the picture.",
         "operationId": "get_data_app_screenshot_api_data_apps__slug__screenshot_get",
         "parameters": [
           {
