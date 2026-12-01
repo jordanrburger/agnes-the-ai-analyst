@@ -62,7 +62,7 @@ export function homeItemOf(target: EventTarget | null): { item: HomeItem; kind?:
   if (!marked) return null
   const item = marked.dataset.trackItem
   if (item === HOME_ITEM_NUMBER) {
-    const opener = target.closest('.metric-tile__link')
+    const opener = target.closest('.metric-tile__link, .metric-tile--suggested')
     if (!opener || !marked.contains(opener)) return null
   } else if (item !== HOME_ITEM_NEEDS_YOU) return null
   return { item, kind: trackKind(marked.dataset.trackKind) }
@@ -93,7 +93,6 @@ export function useHomeEvents(
       if (event.type === 'auxclick' && event.button !== 1) return
       const opened = homeItemOf(event.target)
       if (!opened) return
-      // A middle-click only opens something when it lands on a real link.
       if (event.type === 'auxclick' && !(event.target as Element).closest('a[href]')) return
       send(api, { event: 'home.item_opened', ...opened })
     }

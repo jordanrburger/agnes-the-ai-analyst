@@ -43,6 +43,7 @@ const home: AdoptionHome = {
     },
     { user_id: null, name: null, email: null, days: 1, visits: 1, opens: 0, last_seen: null },
   ],
+  persons_truncated: false,
 }
 
 describe('Home usage on the adoption page', () => {
@@ -112,7 +113,7 @@ describe('Home usage on the adoption page', () => {
     renderWith(home)
     const person = await screen.findByRole('link', { name: /Ana Controller/ })
     expect(person.getAttribute('href')).toBe('/admin/adoption/users/u1')
-    expect(screen.getByText('Former account')).toBeTruthy()
+    expect(screen.getByText('Deleted user')).toBeTruthy()
     expect(screen.getByRole('columnheader', { name: 'Days on Home' })).toBeTruthy()
   })
 

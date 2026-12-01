@@ -569,8 +569,10 @@ export function MetricTileSuggested({
   stale,
   note,
   onOpen,
+  track,
 }: {
   onOpen?: () => void
+  track?: MetricTrack
   label: string
   value: string
   href: string
@@ -589,6 +591,8 @@ export function MetricTileSuggested({
       data-state="suggested"
       data-link=""
       data-stale={stale ? '' : undefined}
+      data-track-item={track?.item}
+      data-track-kind={track?.kind}
       aria-haspopup={onOpen ? 'dialog' : undefined}
       onClick={(event) => {
         if (!onOpen || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)

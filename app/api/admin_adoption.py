@@ -814,6 +814,7 @@ class AdoptionHomeResponse(BaseModel):
     pins_removed: int
     kinds: list[AdoptionHomeKind]
     persons: list[AdoptionHomePerson]
+    persons_truncated: bool
 
 
 _NO_HOME_USAGE: dict = {
@@ -825,13 +826,13 @@ _NO_HOME_USAGE: dict = {
     "pins_removed": 0,
     "kinds": [],
     "persons": [],
+    "persons_truncated": False,
 }
+
+_HOME_PERSONS_CAP = 500
 
 
 def _home_persons(rows: list[dict]) -> list[dict]:
-    """Name the people behind the hashed ids product events carry: the hash is
-    the same one ``emit`` computes from an e-mail address, so it maps back to a
-    current account; someone no longer in the users table stays unnamed."""
     by_hash = {emit.person_id_for(u["email"]): u for u in users_repo().list_all() if u.get("email")}
     named = []
     for r in rows:
@@ -859,17 +860,21 @@ def adoption_home(
     opened a number or a Needs you item from it, which kinds, and pins added or
     removed. Read from the product events: ``available`` is false on an instance
     without Postgres, where nothing is recorded, and ``recording`` is false while
-    product events are off (rows recorded before still count)."""
+    product events are off (rows recorded before still count). ``persons`` lists
+    at most 500 people, most days on Home first; ``persons_truncated`` is true
+    when more used Home in the window."""
     window = _norm_window(window)
     if not use_pg():
         return {"window": window, "available": False, "recording": False, **_NO_HOME_USAGE}
-    usage = product_events_repo().home_usage(_cutoff(window))
+    usage = product_events_repo().home_usage(_cutoff(window), _HOME_PERSONS_CAP)
+    persons = usage["persons"]
     return {
         "window": window,
         "available": True,
         "recording": emit.enabled(),
         **usage,
-        "persons": _home_persons(usage["persons"]),
+        "persons": _home_persons(persons[:_HOME_PERSONS_CAP]),
+        "persons_truncated": len(persons) > _HOME_PERSONS_CAP,
     }
 
 

@@ -128,9 +128,17 @@ function Calm({ children }: { children: ReactNode }) {
   return <p className="tw:m-0 tw:py-1 tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
-function ActionButton({ action, name }: { action: DayAction; name: string }) {
+function ActionButton({
+  action,
+  name,
+  track,
+}: {
+  action: DayAction
+  name: string
+  track?: ReturnType<typeof needsYouTrack> | Record<string, never>
+}) {
   return (
-    <span className="landing-day__action">
+    <span className="landing-day__action" {...track}>
       <Button asChild variant="secondary" size="small">
         <AppLink
           href={action.href}
@@ -305,7 +313,7 @@ export function NeedItemRow({
       ) : (
         <InboxMark kind="admin_queue" targetType={item.signal.key} size={markSize} />
       )
-    const action = <ActionButton action={item.action} name={item.title} />
+    const action = <ActionButton action={item.action} name={item.title} track={track} />
     return opensRow ? (
       <ListRow
         {...track}
@@ -356,7 +364,7 @@ export function NeedItemRow({
         {...asked}
       />
     )
-  const action = <ActionButton action={item.action} name={item.title} />
+  const action = <ActionButton action={item.action} name={item.title} track={track} />
   return opensRow ? (
     <ListRow
       {...track}

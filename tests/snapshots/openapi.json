@@ -6206,6 +6206,10 @@
             "title": "Persons",
             "type": "array"
           },
+          "persons_truncated": {
+            "title": "Persons Truncated",
+            "type": "boolean"
+          },
           "pins_added": {
             "title": "Pins Added",
             "type": "integer"
@@ -6243,7 +6247,8 @@
           "pins_added",
           "pins_removed",
           "kinds",
-          "persons"
+          "persons",
+          "persons_truncated"
         ],
         "title": "AdoptionHomeResponse",
         "type": "object"
@@ -191324,7 +191329,7 @@
     },
     "/api/admin/adoption/home": {
       "get": {
-        "description": "How people use Home in the window: who opened it and on how many days, who\nopened a number or a Needs you item from it, which kinds, and pins added or\nremoved. Read from the product events: ``available`` is false on an instance\nwithout Postgres, where nothing is recorded, and ``recording`` is false while\nproduct events are off (rows recorded before still count).",
+        "description": "How people use Home in the window: who opened it and on how many days, who\nopened a number or a Needs you item from it, which kinds, and pins added or\nremoved. Read from the product events: ``available`` is false on an instance\nwithout Postgres, where nothing is recorded, and ``recording`` is false while\nproduct events are off (rows recorded before still count). ``persons`` lists\nat most 500 people, most days on Home first; ``persons_truncated`` is true\nwhen more used Home in the window.",
         "operationId": "adoption_home_api_admin_adoption_home_get",
         "parameters": [
           {

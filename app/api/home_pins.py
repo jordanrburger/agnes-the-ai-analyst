@@ -374,7 +374,6 @@ def add_home_pin(
 
 
 def record_pin_change(user: Any, row: dict, change: str) -> None:
-    """One `home.pin_changed` product event: what was pinned or unpinned, never its value."""
     from src.product_events import emit as product_events
 
     kind = row.get("kind") or "artifact"

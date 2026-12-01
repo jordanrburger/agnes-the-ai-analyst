@@ -84,6 +84,8 @@ import {
 } from './tileView'
 import { HOME_ITEM_NUMBER } from './homeEvents'
 
+const REPORT_TRACK = { item: HOME_ITEM_NUMBER, kind: 'agent' }
+
 type Client = ReturnType<typeof homeDashboardApi>
 
 const reportTag = (agent?: string) => (agent ? `From ${keepAcronyms(agent)}` : 'From a report')
@@ -1455,6 +1457,7 @@ export function Tiles({
                     tag={reportTag(agents?.find((agent) => agent.id === n.agentId)?.name)}
                     onOpen={byAttention ? () => setReport(n.key) : undefined}
                     note={byAttention ? n.headline : undefined}
+                    track={REPORT_TRACK}
                     tagHint={
                       n.stale
                         ? n.staleWhy === 'running'

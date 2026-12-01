@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../api/client'
-import { MetricTile } from '../../patterns/MetricTile'
+import { MetricTile, MetricTileSuggested } from '../../patterns/MetricTile'
 import {
   HOME_ITEM_NUMBER,
   homeItemOf,
@@ -38,6 +38,13 @@ function Harness({
       <MetricTile
         label="Suggested"
         state={{ kind: 'ready', value: '12' }}
+        onOpen={() => undefined}
+      />
+      <MetricTileSuggested
+        track={{ item: HOME_ITEM_NUMBER, kind: 'agent' }}
+        label="Overdue invoices"
+        value="12"
+        href="/agents/a1/runs/r1"
         onOpen={() => undefined}
       />
       <button type="button" {...needsYouTrack('finding')}>
@@ -100,6 +107,7 @@ describe('useHomeEvents', () => {
     const revenueTile = revenue.closest('.metric-tile') as HTMLElement
     fireEvent.click(revenue)
     fireEvent.click(screen.getByRole('button', { name: 'Bank balance does not match' }))
+    fireEvent.click(screen.getByText('Overdue invoices'))
     fireEvent.click(suggested)
     fireEvent.click(screen.getByRole('button', { name: 'Customize' }))
     for (const control of revenueTile.querySelectorAll<HTMLElement>(
@@ -110,6 +118,7 @@ describe('useHomeEvents', () => {
     expect(opened(POST)).toEqual([
       { event: 'home.item_opened', item: 'number', kind: 'metric' },
       { event: 'home.item_opened', item: 'needs_you', kind: 'finding' },
+      { event: 'home.item_opened', item: 'number', kind: 'agent' },
     ])
   })
 

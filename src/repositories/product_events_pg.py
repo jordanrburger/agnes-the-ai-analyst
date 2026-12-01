@@ -325,21 +325,21 @@ class ProductEventsPgRepository:
             ).all()
         return {r[0]: int(r[1]) for r in rows}
 
-    def home_usage(self, since: datetime) -> dict[str, Any]:
-        """People's Home visits, opens and pin changes since ``since``. A visit is
-        one ``home.viewed`` row (the endpoint already folds repeat views into one
-        per 15 minutes); only people count, never agents or service accounts."""
+    def home_usage(self, since: datetime, max_persons: int) -> dict[str, Any]:
         totals = sa.text(
-            "SELECT"
-            " count(DISTINCT person_id) FILTER (WHERE event = 'home.viewed') AS people,"
+            "WITH ev AS ("
+            " SELECT event, person_id, attrs FROM product_events"
+            " WHERE occurred_at >= :since AND actor_kind = 'person'"
+            " AND event IN ('home.viewed', 'home.item_opened', 'home.pin_changed')),"
+            " viewers AS (SELECT DISTINCT person_id FROM ev WHERE event = 'home.viewed' AND person_id IS NOT NULL)"
+            " SELECT"
+            " count(DISTINCT ev.person_id) FILTER (WHERE event = 'home.viewed') AS people,"
             " count(*) FILTER (WHERE event = 'home.viewed') AS visits,"
-            " count(DISTINCT person_id) FILTER (WHERE event = 'home.item_opened' AND attrs->>'item' IN ('number', 'needs_you')) AS acted_people,"
+            " count(DISTINCT ev.person_id) FILTER (WHERE event = 'home.item_opened' AND attrs->>'item' IN ('number', 'needs_you') AND viewers.person_id IS NOT NULL) AS acted_people,"
             " count(*) FILTER (WHERE event = 'home.item_opened' AND attrs->>'item' IN ('number', 'needs_you')) AS opens,"
             " count(*) FILTER (WHERE event = 'home.pin_changed' AND attrs->>'change' = 'added') AS pins_added,"
             " count(*) FILTER (WHERE event = 'home.pin_changed' AND attrs->>'change' = 'removed') AS pins_removed"
-            " FROM product_events"
-            " WHERE occurred_at >= :since AND actor_kind = 'person'"
-            " AND event IN ('home.viewed', 'home.item_opened', 'home.pin_changed')"
+            " FROM ev LEFT JOIN viewers ON viewers.person_id = ev.person_id"
         )
         kinds = sa.text(
             "SELECT attrs->>'item' AS item, attrs->>'kind' AS kind,"
@@ -358,11 +358,12 @@ class ProductEventsPgRepository:
             " WHERE occurred_at >= :since AND actor_kind = 'person' AND person_id IS NOT NULL"
             " AND event IN ('home.viewed', 'home.item_opened')"
             " GROUP BY person_id ORDER BY days DESC, opens DESC, last_at DESC"
+            " LIMIT :cap"
         )
         with self._engine.connect() as conn:
             row = conn.execute(totals, {"since": since}).mappings().one()
             rows = conn.execute(kinds, {"since": since}).mappings().all()
-            persons = conn.execute(people, {"since": since}).mappings().all()
+            persons = conn.execute(people, {"since": since, "cap": max_persons + 1}).mappings().all()
         return {
             **{k: int(v or 0) for k, v in row.items()},
             "persons": [

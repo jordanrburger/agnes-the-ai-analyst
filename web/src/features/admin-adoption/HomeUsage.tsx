@@ -1,12 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   IndexBody,
+  IndexSection,
   KpiTiles,
   LoadFailed,
   StateView,
   Timestamp,
+  formatNumber,
+  formatPercent,
   pluralize,
   type Column,
   type KpiTile,
@@ -19,6 +23,7 @@ import {
   type AdoptionHomePerson,
   type AdoptionWindow,
 } from './api'
+import { personLabel } from '../../patterns/personLabel'
 
 export const KIND_WORDS: Record<Exclude<HomeKind, 'other'>, string> = {
   access: 'access request',
@@ -40,7 +45,7 @@ export const KIND_WORDS: Record<Exclude<HomeKind, 'other'>, string> = {
 const NUMBER_SOURCES: Record<string, string> = {
   artifact: 'from an artifact',
   metric: 'from a metric',
-  usage: 'about Agnes usage',
+  usage: 'from usage numbers',
   check: 'from a check',
 }
 
@@ -53,42 +58,40 @@ export function homeItemLabel(row: Pick<AdoptionHomeKind, 'item' | 'kind'>): str
   return kind ? `Waiting on you: ${kind}` : 'Waiting on you'
 }
 
-function share(part: number, whole: number): number {
-  return whole > 0 ? Math.round((part / whole) * 100) : 0
-}
-
 export function homeTiles(home: AdoptionHome): KpiTile[] {
   const opened = (item: AdoptionHomeKind['item']) =>
     home.kinds.filter((row) => row.item === item).reduce((sum, row) => sum + row.opens, 0)
   return [
     {
       label: 'Opened Home',
-      value: String(home.people),
+      value: formatNumber(home.people),
       footnote: pluralize(home.visits, 'visit'),
     },
     {
       label: 'Opened something from it',
-      value: String(home.acted_people),
+      value: formatNumber(home.acted_people),
       footnote:
         home.people > 0
-          ? `${share(home.acted_people, home.people)}% of those who opened Home`
+          ? `${formatPercent(home.acted_people / home.people)} of those who opened Home`
           : 'a number or a waiting item',
     },
     {
       label: 'Items opened from Home',
-      value: String(home.opens),
+      value: formatNumber(home.opens),
       footnote: `${pluralize(opened('number'), 'number')} · ${pluralize(opened('needs_you'), 'waiting item')}`,
     },
     {
       label: 'Numbers pinned',
-      value: String(home.pins_added),
-      footnote: `${home.pins_removed} unpinned`,
+      value: formatNumber(home.pins_added),
+      footnote: `${formatNumber(home.pins_removed)} unpinned`,
     },
   ]
 }
 
+const DELETED = personLabel({ deleted: true })
+
 function Person({ row }: { row: AdoptionHomePerson }) {
-  if (!row.email) return <span className="tw:text-muted-foreground">Former account</span>
+  if (!row.email) return <span className="tw:text-muted-foreground">{DELETED}</span>
   const named = row.name && row.name !== row.email
   const label = (
     <span className="tw:flex tw:flex-col">
@@ -105,16 +108,16 @@ function Person({ row }: { row: AdoptionHomePerson }) {
 
 const PERSON_COLUMNS: Column<AdoptionHomePerson>[] = [
   { id: 'person', header: 'Person', cell: (row) => <Person row={row} /> },
-  { id: 'days', header: 'Days on Home', cell: (row) => row.days },
-  { id: 'visits', header: 'Visits', cell: (row) => row.visits },
-  { id: 'opens', header: 'Items opened', cell: (row) => row.opens },
+  { id: 'days', header: 'Days on Home', cell: (row) => formatNumber(row.days) },
+  { id: 'visits', header: 'Visits', cell: (row) => formatNumber(row.visits) },
+  { id: 'opens', header: 'Items opened', cell: (row) => formatNumber(row.opens) },
   { id: 'last', header: 'Last on Home', cell: (row) => <Timestamp value={row.last_seen} /> },
 ]
 
 const KIND_COLUMNS: Column<AdoptionHomeKind>[] = [
   { id: 'what', header: 'Item', cell: (row) => homeItemLabel(row) },
-  { id: 'opens', header: 'Times opened', cell: (row) => row.opens },
-  { id: 'people', header: 'People', cell: (row) => row.people },
+  { id: 'opens', header: 'Times opened', cell: (row) => formatNumber(row.opens) },
+  { id: 'people', header: 'People', cell: (row) => formatNumber(row.people) },
 ]
 
 const TABLE_MESSAGES = {
@@ -127,6 +130,41 @@ const TABLE_MESSAGES = {
 const TURN_ON = (
   <AppLink href="/admin/server-config">Turn on product events in Instance settings</AppLink>
 )
+
+function personSearchText(row: AdoptionHomePerson): string[] {
+  return row.email ? [row.name ?? '', row.email] : [DELETED]
+}
+
+function HomePeople({ home }: { home: AdoptionHome }) {
+  const [search, setSearch] = useState('')
+  return (
+    <>
+      <IndexSection<AdoptionHomePerson>
+        title="People on Home"
+        headless
+        query={{ data: home.persons, isPending: false, isError: false, error: null }}
+        search={{
+          label: 'Search people',
+          value: search,
+          onChange: setSearch,
+          searchText: personSearchText,
+        }}
+        body={{
+          columns: PERSON_COLUMNS,
+          rowKey: (row) => row.user_id ?? `${row.last_seen}:${row.visits}:${row.opens}`,
+          tableClassName: 'ds-table',
+          messages: { ...TABLE_MESSAGES, nothingFound: `Nobody matches “${search}”` },
+        }}
+      />
+      {home.persons_truncated && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          Showing the {formatNumber(home.persons.length)} people who used Home most. Pick a shorter
+          window to see the rest.
+        </p>
+      )}
+    </>
+  )
+}
 
 export function HomeUsage({ api, window }: { api: ApiClient; window: AdoptionWindow }) {
   const query = useQuery({
@@ -157,16 +195,7 @@ export function HomeUsage({ api, window }: { api: ApiClient; window: AdoptionWin
         </p>
       )}
       <KpiTiles label="Home usage in the selected window" tiles={homeTiles(home)} columns={4} />
-      {home.persons.length > 0 && (
-        <IndexBody<AdoptionHomePerson>
-          columns={PERSON_COLUMNS}
-          rows={home.persons}
-          rowKey={(row) => row.user_id ?? `${row.last_seen}:${row.visits}:${row.opens}`}
-          state="ready"
-          tableClassName="ds-table"
-          messages={TABLE_MESSAGES}
-        />
-      )}
+      {home.persons.length > 0 && <HomePeople home={home} />}
       {home.kinds.length > 0 && (
         <IndexBody<AdoptionHomeKind>
           columns={KIND_COLUMNS}

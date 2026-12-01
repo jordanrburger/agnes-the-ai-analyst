@@ -29506,6 +29506,7 @@ export interface components {
             opens: number;
             people: number;
             persons: components["schemas"]["AdoptionHomePerson"][];
+            persons_truncated: boolean;
             pins_added: number;
             pins_removed: number;
             recording: boolean;
