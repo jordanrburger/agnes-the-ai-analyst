@@ -257,6 +257,16 @@ def _user_memory_enabled() -> bool:
         return False
 
 
+def _brain_autopilot_on() -> bool:
+    try:
+        from src.corporate_memory.autopilot import autopilot_on
+
+        return autopilot_on()
+    except Exception:
+        logger.exception("CLAUDE.md render: brain autopilot could not be resolved; treating it as off")
+        return False
+
+
 def _company_decisions_enabled() -> bool:
     try:
         from src.company_decisions.delivery import delivery_active
@@ -573,7 +583,7 @@ def build_claude_md_context(
         "is_sandbox": is_sandbox,
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
-        "user_memory": {"enabled": _user_memory_enabled()},
+        "user_memory": {"enabled": _user_memory_enabled(), "autopilot": _brain_autopilot_on()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
         "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the

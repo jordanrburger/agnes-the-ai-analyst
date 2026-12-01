@@ -78,3 +78,12 @@ export const History: Story = {
 export const Loading: Story = {
   args: { query: { isPending: true, isError: false } },
 }
+
+export const ChecksFailed: Story = {
+  args: { loadState: { checks: 'failed' }, setup: undefined },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByRole('alert')).toHaveTextContent("Couldn't run the server checks")
+    await expect(canvas.getByRole('link', { name: 'Restrict to your domain' })).toBeInTheDocument()
+  },
+}

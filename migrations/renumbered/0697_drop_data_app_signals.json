@@ -6,7 +6,8 @@
     "0700_clear_false_outside_marks",
     "0701_app_menu_sections",
     "0702_chunks_missing_embed_index",
-    "0703_corpus_chunk_embed_model"
+    "0703_corpus_chunk_embed_model",
+    "0704_schedule_tool_grants"
   ],
-  "stamp": "0704_drop_data_app_signals"
+  "stamp": "0705_drop_data_app_signals"
 }

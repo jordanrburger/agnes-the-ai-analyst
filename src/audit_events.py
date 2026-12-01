@@ -6300,6 +6300,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin opened one conversation topic: other people's conversations with their task summaries and verdicts.",
     ),
+    "adoption.home": AuditEvent(
+        "adoption.home",
+        "read",
+        "An admin read how people use Home: who opened it, on how many days and what they opened from it.",
+    ),
     "adoption.top_users": AuditEvent(
         "adoption.top_users",
         "read",

@@ -310,6 +310,7 @@ def compute_pending_restart(
     latest: dict[str, Any] = {}
     live: dict[str, Any] = {}
     uncomparable: set[str] = set()
+    ignored_paths: set[str] = set()
     for row in rows:
         at = _aware(row.get("timestamp"))
         if at is None:
@@ -321,6 +322,12 @@ def compute_pending_restart(
         elif action == _CONFIG_UPDATE:
             for item in _diff_items(row):
                 path = item["path"]
+                if item.get("ignored_setting"):
+                    if all("." not in part for part in item["path_parts"]):
+                        ignored_paths.add(path)
+                    continue
+                if path in ignored_paths:
+                    continue
                 section, *rest = path.split(".")
                 if applied_by_start(at, section):
                     continue
@@ -646,9 +653,7 @@ def _provider_attention(merged: dict, *, listed: bool = False) -> list[Attention
     return items
 
 
-def _ai_summary(
-    merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool
-) -> str:
+def _ai_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool) -> str:
     section = merged.get("ai")
     ai: dict[str, Any] = section if isinstance(section, dict) else {}
     kind = str(ai.get("provider") or "anthropic").strip().lower() or "anthropic"
@@ -1158,7 +1163,9 @@ def _changes_since(results: Iterable[ConnectionTestResult]) -> list[tuple[dateti
         action = str(row.get("action"))
         resource = str(row.get("resource") or "")
         if action == _CONFIG_UPDATE:
-            changes.extend((at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row))
+            changes.extend(
+                (at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row) if not i.get("ignored_setting")
+            )
         elif action in _SOURCE_CONNECTION_ACTIONS:
             changes.append((at, f"{action}|{source_types.get(resource, '')}"))
         else:

@@ -165,6 +165,35 @@ def test_document_mode_hides_sharepoint_origin_from_a_collection_reader(world, m
     assert scope.widened_by_file_grant(COL_A).file_visible("f").text == "f.sp_origin <> 'sharepoint'"
 
 
+def test_individual_file_search_respects_sharepoint_and_tiered_text_gates(world):
+    from dataclasses import replace
+
+    from app.api.collections import _document_search_scope
+    from src.repositories import corpus_chunks_repo, resource_grants_repo, users_repo
+
+    user = _dict_user("file-reader")
+    users_repo().create(id=user["id"], email=user["email"], name="File Reader")
+    readers = _make_group("individual-file-readers")
+    _add_member(user["id"], readers)
+    _seed_corpus_file(corpus_id=COL_B, file_id="f_acl_denied", sha256="acl-denied")
+    for file_id in ("f_acl_denied", "f_up", "f_b"):
+        resource_grants_repo().create(readers, "corpus_file", file_id, "test-fixture", "required")
+    chunks = corpus_chunks_repo()
+    chunks.add_many([{"corpus_id": COL_B, "file_id": "f_acl_denied", "ordinal": 0, "text": "garnet invoice"}])
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = 'f_acl_denied'"))
+        conn.execute(sa.text("UPDATE corpus_chunks SET text = 'garnet invoice'"))
+
+    reader = replace(read_scope_for_request(user), sp_enforced=True)
+    scope, collections = _document_search_scope(user, reader)
+    assert collections == []
+    assert [row["file_id"] for row in chunks.search_candidates(scope, "garnet", limit=10)] == ["f_b"]
+    assert [row["file_id"] for row in chunks.search_by_filename(scope, ["md"], limit=10)] == ["f_b"]
+    assert chunks.search_candidates(scope.narrowed([COL_A]), "garnet", limit=10) == []
+    narrowed = chunks.search_candidates(scope.narrowed([COL_B]), "garnet", limit=10)
+    assert [row["file_id"] for row in narrowed] == ["f_b"]
+
+
 def test_document_mode_bypass_only_for_authenticated_admin_request(world, monkeypatch):
     monkeypatch.setattr(read_model, "current", lambda: "document")
     admin = world["admin"]

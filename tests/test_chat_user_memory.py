@@ -135,6 +135,45 @@ def test_an_organization_call_with_a_line_writes_a_pending_note_and_no_signal(ch
     assert stored[0][1]["status"] == "pending"
 
 
+def test_under_brain_autopilot_a_fact_for_everyone_goes_to_the_brain_with_no_choice(chat, monkeypatch):
+    import app.api.agent_memory as am
+    import src.corporate_memory.explicit_capture as ec
+    import src.repositories as repos
+
+    erased: list[str] = []
+    handed: list[tuple] = []
+
+    class Notes:
+        def get(self, _id, *, reader):
+            return {"id": _id, "status": "pending"}
+
+        def erase(self, _id, *, reader):
+            erased.append(_id)
+
+    def suggest(**kw):
+        handed.append((kw["note"]["id"], kw["user_id"], kw["content"]))
+        if kw["note"]["id"] == "m-refused":
+            raise ec.SuggestRefused(429, "memory_rate_limited")
+        return {"id": "sig-1"}
+
+    written = {"id": "m-new", "status": "pending", "replaces": None, "scope": "organization"}
+    monkeypatch.setattr(um, "brain_decides_alone", lambda: True)
+    monkeypatch.setattr(um, "_write", lambda **kw: dict(written))
+    monkeypatch.setattr(um, "log_safe", lambda **kw: None)
+    monkeypatch.setattr(repos, "memory_notes_repo", lambda: Notes())
+    monkeypatch.setattr(ec, "suggest_memory_note", suggest)
+    monkeypatch.setattr(am, "current_memory_config", lambda: None)
+
+    out = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization")
+    assert (out["status"], out["signal_id"]) == ("suggested", "sig-1")
+    assert handed == [("m-new", "u1", None)]
+    assert out["message"] == um.AUTOPILOT_ORGANIZATION_MESSAGE
+
+    written["id"] = "m-refused"
+    refused = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization")
+    assert refused == {"ok": False, "code": "memory_rate_limited"} and erased == ["m-refused"]
+
+
 def test_a_personal_call_reports_whether_the_line_may_offer_suggest(chat, monkeypatch):
     _real_write(monkeypatch, capture_on=False)
     out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
@@ -292,7 +331,13 @@ def test_real_claims_are_empty_for_a_restricted_principal(real_claims):
     from app.auth.session_principal import AgentPrincipal
 
     real_claims.resolved = (
-        AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="u1", owner_email='u1@example.com', intersection={}),
+        AgentPrincipal(
+            session_id="s1",
+            agent_id="agent-restricted",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+        ),
         None,
     )
     assert um._token_claims("Bearer t") == {}

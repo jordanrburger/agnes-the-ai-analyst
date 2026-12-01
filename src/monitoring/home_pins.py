@@ -28,13 +28,17 @@ def owned_home_pin(user_id: str, pin_id: str) -> dict | None:
 
 
 def _cleanup_removed_pins(user_id: str, rows: list[dict], user: Any) -> None:
-    from app.api.home_pins import cleanup_removed_home_pins
+    from app.api.home_pins import cleanup_removed_home_pins, record_pin_change
     from src.repositories import users_repo
 
-    if not any(row["kind"] == "artifact" and row["artifact_id"] for row in rows):
+    if not rows:
         return
     actor = user if user is not None else users_repo().get_by_id(user_id)
-    if actor is not None:
+    if actor is None:
+        return
+    for row in rows:
+        record_pin_change(actor, row, "removed")
+    if any(row["kind"] == "artifact" and row["artifact_id"] for row in rows):
         cleanup_removed_home_pins(actor, rows)
 
 

@@ -134,7 +134,9 @@ def _stdio_registry(rows: list[dict], monkeypatch):
     return result, bindings, schemas
 
 
-def _docker_view(agent: dict, person_id: str, surface: Literal["interactive", "api"] = "interactive", viewer: str = "admin"):
+def _docker_view(
+    agent: dict, person_id: str, surface: Literal["interactive", "api"] = "interactive", viewer: str = "admin"
+):
     return resolve_agent_toolset(agent, evaluated_user_id=person_id, surface=surface, viewer=viewer, engine="docker")
 
 
@@ -505,6 +507,41 @@ def test_a_source_level_approval_makes_it_available(seeded_app, monkeypatch):
     monkeypatch.setattr("app.chat.tool_approvals._approved_keys", lambda agent_id: {f"source:{source_id}"})
     tool = _only_tool(_docker_view(agent, owner, surface="api"))
     assert (tool.status, tool.code) == ("available", None)
+
+
+def test_a_schedule_gets_approvals_for_the_tools_it_names_and_is_stopped_by_one_that_can_never_run_unattended(
+    seeded_app, monkeypatch
+):
+    from app.chat.schedule_tools import check_schedule_tools
+
+    owner = _person("dk_schedule_owner")
+    group = _group(owner)
+    source_id = _source("Mail")
+    read = _tool(source_id, "search_threads", group)
+    send = _tool(source_id, "send_message", group, mutating=True, allow_mutating=True)
+    agent = _agent(owner)
+    monkeypatch.setattr("app.chat.tool_approvals._approved_keys", lambda agent_id: set())
+
+    ready = check_schedule_tools(agent, owner, ["search_threads", "mcp__agnes__Mail.search_threads", "Read"])
+    assert (ready.keys, ready.blockers, ready.unchecked) == ([f"tool:{read}"], [], False)
+
+    blocked = check_schedule_tools(agent, owner, ["search_threads", "send_message", "mcp__agnes__Mail.nope"])
+    assert blocked.keys == [f"tool:{read}"]
+    assert [(b["name"], b["code"]) for b in blocked.blockers] == [
+        ("send_message", "always_asks"),
+        ("mcp__agnes__Mail.nope", "unknown_tool"),
+    ]
+    assert f"tool:{send}" not in blocked.keys
+
+    monkeypatch.setattr("app.chat.tool_approvals._approved_keys", lambda agent_id: {f"tool:{read}"})
+    standing = check_schedule_tools(agent, owner, ["search_threads", "agent_schedule_list"])
+    assert standing.keys == [f"tool:{read}"]
+    assert [(b["name"], b["code"]) for b in standing.blockers] == [("agent_schedule_list", "live_chat_only")]
+
+    _tool(_source("Mail2"), "search_threads", group)
+    shared = check_schedule_tools(agent, owner, ["search_threads", "Mail.search_threads"])
+    assert [(b["name"], b["code"]) for b in shared.blockers] == [("search_threads", "approval_ambiguous")]
+    assert shared.keys == [f"tool:{read}"]
 
 
 def test_an_ambiguous_name_cannot_be_approved_in_advance(seeded_app, monkeypatch):

@@ -3747,6 +3747,13 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
     ),
+    "/api/me/home-events": (
+        "the Home page's own channel for reporting that a person opened Home or "
+        "opened a number or a Needs you item from it — no CLI command and no MCP "
+        "tool, because only the web page knows what was on screen and clicked; a "
+        "person or an agent never invokes it. It records only the layout, what was "
+        "opened and a closed kind, never a title, an id or a value"
+    ),
     "/api/me/product-events": (
         "the local MCP bridge's own channel for reporting a tool call it served "
         "itself (`cli/mcp/server.py` is the only caller) — no CLI command, because "
@@ -4515,6 +4522,7 @@ _EXEMPT: dict[str, str] = {
     # and renders the prompt read-only.
     "/api/admin/agents/{agent_id}/prompt-binding": _AGENT_PROMPT_BINDING_REASON,
     "/api/admin/agents/prompt-bindings": _AGENT_PROMPT_BINDING_REASON,
+    "/api/admin/adoption/home": _ADOPTION_REASON,
     "/api/admin/adoption/kpis": _ADOPTION_REASON,
     "/api/admin/adoption/series": _ADOPTION_REASON,
     "/api/admin/adoption/top-skills": _ADOPTION_REASON,
@@ -5479,11 +5487,6 @@ _EXEMPT: dict[str, str] = {
     "/api/me/preferences/admin-tools/agents/{agent_id}": (
         "an admin's own switch for admin tools in their web conversations with an agent; it refuses every chat, "
         "agent and personal token so an agent can never give itself admin tools, hence no CLI/MCP surface"
-    ),
-    "/api/v1/agents/{agent_id}/listing": (
-        "which shared agents the caller keeps in their own /agents web list - a web-only arrangement "
-        "of that page; agents and the CLI reach a shared agent by its name whether listed or not, "
-        "so no CLI/MCP surface"
     ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "

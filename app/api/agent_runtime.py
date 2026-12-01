@@ -63,6 +63,8 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.agent_run_access import (
+    BASIS_ADMIN,
+    ran_as_owner,
     run_provenance,
     started_and_ran_as,
     transcript_basis,
@@ -316,10 +318,13 @@ def _clamp_timeout(raw: int) -> int:
 class AgentRuntimePrincipal:
     """Resolved (user, agent) pair for one `/api/v1/agents/{slug}/...` call."""
 
-    def __init__(self, user: dict, agent: dict) -> None:
+    def __init__(self, user: dict, agent: dict, *, via_agent_chat: bool = False) -> None:
         self.user = user
         self.agent = agent
+        self.via_agent_chat = via_agent_chat
 
+
+AGENT_CHAT_SURFACES = frozenset({"web"})
 
 OWNER_CREDENTIAL_REQUIRED = {
     "code": "agent_runtime_requires_owner_credential",
@@ -447,6 +452,57 @@ def require_agent_usage_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     return AgentRuntimePrincipal(user=user, agent=agent)
+
+
+def _agent_chat_owner_principal(slug: str, user: Any) -> AgentRuntimePrincipal:
+    from app.auth.session_principal import AgentPrincipal
+    from src.human_turn import HumanTurnRefused, verified_human_turn
+
+    refused = HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
+    if not isinstance(user, AgentPrincipal):
+        raise refused
+    agent = agents_repo().get_by_id(user.agent_id)
+    if agent is None or agent.get("deleted_at") is not None or slug not in (user.agent_id, agent.get("slug")):
+        raise refused
+    owner_id = str(agent.get("owner_user_id") or "")
+    if not owner_id or str(user.caller_user_id or "") != owner_id:
+        raise refused
+    owner = users_repo().get_by_id(owner_id)
+    if owner is None:
+        raise refused
+    try:
+        verified_human_turn(dict(owner), user.session_id, str(agent["id"]), AGENT_CHAT_SURFACES)
+    except HumanTurnRefused:
+        raise refused from None
+    if not can_access(owner_id, ResourceType.CHAT.value, "chat"):
+        raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
+    return AgentRuntimePrincipal(user=dict(owner), agent=agent, via_agent_chat=True)
+
+
+def require_agent_run_read_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentRuntimePrincipal:
+    """`require_agent_runtime_principal` for reading an agent's runs, plus one narrow case: the agent's own
+    session credential while its owner is typing to it in their web chat reads that same agent's runs as the
+    owner. Every other restricted credential stays refused."""
+    if isinstance(user, PRINCIPAL_TYPES):
+        return _agent_chat_owner_principal(slug, user)
+    return require_agent_runtime_principal(slug, request, user, conn)
+
+
+def require_agent_run_transcript_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentRuntimePrincipal:
+    """`require_agent_usage_principal` with the same owner-chat case as `require_agent_run_read_principal`."""
+    if isinstance(user, PRINCIPAL_TYPES):
+        return _agent_chat_owner_principal(slug, user)
+    return require_agent_usage_principal(slug, request, user, conn)
 
 
 def _require_chat_access(user: dict) -> None:
@@ -1825,6 +1881,8 @@ def _run_content_readable(
     touched: bool,
     by_agent_pat: bool,
 ) -> bool:
+    if principal.via_agent_chat:
+        return not touched and ran_as_owner(run, principal.agent, cache)
     if touched:
         return not by_agent_pat and started_and_ran_as(run, principal.agent, principal.user["id"], cache)
     return sees_all or started_and_ran_as(run, principal.agent, principal.user["id"], cache)
@@ -2018,7 +2076,7 @@ async def list_agent_runs(
     mine: bool = False,
     *,
     request: Request,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_run_read_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """This agent's runs, newest first — every trigger in one list.
@@ -2078,20 +2136,17 @@ async def list_agent_runs(
     by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
+    if principal.via_agent_chat:
+        viewer = dataclasses.replace(viewer, agent_credential=True)
     if not viewer.cancel_enabled:
         from app.chat.agent_run_cancel import existing_copilot_runs
 
         viewer = dataclasses.replace(viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, rows))
     owner_id = principal.agent.get("owner_user_id")
     shown = await _chats_shown(principal.user, rows)
-    return {
-        "data": [
-            (
-                _serialize_run(r, links, viewer)
-                if _chat_text_shown(r, shown)
-                else _withhold_chat_text(_serialize_run(r, links, viewer))
-            )
-            if _run_content_readable(
+    readable = await asyncio.to_thread(
+        lambda: [
+            _run_content_readable(
                 r,
                 principal,
                 cache,
@@ -2099,8 +2154,19 @@ async def list_agent_runs(
                 touched=r.get("session_id") in touched,
                 by_agent_pat=by_agent_pat,
             )
-            else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
+        ]
+    )
+    return {
+        "data": [
+            (
+                _serialize_run(r, links, viewer)
+                if _chat_text_shown(r, shown)
+                else _withhold_chat_text(_serialize_run(r, links, viewer))
+            )
+            if readable[index]
+            else _withhold_content(_serialize_run(r, links, viewer))
+            for index, r in enumerate(rows)
         ],
         "owner_name": _owner_name(owner_id) if owner_id and owner_id != principal.user["id"] else None,
         "has_more": has_more,
@@ -2115,7 +2181,7 @@ async def get_agent_run(
     slug: str,
     run_id: str,
     request: Request,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_run_read_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """One run, including the prompt it was given.
@@ -2130,20 +2196,24 @@ async def get_agent_run(
     row = (await _enrich_runs([row]))[0]
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
+    if principal.via_agent_chat:
+        viewer = dataclasses.replace(viewer, agent_credential=True)
     if not viewer.cancel_enabled:
         from app.chat.agent_run_cancel import existing_copilot_runs
 
         viewer = dataclasses.replace(
             viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, [row])
         )
-    if not _run_content_readable(
+    readable = await asyncio.to_thread(
+        _run_content_readable,
         row,
         principal,
         {},
         sees_all=_caller_sees_all_runs(principal, conn),
         touched=await asyncio.to_thread(session_audience.withheld_from_admins, row.get("session_id")),
         by_agent_pat=agent_id_from_request(request) is not None,
-    ):
+    )
+    if not readable:
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     if not _chat_text_shown(row, await _chats_shown(principal.user, [row])):
         return {**_withhold_chat_text(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
@@ -2279,7 +2349,7 @@ async def get_agent_run_transcript(
     request: Request,
     cursor: str | None = None,
     limit: int | None = None,
-    principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_run_transcript_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """What one run said and did: its messages, the tool calls with their
@@ -2301,10 +2371,12 @@ async def get_agent_run_transcript(
         )
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
-    provenance = run_provenance(run, principal.agent)
+    provenance = await asyncio.to_thread(run_provenance, run, principal.agent)
     basis = transcript_basis(provenance, user["id"], conn)
+    if principal.via_agent_chat and basis == BASIS_ADMIN:
+        basis = None
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
-    touched_by_pat = agent_id_from_request(request) is not None and (
+    touched_by_pat = (agent_id_from_request(request) is not None or principal.via_agent_chat) and (
         getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
         or getattr(provenance.session, "private_since", None) is not None
     )

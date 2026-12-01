@@ -58,7 +58,6 @@ function agent(overrides: Partial<AgentIndexRow>): AgentIndexRow {
     id: 'a1',
     slug: 'close-checker',
     name: 'Close checker',
-    listed: true,
     role: 'Flags unreconciled ledger lines',
     status: 'ready',
     is_default: false,

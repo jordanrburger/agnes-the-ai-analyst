@@ -365,35 +365,6 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
 DIRECTORY_SCIM_SCOPE_PREFIX = "directory-scim:"
 TELEMETRY_SCOPE = "telemetry"
-_RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
-
-
-def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], payload: Mapping[str, Any]) -> bool:
-    stored = record.get("scopes")
-    if stored is None:
-        claim = payload.get("scope") or ""
-        if claim.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX):
-            if payload.get("exp") is None:
-                return True
-            lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
-            return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
-        if claim.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
-            from src.data_apps.identity import runtime_principal_id
-            from src.repositories import data_apps_repo
-
-            app = data_apps_repo().get_by_slug(claim[len(DATA_APP_SERVICE_SCOPE_PREFIX) :])
-            return app is None or runtime_principal_id(app) != str(record.get("user_id"))
-        if claim != TELEMETRY_SCOPE:
-            return False
-        stored = claim
-    if stored not in _RESOLVABLE_STORED_PAT_SCOPES:
-        return True
-    if stored == TELEMETRY_SCOPE and record.get("expires_at") is not None:
-        from src.service_accounts import is_service_account
-
-        return not is_service_account(user)
-    return False
-
 
 # Scope prefix minted by `app.api.data_apps._mint_preview_token` for the
 # short-TTL in-chat preview-iframe capability (wave 3C, spec §7 / Q4). Mirrors
@@ -437,6 +408,35 @@ DATA_APP_VIEWER_SCOPE_PREFIX = "data-app-viewer:"
 DATA_APP_VIEWER_TYP = "data_app_viewer"
 TOKEN_SCOPES_CLAIM = "scopes"
 JOB_RUN_CLAIM = "job_run"
+
+_RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
+
+
+def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], payload: Mapping[str, Any]) -> bool:
+    stored = record.get("scopes")
+    if stored is None:
+        claim = payload.get("scope") or ""
+        if claim.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX):
+            if payload.get("exp") is None:
+                return True
+            lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
+            return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
+        if claim.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            from src.data_apps.identity import runtime_principal_id
+            from src.repositories import data_apps_repo
+
+            app = data_apps_repo().get_by_slug(claim[len(DATA_APP_SERVICE_SCOPE_PREFIX) :])
+            return app is None or runtime_principal_id(app) != str(record.get("user_id"))
+        if claim != TELEMETRY_SCOPE:
+            return False
+        stored = claim
+    if stored not in _RESOLVABLE_STORED_PAT_SCOPES:
+        return True
+    if stored == TELEMETRY_SCOPE and record.get("expires_at") is not None:
+        from src.service_accounts import is_service_account
+
+        return not is_service_account(user)
+    return False
 
 
 def _job_run_refused(payload: Mapping[str, Any]) -> bool:
