@@ -83,7 +83,12 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { agentPageMenu, openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF } from './agentPage'
+import {
+  agentPageMenu,
+  ARTIFACT_WATCHING_LABEL,
+  openAgentRunDetails,
+  personalAgentSettingsHref,
+} from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   afterNextPaint,
@@ -242,6 +247,7 @@ import { ConversationHistory } from './ConversationHistory'
 import { guardOn, type Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 import { ChatLoading } from './ChatLoading'
+import { builderRetired } from '../agents-list/model'
 import {
   computerHintFor,
   rememberComputerHint,
@@ -1901,8 +1907,13 @@ export const ChatPage = ({
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(personal && !panelInParent
-          ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
+        ...(personal && !panelInParent && !builderRetired()
+          ? [
+              {
+                label: ARTIFACT_WATCHING_LABEL,
+                href: personalAgentSettingsHref(railRow?.agent_id),
+              },
+            ]
           : []),
         ...pageMenu.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
         ...topicMenuTail(topicMenu),

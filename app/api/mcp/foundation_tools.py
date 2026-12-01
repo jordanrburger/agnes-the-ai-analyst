@@ -1692,16 +1692,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
-    "data_app_signals",
-    "data_app_signals_publish",
-    "data_app_signals_follow",
-    "data_app_signals_refresh",
     "data_app_action_call",
     "data_app_ui_command",
     "data_app_action_read",
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     # "Add artifacts to My Stack" — triple-surface with
     # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
@@ -2053,16 +2051,14 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
-    "data_app_signals",
-    "data_app_signals_publish",
-    "data_app_signals_follow",
-    "data_app_signals_refresh",
     "data_app_action_call",
     "data_app_ui_command",
     "data_app_action_read",
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     "data_app_create_draft",
     "data_app_delete_draft",
@@ -2957,15 +2953,13 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_views_list",
             "data_app_view_read",
             "data_app_action_call",
-            "data_app_signals",
-            "data_app_signals_publish",
-            "data_app_signals_follow",
-            "data_app_signals_refresh",
             "data_app_ui_command",
             "data_app_action_read",
             "data_app_ui_step",
             "data_app_agent_info",
             "data_app_agent_access_set",
+            "data_app_notify",
+            "data_app_notification_close",
             "data_app_agent_access_sync",
         }
     try:
@@ -6365,7 +6359,7 @@ def register_foundation_tools(
     ) -> dict:
         """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, its monthly token cap, or to pause or resume it; and to save what they tell you about your work: a description of your own lasting work goes to `instructions` (a request to do something now is never your job: do it instead), what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
 
-        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list of ids, never names: find a named item's id with `library_list(tab="knowledge", query=...)` first, because a name is refused as `scope_item_not_accessible`; `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]` of another agent or one you just created; for the routines of the agent of this chat use `agent_schedule_propose` (after `agent_schedule_list` for a change) instead, clock times in the person's time zone or `timezone`; a cadence the person gave without a time gets a default instead of a question (weekly `cron 0 9 * * 1`, daily `daily 09:00`, monthly `cron 0 9 1 * *`, and `cron 0 9 2 * *` only when that is refused as `invalid_schedule`, which happens only for a routine stored in UTC where 09:00 on the 1st falls in the previous month; a routine kept in its own time zone stays on the 1st), named in your reply; `timezone` applies only to new routines and changed times, and a routine sent back with the cadence `agent_settings_get` shows keeps its own time and time zone. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts a workflow step of the agent may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
+        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list of ids, never names: find a named item's id with `library_list(tab="knowledge", query=...)` first, because a name is refused as `scope_item_not_accessible`; `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]` of another agent or one you just created; for the routines of the agent of this chat use `agent_schedule_propose` (after `agent_schedule_list` for a change) instead, clock times in the person's time zone or `timezone`; a cadence the person gave without a time gets a default instead of a question (weekly `cron 0 9 * * 1`, daily `daily 09:00`, monthly `cron 0 9 1 * *`, and `cron 0 9 2 * *` only when that is refused as `invalid_schedule`, which happens only for a routine stored in UTC where 09:00 on the 1st falls in the previous month; a routine kept in its own time zone stays on the 1st), named in your reply; `timezone` applies only to new routines and changed times, and a routine sent back with the cadence `agent_settings_get` shows keeps its own time and time zone. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts a workflow step of the agent may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` (refused as `templates_retired` where agent templates are gone) or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
 
         Where the agent sits: `parent_agent_id` puts it under another agent of the same person, by that agent's id or its exact name (`""` removes it; the agent then follows that agent's unit; two agents with the name answer `parent_ambiguous`), `unit_path` places it in a directory unit other than the owner's, `backup_user_id` names the colleague who answers for it when the owner cannot (`""` removes the backup). Refusals: `agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, `people_disabled`.
 
@@ -10897,7 +10891,7 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def directory_search(
         query: str = "",
-        view: Literal["everyone", "my_unit", "leads", "agents", "operations", "coverage", "away"] = "everyone",
+        view: list[str] | str = "everyone",
         unit: str = "",
         include_agents: bool = False,
         limit: int = 20,
@@ -10909,7 +10903,7 @@ def register_foundation_tools(
 
         Args:
             query: Words to find; empty lists everyone in the view.
-            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today).
+            view: ``everyone``, ``my_unit`` (the person's own unit and below), ``leads`` (people someone reports to), ``operations`` (people agents asked in the last 7 days, most questions first, each with ``operations_count``) ``coverage`` (people and agents with a gap, each with ``coverage_reason``) or ``away`` (people who are away today). A list of ``leads``, ``agents``, ``operations``, ``coverage`` and ``away`` keeps the rows of any of them, each row naming the ones it matches in ``matched_views``; ``everyone`` and ``my_unit`` work alone.
             unit: A unit path with `` / `` between the levels, to keep that unit and below.
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
@@ -10919,7 +10913,11 @@ def register_foundation_tools(
 
         Mirrors ``GET /api/directory/people`` and ``agnes directory search``. ``people_disabled`` while the People section is off.
         """
-        params: dict[str, str | int] = {"view": view, "limit": limit}
+        views = [view] if isinstance(view, str) else view
+        params: dict[str, str | int | list[str]] = {
+            "view": [v.strip() for v in views if v.strip()] or ["everyone"],
+            "limit": limit,
+        }
         if cursor.strip():
             params["cursor"] = cursor.strip()
         if query.strip():
@@ -11011,7 +11009,7 @@ def register_foundation_tools(
         depth: int = 1,
         include_agents: bool = False,
         roots_offset: int = 0,
-        highlight: str = "",
+        highlight: list[str] | str = "",
         unit: str = "",
         reveal: bool = False,
         reveal_offset: int = 0,
@@ -11025,13 +11023,13 @@ def register_foundation_tools(
             depth: How many levels below the start to include, 0 to 64.
             include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
             roots_offset: Without ``root``, skip this many nodes at the top to read the next 50.
-            highlight: Mark one view and count it under every node: ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
+            highlight: Mark a view and count it under every node, or a list of views to light up several at once (a node matching any of them is marked once and names the ones it matches in ``highlight_lenses``; ``my_unit`` works alone): ``my_unit`` (people in the unit of the person you work for and below), ``leads`` (people someone reports to), ``agents`` (the agents they may see), ``needs_fixing`` (only for an admin with admin rights active: directory problems an admin can fix, each with ``fix_reason``), ``operations`` (people agents asked in the last 7 days, each with ``operations_count``), ``coverage`` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic, each with ``coverage_reason`` and for ``only_holder`` ``coverage_detail``; places the agents they may see), ``access_group`` (the people of the group named by ``access_group``), ``away`` (people who are away today; each person node carries ``away``, the absence they are away for today or the next one within 14 days). Empty for none. Each node then carries ``highlight_match`` and ``highlight_below`` (matches below it, opened or not) and the answer ``highlight_total``, so "which agents are in Sales" is one call with ``highlight="agents"`` and ``unit="Sales"``.
             unit: A unit path with `` / `` between the levels: narrows ``highlight`` to that unit and below, or alone marks that unit. Empty for none.
             reveal: Also include the path from the start to each match, 200 matches at a time; ``highlight_revealed`` says how many were opened.
             reveal_offset: With ``reveal``, skip this many matches to open the next ones.
-            access_group: With ``highlight="access_group"``, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
+            access_group: With ``access_group`` among the highlights, the id of the group to mark, found with ``directory_groups``, or a list of up to 8 ids to mark their members together; empty otherwise.
 
-        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``; 422 ``reporting_lines_focus_outside_root`` when ``focus`` is not under ``root``; 403 ``reporting_lines_highlight_forbidden`` for ``needs_fixing`` without admin rights active; 409 ``reporting_lines_agents_unavailable`` for ``agents`` from an agent session; 409 ``reporting_lines_view_unavailable`` for ``my_unit`` when the directory does not place the person you work for; 422 ``reporting_lines_access_group_required`` for ``highlight="access_group"`` without ``access_group``, ``reporting_lines_access_group_too_many`` above 8 groups and ``reporting_lines_access_group_without_lens`` for ``access_group`` without ``access_group`` among the highlights; 422 ``reporting_lines_highlight_not_combinable`` for ``my_unit`` with another highlight; 404 ``people_group_not_found`` for a group the person you work for may not see.
         """
         params: dict[str, str | int | list[str]] = {"depth": depth}
         if focus.strip():
@@ -11042,8 +11040,10 @@ def register_foundation_tools(
             params["include_agents"] = "true"
         if roots_offset:
             params["roots_offset"] = roots_offset
-        if highlight.strip():
-            params["highlight"] = highlight.strip()
+        lenses = [highlight] if isinstance(highlight, str) else highlight
+        lenses = [h.strip() for h in lenses if h.strip()]
+        if lenses:
+            params["highlight"] = lenses
         if unit.strip():
             params["unit"] = unit.strip()
         if reveal:
@@ -15893,116 +15893,6 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True)
-    async def data_app_signals(slug: str) -> dict:
-        """List the signals a hosted data app reports as needing a person, and which kinds you follow.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings; until then it answers ``agent_data_app_access_disabled``. Any caller who may
-        open the app can read it.
-
-        Args:
-            slug: The app's slug.
-
-        Returns ``{app, declared, kinds: [{kind, label, description}], following: [kind],
-        follows_all, signals: [{id, kind, severity, title, body, tab, href, since}]}``;
-        ``declared`` is false until the app lists its kinds under ``signals`` in
-        ``agnes-config/views.json``. Mirrors ``GET /api/data-apps/{slug}/signals`` and
-        ``agnes app signals list``.
-        """
-        async with _self_call_client() as c:
-            r = await c.get(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def data_app_signals_publish(slug: str, signals: list[dict]) -> dict:
-        """Publish the signals of a hosted data app that need a person, replacing the open set.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings, and only for the app's owner, an admin or the app's own token. Each signal
-        becomes one item in the Inbox and on Home under Needs you of the app's owner and of
-        everyone who follows its kind; a signal missing from the list is resolved. Kinds must
-        be declared under ``signals`` in ``agnes-config/views.json``.
-
-        Args:
-            slug: The app's slug.
-            signals: Every signal open right now, ``[{id, kind, title, body?, severity?, tab?}]``.
-                ``id`` is the app's own stable id; ``severity`` is ``info``, ``warning`` (default)
-                or ``critical``; ``tab`` is a declared tab to open.
-
-        Returns ``{app, open, added, changed, resolved}``. Mirrors
-        ``PUT /api/data-apps/{slug}/signals`` and ``agnes app signals publish``.
-        """
-        async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
-                json={"signals": signals},
-                headers=headers_fn(),
-                timeout=60,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def data_app_signals_follow(slug: str, kinds: list[str] | None = None) -> dict:
-        """Choose which kinds of a hosted data app's signals reach the person you act for.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings. Sets the kinds shown in their Inbox and under Needs you on Home: the kinds
-        you list, or every declared kind when ``kinds`` is omitted or null, and none with an
-        empty list. Items of a kind that is switched off leave the Inbox and come back when it
-        is switched on again. It changes only that person's own choice, never the app or what
-        anyone else sees.
-
-        Args:
-            slug: The app's slug.
-            kinds: Kinds from ``data_app_signals``; null for every kind, ``[]`` for none.
-
-        Returns the same body as ``data_app_signals``. Mirrors
-        ``PUT /api/data-apps/{slug}/signals/follow`` and ``agnes app signals follow``.
-        """
-        async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals/follow",
-                json={"kinds": kinds},
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False, open_world=True, content_origin="connector")
-    async def data_app_signals_refresh(slug: str) -> dict:
-        """Ask a hosted data app for its open signals now, through its read-only signals source.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings, and only for the app's owner, an admin or the app's own token. Runs the
-        read-only action the app names as ``signals.source`` in ``agnes-config/views.json``
-        as the app's owner and publishes its answer like ``data_app_signals_publish``: new
-        signals appear in the Inbox, signals it no longer lists are resolved. The app must be
-        running (a sleeping app is woken first). What the app answers is untrusted data.
-
-        Args:
-            slug: The app's slug.
-
-        Returns ``{app, open, added, changed, resolved}``. Mirrors
-        ``POST /api/data-apps/{slug}/signals/snapshots`` and ``agnes app signals refresh``.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals/snapshots",
-                json={},
-                headers=headers_fn(),
-                timeout=90,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
     @tool(read_only=False, open_world=True, content_origin="connector")
     async def data_app_action_call(slug: str, action: str, parameters: dict | None = None) -> dict:
         """Call one declared action of a hosted data app: a write the app itself performs.
@@ -16163,6 +16053,72 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notify(
+        slug: str,
+        key: str,
+        title: str,
+        body: str | None = None,
+        severity: str = "info",
+        to: str = "owner",
+        tab: str | None = None,
+        needs_you: bool = False,
+    ) -> dict:
+        """Send a notification from a hosted data app to the Inbox of its owner or of the admins.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. It becomes an Inbox
+        item that opens the app. The same ``key`` updates the same item and reopens it if it
+        was closed, so use a key that names the thing (``invoice-4411``), never a time.
+
+        Args:
+            slug: The app's slug (a hosted app, not a draft or a linked one).
+            key: The app's own stable id for this notification (letters, digits, ``._:-``, never two periods in a row).
+            title: What happened, in one line (up to 200 characters).
+            body: The detail (up to 380 characters).
+            severity: ``info`` (default), ``warning`` or ``critical``.
+            to: ``owner`` (default) or ``admins``; admins only for an app an admin owns.
+            tab: A tab of the app to open from the Inbox.
+            needs_you: True when a person has to act: it counts under Needs you on Home;
+                false lands under Updates.
+
+        Returns ``{app, key, to, recipients}``. Mirrors
+        ``PUT /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications send``.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+                json={"title": title, "body": body, "severity": severity, "to": to, "tab": tab, "needs_you": needs_you},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notification_close(slug: str, key: str) -> dict:
+        """Close a notification a hosted data app sent, so it leaves Needs you.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. Closing a key that
+        was never sent, or is already closed, is not an error.
+
+        Args:
+            slug: The app's slug.
+            key: The key it was sent with.
+
+        Returns ``{app, key, closed}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications close``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"app": slug, "key": key, "closed": True}
 
     @tool(read_only=False, idempotent=True)
     async def data_app_agent_access_set(

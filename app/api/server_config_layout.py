@@ -5409,6 +5409,15 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
+    "features.agent_builder_retired": {
+        "label": "Retire the agent builder",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
+        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
+        "control": "toggle",
+    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",

@@ -2,13 +2,7 @@ import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { dataAppDetailApi } from './api'
-import {
-  AGENT_ACCESS_QUERY_KEY,
-  JOBS_QUERY_KEY,
-  SECRETS_QUERY_KEY,
-  SIGNALS_QUERY_KEY,
-  TABLES_QUERY_KEY,
-} from './keys'
+import { AGENT_ACCESS_QUERY_KEY, JOBS_QUERY_KEY, SECRETS_QUERY_KEY, TABLES_QUERY_KEY } from './keys'
 
 const JOBS_POLL_MS = 5000
 
@@ -19,16 +13,6 @@ export const useAgentAccessQuery = (api: ApiClient, slug: string, enabled = true
   return useQuery({
     queryKey: AGENT_ACCESS_QUERY_KEY(slug),
     queryFn: () => client.agentAccess(slug),
-    enabled,
-    retry: false,
-  })
-}
-
-export const useSignalsQuery = (api: ApiClient, slug: string, enabled = true) => {
-  const client = useClient(api)
-  return useQuery({
-    queryKey: SIGNALS_QUERY_KEY(slug),
-    queryFn: () => client.signals(slug),
     enabled,
     retry: false,
   })

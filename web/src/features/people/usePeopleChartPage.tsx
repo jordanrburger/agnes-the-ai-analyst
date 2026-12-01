@@ -9,7 +9,7 @@ import { PEOPLE_SUBTITLE } from './PeopleIndex'
 import { PeopleToolbar } from './PeopleToolbar'
 import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
-import { chartScope, effectiveHighlight, includeAgents } from './peopleScope'
+import { chartScope, includeAgents, isLit } from './peopleScope'
 import { personId } from './useReportingLines'
 import type { GroupsLayer } from './useGroupsLayer'
 import { useMineUnit } from './useMineUnit'
@@ -17,6 +17,7 @@ import {
   agentPanelHref,
   peopleHref,
   personPanelHref,
+  toggleHighlight,
   unitPanelHref,
   type PeopleSearch,
 } from './peopleView'
@@ -46,7 +47,7 @@ export function usePeopleChartPage({
   const [hovered, setHovered] = useState<string | undefined>(undefined)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const mine = useMineUnit(email, enabled && search.who === 'mine')
-  const groups = effectiveHighlight(search, isAdmin) === 'groups'
+  const groups = isLit(search, isAdmin, 'groups')
   const lit = groups && hovered && layer.coloured.includes(hovered) ? hovered : undefined
   const scope = chartScope(search, { isAdmin, mine, coloured: layer.coloured })
   const waiting = scope.waiting === true || (groups && layer.deciding)
@@ -118,7 +119,7 @@ export function usePeopleChartPage({
     ) : (
       <ReportingTree
         show={includeAgents(search) ? 'agents' : 'people'}
-        group={scope.group}
+        groups={scope.groups}
         accessGroups={scope.accessGroups}
         unit={scope.unit}
         layer={groups ? layer : undefined}
@@ -126,7 +127,7 @@ export function usePeopleChartPage({
         selected={selected}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
-        onClearGroup={() => go({ hl: undefined, groups: undefined })}
+        onClearGroup={() => go({ hl: toggleHighlight(search, 'groups').hl, groups: undefined })}
         onClearWho={() => go({ who: undefined, unit: undefined })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}

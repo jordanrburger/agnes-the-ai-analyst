@@ -243,7 +243,7 @@ class CreateAgentRequest(BaseModel):
     graph_mode: str | None = None
     runtime: str | None = None
     run_review: str | None = None
-    created_via: Literal["builder"] | None = None
+    created_via: Literal["builder", "agents_plus"] | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -926,6 +926,15 @@ def _validated_agent_name(value: Any) -> str:
     return name
 
 
+def _placeholder_name(payload: CreateAgentRequest) -> str:
+    from app.instance_config import get_agent_builder_retired
+    from src.agent_chat_setup.names import PLACEHOLDER_AGENT_NAME
+
+    if payload.created_via == "agents_plus" and get_agent_builder_retired():
+        return PLACEHOLDER_AGENT_NAME
+    return ""
+
+
 def _generated_name(user: dict[str, Any]) -> str:
     from src.agent_chat_setup.names import generated_agent_name
     from src.agent_chat_setup.switch import enabled
@@ -1275,7 +1284,9 @@ def _create_agent_profile(
     connections = merged_connections(preset_plan, payload.connections)
 
     name = _validated_agent_name(
-        payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")) or _generated_name(user)
+        payload.name
+        if payload.name.strip()
+        else _plain_agent_name(prefill.get("name", "")) or _placeholder_name(payload) or _generated_name(user)
     )
     _validate_description(payload.description)
 
@@ -2378,7 +2389,9 @@ async def update_agent(
     # domain the owner has or ever installs). Issuance-time gating alone
     # doesn't survive a later widen, so re-check here: reject the widen
     # while a live (non-revoked, non-expired) agent PAT exists.
-    widened_to_all = [field for field in _SELECTED_MODE_FIELDS if updates.get(field) == "all"]
+    widened_to_all = [
+        field for field in _SELECTED_MODE_FIELDS if updates.get(field) == "all" and before.get(field) != "all"
+    ]
     if widened_to_all and any(_is_token_live(t) for t in access_token_repo().list_for_agent(agent_id)):
         raise _err(
             409,

@@ -5,12 +5,19 @@ import { matchesAllTerms } from '../../patterns/quickFilter'
 import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
 import { GroupsControls } from './GroupsControls'
 import { flattenUnits, unitParam, type UnitNode } from './model'
-import { effectiveHighlight, includeAgents } from './peopleScope'
+import {
+  HIGHLIGHT_LABELS,
+  effectiveHighlights,
+  forcesAgents,
+  includeAgents,
+  isLit,
+} from './peopleScope'
 import {
   DEFAULT_PEOPLE_WHO,
   NOT_IN_DIRECTORY,
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_HIGHLIGHTS,
+  toggleHighlight,
   type PeopleHighlight,
   type PeopleSearch,
   type PeopleViewId,
@@ -24,29 +31,29 @@ interface HighlightOption {
 }
 
 const HIGHLIGHT_OPTIONS: Record<PeopleHighlight, HighlightOption> = {
-  leads: { label: 'Leads', help: 'Everyone someone reports to.' },
+  leads: { label: HIGHLIGHT_LABELS.leads, help: 'Everyone someone reports to.' },
   agents: {
-    label: 'Agents',
+    label: HIGHLIGHT_LABELS.agents,
     help: 'The agents you can see, each under the person who answers for it.',
   },
   groups: {
-    label: 'Groups',
+    label: HIGHLIGHT_LABELS.groups,
     help: 'Colour people by the groups they belong to.',
   },
   questions: {
-    label: 'Agent questions',
+    label: HIGHLIGHT_LABELS.questions,
     help: 'People agents asked something in the last 7 days; a stronger tint means more.',
   },
   gaps: {
-    label: 'Coverage gaps',
+    label: HIGHLIGHT_LABELS.gaps,
     help: 'Where nobody can step in: an agent with no backup or no active owner, a person whose Responsibilities have no backup, a topic only one person holds.',
   },
   away: {
-    label: 'Away',
+    label: HIGHLIGHT_LABELS.away,
     help: 'People who are away today, from the absences the directory imports.',
   },
   fixing: {
-    label: 'Needs fixing',
+    label: HIGHLIGHT_LABELS.fixing,
     help: 'People whose place in the directory needs fixing: no manager, a manager the directory does not list, a loop of managers, or an account that is deactivated or no longer reported.',
     adminOnly: true,
   },
@@ -73,18 +80,24 @@ function whoLabel(search: PeopleSearch): string {
   return 'Whole company'
 }
 
-function displaySummary(search: PeopleSearch, isAdmin: boolean): string {
-  const hl = effectiveHighlight(search, isAdmin)
-  return [whoLabel(search), hl ? HIGHLIGHT_OPTIONS[hl].label : undefined]
-    .filter(Boolean)
-    .join(' · ')
+const SUMMARY_NAMES_MAX = 3
+
+export function displaySummary(search: PeopleSearch, isAdmin: boolean): string {
+  const lit = effectiveHighlights(search, isAdmin)
+  const named =
+    lit.length === 0
+      ? undefined
+      : lit.length > SUMMARY_NAMES_MAX
+        ? `${lit.length} lit`
+        : lit.map((hl) => HIGHLIGHT_OPTIONS[hl].label).join(', ')
+  return [whoLabel(search), named].filter(Boolean).join(' · ')
 }
 
 export function displayChanged(search: PeopleSearch, isAdmin: boolean, chart: boolean): boolean {
   return (
     search.who !== DEFAULT_PEOPLE_WHO ||
     search.agents === false ||
-    effectiveHighlight(search, isAdmin) !== undefined ||
+    effectiveHighlights(search, isAdmin).length > 0 ||
     (chart && (search.levels ?? DEFAULT_LEVELS) !== DEFAULT_LEVELS)
   )
 }
@@ -129,7 +142,7 @@ function WhoSection({
   const selected = current
     ? (options.find((option) => option.value === current) ?? { value: current, label: current })
     : null
-  const forced = search.hl === 'agents' || search.hl === 'gaps'
+  const forced = forcesAgents(search)
   return (
     <>
       <RadioGroup<WhoChoice>
@@ -194,24 +207,27 @@ function LightUpSection({
   layer: GroupsLayer
   onChange: (next: Partial<PeopleSearch>) => void
 }) {
-  const hl = effectiveHighlight(search, isAdmin)
   return (
     <>
       {PEOPLE_HIGHLIGHTS.filter((option) => isAdmin || !HIGHLIGHT_OPTIONS[option].adminOnly).map(
-        (option) => (
-          <Fragment key={option}>
-            <Switch
-              checked={hl === option}
-              description={hl === option ? HIGHLIGHT_OPTIONS[option].help : undefined}
-              onCheckedChange={(on: boolean) =>
-                onChange({ hl: on ? option : undefined, groups: undefined })
-              }
-            >
-              {HIGHLIGHT_OPTIONS[option].label}
-            </Switch>
-            {option === 'groups' && hl === 'groups' && <GroupsControls layer={layer} />}
-          </Fragment>
-        ),
+        (option) => {
+          const on = isLit(search, isAdmin, option)
+          return (
+            <Fragment key={option}>
+              <Switch
+                checked={on}
+                description={on ? HIGHLIGHT_OPTIONS[option].help : undefined}
+                onCheckedChange={() => {
+                  const next = toggleHighlight(search, option)
+                  onChange({ hl: next.hl, groups: next.groups })
+                }}
+              >
+                {HIGHLIGHT_OPTIONS[option].label}
+              </Switch>
+              {option === 'groups' && on && <GroupsControls layer={layer} />}
+            </Fragment>
+          )
+        },
       )}
     </>
   )

@@ -29,38 +29,11 @@ _LATEST = (
 )
 
 
-_SECTION_COLUMNS = (
-    "artifact_id",
-    "page_id",
-    "ordinal",
-    "heading_path",
-    "text",
-    "version_number",
-    "page_version",
-    "origin",
-    "section_id",
-    "section_sha256",
-    "parser_version",
-    "template",
-    "generation",
-    "model_fingerprint",
-)
-
 _SAME_SECTION = (
     "d.owner_ref = s.artifact_id AND s.page_id = d.metadata ->> 'page_id' "
     "AND s.ordinal = CAST(d.metadata ->> 'ordinal' AS integer) "
     f"AND d.source_id = {_SOURCE_ID} AND d.content = s.text"
 )
-
-
-def section_source() -> str:
-    columns = ", ".join(f"s.{column}" for column in _SECTION_COLUMNS)
-    return (
-        f"(SELECT {columns}, i.embedding FROM artifact_search_sections s CROSS JOIN LATERAL "
-        "(SELECT COALESCE(CAST(v.embedding AS vector), s.embedding) AS embedding FROM search_documents d "
-        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = s.model_fingerprint "
-        f"WHERE d.kind = '{KIND}' AND {_SAME_SECTION} OFFSET 0) i) s"
-    )
 
 
 def nearest_artifacts_sql(model: str, dimensions: int) -> str:
