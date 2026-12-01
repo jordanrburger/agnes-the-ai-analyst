@@ -378,7 +378,7 @@ def test_a_first_read_refresh_request_is_dropped_only_when_its_own_query_loaded_
             "response",
             SimpleNamespace(
                 status=409,
-                url="https://hub/p/s/data/refresh",
+                url="https://hub/p/s/data/auto-refresh",
                 request=SimpleNamespace(method="POST"),
                 json=_answer("view_as_read_only"),
             ),
@@ -388,7 +388,7 @@ def test_a_first_read_refresh_request_is_dropped_only_when_its_own_query_loaded_
     (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
 
     reported = [item["url"] for item in result["failed_requests"]]
-    assert "https://hub/p/s/data/refresh" in reported
+    assert "https://hub/p/s/data/auto-refresh" in reported
     assert (url in reported) is held
     assert bool(result["console_errors"]) is held
 
