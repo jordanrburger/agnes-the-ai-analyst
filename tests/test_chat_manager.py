@@ -3097,7 +3097,12 @@ def test_idle_ttl_pauses_instead_of_kills(tmp_path):
     asyncio.run(_run())
 
 
-def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
+def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path, monkeypatch):
+    import app.chat.manager as manager_mod
+    from app.chat.types import RELAY_PROTOCOL_VERSION
+
+    monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
+
     async def _run():
         from datetime import datetime as _dt
         from datetime import timedelta
@@ -3107,21 +3112,27 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
         provider = mgr._provider
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
-        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
-        await _wait_until(lambda: s.id in mgr._live)
+        await mgr.attach(s.id, ws)
         live = mgr._live[s.id]
         live.sinks = []
+        parked = live.handle
         await mgr._pause_live(live)
         assert live.state == SessionState.PAUSED
-        provider.paused.clear()
+        assert provider.paused.get(parked.sandbox_id) is parked
+        row = mgr._repo.get_session(s.id)
+        assert mgr._repo.confirm_runner_protocol(
+            s.id, sandbox_id=row.sandbox_id, runner_pid=row.runner_pid, version=RELAY_PROTOCOL_VERSION
+        )
         stale = _dt.now(UTC) - timedelta(hours=2)
         live.last_activity = stale
 
         ticket_reached = asyncio.Event()
         release_ticket = asyncio.Event()
         original_push = mgr._push_ticket_frame
+        seen_activity: list = []
 
         async def _blocked_push(target):
+            seen_activity.append(target.last_activity)
             ticket_reached.set()
             await release_ticket.wait()
             await original_push(target)
@@ -3138,24 +3149,19 @@ def test_idle_ttl_reaper_does_not_pause_a_session_mid_resume(tmp_path):
         mgr._config = _PatchedConfig()
         resume_task = asyncio.create_task(mgr._resume_live(live))
         await asyncio.wait_for(ticket_reached.wait(), timeout=10)
-        assert live.last_activity > stale
         live.last_activity = stale
         await asyncio.wait_for(mgr._reap_once(), timeout=10)
-        assert not provider.paused
+        assert parked.sandbox_id not in provider.paused, "the reaper paused a sandbox mid-resume"
         release_ticket.set()
         await asyncio.wait_for(resume_task, timeout=10)
         mgr._config = original_config
         mgr._push_ticket_frame = original_push
 
         assert live.state == SessionState.ACTIVE
-        assert not provider.paused
+        assert live.handle is parked
+        assert seen_activity[0] > stale
 
         await mgr.kill(s.id, reason="test_done")
-        attach_task.cancel()
-        try:
-            await attach_task
-        except (asyncio.CancelledError, Exception):
-            pass
 
     asyncio.run(_run())
 

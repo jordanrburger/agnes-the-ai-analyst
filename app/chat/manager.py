@@ -4166,7 +4166,11 @@ class ChatManager:
                 continue
             try:
                 if live.state == SessionState.ACTIVE:
-                    await self._pause_live(live, interrupt_reason="computer_released")
+                    await self._pause_live(
+                        live,
+                        interrupt_reason="computer_released",
+                        still_wanted=functools.partial(self._still_idle_live, chat_id, live, check_sinks=False),
+                    )
             except Exception:
                 logger.warning(
                     "computer %s: conversation %s could not be released", computer_id, chat_id, exc_info=True
@@ -6001,7 +6005,14 @@ class ChatManager:
                     return
             if live.sinks or live.turn_in_flight or live.state != SessionState.ACTIVE:
                 return
-            await self._pause_live(live)
+            await self._pause_live(
+                live,
+                still_wanted=lambda: (
+                    self._still_idle_live(live.chat_id, live, check_sinks=True)
+                    and live.turn_id == turn_marker
+                    and not self._agent_job_turns.holds_chat(live.chat_id)
+                ),
+            )
         except Exception:
             logger.debug("chat %s: unused preparation release failed", live.chat_id, exc_info=True)
 
@@ -6324,7 +6335,9 @@ class ChatManager:
         await asyncio.sleep(self._config.idle_grace_seconds)
         if live.sinks or live.state != SessionState.ACTIVE:
             return  # a sink came back, or state already changed
-        await self._pause_live(live)
+        await self._pause_live(
+            live, still_wanted=functools.partial(self._still_idle_live, live.chat_id, live, check_sinks=True)
+        )
 
     async def _pause_live(
         self,
@@ -6363,6 +6376,14 @@ class ChatManager:
             )
         if needs_kill:
             await self.kill(live.chat_id, reason="pause_failed")
+
+    def _still_idle_live(self, chat_id: str, live: LiveSession, *, check_sinks: bool) -> bool:
+        return (
+            self._live.get(chat_id) is live
+            and live.state == SessionState.ACTIVE
+            and not live.turn_in_flight
+            and not (check_sinks and live.sinks)
+        )
 
     async def _pause_live_locked(self, live: LiveSession, *, kill_on_failure: bool, interrupt_reason: str) -> bool:
         if live.state == SessionState.ACTIVE:
@@ -7017,24 +7038,22 @@ class ChatManager:
         live.turn_id = self._last_turn_marker(session.id)
         await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
-        async with live._resume_lock:
-            self._live[session.id] = live
-            await self._claim_routing_lease(session.id)
-            self._repo.set_sandbox_paused_at(session.id, None)
-            if is_action_mode_session(session):
-                await asyncio.to_thread(action_dispatch.retire_session, session.id, "session_resumed")
-            # This branch only runs when session.id IS a known-current-protocol
-            # session (the legacy branch above returns early), but the runner's
-            # relay memory does not survive the pause/resume round trip, so it
-            # still needs a fresh ticket before serving messages.
-            self._revoke_native_tickets(session.id)
-            await self._push_ticket_frame(live)
-            pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
-            wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
-            live.tasks = [pump_task, wait_task]
-            live.current_pump = pump_task
-            live.current_wait = wait_task
-            live.last_activity = datetime.now(UTC)
+        self._live[session.id] = live
+        await self._claim_routing_lease(session.id)
+        self._repo.set_sandbox_paused_at(session.id, None)
+        if is_action_mode_session(session):
+            await asyncio.to_thread(action_dispatch.retire_session, session.id, "session_resumed")
+        # This branch only runs when session.id IS a known-current-protocol
+        # session (the legacy branch above returns early), but the runner's
+        # relay memory does not survive the pause/resume round trip, so it
+        # still needs a fresh ticket before serving messages.
+        self._revoke_native_tickets(session.id)
+        await self._push_ticket_frame(live)
+        pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
+        wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
+        live.tasks = [pump_task, wait_task]
+        live.current_pump = pump_task
+        live.current_wait = wait_task
         # wave-2F task 4: see _spawn_live's identical line — this is the
         # other site that creates a brand-new LiveSession object (the
         # post-restart resume path), so it needs its own consumer start too.
