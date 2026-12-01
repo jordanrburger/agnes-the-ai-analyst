@@ -195,8 +195,9 @@ class Run:
             assert client_sessions_repo().mark_private(self.s.csid, PERSON["id"]) is not None
         report = purge_session_files([f"{PERSON['id']}/{self.s.csid}.jsonl"])
         assert not report.failed, report.failed
-        assert self.counted() == self.s.truth
-        assert (self.stored("telemetry"), self.stored("file")) == (self.s.truth, 0)
+
+    def kept(self) -> tuple[int, int, int]:
+        return self.counted(), self.stored("telemetry"), self.stored("file")
 
     def _sum(self, sql: str, **params) -> int:
         with self.engine.connect() as conn:
@@ -224,6 +225,7 @@ def test_retracting_a_merged_transcript_keeps_every_telemetry_token(env, request
     assert run.counted() == run.s.truth
     run.upload()
     run.retract(private=private)
+    assert run.kept() == (run.s.truth, run.s.truth, 0)
 
 
 def test_retracting_a_transcript_reuploaded_after_a_resume_keeps_every_telemetry_token(env):
@@ -233,6 +235,7 @@ def test_retracting_a_transcript_reuploaded_after_a_resume_keeps_every_telemetry
     run.grow(10, gap=timedelta(days=5))
     run.upload()
     run.retract()
+    assert run.kept() == (run.s.truth, run.s.truth, 0)
 
 
 def test_a_stale_upload_keeps_the_newer_hashed_telemetry_usage(env):
@@ -242,6 +245,7 @@ def test_a_stale_upload_keeps_the_newer_hashed_telemetry_usage(env):
     run.grow(10, gap=timedelta(days=5))
     run.upload(stale)
     run.retract()
+    assert run.kept() == (run.s.truth, run.s.truth, 0)
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["direct", "inbox"])
@@ -252,3 +256,4 @@ def test_telemetry_delivered_after_the_upload_survives_its_retraction(env, group
     run.upload()
     run.deliver(grouped=grouped)
     run.retract()
+    assert run.kept() == (run.s.truth, run.s.truth, 0)
