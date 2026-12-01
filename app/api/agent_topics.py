@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.agent_conversations import MarkReadBody, _conversation_agent, _conversation_caller
@@ -23,11 +24,18 @@ from app.chat.agent_conversations import (
     thread_view,
 )
 from app.chat.agent_posting import PostTarget, post_to_agent_thread
+from app.chat.types import ChatSession
 from app.cursor import check_limit, decode_key_cursor, encode_key_cursor, raise_invalid_cursor
+from src.audit_helpers import log_safe
 from src.plain_text import is_plain_text
-from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
-from src.repositories.agent_conversations_pg import TopicLimitReached, TopicNotFound, TurnRunning
-from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable, assert_email_may_use
+from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo, chat_turns_repo
+from src.repositories.agent_conversations_pg import TopicHasTask, TopicLimitReached, TopicNotFound, TurnRunning
+from src.voice.instructions import (
+    ACCESS_DENIED_MESSAGE,
+    InstructionAccessDenied,
+    InstructionsUnavailable,
+    assert_email_may_use,
+)
 
 THREADS_MAX_PAGE_SIZE = 200
 
@@ -76,12 +84,30 @@ def _validated_topic_title(value: str) -> str:
 
 
 class CreateTopicBody(BaseModel):
-    title: str = Field(min_length=1, max_length=400)
+    title: str | None = Field(default=None, max_length=400)
 
     @field_validator("title")
     @classmethod
-    def _title(cls, value: str) -> str:
+    def _title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return _validated_topic_title(value)
+
+
+class ContinueBody(BaseModel):
+    through_turn_id: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, max_length=400)
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validated_topic_title(value)
+
+
+class ContinueOut(ThreadOut):
+    copied: int
 
 
 class UpdateThreadBody(BaseModel):
@@ -203,7 +229,7 @@ def create_agent_topic(
             limit=max_open_topics(),
         )
     except InstructionAccessDenied as exc:
-        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": ACCESS_DENIED_MESSAGE}) from exc
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}) from exc
     except TopicLimitReached as exc:
@@ -290,6 +316,125 @@ def update_agent_thread(
         raise HTTPException(status_code=422, detail={"code": "nothing_to_update"})
     updated = update_topic_for(request, thread.id, title=body.title, closed=body.closed)
     return {**thread_view(updated), "agent_slug": _agent["slug"]}
+
+
+@router.post("/agent-threads/{session_id}/continue", response_model=ContinueOut, status_code=201)
+def continue_agent_thread(
+    body: ContinueBody,
+    request: Request,
+    resolved: tuple[dict, ChatSession, dict] = Depends(_owned_thread_dep),
+) -> dict:
+    """Start a topic holding this conversation up to and including the answer of `through_turn_id`: `404 turn_not_found` when the turn is not in it, `409 turn_running` while that answer is being written, `409 session_restricted` for a conversation held as sensitive, `409 topic_limit_reached` at the open-topic limit."""
+    from app.api.chat import turn_status
+    from app.auth.session_sensitivity import chat_held
+    from app.chat.context_clear import continued_marker_parts
+    from app.chat.runtime_handoff import history_messages
+    from app.chat.sandbox_uploads import rescope_referenced_uploads
+
+    user, thread, agent = resolved
+    refuse_paused_agent(agent, user.get("id"))
+    repo = chat_message_repo()
+    if not repo.has_turn(thread.id, body.through_turn_id):
+        raise HTTPException(status_code=404, detail={"code": "turn_not_found"})
+    turn = chat_turns_repo().get_turn(thread.id, body.through_turn_id)
+    manager = getattr(request.app.state, "chat_manager", None)
+    running = turn.get("outcome") is None if turn is not None else turn_status(manager, repo, thread.id).in_flight
+    if running:
+        raise HTTPException(status_code=409, detail={"code": "turn_running"})
+    if chat_held(thread.id):
+        raise HTTPException(status_code=409, detail={"code": "session_restricted"})
+    messages = history_messages(repo, thread, through_turn_id=body.through_turn_id)
+    answer = next((m for m in reversed(messages) if m.turn_id == body.through_turn_id), None)
+    if answer is None:
+        raise HTTPException(status_code=404, detail={"code": "turn_not_found"})
+    source_title = thread.title if thread.agent_thread == TOPIC_THREAD and thread.title else agent["name"]
+    try:
+        assert_email_may_use(user["email"], agent["id"])
+        topic, copied = agent_conversation_repo().continue_topic(
+            session_id=new_thread_session_id(),
+            main_session_id=new_thread_session_id(),
+            user_email=user["email"],
+            agent_id=agent["id"],
+            title=body.title,
+            limit=max_open_topics(),
+            messages=messages,
+            source_session_id=thread.id,
+            marker_parts=continued_marker_parts(
+                source_session_id=thread.id,
+                source_message_id=answer.id,
+                source_title=source_title,
+                at=answer.created_at.isoformat(),
+            ),
+        )
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": ACCESS_DENIED_MESSAGE}) from exc
+    except InstructionsUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}) from exc
+    except TopicLimitReached as exc:
+        raise HTTPException(status_code=409, detail={"code": "topic_limit_reached", "limit": exc.limit}) from exc
+    try:
+        rescope_referenced_uploads(
+            user["email"], (m.content for m in messages if m.role == "user"), topic.id, source_chat_id=thread.id
+        )
+    except Exception:
+        logger.warning("continue topic %s: rescoping uploads from %s failed", topic.id, thread.id, exc_info=True)
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.topic.continue",
+        resource=f"session:{topic.id}",
+        params={
+            "source_session_id": thread.id,
+            "topic_id": topic.id,
+            "through_turn_id": body.through_turn_id,
+            "copied": copied,
+        },
+    )
+    return {**thread_view(topic), "agent_slug": agent["slug"], "copied": copied}
+
+
+@router.delete("/agent-threads/{session_id}", status_code=204)
+async def delete_agent_thread(
+    request: Request,
+    resolved: tuple[dict, ChatSession, dict] = Depends(_owned_thread_dep),
+) -> Response:
+    """Delete a topic and its messages for good: `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (mark it done instead)."""
+    from app.api.chat import _kill_quietly, _teardown_failed, fence_runs_before_teardown, turn_status
+    from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
+    from src.session_purge import PurgeReport, purge_chat_sessions
+
+    user, thread, _agent = resolved
+    if thread.agent_thread != TOPIC_THREAD:
+        raise HTTPException(status_code=409, detail={"code": "main_conversation"})
+    manager = getattr(request.app.state, "chat_manager", None)
+    if await asyncio.to_thread(lambda: turn_status(manager, chat_message_repo(), thread.id).in_flight):
+        raise HTTPException(status_code=409, detail={"code": "turn_running"})
+    if await asyncio.to_thread(lambda: agent_conversation_repo().topic_has_task(thread.id)):
+        raise HTTPException(status_code=409, detail={"code": "topic_has_task"})
+    await asyncio.to_thread(fence_runs_before_teardown, [thread.id])
+    torn_down, why = await _kill_quietly(request, thread.id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+    if not torn_down:
+        raise _teardown_failed(why, operation="deleted")
+    try:
+        deleted = await asyncio.to_thread(lambda: agent_conversation_repo().delete_topic(thread.id))
+    except TopicHasTask as exc:
+        raise HTTPException(status_code=409, detail={"code": "topic_has_task"}) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail={"code": "thread_not_found"})
+    report = PurgeReport()
+    try:
+        report = await asyncio.to_thread(purge_chat_sessions, [thread.id], user["id"])
+    except Exception:
+        logger.exception("delete topic: purging what was derived from %s failed", thread.id)
+        report.failed.append("session_purge")
+    await asyncio.to_thread(
+        log_safe,
+        user_id=user.get("id"),
+        action="agent.topic.delete",
+        resource=f"session:{thread.id}",
+        params=report.as_params(),
+        result="error" if report.failed else "success",
+    )
+    return Response(status_code=204)
 
 
 @router.post("/agent-threads/{session_id}/read", response_model=ThreadOut)

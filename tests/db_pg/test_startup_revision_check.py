@@ -1020,7 +1020,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
             row.update(shared_reads=None, model=None)
             row.pop("is_co_session", None)
         for row in before["chat_messages"]:
-            row.update(spend_usd=None, sender_agent_id=None, sender_session_id=None)
+            row.update(spend_usd=None, sender_agent_id=None, sender_session_id=None, copied_from_message_id=None)
         for row in before["users"]:
             row.update(
                 owner_group_id=None,

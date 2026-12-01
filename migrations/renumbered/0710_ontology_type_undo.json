@@ -1,7 +1,8 @@
 {
   "apply": [
     "0705_agent_app_append",
-    "0706_data_app_screenshots"
+    "0706_data_app_screenshots",
+    "0707_chat_message_copied_from"
   ],
-  "stamp": "0712_ontology_type_undo"
+  "stamp": "0713_ontology_type_undo"
 }

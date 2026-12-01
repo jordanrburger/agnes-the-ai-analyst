@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0712_ontology_type_undo"
-down_revision = "0711_ontology_draft_questions"
+revision = "0713_ontology_type_undo"
+down_revision = "0712_ontology_draft_questions"
 branch_labels = None
 depends_on = None
 

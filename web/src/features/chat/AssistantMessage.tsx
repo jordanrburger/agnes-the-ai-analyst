@@ -2,7 +2,7 @@ import { PrivateDocumentAnswers, type ReadPrivateDocumentQuery } from './Private
 import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
-import { Info, Pin } from '@keboola/design/icons'
+import { Info, MessageSquarePlus, Pin } from '@keboola/design/icons'
 import {
   ChatAnswerFrame,
   ChatSuggestions,
@@ -155,6 +155,7 @@ export const AssistantMessage = ({
   onRunDetails,
   onBadAnswer,
   canFix = false,
+  onContinueTopic,
   resultOnly = false,
   viewAsk,
   exchangeAt,
@@ -189,6 +190,7 @@ export const AssistantMessage = ({
   onRunDetails?: () => void
   onBadAnswer?: SendBadAnswer
   canFix?: boolean
+  onContinueTopic?: () => void
   resultOnly?: boolean
   viewAsk?: ViewAsk
   exchangeAt?: (toolUseId: string) => ReactNode
@@ -303,6 +305,15 @@ export const AssistantMessage = ({
     live || failed
       ? []
       : [
+          ...(onContinueTopic
+            ? [
+                {
+                  label: 'Continue from here (new topic)',
+                  icon: <MessageSquarePlus />,
+                  onSelect: onContinueTopic,
+                },
+              ]
+            : []),
           ...(answerPin
             ? [
                 {
