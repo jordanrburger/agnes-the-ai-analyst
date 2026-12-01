@@ -2,7 +2,7 @@ import { Button, ButtonInline } from '@keboola/design'
 import { ChevronDownIcon } from '@keboola/design/icons'
 import { AppLink, OverflowMenu, StatusMark } from '../../patterns'
 import { momentText } from '../../patterns/moment'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralize, pluralWord } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { isOpen, modeLabel, runElapsed, runMark, runNote } from './runs'
 import type { RunStep, WorkflowRun } from './types'
@@ -14,8 +14,40 @@ const MENU_RUNS = 10
 
 const startOf = (run: WorkflowRun): string => run.started_at ?? run.created_at
 
-export function runName(run: WorkflowRun, now: Date): string {
-  return `${modeLabel(run)} · ${momentText(startOf(run), now, { withDay: true })}`
+export function runName(run: WorkflowRun, now: Date, among?: readonly WorkflowRun[]): string {
+  const name = `${modeLabel(run)} · ${momentText(startOf(run), now, { withDay: true })}`
+  const twin = among?.some(
+    (other) =>
+      other.id !== run.id &&
+      `${modeLabel(other)} · ${momentText(startOf(other), now, { withDay: true })}` === name,
+  )
+  return twin ? `${name} · ${shortRunId(run.id)}` : name
+}
+
+export function shortRunId(id: string): string {
+  return id.replace(/^wfr_/, '').slice(0, 6)
+}
+
+function rejectionOf(output: unknown): string | null {
+  if (typeof output !== 'object' || output === null || Array.isArray(output)) return null
+  for (const [key, value] of Object.entries(output)) {
+    if (typeof value === 'string' && /^Rejected(:|$)/.test(value.trim())) return value.trim()
+    if (key === 'approved' && value === false) return 'Rejected'
+  }
+  return null
+}
+
+export function runOutcome(
+  run: WorkflowRun,
+  steps: readonly Partial<Pick<RunStep, 'state' | 'output'>>[] | undefined,
+): string | null {
+  if (run.state !== 'succeeded') return null
+  for (const step of [...(steps ?? [])].reverse()) {
+    if (step.state !== 'succeeded') continue
+    const rejected = rejectionOf(step.output)
+    if (rejected) return rejected
+  }
+  return null
 }
 
 export function runSentence(
@@ -42,7 +74,7 @@ export function runMenu(picker: RunPicker, shownId: string, now: Date): Overflow
     .slice(0, MENU_RUNS)
     .map((item) => ({
       label: [
-        runName(item, now),
+        runName(item, now, picker.runs),
         picker.waiting?.has(item.id) ? 'Needs you' : runMark(item).label,
         item.definition_version != null ? `version ${item.definition_version}` : null,
         item.id === shownId ? 'shown now' : null,
@@ -64,7 +96,7 @@ export function RunStatus({
   picker,
 }: {
   run: WorkflowRun
-  steps?: readonly Pick<RunStep, 'waits_for'>[]
+  steps?: readonly (Pick<RunStep, 'waits_for'> & Partial<Pick<RunStep, 'state' | 'output'>>)[]
   cost?: string | null
   designVersion?: number
   onShowVersion?: (version: number) => void
@@ -75,24 +107,34 @@ export function RunStatus({
   const sentence = runSentence(run, steps)
   const waiting = sentence?.startsWith('Waiting for') === true
   const mark = runMark(run)
+  const finished = run.state === 'succeeded'
+  const outcome = runOutcome(run, steps)
   const ranOn = run.definition_version ?? null
-  const name = runName(run, now)
+  const name = runName(run, now, picker?.runs)
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <div className="tw:flex tw:min-h-8 tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-sm">
         <StatusMark
           size="md"
-          tone={waiting ? 'needs-you' : mark.tone}
+          glyph
+          tone={waiting ? 'needs-you' : finished ? 'ready' : mark.tone}
           label={waiting && sentence ? sentence : mark.label}
         />
         {!waiting && sentence && <span>{sentence}</span>}
+        {outcome && <span className="tw:font-medium">{outcome}</span>}
         {picker ? (
           <OverflowMenu
             label="Show another run"
             items={runMenu(picker, run.id, now)}
             align="start"
             trigger={
-              <Button type="button" variant="invisible" size="small">
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label={`${name}, show another run`}
+                title="Show another run"
+              >
                 {name}
                 <ChevronDownIcon size={14} aria-hidden />
               </Button>
@@ -102,7 +144,11 @@ export function RunStatus({
           <span>{name}</span>
         )}
         <span className="tw:text-muted-foreground">
-          {[ranOn != null ? `version ${ranOn}` : null, runElapsed(run, now), cost ?? null]
+          {[
+            ranOn != null ? `version ${ranOn}` : null,
+            runElapsed(run, now, waiting || mark.tone === 'needs-you'),
+            cost ?? null,
+          ]
             .filter(Boolean)
             .join(' · ')}
         </span>
@@ -141,9 +187,9 @@ export function WaitingLine({
   const now = useNow()
   const first = runIds.length === 1 ? runs?.find((run) => run.id === runIds[0]) : undefined
   const where = more
-    ? pluralize(runIds.length, 'more run', 'more runs')
+    ? null
     : first
-      ? runName(first, now)
+      ? runName(first, now, runs)
       : runIds.length > 1
         ? `${runIds.length} runs`
         : null
@@ -159,7 +205,15 @@ export function WaitingLine({
         href={href}
         className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-inherit tw:no-underline tw:hover:underline"
       >
-        <StatusMark size="md" tone="needs-you" label="Waiting for you" />
+        <StatusMark
+          size="md"
+          tone="needs-you"
+          label={
+            more
+              ? `${pluralize(runIds.length, 'more run')} ${pluralWord(runIds.length, 'needs', 'need')} you`
+              : 'Waiting for you'
+          }
+        />
         {detail && <span className="tw:text-muted-foreground">{detail}</span>}
       </AppLink>
     </div>
