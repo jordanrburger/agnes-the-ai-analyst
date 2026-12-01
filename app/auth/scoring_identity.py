@@ -244,7 +244,7 @@ def active_binding() -> ScoringBinding | None:
 
 
 SCORING_READ_POSTS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"^/api/query(/[A-Za-z0-9_-]+)?$"),
+    re.compile(r"^/api/query$"),
     re.compile(r"^/api/certified-queries/[^/]+/run$"),
     re.compile(r"^/api/semantic-models/validate-query$"),
     re.compile(r"^/api/(graph|facts)/(search|neighbors|edges|aggregate)$"),
@@ -287,6 +287,15 @@ def request_allowed(method: str, path: str) -> bool:
     if verb == "POST":
         return any(pattern.match(path) for pattern in SCORING_READ_POSTS)
     return False
+
+
+def passthrough_attested_read_only(row: dict) -> bool:
+    if row.get("mutating") is not False:
+        return False
+    admin_class = row.get("admin_read_only")
+    if admin_class is not None:
+        return admin_class is True
+    return row.get("read_only_hint") is True
 
 
 def tool_allowed(name: str, read_only: bool) -> bool:

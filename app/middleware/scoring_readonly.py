@@ -14,7 +14,7 @@ from app.auth.scoring_identity import (
     reset_active_binding,
     set_active_binding,
 )
-from app.middleware.view_as_readonly import _routed_path
+from app.middleware.view_as_readonly import routed_path
 
 _REFUSED_BODY = json.dumps({"error": REFUSAL_CODE, "detail": REFUSAL_DETAIL}).encode()
 _AUTHORIZATION = b"authorization"
@@ -77,7 +77,7 @@ class ScoringReadOnlyMiddleware:
         if binding is None:
             await self.app(scope, receive, send)
             return
-        path = _routed_path(scope)
+        path = routed_path(scope)
         if scope["type"] == "websocket":
             await run_in_threadpool(_record_refusal, binding, "WEBSOCKET", path)
             await send({"type": "websocket.close", "code": 1008})

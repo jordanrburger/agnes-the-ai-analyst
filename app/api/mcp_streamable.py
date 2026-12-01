@@ -1112,9 +1112,10 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
         if tool is not None:
             return getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
         from app.api.mcp.tools_generator import passthrough_catalog
+        from app.auth.scoring_identity import passthrough_attested_read_only
 
         row = passthrough_catalog(lambda n: mcp._tool_manager.get_tool(n) is not None).serveable.get(name)
-        return row is not None and row.get("mutating") is False
+        return row is not None and passthrough_attested_read_only(row)
 
     def _scoring_tool_refusal(binding: Any, session_id: Any, name: str) -> str | None:
         from app.auth.scoring_identity import (
@@ -1130,7 +1131,21 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
         try:
             session = chat_session_repo().get_session(session_id) if isinstance(session_id, str) else None
             checked_binding(session, binding)
-        except ScoringAuthorityLost:
+        except ScoringAuthorityLost as lost:
+            if lost.reason in ("session_closed", "binding_mismatch"):
+                log_safe(
+                    action="brain_score.authority_lost",
+                    user_id=binding.initiator_user_id,
+                    params={
+                        "run": binding.run_id,
+                        "attempt": binding.attempt_id,
+                        "persona": binding.acting_user_id,
+                        "reason": lost.reason,
+                        "tool": name[:200],
+                    },
+                    result="denied",
+                    client_kind="mcp",
+                )
             return "scoring_authority_lost: This Brain Score attempt is no longer authorized."
         if tool_allowed(name, _read_only_hint(name)):
             return None
@@ -1144,6 +1159,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
                 "tool": name[:200],
             },
             result="denied",
+            client_kind="mcp",
         )
         return f"{REFUSAL_CODE}: {REFUSAL_DETAIL}"
 

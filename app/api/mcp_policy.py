@@ -600,8 +600,8 @@ def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, inclu
 
         if is_purchased_source(tool.get("source_id")):
             raise SourceNotGranted(f"source {tool.get('source_id')!r} is a Purchased Access")
-    if _is_scoring(authority) and tool.get("mutating") is not False:
-        raise MutatingNotAllowed(f"tool {tool_id!r} can change data, so a Brain Score attempt cannot call it")
+    if _is_scoring(authority) and not _attested_read_only(tool):
+        raise MutatingNotAllowed(f"tool {tool_id!r} is not marked read-only, so a Brain Score attempt cannot call it")
     if include_mutating:
         check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
     allowed_sources = connection_scope_ids(authority)
@@ -861,6 +861,12 @@ def _is_scoring(authority: CallerAuthority) -> bool:
     from app.auth.scoring_identity import SCORING_VIA
 
     return authority.read_via == SCORING_VIA
+
+
+def _attested_read_only(tool: Dict[str, Any]) -> bool:
+    from app.auth.scoring_identity import passthrough_attested_read_only
+
+    return passthrough_attested_read_only(tool)
 
 
 def uses_personal_login(source: Dict[str, Any]) -> bool:

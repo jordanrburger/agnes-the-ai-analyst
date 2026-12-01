@@ -16,6 +16,8 @@ PERSONA = "analyst1"
 SECOND_PERSONA = "viewer1"
 TOOL_ID = "src_crm.crm_query"
 WRITE_TOOL_ID = "src_shared.update_note"
+UNMARKED_TOOL_ID = "src_shared.list_notes"
+READ_TOOL_ID = "src_shared.read_note"
 
 
 def _admin_group_id() -> str:
@@ -88,6 +90,7 @@ def _seed_personal_source(*group_ids: str) -> None:
         exposed_name="crm_query",
         mode=PASSTHROUGH,
         mutating=False,
+        read_only_hint=True,
     )
     for group_id in group_ids:
         tools.add_grant(TOOL_ID, group_id)
@@ -103,6 +106,18 @@ def _seed_personal_source(*group_ids: str) -> None:
     )
     for group_id in group_ids:
         tools.add_grant(WRITE_TOOL_ID, group_id, allow_mutating=True)
+    for tool_id, read_only_hint in ((UNMARKED_TOOL_ID, None), (READ_TOOL_ID, True)):
+        tools.upsert(
+            tool_id=tool_id,
+            source_id="src_shared",
+            original_name=tool_id.split(".", 1)[1],
+            exposed_name=tool_id.split(".", 1)[1],
+            mode=PASSTHROUGH,
+            mutating=False,
+            read_only_hint=read_only_hint,
+        )
+        for group_id in group_ids:
+            tools.add_grant(tool_id, group_id)
 
 
 @pytest.fixture
@@ -442,10 +457,17 @@ def test_admin_powers_are_off_even_for_an_admin_persona(scoring_world):
 
 
 def test_a_mutating_tool_is_refused_on_every_passthrough_path(scoring_world):
-    assert scoring_world.authorize_streamable(PERSONA, WRITE_TOOL_ID) == "admitted as analyst1"
-    write = scoring_world.call_passthrough(WRITE_TOOL_ID)
-    assert write.reason == "mutating_not_allowed"
-    assert write.streamable.startswith("refused: ") and "Brain Score attempt cannot call it" in write.streamable
+    from app.auth.scoring_identity import REFUSAL_CODE
+
+    for tool_id in (WRITE_TOOL_ID, UNMARKED_TOOL_ID):
+        assert scoring_world.authorize_streamable(PERSONA, tool_id) == "admitted as analyst1"
+        write = scoring_world.call_passthrough(tool_id)
+        assert write.reason == "mutating_not_allowed"
+        assert write.streamable.startswith("refused: ") and "Brain Score attempt cannot call it" in write.streamable
+    assert scoring_world.call_passthrough(READ_TOOL_ID).streamable.startswith("admitted as ")
+    unmarked = scoring_world.call_foundation_tool("list_notes", {})
+    assert unmarked.is_error and REFUSAL_CODE in unmarked.content[0].text
+    assert scoring_world.call_foundation_tool("read_note", {}) == "reached"
 
 
 def test_the_sse_door_and_the_oauth_connect_get_refuse_a_scoring_token(scoring_world):
@@ -502,7 +524,7 @@ def test_write_mcp_tool_is_refused_under_the_claim(scoring_world):
     assert scoring_world.call_foundation_tool("catalog", {}) == "reached"
 
 
-def test_download_link_tool_is_refused_under_the_claim(scoring_world):
+def test_download_link_tool_is_refused_under_the_claim(scoring_world, monkeypatch):
     from app.auth.scoring_identity import REFUSAL_CODE
 
     result = scoring_world.call_foundation_tool(
@@ -513,6 +535,20 @@ def test_download_link_tool_is_refused_under_the_claim(scoring_world):
         "/api/v1/chat-connections/card", headers=scoring_world.chat_headers(), params={"service": "Gmail"}
     )
     assert card.status_code == 403 and card.json()["error"] == REFUSAL_CODE
+    from app.api import sync
+
+    resolved: list[bool] = []
+
+    def signed_url_context():
+        resolved.append(True)
+        return None, {}
+
+    monkeypatch.setattr(sync, "_resolve_signed_url_context", signed_url_context)
+    manifest = scoring_world.client.get("/api/sync/manifest", headers=scoring_world.chat_headers())
+    assert manifest.status_code == 200, manifest.text
+    assert resolved == [] and "signed_url" not in manifest.text
+    assert scoring_world.client.get("/api/sync/manifest", headers=scoring_world.analyst_headers).status_code == 200
+    assert resolved == [True]
 
 
 def test_data_app_ticket_and_direct_broker_paths_are_refused(scoring_world):

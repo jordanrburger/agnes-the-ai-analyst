@@ -98,7 +98,7 @@ def _might_carry_ticket(scope) -> bool:
     return False
 
 
-def _routed_path(scope) -> str:
+def routed_path(scope) -> str:
     """The path the ROUTER will match, i.e. with any ASGI ``root_path`` prefix
     removed.
 
@@ -134,7 +134,7 @@ class ViewAsReadOnlyMiddleware:
             await self._refuse_websocket(send)
             return
 
-        if scope["method"] not in _READ_METHODS and _routed_path(scope) != EXIT_PATH:
+        if scope["method"] not in _READ_METHODS and routed_path(scope) != EXIT_PATH:
             await self._refuse(send)
             return
 

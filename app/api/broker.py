@@ -1005,6 +1005,8 @@ def _agent_and_caller_for_ticket(
 @router.post("/copilot-background", include_in_schema=False)
 async def copilot_background(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> dict[str, Any]:
     _require_scope(row, "main")
+    if await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=SCORING_REFUSAL_CODE)
     return await _copilot_background_request(request, row)
 
 

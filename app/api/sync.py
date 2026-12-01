@@ -3367,7 +3367,12 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # consulted by `run_pull` to build a name-based RBAC filter, never for
     # hash/download decisions, so it intentionally does not get these
     # fields.
-    _signed_url_store, _mirror_index = _resolve_signed_url_context()
+    from app.auth.scoring_identity import active_binding, is_scoring_caller
+
+    _signed_url_store: ObjectStore | None = None
+    _mirror_index: dict = {}
+    if active_binding() is None and not is_scoring_caller(user):
+        _signed_url_store, _mirror_index = _resolve_signed_url_context()
     tables = {}
     for state in all_states:
         reg = _reg_for(state)
