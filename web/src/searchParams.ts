@@ -18,7 +18,11 @@ function parseValue(value: string): unknown {
 
 function parseFilePath(raw: string): string {
   const decoded = parseValue(raw)
-  if (typeof decoded === 'string' && decoded !== raw && parseValue(decoded) !== decoded)
+  if (
+    typeof decoded === 'string' &&
+    JSON.stringify(decoded) === raw &&
+    parseValue(decoded) !== decoded
+  )
     return decoded
   return raw
 }

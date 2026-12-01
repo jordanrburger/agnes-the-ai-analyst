@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -127,19 +127,25 @@ describe('app code on the whole screen', () => {
     ['server.py', `${PATH}?file=server.py`],
     ['[2025]', `${PATH}?file=%5B2025%5D`],
     ['[2025]', `${PATH}?file=%22%5B2025%5D%22`],
+    [' "[2025]"', `${PATH}?file=%20%22%5B2025%5D%22`],
     ['"[2025]"', codePageHref('demo--draft', '"[2025]"')],
   ])('opens %s from a shared link and carries it back to the app', async (file, path) => {
+    const editorName = `Code of ${file.trim()}`
     stubServer(file)
     mount(path)
-    expect(await screen.findByRole('textbox', { name: `Code of ${file}` })).toBeTruthy()
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: editorName })).toHaveValue('print("hello")\n'),
+    )
     expect(screen.getByRole('link', { name: 'Sales dashboard (draft)' })).toBeTruthy()
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
     expect(screen.getByText('public')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Changes' }))
     const panel = await screen.findByRole('complementary', { name: 'Changes' })
-    expect(within(panel).getByText(file)).toBeTruthy()
+    expect(within(panel).getByText(file.trim())).toBeTruthy()
     await userEvent.click(screen.getByRole('link', { name: 'Exit full screen' }))
     expect(await screen.findByRole('button', { name: 'Hide code' })).toBeTruthy()
-    expect(await screen.findByRole('textbox', { name: `Code of ${file}` })).toBeTruthy()
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: editorName })).toHaveValue('print("hello")\n'),
+    )
   })
 })
