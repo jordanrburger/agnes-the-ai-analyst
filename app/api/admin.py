@@ -4707,9 +4707,7 @@ def _group_source_value_matches(source: str, key: str, value: Any, expected: Any
     return False
 
 
-def _validate_group_sources_section(
-    sections: dict[str, dict[str, Any]], *, overlay_before: dict[str, Any] | None = None
-) -> None:
+def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
     if "group_sources" not in sections:
         return
     section = sections["group_sources"]
@@ -4723,12 +4721,7 @@ def _validate_group_sources_section(
             continue
         values = section[source]
         if values is None:
-            if overlay_before is None:
-                continue
-            stored = overlay_before.get("group_sources")
-            previous = stored.get(source) if isinstance(stored, dict) else None
-            if previous is not None and not isinstance(previous, dict):
-                continue
+            continue
         if not isinstance(values, dict):
             raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
         unknown = sorted(set(values) - allowed)
@@ -4747,6 +4740,41 @@ def _validate_group_sources_section(
                     f"or `agnes admin group-source {source} disable`, which test the connection before turning "
                     "the source on and remove its memberships when it is turned off",
                 )
+
+
+def _group_source_restore_changes_settings(config: dict[str, Any], source: str) -> bool:
+    settings = _config_path_parent(config, ("group_sources", source, "enabled"))
+    if settings is None:
+        return False
+    if source != "google":
+        return settings.get("enabled") is True or bool(str(settings.get("group_prefix") or "").strip())
+
+    from app.auth.group_sources import google_config
+    from app.instance_config import coerce_flag_value
+
+    switch = get_switch(google_config.SWITCH)
+    features = _config_path_parent(config, switch.config_keys) or {}
+    return settings.get("enabled") is not None and coerce_flag_value(
+        features.get(switch.config_keys[-1]), switch.default
+    )
+
+
+def _validate_group_source_removals(
+    sections: dict[str, dict[str, Any]], overlay_before: dict[str, Any], prospective: dict[str, Any]
+) -> None:
+    for source, value in sections.get("group_sources", {}).items():
+        if value is not None:
+            continue
+        stored = _config_path_parent(overlay_before, ("group_sources", source)) or {}
+        previous = stored.get(source)
+        if previous is None or isinstance(previous, dict):
+            raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
+        if _group_source_restore_changes_settings(prospective, source):
+            raise HTTPException(
+                status_code=422,
+                detail=f"group_sources.{source}: removing this override would change the active group source "
+                "settings. Review the source in the Group sources panel first.",
+            )
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
@@ -16672,6 +16700,7 @@ def update_server_config(
             node[path[-1]] = None
             removed_unknown.append(path)
         prospective = _effective_config_after(config_path, write_sections)
+        _validate_group_source_removals(scrubbed_sections, overlay_before, prospective)
         _validate_copilot_activation(before, prospective)
         _guard_connection_repoint(
             before,
@@ -16707,7 +16736,7 @@ def update_server_config(
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
         reset_cache()
-        _validate_group_sources_section(scrubbed_sections, overlay_before=overlay_before)
+        _validate_group_sources_section(scrubbed_sections)
         _write_overlay_sections(config_path, write_sections)
         logger.info("server-config: wrote %d section(s) to %s", len(request.sections), config_path)
 

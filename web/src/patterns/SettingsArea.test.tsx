@@ -129,14 +129,28 @@ describe('SettingsArea', () => {
     renderArea(
       props('access', { onSave, query: { isPending: false, isError: false, data: { items } } }),
     )
-    expect(await screen.findByRole('checkbox', { name: 'Google' })).toBeChecked()
+    const choice = await screen.findByRole('checkbox', { name: 'Google' })
+    expect(choice).toBeChecked()
     await userEvent.click(screen.getByRole('button', { name: 'Keep these sign-in methods' }))
+    expect(choice).toBeChecked()
+    expect(onSave).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Review and save' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Review 1 change' })
-    expect(dialog).toHaveTextContent('Invalid saved value → Google')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save 1 change' }))
+    const review = within(await screen.findByRole('dialog', { name: 'Review 1 change' }))
+    const before = review.getByRole('deletion')
+    const after = review.getByRole('insertion')
+    expect(before.textContent?.trim()).toBeTruthy()
+    expect(before.textContent?.trim()).not.toBe(after.textContent?.trim())
+    expect(after).toHaveTextContent('Google')
+    await userEvent.click(review.getByRole('button', { name: 'Save 1 change' }))
     expect(onSave).toHaveBeenCalledWith(
-      [expect.objectContaining({ before: ['google'], after: ['google'], reset: false })],
+      [
+        expect.objectContaining({
+          item: expect.objectContaining({ key: 'access.methods' }),
+          before: ['google'],
+          after: ['google'],
+          reset: false,
+        }),
+      ],
       [],
     )
   })

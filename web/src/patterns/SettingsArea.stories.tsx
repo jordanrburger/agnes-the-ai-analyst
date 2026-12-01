@@ -85,11 +85,18 @@ export const RepairStoredValue: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    const choice = canvas.getByRole('checkbox', { name: 'Google' })
+    await expect(choice).toBeChecked()
     await userEvent.click(canvas.getByRole('button', { name: 'Keep these sign-in methods' }))
+    await expect(choice).toBeChecked()
     await userEvent.click(canvas.getByRole('button', { name: 'Review and save' }))
     const page = within(canvasElement.ownerDocument.body)
-    const review = await page.findByRole('dialog', { name: 'Review 1 change' })
-    await expect(review).toHaveTextContent('Invalid saved value → Google')
+    const review = within(await page.findByRole('dialog', { name: 'Review 1 change' }))
+    const before = review.getByRole('deletion')
+    const after = review.getByRole('insertion')
+    await expect(before.textContent?.trim()).toBeTruthy()
+    await expect(before.textContent?.trim()).not.toBe(after.textContent?.trim())
+    await expect(after).toHaveTextContent('Google')
   },
 }
 
