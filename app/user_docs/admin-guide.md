@@ -1069,6 +1069,47 @@ column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
 
+### Search model
+
+**Search model**, under **Integrations → Advanced settings → Artifact search** in
+[Instance settings](/admin/server-config), picks the model that lets search rank
+by meaning. **BGE-small** and **BGE-M3** are built into {{ brand }} and run on your
+server. **Keboola GPU** is a model service from Keboola: the text of documents and
+artifacts is sent to it.
+
+**Keboola GPU** is greyed out until whoever runs your server switches it on and
+enters the service's details. The line under it says which of the two is missing,
+or that the service is still in use after it was switched off.
+
+When you choose it and save, {{ brand }} fills in these settings for you:
+
+- **Embedding model address**, **Embedding model** and **Embedding size**
+- **Re-ranking model address**, **Re-ranking model** and **Re-ranking prompt**,
+  left empty when the service has no re-ranker
+- the two waits, **Embedding wait** and **Re-ranking wait**, when the service
+  sets them, otherwise the defaults
+
+They replace what you had there. Your built-in model stays as it was, and notes,
+company memory and session analysis keep using it, so their text stays on your
+server.
+
+The one thing left for you is the access key. This page has no field for it. A
+super admin stores it from the command line:
+`agnes admin search-key set --value-stdin`, then checks the models with
+`agnes admin search-models check`. Until the key is stored, new text matches by
+words only. A key already stored for another model service is sent to this one
+until you replace it, so remove it before you choose **Keboola GPU**.
+
+To stop using the service, choose **BGE-small** or **BGE-M3** and save. That
+empties the model and re-ranker settings that still hold what **Keboola GPU**
+filled in; an address you changed yourself stays. Switching the choice off on the
+server does not stop an instance that already chose it.
+
+If the service's setup changes on the server, the page no longer shows
+**Keboola GPU** as selected, while {{ brand }} still calls what it filled in.
+Choose **Keboola GPU** again to take the new details, or choose a built-in model
+to stop.
+
 ### Daily AI budget per person
 
 **Daily AI budget per person**, under Costs in [Instance settings](/admin/server-config),
