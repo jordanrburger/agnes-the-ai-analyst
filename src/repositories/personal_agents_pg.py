@@ -40,6 +40,37 @@ _MOVE_TASKS = (
 )
 
 
+_NAME_LIMIT = 200
+
+
+def _free_name(name: str, taken: set[str]) -> str:
+    index = 1
+    while True:
+        suffix = " (Chief of Staff)" if index == 1 else f" (Chief of Staff {index})"
+        candidate = name[: _NAME_LIMIT - len(suffix)] + suffix
+        if candidate not in taken:
+            return candidate
+        index += 1
+
+
+def _rename_clashes(conn: Connection, table: str, moved: dict[str, str]) -> None:
+    taken = {
+        str(name)
+        for (name,) in conn.execute(sa.text(f"SELECT name FROM {table} WHERE agent_id IN (:from, :into)"), moved)
+    }
+    clashes = conn.execute(
+        sa.text(
+            f"SELECT t.id, t.name FROM {table} AS t WHERE t.agent_id = :from AND EXISTS ("
+            f"SELECT 1 FROM {table} o WHERE o.agent_id = :into AND o.name = t.name) ORDER BY t.name, t.id"
+        ),
+        moved,
+    ).all()
+    for row_id, name in clashes:
+        renamed = _free_name(str(name), taken)
+        taken.add(renamed)
+        conn.execute(sa.text(f"UPDATE {table} SET name = :name WHERE id = :id"), {"name": renamed, "id": row_id})
+
+
 def _move_in_flight(conn: Connection, moved: dict[str, str]) -> dict[str, int]:
     return {
         "conversations": conn.execute(
@@ -164,14 +195,7 @@ class PersonalAgentsPgRepository:
             + counts["home_conversation"]
         )
         for table in _UNIQUE_NAME_TABLES:
-            conn.execute(
-                sa.text(
-                    f"UPDATE {table} AS t SET name = left(t.name || ' (Chief of Staff)', 200) "
-                    f"WHERE t.agent_id = :from AND EXISTS (SELECT 1 FROM {table} o "
-                    "WHERE o.agent_id = :into AND o.name = t.name)"
-                ),
-                moved,
-            )
+            _rename_clashes(conn, table, moved)
             counts[table] = conn.execute(
                 sa.text(f"UPDATE {table} SET agent_id = :into WHERE agent_id = :from"), moved
             ).rowcount

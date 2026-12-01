@@ -83,6 +83,10 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     )
 
     default_id = agents_repo().get_or_create_default("owner1")["id"]
+    for schedule_id, name in (("s-own", "Morning brief"), ("s-own-2", "Morning brief (Chief of Staff)")):
+        agent_schedules_repo().create(
+            id=schedule_id, agent_id=default_id, name=name, schedule="daily 07:00", prompt="Mine."
+        )
     with get_engine().begin() as conn:
         for statement in (
             "INSERT INTO chat_channels (id, name, agent_id, created_by_user_id) "
@@ -123,7 +127,8 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     assert moved_home.pinned_at is not None
     moved_plain = chat_session_repo().get_session(plain.id)
     assert (moved_plain.agent_id, moved_plain.agent_thread) == (default["id"], None)
-    assert agent_schedules_repo().get_by_name(default["id"], "Morning brief") is not None
+    assert agent_schedules_repo().get_by_name(default["id"], "Morning brief")["id"] == "s-own"
+    assert agent_schedules_repo().get_by_name(default["id"], "Morning brief (Chief of Staff 2)")["id"] == "s-brief"
     notebook = memory_notes_repo().list(reader=MemoryReader.notebook_of_user("owner1"))
     active = sorted(n["content"] for n in notebook if n["status"] == "active")
     assert active == ["Dana runs the finance team.", "Q4 plan is due on Friday."]
