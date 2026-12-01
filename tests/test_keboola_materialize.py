@@ -343,10 +343,6 @@ def test_materialize_query_csv_handles_embedded_quotes_and_commas(tmp_path, head
 
 
 def test_materialize_query_csv_fits_a_small_memory_cap(tmp_path, monkeypatch):
-    """Regression: ``read_csv(max_line_size=64MB)`` without an explicit buffer
-    made DuckDB allocate a 1 GiB block for any file, so a table near the 2 GiB
-    consolidation cap failed with ``OutOfMemoryException`` on a real instance.
-    A 600 MB cap fails on the old call even for a two-row CSV."""
     monkeypatch.setattr(kbe, "_CONSOLIDATION_MEMORY_LIMIT", "600MB")
 
     def fake_export(table_id, dest, *, export_filter=None, export_timeout=None):
