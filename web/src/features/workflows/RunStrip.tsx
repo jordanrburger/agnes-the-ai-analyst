@@ -130,15 +130,23 @@ export function WaitingLine({
   runs,
   runIds,
   href,
+  more = false,
 }: {
   count: number
   runs?: readonly WorkflowRun[]
   runIds: readonly string[]
   href: string
+  more?: boolean
 }) {
   const now = useNow()
   const first = runIds.length === 1 ? runs?.find((run) => run.id === runIds[0]) : undefined
-  const where = first ? runName(first, now) : runIds.length > 1 ? `${runIds.length} runs` : null
+  const where = more
+    ? pluralize(runIds.length, 'more run', 'more runs')
+    : first
+      ? runName(first, now)
+      : runIds.length > 1
+        ? `${runIds.length} runs`
+        : null
   const detail = [
     where,
     count > 1 ? pluralize(count, 'approval or task', 'approvals or tasks') : null,

@@ -7,6 +7,10 @@ export function rememberRun(workflowId: string, runId: string): void {
   remembered.set(workflowId, runId)
 }
 
+export function forgetRun(workflowId: string, runId: string): void {
+  if (remembered.get(workflowId) === runId) remembered.delete(workflowId)
+}
+
 export function rememberedRun(workflowId: string): string | undefined {
   return remembered.get(workflowId)
 }

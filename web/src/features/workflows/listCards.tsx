@@ -6,7 +6,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { PREVIEW_RATIO } from '../artifacts-filters/ArtifactPreview'
 import type { ArtifactRowData } from '../artifacts-filters/types'
 import { LastRun, NextRun, STARTS_WORDS, workflowTitle } from './columns'
-import { workflowPage } from './paths'
+import { workflowPage, workflowRunsHref } from './paths'
 import { WorkflowDiagramPreview } from './WorkflowDiagramPreview'
 import { canResume, humanize, scheduleText, workflowState } from './present'
 import type { Viewer, WorkflowListItem } from './types'
@@ -126,7 +126,7 @@ export function workflowMenu(row: WorkflowListItem, actions: RowActions): Overfl
     ...(actions.onQuickLook
       ? [{ label: 'Quick look', onSelect: () => actions.onQuickLook?.(row) }]
       : []),
-    { label: 'Open runs', href: `${page}?tab=runs` },
+    { label: 'Open runs', href: workflowRunsHref(row.artifact_id, row.instance) },
     { label: 'Open versions', href: `${page}?tab=definition` },
     { label: 'Open settings', href: `${page}?tab=settings` },
     ...(actions.onAddToSpace

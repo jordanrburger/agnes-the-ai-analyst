@@ -10,6 +10,7 @@ import { RUNS_POLL_MS } from './useRuns'
 export interface Waiting {
   count: number
   runIds: string[]
+  perRun: Record<string, number>
   settled: boolean
 }
 
@@ -53,8 +54,11 @@ export function useWaiting(
     const runIds = items
       .map((item) => item.run_id)
       .filter((runId): runId is string => typeof runId === 'string' && runId !== '')
+    const perRun: Record<string, number> = {}
+    for (const runId of runIds) perRun[runId] = (perRun[runId] ?? 0) + 1
     return {
       count: items.length,
+      perRun,
       runIds: [...new Set(runIds)],
       settled: !enabled || (!approvals.isPending && !tasks.isPending),
     }

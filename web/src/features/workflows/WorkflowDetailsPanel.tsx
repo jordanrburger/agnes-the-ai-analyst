@@ -9,7 +9,7 @@ import { workflowsApi } from './api'
 import { LastRun, NextRun, ownerOf, workflowTitle } from './columns'
 import { ALL_OF, RUNS_KEY } from './keys'
 import { rowAbilities, startsText, stepLabel, workflowMenu, type RowActions } from './listCards'
-import { workflowPage, workflowRunHref } from './paths'
+import { workflowPage, workflowRunHref, workflowRunsHref } from './paths'
 import { workflowState } from './present'
 import { runMark } from './runs'
 import type { Viewer, WorkflowListItem, WorkflowRun } from './types'
@@ -268,7 +268,7 @@ function PanelBody({
               )
             })}
           </ul>
-          <AppLink className="tw:text-sm" href={`${page}?tab=runs`}>
+          <AppLink className="tw:text-sm" href={workflowRunsHref(row.artifact_id, row.instance)}>
             All runs
           </AppLink>
         </Section>

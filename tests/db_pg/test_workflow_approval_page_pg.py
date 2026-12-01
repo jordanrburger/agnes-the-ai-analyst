@@ -108,9 +108,11 @@ def test_an_owner_routed_detail_reaches_the_owner_and_an_active_deputy_but_not_a
     artifact_id = running["artifact_id"]
     _deputy(artifact_id, OTHER, datetime.now(UTC) + timedelta(days=1))
 
+    run_link = f"/workflows/{artifact_id}?tab=runs&run={running['id']}"
     owner = _get(monkeypatch, OWNER, row["id"])
-    assert owner.status_code == 200 and owner.json()["workflow_url"] == f"/workflows/{artifact_id}?tab=approvals"
-    assert _get(monkeypatch, OTHER, row["id"]).status_code == 200
+    assert owner.status_code == 200 and owner.json()["workflow_url"] == run_link
+    deputy = _get(monkeypatch, OTHER, row["id"])
+    assert deputy.status_code == 200 and deputy.json()["workflow_url"] == run_link
     assert _get(monkeypatch, THIRD, row["id"]).status_code == 404
 
     with pg_engine.begin() as conn:

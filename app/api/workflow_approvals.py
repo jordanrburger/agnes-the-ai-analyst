@@ -192,23 +192,28 @@ def list_my_approvals(
     return {"data": _with_destination_titles(approvals.list_pending(require_person(user), limit, artifact_id), user)}
 
 
-def _workflow_url(artifact_id: str | None, user: Any) -> str | None:
+def _workflow_url(artifact_id: str | None, run_id: str | None, user: Any) -> str | None:
     if not artifact_id:
         return None
+    from urllib.parse import quote
+
     from app.artifacts.access import at_least, effective_level
     from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
 
     artifact = artifacts_repo().get(artifact_id)
     if artifact is None or workflows_repo().get(artifact_id) is None:
         return None
-    url = f"/workflows/{artifact_id}?tab=approvals"
+    page = f"/workflows/{quote(artifact_id, safe='')}"
+    run_link = f"{page}?tab=runs&run={quote(run_id, safe='')}" if run_id else f"{page}?tab=runs"
     level = effective_level(user, artifact)
-    if level is not None and at_least(level, "read"):
-        return url
+    if level is not None and at_least(level, "manage"):
+        return run_link
     if artifact.get("status") != "trashed" and workflow_authority_repo().is_active_deputy(
         artifact_id, require_person(user), datetime.now(UTC)
     ):
-        return url
+        return run_link
+    if level is not None and at_least(level, "read"):
+        return page
     return None
 
 
@@ -220,7 +225,7 @@ def show_approval(approval_id: str, user: Any = Depends(get_current_user)) -> di
     except NotEligible as exc:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such approval"}) from exc
     [titled] = _with_destination_titles([detail], user)
-    return {**titled, "workflow_url": _workflow_url(detail.get("artifact_id"), user)}
+    return {**titled, "workflow_url": _workflow_url(detail.get("artifact_id"), detail.get("run_id"), user)}
 
 
 @router.post("/api/workflow-approvals/{approval_id}/decision", response_model=DecisionOut)

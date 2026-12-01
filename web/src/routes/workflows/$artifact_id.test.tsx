@@ -1307,7 +1307,7 @@ describe('Workflow detail', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/admin/service-workflows/${WF_ID}`),
     )
-    expect(router.state.location.searchStr).toBe('?tab=runs')
+    expect(router.state.location.search).toMatchObject({ tab: 'runs' })
     expect(await screen.findByRole('link', { name: /Service workflows/ })).toHaveAttribute(
       'href',
       '/admin/service-workflows',

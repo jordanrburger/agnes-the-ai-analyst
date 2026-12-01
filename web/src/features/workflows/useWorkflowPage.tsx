@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { toast } from '../../patterns/toast'
 import { workflowError } from './errors'
 import { STOP_RUN_BODY } from './RunDetail'
-import { openRun, rememberRun, runToShow } from './runPick'
+import { forgetRun, openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
 import { WaitingLine } from './RunStrip'
 import {
@@ -149,9 +149,14 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     shownRun.data.run.artifact_id === id
       ? shownRun.data
       : undefined
+  const loadedRunId = shownDetail?.run.id
   useEffect(() => {
-    if (shownRunId) rememberRun(id, shownRunId)
-  }, [id, shownRunId])
+    if (loadedRunId) rememberRun(id, loadedRunId)
+  }, [id, loadedRunId])
+  const failedRunId = shownRunId !== null && shownRun.isError ? shownRunId : null
+  useEffect(() => {
+    if (failedRunId) forgetRun(id, failedRunId)
+  }, [id, failedRunId])
   const goSearch = useCallback(
     (update: (next: URLSearchParams) => void, replace = false) => {
       const { pathname: path, searchStr: current } = router.state.location
@@ -162,6 +167,10 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     },
     [router],
   )
+  const pickedRunId = onRunsTab && runParam === null ? shownRunId : null
+  useEffect(() => {
+    if (pickedRunId) goSearch((next) => next.set('run', pickedRunId), true)
+  }, [pickedRunId, goSearch])
   const arrival = useRef(searchStr)
   const [arrived, setArrived] = useState(false)
   const runsSettled = runsPage.isSuccess || runsPage.isError || show?.can_manage !== true
@@ -319,30 +328,45 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     rest.set('tab', 'definition')
     void router.navigate({ href: `${pathname}?${rest.toString()}`, replace: true })
   }, [readinessTabRedirect, router])
+  const shownWaitingRun =
+    shownRunId !== null && waiting.runIds.includes(shownRunId) ? shownRunId : null
+  const lineRunIds =
+    shownWaitingRun === null
+      ? waiting.runIds
+      : waiting.runIds.filter((runId) => runId !== shownWaitingRun)
+  const lineCount =
+    shownWaitingRun === null
+      ? waiting.count
+      : waiting.count - (waiting.perRun[shownWaitingRun] ?? 0)
   const waitingLine =
-    waiting.count > 0 &&
-    !deputyView &&
-    !(shownRunId !== null && waiting.runIds.includes(shownRunId)) ? (
+    lineCount > 0 && !deputyView && (shownWaitingRun === null || lineRunIds.length > 0) ? (
       <WaitingLine
-        count={waiting.count}
+        count={lineCount}
         runs={runs}
-        runIds={waiting.runIds}
+        runIds={lineRunIds}
+        more={shownWaitingRun !== null}
         href={
-          show?.can_manage && waiting.runIds[0]
-            ? workflowRunHref(id, waiting.runIds[0], show.instance)
+          show?.can_manage && lineRunIds[0]
+            ? workflowRunHref(id, lineRunIds[0], show.instance)
             : '/inbox'
         }
       />
     ) : null
   const approvalsTab = tabParam === 'approvals' && show !== undefined && !deputyView
   const firstWaiting = waiting.runIds[0]
+  const opensRuns = show?.can_manage === true
   useEffect(() => {
     if (!approvalsTab || !waiting.settled) return
     goSearch((next) => {
+      if (!opensRuns) {
+        next.set('tab', 'diagram')
+        next.delete('run')
+        return
+      }
       next.set('tab', 'runs')
       if (firstWaiting) next.set('run', firstWaiting)
     }, true)
-  }, [approvalsTab, waiting.settled, firstWaiting, goSearch])
+  }, [approvalsTab, waiting.settled, firstWaiting, opensRuns, goSearch])
 
   useEffect(() => {
     if (show)
@@ -476,16 +500,22 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
           runNowButton
         ) : undefined,
         menu: [
-          ...(stoppable && controls.canActivate && runNowAvailable && !startsFromForm
+          ...(stoppable && controls.canActivate && runNowAvailable
             ? [
-                {
-                  label: 'Run now',
-                  disabled: runNow.busy || startForm.checking || startProblem !== null,
-                  disabledReason:
-                    startProblem ??
-                    (startForm.checking ? 'Checking how this workflow starts…' : undefined),
-                  onSelect: runNow.start,
-                },
+                startsFromForm
+                  ? {
+                      label: 'Start…',
+                      onSelect: () =>
+                        void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form` }),
+                    }
+                  : {
+                      label: 'Run now',
+                      disabled: runNow.busy || startForm.checking || startProblem !== null,
+                      disabledReason:
+                        startProblem ??
+                        (startForm.checking ? 'Checking how this workflow starts…' : undefined),
+                      onSelect: runNow.start,
+                    },
               ]
             : []),
           ...(replayable
@@ -740,6 +770,23 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                             content: (
                               <>
                                 {waitingLine}
+                                {shownRunId !== null && shownRun.isError && (
+                                  <div>
+                                    <Button
+                                      type="button"
+                                      variant="invisible"
+                                      size="small"
+                                      onClick={() =>
+                                        void router.navigate({
+                                          href: workflowRunsHref(id, show.instance),
+                                        })
+                                      }
+                                    >
+                                      <ArrowLeftIcon size={14} aria-hidden />
+                                      All runs
+                                    </Button>
+                                  </div>
+                                )}
                                 {shownRunId !== null ? (
                                   <DiagramTab
                                     key={`run:${shownRunId}`}
