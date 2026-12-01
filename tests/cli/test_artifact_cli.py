@@ -380,58 +380,6 @@ def test_update_refusal_lists_each_finding_and_json_keeps_the_detail(runner, ser
     }
 
 
-def test_update_with_only_queries_resends_the_whole_base_page_and_keeps_its_fields(runner, server, tmp_path):
-    queries = tmp_path / "queries.json"
-    queries.write_text(json.dumps({"queries": [{"name": "q", "sql": "SELECT 1"}]}))
-    page = "<h1>Draft</h1>" + "x" * 5_000_000
-    pages = {"source": ("source_markdown", "# Draft"), "html": ("source_html", page)}
-
-    def content(request: httpx.Request) -> httpx.Response:
-        params = request.url.params
-        assert params["version"] == "4"
-        kind, text = pages[params["representation"]]
-        offset, limit = int(params["offset"]), int(params["limit"])
-        chunk = text[offset : offset + limit]
-        truncated = offset + limit < len(text)
-        return httpx.Response(
-            200,
-            json={
-                "version": 4,
-                "representation": kind,
-                "sha256": _sha(text),
-                "total_chars": len(text),
-                "offset": offset,
-                "truncated": truncated,
-                "next_offset": offset + len(chunk) if truncated else None,
-                "content": chunk,
-            },
-        )
-
-    version = {
-        "number": 4,
-        "source_type": "html",
-        "title": "Approved plan",
-        "summary": "The plan as approved.",
-        "keywords": ["plan"],
-    }
-    server.routes[("GET", "/api/artifacts/p1/versions/4")] = httpx.Response(200, json=version)
-    server.routes[("GET", "/api/artifacts/p1")] = httpx.Response(200, json={"id": "p1", "title": "Approved plan"})
-    server.routes[("GET", "/api/artifacts/p1/content")] = content
-    server.routes[("POST", "/api/artifacts/p1/versions")] = httpx.Response(201, json={"number": 5, "state": "live"})
-    result = runner.invoke(app, ["artifact", "update", "p1", "--base-version", "4", "--queries", str(queries)])
-    assert result.exit_code == 0, result.output
-    posted = server.posted[-1]
-    assert posted["html"] == page
-    assert posted["markdown_source"] == "# Draft"
-    assert posted["base_version"] == 4 and posted["require_head"] is True
-    assert posted["queries"]["queries"][0]["name"] == "q"
-    assert (posted["title"], posted["summary"], posted["keywords"]) == (
-        "Approved plan",
-        "The plan as approved.",
-        ["plan"],
-    )
-
-
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",

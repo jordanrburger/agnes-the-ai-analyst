@@ -2818,7 +2818,6 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish from an older version on purpose
-agnes artifact update <id> --base-version 3 --queries queries.json   # change only the queries; the page of v3 is sent again
 agnes artifact head <id> latest     # readers follow the newest version again after a pin
 agnes artifact list --status draft
 agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers

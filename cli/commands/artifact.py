@@ -256,66 +256,6 @@ def _content_body(
     return body
 
 
-_COMPOSED_PAGE_MARKER = '<meta name="generator" content="agnes-composed/'
-
-
-def _base_text(artifact_id: str, base_version: int, representation: str, *, as_json: bool) -> tuple[str, str]:
-    first, text, _pages = _fetch_all_text(
-        artifact_id,
-        version=base_version,
-        representation=representation,
-        start=0,
-        page_size=_READ_LIMIT_MAX,
-        max_chars=None,
-        as_json=as_json,
-    )
-    return str(first.get("representation") or ""), text
-
-
-def _base_page_body(artifact_id: str, base_version: int, *, as_json: bool) -> tuple[dict, dict]:
-    resp = api_get(f"{_BASE}/{artifact_id}/versions/{base_version}")
-    if resp.status_code != 200:
-        _fail(resp, ref=artifact_id, as_json=as_json)
-    row = resp.json()
-    source_type = row.get("source_type")
-    if source_type not in ("html", "markdown"):
-        _read_all_refuse(
-            "page_required",
-            f"v{base_version} is not an HTML or Markdown page; send its page with --html, --markdown or --parts",
-            exit_code=2,
-            as_json=as_json,
-        )
-    kind, text = _base_text(artifact_id, base_version, "source", as_json=as_json)
-    if source_type == "markdown":
-        return {"markdown": text}, row
-    body: dict[str, Any] = {}
-    if kind == "source_markdown":
-        body["markdown_source"] = text
-        _kind, text = _base_text(artifact_id, base_version, "html", as_json=as_json)
-    if _COMPOSED_PAGE_MARKER in text:
-        _read_all_refuse(
-            "page_required",
-            f"v{base_version} was published from parts; send them again with --parts",
-            exit_code=2,
-            as_json=as_json,
-        )
-    return {"html": text, **body}, row
-
-
-def _carry_base_fields(body: dict, row: dict, artifact_id: str, *, as_json: bool) -> None:
-    base_title = row.get("title")
-    if "title" not in body and base_title:
-        resp = api_get(f"{_BASE}/{artifact_id}")
-        if resp.status_code != 200:
-            _fail(resp, ref=artifact_id, as_json=as_json)
-        if resp.json().get("title") == base_title:
-            body["title"] = base_title
-    if "summary" not in body and row.get("summary"):
-        body["summary"] = row["summary"]
-    if "keywords" not in body:
-        body["keywords"] = list(row.get("keywords") or [])
-
-
 def _print_notices(row: dict) -> None:
     for notice in row.get("notices") or []:
         typer.echo(f"note: {notice.get('message')}", err=True)
@@ -663,11 +603,14 @@ def _submit_version(
     as_json: bool,
     parts: Path | None = None,
 ) -> None:
-    base_row: dict | None = None
-    if html is None and markdown is None and markdown_source is None and parts is None and (queries or actions):
-        body, base_row = _base_page_body(artifact_id, base_version, as_json=as_json)
-    else:
-        body = _content_body(html, markdown, markdown_source, parts)
+    if html is None and markdown is None and parts is None:
+        typer.echo(
+            "update needs the page: pass --html FILE or --markdown FILE (or --parts FILE) "
+            "together with --queries, --actions or any other change.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    body = _content_body(html, markdown, markdown_source, parts)
     body["base_version"] = base_version
     body["require_head"] = bool(require_head)
     if title is not None:
@@ -702,8 +645,6 @@ def _submit_version(
     if a is not None:
         body["actions"] = a
     _add_summary(body, summary, summary_file, keywords)
-    if base_row is not None:
-        _carry_base_fields(body, base_row, artifact_id, as_json=as_json)
     properties = read_properties_file(properties_file)
     if properties is not None:
         body["properties"] = properties
@@ -805,7 +746,6 @@ def update(
     """Publish a new version of an artifact (Editors only).
 
     Publish a new version — Editors only. Anyone else: `agnes artifact comment --file`.
-    With only --queries or --actions, the page of --base-version is sent again unchanged.
     """
     _submit_version(
         artifact_id,
@@ -1899,11 +1839,8 @@ _READ_ALL_MAX_CHARS = 5_000_000
 _READ_ALL_IDENTITY = ("version", "representation", "sha256", "total_chars")
 
 
-def _read_all_refuse(code: str, message: str, *, exit_code: int = 1, as_json: bool = False) -> NoReturn:
-    if as_json:
-        typer.echo(json.dumps({"error": code, "message": message}, indent=2))
-    else:
-        typer.echo(f"Error: {code}: {message}", err=True)
+def _read_all_refuse(code: str, message: str, *, exit_code: int = 1) -> NoReturn:
+    typer.echo(f"Error: {code}: {message}", err=True)
     raise typer.Exit(exit_code)
 
 
@@ -1914,103 +1851,6 @@ def _note_html_available(body: dict, artifact_id: str) -> None:
             f"Read the page with: agnes artifact read {artifact_id} --html --version {body.get('version')} --all --raw",
             err=True,
         )
-
-
-def _fetch_all_text(
-    artifact_id: str,
-    *,
-    version: int | None,
-    representation: str,
-    start: int,
-    page_size: int,
-    max_chars: int | None,
-    as_json: bool = False,
-) -> tuple[dict, str, int]:
-    import hashlib
-
-    def refuse(code: str, message: str, *, exit_code: int = 1) -> NoReturn:
-        _read_all_refuse(code, message, exit_code=exit_code, as_json=as_json)
-
-    pinned = version
-    first: dict = {}
-    pages: list[str] = []
-    received = 0
-    expected = start
-    while True:
-        params: dict = {"representation": representation, "offset": expected, "limit": page_size}
-        if pinned is not None:
-            params["version"] = pinned
-        resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
-        if resp.status_code != 200:
-            _fail(resp, ref=artifact_id, as_json=as_json)
-        body = resp.json()
-        content = body.get("content") or ""
-        if body.get("offset", expected) != expected:
-            refuse(
-                "offset_mismatch",
-                f"asked for the page at offset {expected}, the server returned offset {body.get('offset')}",
-            )
-        if not pages:
-            first = body
-            if pinned is None and isinstance(body.get("version"), int):
-                pinned = body["version"]
-            total = body.get("total_chars")
-            if max_chars is not None and isinstance(total, int) and total - start > max_chars:
-                refuse(
-                    "too_large",
-                    f"the text has {total} characters, {total - start} of them from offset {start}, "
-                    f"over --max-chars {max_chars}; raise --max-chars or start later with --offset",
-                    exit_code=2,
-                )
-        else:
-            changed = [key for key in _READ_ALL_IDENTITY if body.get(key) != first.get(key)]
-            if changed:
-                refuse(
-                    "content_changed",
-                    f"the text changed while it was being read ({', '.join(changed)} differ between pages); "
-                    "run the command again",
-                )
-        pages.append(content)
-        received += len(content)
-        if max_chars is not None and received > max_chars:
-            refuse(
-                "too_large",
-                f"more than --max-chars {max_chars} characters arrived; raise --max-chars or start later with --offset",
-                exit_code=2,
-            )
-        if not body.get("truncated"):
-            break
-        next_offset = body.get("next_offset")
-        if next_offset is None:
-            next_offset = expected + len(content)
-        if not content or not isinstance(next_offset, int) or next_offset <= expected:
-            refuse(
-                "no_progress",
-                f"the page at offset {expected} did not move the read forward (next offset {next_offset})",
-            )
-        if next_offset != expected + len(content):
-            refuse(
-                "cursor_mismatch",
-                f"the page at offset {expected} holds {len(content)} characters "
-                f"but the server says the next page starts at {next_offset}",
-            )
-        expected = next_offset
-    joined = "".join(pages)
-    total = first.get("total_chars")
-    if isinstance(total, int) and len(joined) != max(0, total - start):
-        refuse(
-            "incomplete",
-            f"received {len(joined)} characters from offset {start}, the text has {max(0, total - start)}",
-        )
-    expected_hash = first.get("sha256")
-    if (
-        start == 0
-        and isinstance(expected_hash, str)
-        and expected_hash
-        and hashlib.sha256(joined.encode("utf-8")).hexdigest() != expected_hash
-    ):
-        refuse("hash_mismatch", "the joined text does not match the checksum the server reported")
-    return first, joined, len(pages)
 
 
 def _read_all_pages(
@@ -2024,16 +1864,89 @@ def _read_all_pages(
     raw: bool,
     as_json: bool,
 ) -> None:
+    import hashlib
+
     from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
-    first, joined, pages = _fetch_all_text(
-        artifact_id,
-        version=version,
-        representation=representation,
-        start=start,
-        page_size=page_size,
-        max_chars=max_chars,
-    )
+    pinned = version
+    first: dict = {}
+    pages: list[str] = []
+    received = 0
+    expected = start
+    while True:
+        params: dict = {"representation": representation, "offset": expected, "limit": page_size}
+        if pinned is not None:
+            params["version"] = pinned
+        resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        body = resp.json()
+        content = body.get("content") or ""
+        if body.get("offset", expected) != expected:
+            _read_all_refuse(
+                "offset_mismatch",
+                f"asked for the page at offset {expected}, the server returned offset {body.get('offset')}",
+            )
+        if not pages:
+            first = body
+            if pinned is None and isinstance(body.get("version"), int):
+                pinned = body["version"]
+            total = body.get("total_chars")
+            if isinstance(total, int) and total - start > max_chars:
+                _read_all_refuse(
+                    "too_large",
+                    f"the text has {total} characters, {total - start} of them from offset {start}, "
+                    f"over --max-chars {max_chars}; raise --max-chars or start later with --offset",
+                    exit_code=2,
+                )
+        else:
+            changed = [key for key in _READ_ALL_IDENTITY if body.get(key) != first.get(key)]
+            if changed:
+                _read_all_refuse(
+                    "content_changed",
+                    f"the text changed while it was being read ({', '.join(changed)} differ between pages); "
+                    "run the command again",
+                )
+        pages.append(content)
+        received += len(content)
+        if received > max_chars:
+            _read_all_refuse(
+                "too_large",
+                f"more than --max-chars {max_chars} characters arrived; raise --max-chars or start later with --offset",
+                exit_code=2,
+            )
+        if not body.get("truncated"):
+            break
+        next_offset = body.get("next_offset")
+        if next_offset is None:
+            next_offset = expected + len(content)
+        if not content or not isinstance(next_offset, int) or next_offset <= expected:
+            _read_all_refuse(
+                "no_progress",
+                f"the page at offset {expected} did not move the read forward (next offset {next_offset})",
+            )
+        if next_offset != expected + len(content):
+            _read_all_refuse(
+                "cursor_mismatch",
+                f"the page at offset {expected} holds {len(content)} characters "
+                f"but the server says the next page starts at {next_offset}",
+            )
+        expected = next_offset
+    joined = "".join(pages)
+    total = first.get("total_chars")
+    if isinstance(total, int) and len(joined) != max(0, total - start):
+        _read_all_refuse(
+            "incomplete",
+            f"received {len(joined)} characters from offset {start}, the text has {max(0, total - start)}",
+        )
+    expected_hash = first.get("sha256")
+    if (
+        start == 0
+        and isinstance(expected_hash, str)
+        and expected_hash
+        and hashlib.sha256(joined.encode("utf-8")).hexdigest() != expected_hash
+    ):
+        _read_all_refuse("hash_mismatch", "the joined text does not match the checksum the server reported")
     _note_html_available(first, artifact_id)
     if as_json:
         payload = {
@@ -2044,7 +1957,7 @@ def _read_all_pages(
             "next_offset": None,
             "untrusted": True,
             "notice": UNTRUSTED_CONTENT_NOTICE,
-            "pages": pages,
+            "pages": len(pages),
         }
         typer.echo(json.dumps(payload, indent=2, default=str))
         return
