@@ -106,9 +106,7 @@ def summary_sentence(live: dict[str, Any]) -> str | None:
     if live.get("reason") == RUNNER_WITHOUT_LIVE_DATA:
         return "live data was not checked: the render runner is older than this server"
     if live.get("reason") == "credential_not_bindable":
-        return (
-            "live data was not checked: renders follow live data only for a sign-in session or a personal access token"
-        )
+        return "live data was not checked: a render asked for with a Storage API token cannot follow its revocation"
     if state == "unobservable":
         return "live data could not be observed on this page"
     if state == "unstable":

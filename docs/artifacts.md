@@ -1254,12 +1254,14 @@ click-to-filter source carries `data-agnes-filter-off="sign_in"` or
 its own: read-only, bound to the running render job (`bnd.sb = "render"`), and
 alive only while that job runs, its caller can still read the artifact and the
 credential that asked for the render is still live. The job records that
-credential when it is queued (the session or PAT behind the request, with its
-lineage) and every data call checks it again, so signing out, revoking the PAT
-or revoking an ancestor ends the render's data on the next call. A request made
-with a credential that cannot be followed this way (an MCP connector token, a
-Storage API token) gets no data token; its render reports live data as
-`refused` with `reason: credential_not_bindable`. The data routes answer the
+credential when it is queued and every data call checks it again against the
+credential's own record: a browser session (signing out ends it), a PAT with
+its lineage (revoking it or an ancestor ends it), a chat-session token (its
+expiry, signing out, and the chat session itself: an archived or deleted chat
+ends it, for an agent's render too) and an MCP connector token (its OAuth
+access-token record: revoked or expired ends it). A Storage API token has no
+local revocation record, so a render it asks for gets no data token and
+reports live data as `refused` with `reason: credential_not_bindable`. The data routes answer the
 token with exactly the caller's authority: a person reads as themselves,
 narrowed to the credential surface recorded when the render was asked for (a
 `stack` PAT stays `stack`) and, when the request came from a conversation, to

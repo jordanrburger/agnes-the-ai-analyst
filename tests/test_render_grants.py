@@ -275,3 +275,12 @@ def test_a_preview_grant_opens_one_version_once_and_never_viewer_data(world, mon
         assert not grants.preview_binding_holds(grants.preview_binding(granted), artifact)
     else:
         assert granted == "sign_in"
+
+
+def test_item1_a_storage_api_token_has_no_revocation_record_to_bind_a_render_to(monkeypatch):
+    from starlette.requests import Request
+
+    monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: False)
+    request = Request({"type": "http", "headers": [(b"x-storageapi-token", b"kbc-token")], "method": "POST"})
+
+    assert grants.request_credential(request) is None

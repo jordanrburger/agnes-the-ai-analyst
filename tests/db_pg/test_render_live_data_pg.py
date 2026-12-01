@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,7 +67,7 @@ def _render_page(
         "version_number": int(version or artifact["head_version"]),
         "version_sha256": None,
         "principal": render_principal.snapshot(principal) if principal is not None else None,
-        "config": config if principal is None else {},
+        "config": config if principal is None else ({"origin": origin} if origin else {}),
     }
     render_jobs.jobs[job["id"]] = job
     token = grants.mint(job, share_id=str(artifact["share_id"]), host=HOST, ttl_s=60)
@@ -227,7 +228,7 @@ def test_item1_revoking_the_pat_that_asked_for_the_render_ends_its_data(client, 
     assert "rows" not in revoked.json()
 
 
-def test_item1_a_render_whose_caller_credential_cannot_be_followed_gets_no_data_token(client, stack, render_jobs):
+def test_item1_a_storage_api_token_render_cannot_be_followed_and_gets_no_data_token(client, stack, render_jobs):
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
 
     _job, page = _render_page(client, stack, render_jobs, origin={})
@@ -283,3 +284,88 @@ def test_item4_a_render_may_run_a_shared_filtered_read_but_not_a_refresh(client,
 
     assert filtered.json()["error"] == "filter_reached"
     assert refresh.status_code == 403
+
+
+class _ChatSessions:
+    def __init__(self) -> None:
+        self.sessions: dict[str, SimpleNamespace] = {}
+
+    def get_session(self, chat_id: str):
+        return self.sessions.get(chat_id)
+
+
+def _chat_origin(session_id: str = "chat-render-1") -> dict:
+    now = int(time.time())
+    return {"k": "chat", "sid": session_id, "iat": now - 5, "exp": now + 3600}
+
+
+@pytest.fixture
+def chat_sessions(monkeypatch):
+    sessions = _ChatSessions()
+    sessions.sessions["chat-render-1"] = SimpleNamespace(archived=False, user_email="R@example.com")
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: sessions)
+    return sessions
+
+
+@pytest.mark.parametrize("end", ["archived", "deleted", "token_expired"])
+def test_item1_a_chat_session_render_reads_while_the_session_lives_and_stops_when_it_ends(
+    client, stack, render_jobs, chat_sessions, end
+):
+    share = stack["artifact"]["share_id"]
+    stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    job, page = _render_page(client, stack, render_jobs, origin=_chat_origin())
+    auth = _token(page)
+    assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
+
+    if end == "archived":
+        chat_sessions.sessions["chat-render-1"].archived = True
+    elif end == "deleted":
+        chat_sessions.sessions.clear()
+    else:
+        job["config"]["origin"]["exp"] = int(time.time()) - 1
+
+    ended = client.get(f"/p/{share}/data/revenue", headers=auth)
+    assert ended.status_code in (403, 404)
+    assert "rows" not in ended.json()
+
+
+def test_item1_an_agent_render_from_a_chat_stops_when_the_chat_ends(
+    client, stack, render_jobs, chat_sessions, monkeypatch
+):
+    share = stack["artifact"]["share_id"]
+    artifact_id = stack["artifact"]["id"]
+    stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    monkeypatch.setattr(
+        "app.render.principal._current_intersection", lambda original: {"artifact": frozenset({artifact_id})}
+    )
+    _job, page = _render_page(client, stack, render_jobs, principal=_agent(artifact_id), origin=_chat_origin())
+    auth = _token(page)
+    assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
+
+    chat_sessions.sessions["chat-render-1"].archived = True
+
+    ended = client.get(f"/p/{share}/data/revenue", headers=auth)
+    assert ended.status_code in (403, 404)
+    assert "rows" not in ended.json()
+
+
+def test_item1_an_mcp_connector_render_reads_while_its_oauth_token_lives(client, stack, render_jobs, monkeypatch):
+    from app.auth.pat_resolver import OAUTH_TOKEN_HASH_CLAIM
+
+    share = stack["artifact"]["share_id"]
+    stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    live = {"token": True}
+    digest = "a" * 64
+    monkeypatch.setattr(
+        "app.auth.mcp_oauth.access_token_hash_is_live",
+        lambda token_hash, check_expiry=True: live["token"] and token_hash == digest,
+    )
+    _job, page = _render_page(client, stack, render_jobs, origin={"k": "mcp", OAUTH_TOKEN_HASH_CLAIM: digest})
+    auth = _token(page)
+    assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
+
+    live["token"] = False
+
+    revoked = client.get(f"/p/{share}/data/revenue", headers=auth)
+    assert revoked.status_code in (403, 404)
+    assert "rows" not in revoked.json()

@@ -106,7 +106,7 @@ def submit(
     wait = DEFAULT_WAIT_MS if wait_ms is None else int(wait_ms)
     if not 0 <= wait <= MAX_WAIT_MS:
         raise RenderRefused(422, "invalid_wait", f"wait_ms between 0 and {MAX_WAIT_MS}")
-    caller: dict[str, Any] = {}
+    caller: dict[str, Any] = {"origin": origin} if isinstance(origin, dict) else {}
     if isinstance(user, dict):
         caller = {"surface": _credential_surface(user), "origin": origin if isinstance(origin, dict) else None}
         if user.get(READER_SESSION_KEY):

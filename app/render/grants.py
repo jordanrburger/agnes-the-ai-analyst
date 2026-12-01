@@ -37,13 +37,78 @@ def mint(job: dict[str, Any], *, share_id: str, host: str, ttl_s: int) -> str:
     return token
 
 
-def _origin_holds(job: dict[str, Any], user: dict, *, for_data: bool) -> bool:
-    from app.artifacts.reader_auth import origin_credential_live
+def request_credential(request: Any) -> dict[str, Any] | None:
+    from app.artifacts.reader_auth import origin_credential
+    from app.auth.dependencies import non_interactive_credential_kind, request_credential_token
+    from app.auth.pat_resolver import OAUTH_TOKEN_HASH_CLAIM, credential_anchor_claims
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
 
+    origin = origin_credential(request)
+    if origin is not None:
+        return origin
+    kind = non_interactive_credential_kind(request)
+    state = getattr(request, "state", None)
+    payload = getattr(state, "token_payload", None) if state is not None else None
+    payload = payload if isinstance(payload, dict) else {}
+    if kind == "an MCP connector token":
+        claims = credential_anchor_claims(payload, request_credential_token(request))
+        oauth_hash = claims.get(OAUTH_TOKEN_HASH_CLAIM)
+        return {"k": "mcp", OAUTH_TOKEN_HASH_CLAIM: oauth_hash} if oauth_hash else None
+    if kind == "a chat-session credential":
+        session_id = payload.get("chat_session_id") or payload.get(CARRIED_SESSION_CLAIM)
+        try:
+            iat, exp = int(payload["iat"]), int(payload["exp"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        return {"k": "chat", "sid": session_id, "iat": iat, "exp": exp}
+    return None
+
+
+def _chat_credential_live(record: dict[str, Any], user: dict) -> bool:
+    import time
+
+    from app.auth.pat_resolver import session_revoked
+    from src.repositories import chat_session_repo
+
+    try:
+        iat, exp = int(record.get("iat") or 0), int(record.get("exp") or 0)
+    except (TypeError, ValueError):
+        return False
+    if not iat or not exp or time.time() >= exp or session_revoked(user, iat):
+        return False
+    session = chat_session_repo().get_session(str(record.get("sid") or ""))
+    if session is None or getattr(session, "archived", False):
+        return False
+    return str(getattr(session, "user_email", "") or "").lower() == str(user.get("email") or "").lower()
+
+
+def credential_live(record: dict[str, Any], user: dict) -> bool:
+    from app.artifacts.reader_auth import origin_credential_live
+    from app.auth.pat_resolver import OAUTH_TOKEN_HASH_CLAIM, credential_anchor_refusal
+
+    kind = record.get("k")
+    if kind == "chat":
+        return _chat_credential_live(record, user)
+    if kind == "mcp":
+        anchor = {OAUTH_TOKEN_HASH_CLAIM: record.get(OAUTH_TOKEN_HASH_CLAIM)}
+        return credential_anchor_refusal(user, anchor) is None
+    return origin_credential_live(record, user)
+
+
+def _origin_holds(job: dict[str, Any], user: dict, *, for_data: bool) -> bool:
     origin = (job.get("config") or {}).get("origin")
     if not isinstance(origin, dict):
         return not for_data
-    return origin_credential_live(origin, user)
+    return credential_live(origin, user)
+
+
+def _principal_origin_holds(job: dict[str, Any], user: dict) -> bool:
+    origin = (job.get("config") or {}).get("origin")
+    if not isinstance(origin, dict) or origin.get("k") != "chat":
+        return True
+    return _chat_credential_live(origin, user)
 
 
 def job_level(job: dict[str, Any], artifact: dict, *, for_data: bool = False) -> tuple[dict, str] | None:
@@ -62,6 +127,8 @@ def job_level(job: dict[str, Any], artifact: dict, *, for_data: bool = False) ->
             return None
         level = reader_level(user, artifact)
     else:
+        if not _principal_origin_holds(job, user):
+            return None
         current = render_principal.current(job["principal"])
         level = effective_level(current, artifact) if current is not None else None
     return (user, level) if level else None

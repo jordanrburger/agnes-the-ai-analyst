@@ -118,13 +118,13 @@ def create_render_job(body: RenderJobCreate, request: Request, user: Any = Depen
     newest live version). ``viewports`` are ``desktop``, ``tablet``, ``phone``
     or ``WIDTHxHEIGHT``, at most three. Poll ``GET /api/render-jobs/{id}``.
     """
-    from app.artifacts.reader_auth import origin_credential
     from app.render import service
+    from app.render.grants import request_credential
 
     try:
         job = service.submit(
             user,
-            origin=origin_credential(request) if isinstance(user, dict) else None,
+            origin=request_credential(request),
             url=body.url,
             artifact_id=body.artifact_id,
             version=body.version,
