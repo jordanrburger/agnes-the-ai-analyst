@@ -134,7 +134,11 @@ def _reaches_everyone(name: str, args: dict, everyone: set[str]) -> bool:
     visibility = args.get("visibility")
     if isinstance(visibility, str) and visibility.strip().casefold() == "public":
         return True
-    if name == "artifact_create" and visibility is None and _default_visibility() == "public":
+    if (
+        name in ("artifact_create", "artifact_create_from_file")
+        and visibility is None
+        and _default_visibility() == "public"
+    ):
         return True
     audience = [v for k, v in args.items() if _AUDIENCE_KEY.search(str(k)) for v in _strings(v)]
     return any(v.strip().casefold() in everyone for v in audience)

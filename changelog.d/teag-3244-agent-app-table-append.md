@@ -17,6 +17,11 @@
   even at Everything except critical or Everything. The card shows it as "Can add rows to the
   tables of" the app, and Undo keeps it. See [Creating agents from
   chat](/documentation/creating-agents-from-chat).
+- **A scheduled agent can publish an artifact from a file.** The `artifact_create_from_file` and
+  `artifact_update_from_file` tools read an HTML or Markdown file in the agent's sandbox and publish it
+  through the same routes as `agnes artifact create` and `update`, so a run nobody watches no longer stops
+  on a shell approval card nothing can answer, and a large report does not have to fit in a tool argument.
+  A schedule that lists them gets them approved when it is saved. See [Artifacts](/documentation/artifacts).
 
 ### Fixed
 - **Saving agent access changes in the Agent access section no longer mixes up two people's

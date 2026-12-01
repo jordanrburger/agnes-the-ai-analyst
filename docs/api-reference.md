@@ -8086,7 +8086,7 @@ enqueuing a refresh first); `data-settings ID [--mode …] [--identity …]
 otherwise; `reads ID` is the readership summary; `webhook add|list|
 remove|test` manages change webhooks (`test` sends one delivery now). `agnes admin artifacts audience
 ACCOUNT --groups a,b|--clear` (`cli/commands/admin_artifacts.py`) sets or
-clears a service account's live-data audience. MCP foundation tools:
+clears a service account's live-data audience. The sandbox's stdio `agnes` server adds `artifact_create_from_file` and `artifact_update_from_file`, which read an HTML or Markdown file in the sandbox and call `POST /api/artifacts` and `POST /api/artifacts/{id}/versions`; they are not read-only, so a schedule lists them to have the grant `agnes:<name>` approved at save. MCP foundation tools:
 `artifact_create|update|propose|promote|get|list|versions|diff|comments|
 comment|share|data|refresh|data_settings|reads|webhook_add|webhook_test`,
 `design_system_list|get`, `admin_artifacts_gc|audience` — `artifact_

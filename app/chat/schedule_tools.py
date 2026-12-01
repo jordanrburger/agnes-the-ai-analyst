@@ -108,15 +108,16 @@ def _held(key: str, agent_id: str) -> bool:
 def _foundation(bare: str, result: ScheduleTools, requested: str, agent_id: str) -> bool:
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
     from app.chat import approval_level
-    from app.chat.tool_approvals import approvable_native_foundation_tool_names
+    from app.chat.tool_approvals import approvable_agnes_tool_names, approvable_native_foundation_tool_names
 
-    if bare not in FOUNDATION_TOOL_NAMES:
+    stdio = approvable_agnes_tool_names(False)
+    if bare not in FOUNDATION_TOOL_NAMES and bare not in stdio:
         return False
     if bare in LIVE_CHAT_ONLY_TOOLS:
         result.blockers.append(_blocker(requested, _brand(), "live_chat_only", LIVE_CHAT_ONLY))
     elif approval_level.is_critical(bare, None):
         result.blockers.append(_blocker(requested, _brand(), "always_asks", ALWAYS_ASKS))
-    elif bare in approvable_native_foundation_tool_names():
+    elif bare in approvable_native_foundation_tool_names() or bare in stdio:
         key = f"agnes:{bare}"
         grant = {"key": key, "name": bare, "source": _brand(), "mutating": True}
         if _held(key, agent_id):

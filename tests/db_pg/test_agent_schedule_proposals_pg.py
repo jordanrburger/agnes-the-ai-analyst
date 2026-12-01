@@ -898,6 +898,20 @@ def test_the_schedule_check_names_the_app_the_owner_and_the_agents_standing_writ
     standing = check_schedule_tools(agent, "owner1", names, ["dk-mine"])
     assert next(g for g in standing.grants if g["key"] == f"app_append:{mine}")["standing"] is True
 
+    from src.repositories import agent_tool_approvals_repo
+
+    publish = ["artifact_create_from_file", "artifact_update_from_file"]
+    fresh_tools = check_schedule_tools(agent, "owner1", publish)
+    assert fresh_tools.blockers == []
+    assert fresh_tools.keys == ["agnes:artifact_create_from_file", "agnes:artifact_update_from_file"]
+    assert not any(g.get("standing") for g in fresh_tools.grants)
+    agent_tool_approvals_repo().replace(world.agent_id, ["agnes:artifact_create_from_file"], actor_id="owner1")
+    held = check_schedule_tools(agent, "owner1", publish)
+    assert {g["name"]: bool(g.get("standing")) for g in held.grants} == {
+        "artifact_create_from_file": True,
+        "artifact_update_from_file": False,
+    }
+
 
 def test_the_agent_tells_its_owner_in_chat_how_its_scheduled_run_went(world):
     from app.auth.access import mint_agent_session_jwt
