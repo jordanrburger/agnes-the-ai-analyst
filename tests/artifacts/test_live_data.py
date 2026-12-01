@@ -1586,8 +1586,16 @@ def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_register
             {"sql": "SELECT * FROM `project.sales.orders` o JOIN sales.order_lines l USING (id)"},
             ["sales.order_lines (not in the table catalog)"],
         ),
-        ({"sql": "SELECT * FROM `project.sales.orders` o JOIN sales.orders l USING (id)"}, []),
+        ({"sql": "SELECT * FROM `project.sales.orders` o JOIN sales.line_items l USING (id)"}, []),
         ({"sql": "SELECT * FROM `project.sales.orders` o, o.items AS it"}, []),
+        (
+            {"sql": "WITH sales AS (SELECT 1 AS id) SELECT * FROM `project.sales.orders` CROSS JOIN sales.ghost"},
+            ["sales.ghost (not in the table catalog)"],
+        ),
+        (
+            {"sql": "WITH s AS (SELECT [1] AS items) SELECT * FROM `project.sales.orders` o, s, s.items AS it"},
+            [],
+        ),
         ({"sql": "SELECT count(*) AS n FROM agnes_sessions"}, ["agnes_sessions (not in the table catalog)"]),
         (
             {"sql": "", "metric": {"id": "m1"}, "pin": {"table": "dropped_table"}},
@@ -1596,9 +1604,20 @@ def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_register
         ({"sql": "", "metric": {"id": "m1"}, "pin": {"table": "orders"}}, []),
     ],
 )
-def test_the_backing_account_check_names_every_table_outside_the_catalog(live, query, refused):
+def test_the_backing_account_check_names_every_table_outside_the_catalog(live, query, refused, monkeypatch):
     from src.artifacts.queries import Manifest, Query
 
+    line_items = {
+        "id": "line_items_reg",
+        "name": "line_items_reg",
+        "source_type": "bigquery",
+        "query_mode": "remote",
+        "bucket": "legacy_bucket",
+        "source_table": "legacy_table",
+        "bq_fqn": "proj.sales.line_items",
+    }
+    monkeypatch.setattr(f"{__name__}.CATALOG", [*CATALOG, line_items])
+    monkeypatch.setattr("app.api.query._bq_guardrail_projects", lambda: ("proj", "proj"))
     manifest = Manifest(queries=(Query(name="q", description=None, max_rows=None, **query),))
     assert live.tables_unreadable_by("svc", manifest) == refused
 

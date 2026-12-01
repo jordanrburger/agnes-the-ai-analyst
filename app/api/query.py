@@ -4136,7 +4136,7 @@ def _bq_physical_reference_block(
         if len(parts) > 3 or any("*" in p or ":" in p or not p for p in parts):
             return _bq_not_registered(spelled), []
         project, dataset, name = parts if len(parts) == 3 else [billing_project, *parts]
-        matches = [r for r in all_bq_rows if _bq_row_reached(r, project, dataset, name, data_project)]
+        matches = _bq_rows_reaching(all_bq_rows, parts, billing_project, data_project)
         if not matches:
             return _bq_not_registered(spelled), []
         if not any(str(r.get("id")) in granted for r in matches):
@@ -4214,6 +4214,11 @@ def _bq_path_policied(path: str, row: dict, spelled_as: str) -> dict:
             f"name. Query {row['name']!r} instead of {spelled_as}."
         ),
     }
+
+
+def _bq_rows_reaching(rows: list[dict], parts: list[str], billing_project: str, data_project: str) -> list[dict]:
+    project, dataset, name = parts if len(parts) == 3 else [billing_project, *parts]
+    return [r for r in rows if _bq_row_reached(r, project, dataset, name, data_project)]
 
 
 def _bq_row_reached(row: dict, project: str, dataset: str, table: str, data_project: str) -> bool:
@@ -5104,23 +5109,28 @@ def _require_bare_names_registered(text: str, known: set[str], ids: list[str], r
         for table in scope.tables:
             if not isinstance(table.this, exp.Identifier) or not table.name or table.catalog:
                 continue
-            if table.db:
-                _require_dataset_path_registered(table, scope, visible, ids, repo)
+            if table.db.lower() in ("information_schema", "pg_catalog"):
+                continue
+            if table.db and table.db.lower() != "main":
+                _require_dataset_path_registered(table, scope, ids, repo)
                 continue
             name = table.name.lower()
             if name not in visible and name not in known and name not in _recursive_cte_names(table):
                 raise UnresolvedTableDependency(table.name)
 
 
-def _require_dataset_path_registered(table, scope, visible: set[str], ids: list[str], repo) -> None:
-    others = {str(name).lower() for name in scope.sources if str(name).lower() != table.alias_or_name.lower()}
-    if table.db.lower() in others | visible:
+def _require_dataset_path_registered(table, scope, ids: list[str], repo) -> None:
+    own = table.alias_or_name.lower()
+    bound = {str(name).lower() for name in scope.selected_sources if str(name).lower() != own}
+    if table.db.lower() in bound:
         return
-    row = repo.find_by_bq_path(table.db, table.name)
-    if row is None:
+    data_project, billing_project = _bq_guardrail_projects()
+    rows = list(repo.list_by_source("bigquery"))
+    matches = _bq_rows_reaching(rows, [table.db, table.name], billing_project, data_project)
+    if not matches:
         raise UnresolvedTableDependency(f"{table.db}.{table.name}")
-    if str(row.get("id")) not in ids:
-        ids.append(str(row.get("id")))
+    if not any(str(r.get("id")) in ids for r in matches):
+        ids.append(str(matches[0].get("id")))
 
 
 def _recursive_cte_names(node) -> set[str]:
