@@ -108,7 +108,7 @@ def test_a_newer_deployment_supersedes_a_running_job_and_its_lease_stops_holding
             == []
         )
     assert repo.get("app_one", "dep1")["status"] == "superseded"
-    assert repo.picture("app_one") is None
+    assert repo.pictures(["app_one"]).get("app_one") is None
 
 
 def test_not_ready_release_keeps_attempts_and_the_deadline_ends_the_wait(pg_engine_at_head):
@@ -123,6 +123,8 @@ def test_not_ready_release_keeps_attempts_and_the_deadline_ends_the_wait(pg_engi
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE data_app_screenshots SET deadline_at = now() - interval '1 second'"))
     assert repo.claim(lease_s=120, max_attempts=3) is None
+    assert repo.fail_overdue() == [{"app_id": "app_one", "deployment_id": "dep1", "outcome": "deadline_passed"}]
+    assert repo.fail_overdue() == []
     assert repo.get("app_one", "dep1")["outcome"] == "deadline_passed"
 
 
@@ -149,7 +151,7 @@ def test_a_new_picture_replaces_the_previous_one_only_when_it_is_stored(pg_engin
     repo.enqueue("app_one", "dep2", "deployed", deadline_s=900)
     second = repo.claim(lease_s=120, max_attempts=3)
     assert repo.retry("app_one", "dep2", second["lease_token"], outcome="blank", delay_s=0, max_attempts=1) == "failed"
-    assert repo.picture("app_one")["cover_key"] == "k1"
+    assert repo.pictures(["app_one"]).get("app_one")["cover_key"] == "k1"
 
     repo.enqueue("app_one", "dep3", "deployed", deadline_s=900)
     third = repo.claim(lease_s=120, max_attempts=3)
@@ -165,5 +167,50 @@ def test_a_new_picture_replaces_the_previous_one_only_when_it_is_stored(pg_engin
             authority={"deployed_sha": "abc"},
         )
     assert replaced == ["k1"]
-    assert repo.picture("app_one")["cover_key"] == "k3"
+    assert repo.pictures(["app_one"]).get("app_one")["cover_key"] == "k3"
     assert repo.current_deployment("app_one") == "dep1"
+
+
+def test_a_store_and_an_owner_change_never_overlap(pg_engine_at_head):
+    repo = DataAppScreenshotsPgRepository(pg_engine_at_head)
+    _app(pg_engine_at_head, "app_one", deployment_id="dep1")
+    repo.enqueue("app_one", "dep1", "deployed", deadline_s=900)
+    lease = repo.claim(lease_s=120, max_attempts=3)["lease_token"]
+    owner_sql = sa.text("SELECT owner_user_id FROM data_apps WHERE id = 'app_one'")
+    transfer_sql = sa.text("UPDATE data_apps SET owner_user_id = :o WHERE id = 'app_one'")
+    seen: list[tuple[bool, str]] = []
+    locked = threading.Event()
+
+    def store() -> None:
+        with pg_engine_at_head.begin() as conn:
+            held = repo.lock_lease_in(conn, "app_one", "dep1", lease)
+            locked.set()
+            with pg_engine_at_head.connect() as other:
+                seen.append((held, other.execute(owner_sql).scalar()))
+
+    with pg_engine_at_head.connect() as transfer:
+        pending = transfer.begin()
+        transfer.execute(transfer_sql, {"o": "owner2"})
+        thread = threading.Thread(target=store)
+        thread.start()
+        assert not locked.wait(0.5)
+        pending.commit()
+    thread.join(10)
+    assert seen == [(True, "owner2")]
+
+    transferred = threading.Event()
+
+    def transfer_later() -> None:
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(transfer_sql, {"o": "owner3"})
+        transferred.set()
+
+    with pg_engine_at_head.begin() as conn:
+        assert repo.lock_lease_in(conn, "app_one", "dep1", lease)
+        thread = threading.Thread(target=transfer_later)
+        thread.start()
+        assert not transferred.wait(0.5)
+        with pg_engine_at_head.connect() as other:
+            assert other.execute(owner_sql).scalar() == "owner2"
+    thread.join(10)
+    assert transferred.is_set()

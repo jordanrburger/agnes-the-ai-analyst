@@ -1,23 +1,25 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import logging
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from app.render import app_screenshot_grants as grants
 from app.render import runner_client
 from app.render.policy import RenderRefused, plan_for_app
 from app.render.settings import DEFAULT_WAIT_MS, GRANT_SLACK_S, preview_settings, settings
+from src.repositories.data_app_screenshots_pg import CAPTURE_BUDGET, WAKE_TRIGGER
 
 logger = logging.getLogger(__name__)
 
 DEPLOYED = "deployed"
 BACKFILL = "backfill"
-WAKE_TRIGGER = "wake-redeploy"
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = CAPTURE_BUDGET
 RETRY_DELAYS_S = (30, 120)
 RUNNER_SLACK_S = 30
 LEASE_SLACK_S = 60
@@ -25,6 +27,11 @@ RUNNER_BACKOFF_S = 60
 NOT_READY_DELAY_S = 20
 DEADLINE_S = 900
 SWEEP_LIMIT = 200
+RECHECK_MIN_S = 15
+SCREENSHOTS_ROOT = "data-app-screenshots/"
+RECONCILE_GRACE_S = 3600
+RECONCILE_SCAN_LIMIT = 5000
+RECONCILE_CHECK_LIMIT = 200
 AUDIT_ACTION = "data_app.screenshot"
 NOT_READY_STATES = frozenset({"created", "deploying", "starting", "reloading"})
 _UNAVAILABLE = frozenset(
@@ -41,6 +48,8 @@ _UNAVAILABLE = frozenset(
 _drain_lock = threading.Lock()
 _again = threading.Event()
 _runner_down_until = 0.0
+_timer_lock = threading.Lock()
+_timer: threading.Timer | None = None
 
 
 def _repo() -> Any:
@@ -62,11 +71,11 @@ def _on_pg() -> bool:
 
 
 def screenshot_key(app_id: str, deployment_id: str, lease_token: str) -> str:
-    return f"data-apps/{app_id}/screenshots/{deployment_id}-{lease_token}.jpg"
+    return f"{SCREENSHOTS_ROOT}{app_id}/{deployment_id}-{lease_token}.jpg"
 
 
 def screenshot_prefix(app_id: str) -> str:
-    return f"data-apps/{app_id}/screenshots/"
+    return f"{SCREENSHOTS_ROOT}{app_id}/"
 
 
 def _store() -> Any:
@@ -91,21 +100,43 @@ def kick() -> None:
         threading.Thread(target=_drain_then_release, name="app-screenshot", daemon=True).start()
 
 
-def _kick_later(delay_s: float) -> None:
-    timer = threading.Timer(delay_s, kick)
-    timer.daemon = True
-    timer.start()
+def _kick_at(delay_s: float) -> None:
+    global _timer
+    with _timer_lock:
+        if _timer is not None:
+            _timer.cancel()
+        _timer = threading.Timer(delay_s, kick)
+        _timer.daemon = True
+        _timer.start()
+
+
+def _schedule_next() -> None:
+    if not _on_pg() or not grants.screenshots_enabled():
+        return
+    due = _repo().next_due_s()
+    if due is not None:
+        _kick_at(max(due, RECHECK_MIN_S) + 1)
+
+
+def _wake_artifact_previews() -> None:
+    from app.render import previews
+
+    previews.kick()
 
 
 def _drain_then_release() -> None:
+    processed = 0
     try:
         while _again.is_set():
             _again.clear()
-            drain()
+            processed += drain()
+        _schedule_next()
     except Exception:  # noqa: BLE001
         logger.warning("app screenshots: the worker stopped on an error", exc_info=True)
     finally:
         _drain_lock.release()
+    if processed:
+        _wake_artifact_previews()
 
 
 def _runner_down() -> bool:
@@ -125,6 +156,8 @@ def drain() -> int:
     processed = 0
     if not _on_pg():
         return processed
+    if grants.screenshots_enabled():
+        _audit_closed(_repo().fail_overdue())
     while grants.screenshots_enabled() and not _runner_down():
         row = _repo().claim(lease_s=_lease_s(), max_attempts=MAX_ATTEMPTS)
         if row is None:
@@ -134,13 +167,35 @@ def drain() -> int:
     return processed
 
 
+def _deployment_takes_picture(app_id: str, deployment_id: str) -> bool:
+    from src.repositories import data_app_deployments_repo
+
+    deployment = data_app_deployments_repo().get(app_id, deployment_id)
+    return (
+        deployment is not None
+        and deployment.get("state") == "succeeded"
+        and deployment.get("mode") == "prod"
+        and deployment.get("trigger") != WAKE_TRIGGER
+    )
+
+
+def _enqueue(app_id: str, deployment_id: str, reason: str) -> bool:
+    if not _deployment_takes_picture(app_id, deployment_id):
+        return False
+    repo = _repo()
+    with repo.engine.begin() as conn:
+        added, superseded = repo.enqueue_in(conn, app_id, deployment_id, reason, deadline_s=DEADLINE_S)
+    _audit_closed(superseded)
+    return bool(added)
+
+
 def enqueue_deployment(app_id: str, deployment_id: str) -> bool:
     try:
         if not _on_pg() or not grants.screenshots_enabled() or _store_blocked() == "object_store_not_configured":
             return False
         if grants.ineligible_reason(_apps().get(app_id)) is not None:
             return False
-        added = bool(_repo().enqueue(app_id, deployment_id, DEPLOYED, deadline_s=DEADLINE_S))
+        added = _enqueue(app_id, deployment_id, DEPLOYED)
     except Exception:  # noqa: BLE001
         logger.warning("app screenshots: could not queue a picture for app %s", app_id, exc_info=True)
         return False
@@ -168,6 +223,19 @@ def _audit(row: Mapping[str, Any], outcome: str, slug: str | None) -> None:
     )
 
 
+def _slug_of(app_id: str) -> str | None:
+    try:
+        app = _apps().get(app_id)
+    except Exception:  # noqa: BLE001
+        return None
+    return str(app["slug"]) if app else None
+
+
+def _audit_closed(rows: Iterable[Mapping[str, Any]]) -> None:
+    for row in rows:
+        _audit(row, str(row["outcome"]), _slug_of(str(row["app_id"])))
+
+
 def _log(row: Mapping[str, Any], *, outcome: str, render_s: float | None = None, **extra: Any) -> None:
     logger.info(
         "app screenshot",
@@ -185,11 +253,17 @@ def _log(row: Mapping[str, Any], *, outcome: str, render_s: float | None = None,
 
 
 def _finish(row: Mapping[str, Any], *, status: str, outcome: str, slug: str | None) -> str:
-    _repo().close(
-        str(row["app_id"]), str(row["deployment_id"]), str(row["lease_token"]), status=status, outcome=outcome
+    closed = _repo().close(
+        str(row["app_id"]),
+        str(row["deployment_id"]),
+        str(row["lease_token"]),
+        status=status,
+        outcome=outcome,
+        opened=False,
     )
     _log(row, outcome=outcome)
-    _audit(row, outcome, slug)
+    if closed:
+        _audit(row, outcome, slug)
     return outcome
 
 
@@ -242,6 +316,13 @@ def _spec(grant: grants.AppShotGrant) -> dict[str, Any]:
     }
 
 
+def document_succeeded(result: Mapping[str, Any]) -> bool:
+    items = result.get("results")
+    item = items[0] if isinstance(items, list) and items and isinstance(items[0], Mapping) else None
+    status = item.get("http_status") if item is not None else None
+    return isinstance(status, int) and not isinstance(status, bool) and 200 <= status < 300
+
+
 def runner_carried_cookie(result: Mapping[str, Any]) -> bool:
     accepted = result.get("accepted")
     if not isinstance(accepted, Mapping):
@@ -267,9 +348,7 @@ def process(row: dict[str, Any]) -> str:
         return outcome
     state = str(app.get("state") or "") if app else ""
     if state in NOT_READY_STATES:
-        outcome = _release(row, "waiting_not_running", NOT_READY_DELAY_S)
-        _kick_later(NOT_READY_DELAY_S + 1)
-        return outcome
+        return _release(row, "waiting_not_running", NOT_READY_DELAY_S)
     if state != "running":
         return _finish(row, status="cancelled", outcome="skipped_not_running", slug=slug)
     blocked = _store_blocked()
@@ -318,6 +397,8 @@ def _capture(row: dict[str, Any], grant: grants.AppShotGrant, slug: str | None) 
         _mark_runner_down()
         return _release(row, "waiting_runner_upgrade", RUNNER_BACKOFF_S)
     png, problem = _screenshot(result)
+    if problem is None and not document_succeeded(result):
+        problem = "http_status"
     if problem is not None or png is None:
         return _retry(row, problem or "no_screenshot", render_s, slug)
     return _store_picture(row, png, render_s, grant.authority, slug)
@@ -348,10 +429,12 @@ def _store_picture(
         return _retry(row, "record_failed", render_s, slug)
     if outcome != "rendered":
         _discard(store, key)
-        if outcome != "discarded_lease_lost":
-            _repo().close(app_id, deployment_id, lease, status="cancelled", outcome=outcome)
+        closed = outcome != "discarded_lease_lost" and _repo().close(
+            app_id, deployment_id, lease, status="cancelled", outcome=outcome
+        )
         _log(row, outcome=outcome, render_s=render_s)
-        _audit(row, outcome, slug)
+        if closed:
+            _audit(row, outcome, slug)
         return outcome
     for old in replaced:
         _discard(store, old)
@@ -386,20 +469,54 @@ def _commit(row: Mapping[str, Any], key: str, sha256: str, authority: dict[str, 
     return "rendered", replaced
 
 
-def _discard(store: Any, key: str) -> None:
+def _discard(store: Any, key: str) -> bool:
     try:
         store.delete_object(key)
     except Exception:  # noqa: BLE001
-        logger.warning("app screenshots: could not delete the picture %s; app delete removes it", key)
+        logger.warning("app screenshots: could not delete the picture %s; the render sweep collects it", key)
+        return False
+    return True
+
+
+def reconcile_blobs() -> int:
+    try:
+        store = _store()
+        keys = list(itertools.islice(store.list_keys(SCREENSHOTS_ROOT), RECONCILE_SCAN_LIMIT))
+        live = _repo().live_cover_keys() if keys else set()
+    except Exception:  # noqa: BLE001
+        logger.warning("app screenshots: could not list the stored pictures", exc_info=True)
+        return 0
+    now = datetime.now(UTC)
+    checked = deleted = 0
+    for key in keys:
+        if key in live:
+            continue
+        if checked >= RECONCILE_CHECK_LIMIT:
+            break
+        checked += 1
+        try:
+            modified = store.last_modified(key)
+        except Exception:  # noqa: BLE001
+            continue
+        if modified is None or (now - modified).total_seconds() < RECONCILE_GRACE_S:
+            continue
+        if _discard(store, key):
+            deleted += 1
+    return deleted
 
 
 def sweep() -> dict[str, Any]:
     if not _on_pg():
         return {"skipped": "duckdb"}
     repo = _repo()
+    blobs = reconcile_blobs() if _store_blocked() is None else 0
     if not grants.screenshots_enabled():
-        return {"cancelled": repo.cancel_pending("cancelled_disabled")}
-    failed = repo.fail_exhausted(max_attempts=MAX_ATTEMPTS)
+        cancelled = repo.cancel_pending("cancelled_disabled")
+        _audit_closed(cancelled)
+        return {"cancelled": len(cancelled), "blobs_deleted": blobs}
+    closed = [*repo.fail_exhausted(max_attempts=MAX_ATTEMPTS), *repo.fail_overdue()]
+    _audit_closed(closed)
+    failed = len(closed)
     if _store_blocked() is not None:
         return {"failed": failed, "skipped": "store_unavailable"}
     budget = max(0, preview_settings().backfill_per_hour - repo.backfill_queued_since(3600))
@@ -409,12 +526,12 @@ def sweep() -> dict[str, Any]:
             app_id = str(candidate["app_id"])
             if grants.ineligible_reason(_apps().get(app_id)) is not None:
                 continue
-            if repo.enqueue(app_id, str(candidate["deployment_id"]), BACKFILL, deadline_s=DEADLINE_S):
+            if _enqueue(app_id, str(candidate["deployment_id"]), BACKFILL):
                 added += 1
     global _runner_down_until
     _runner_down_until = 0.0
     kick()
-    return {"failed": failed, "queued_backfill": added}
+    return {"failed": failed, "queued_backfill": added, "blobs_deleted": blobs}
 
 
 def servable(app: Mapping[str, Any], picture: Mapping[str, Any] | None, *, author_cover: bool) -> bool:

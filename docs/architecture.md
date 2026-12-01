@@ -2366,16 +2366,23 @@ resizes record no deployment and add nothing. A newer row supersedes the app's
 pending one. Every row has a deadline 15 minutes after it was queued. The
 `render-sweep` job also queues running, eligible apps with no row for their
 current deployment and no stored picture of the same `deployed_sha`, within
-`render.previews.backfill_per_hour`. Eligible means hosted, not trashed, not a
+`render.previews.backfill_per_hour`. Every way a row is queued (deployment,
+backfill, the current deployment after a superseded row) skips a deployment
+that is not a succeeded `prod` deployment or whose trigger is `wake-redeploy`.
+A cancelled or superseded row queued again keeps its count of tries, so a
+deployment opens the app at most three times. Eligible means hosted, not trashed, not a
 draft, deployed, data identity `owner` or a Service account (never `viewer`),
 no uploaded `_cover.*` file, and an instance with `data_apps.subdomain_base`;
 it is checked when a row is queued, when it is claimed and in the store
 transaction. Claims share the advisory lock of `artifact_previews` and wait
-while a row of either table holds a lease, so one browser job runs at a time.
+while a row of either table holds a lease, so one browser job runs at a time;
+when one worker finishes a job it wakes the other, and after each run the
+worker sets one timer for the next row that falls due (a retry, a not-ready
+wait or a runner backoff).
 
 **Worker.** `app/render/app_screenshots.py`, a daemon thread per process like
 the artifact worker. A row whose deployment is no longer current closes
-`superseded` and queues the current one; an app still `deploying`, `starting`
+`superseded` and queues the current one (same trigger rule); an app still `deploying`, `starting`
 or `reloading` goes back to the queue without spending a try; a sleeping,
 stopped or failed app closes without being woken. Otherwise it mints a
 job-bound grant (`app/render/app_screenshot_grants.py`, token prefix `as.`,
@@ -2389,18 +2396,29 @@ grant is revoked when the job ends. A runner that does not echo
 `accepted.cookies` (one older than the server) or refuses the new fields sends
 the row back without spending a try. A usable picture (same checks as above) is
 normalised to the same 1200x900 JPEG and stored in the data-app files object
-store at `data-apps/{app_id}/screenshots/{deployment}-{lease}.jpg`; one
-transaction then takes the app's advisory lock and the row lock, re-checks the
-switch, eligibility, the current deployment and the data authority (identity,
-owner, Service account, deployed sha), and records it; any change deletes the
-file and closes the row. Up to three tries per deployment (30 s, then 2 min);
-a failure never replaces a stored picture. One `data_app.screenshot` audit row
-(system actor) per job outcome.
+store at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`, only when the
+main document answered 2xx; one transaction then takes the app's advisory lock,
+a share lock on the app's row (so an owner, identity, trash or deployed-sha
+change either commits first and is seen, or waits for the store) and the row
+lock, re-checks the switch, eligibility, the current deployment and the data
+authority (identity, owner, Service account, deployed sha), and records it; any
+change deletes the file and closes the row. Up to three tries per deployment
+(30 s, then 2 min); a failure never replaces a stored picture. One
+`data_app.screenshot` audit row (system actor) per row that reaches an end
+state, including a passed deadline, an expired last lease, a superseded row and
+a switch-off cancellation. The `render-sweep` also deletes, at most 200 per run,
+files under `data-app-screenshots/` that no stored picture refers to and that
+are older than an hour (a failed delete, a crash between upload and commit, a
+deleted app).
 
 **Proxy.** The app proxy accepts the cookie only on the app's own subdomain and
-only as a screenshot request: it never falls back to another credential, never
+only as a screenshot request (a value that is not shaped like a grant is
+ignored, so an app cannot lock visitors out by setting the cookie itself); it
+allows `GET`, `HEAD`, `OPTIONS` and `POST` (`405` otherwise), waits at most
+`render.previews.timeout_seconds` for the app to answer, never falls back to
+another credential, never
 wakes, resumes or restarts the app (`503 app_not_running`), writes no
-`data_app.access` row and no idle touch, forwards a neutral viewer assertion
+`data_app.access` row (also not for a session cookie sent along) and no idle touch, forwards a neutral viewer assertion
 (subject `agnes:screenshot`, no email, name or groups) and drops any
 `Set-Cookie` the app sends for a `__Host-agnes_*` name. A WebSocket opened with
 the grant closes when it is revoked or stops holding.

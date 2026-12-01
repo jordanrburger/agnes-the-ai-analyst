@@ -52,14 +52,23 @@ def kick() -> None:
 
 
 def _drain_then_release() -> None:
+    processed = 0
     try:
         while _again.is_set():
             _again.clear()
-            drain()
+            processed += drain()
     except Exception:  # noqa: BLE001
         logger.warning("artifact previews: the worker stopped on an error", exc_info=True)
     finally:
         _drain_lock.release()
+    if processed:
+        _wake_app_screenshots()
+
+
+def _wake_app_screenshots() -> None:
+    from app.render import app_screenshots
+
+    app_screenshots.kick()
 
 
 def _runner_down() -> bool:

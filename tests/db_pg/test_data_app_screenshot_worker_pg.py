@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -12,18 +13,24 @@ SLUG = "sales"
 BASE = "apps.example.com"
 
 
-def _png() -> bytes:
+def _png(*, blank: bool = False) -> bytes:
     from PIL import Image, ImageDraw
 
     image = Image.new("RGB", (1024, 768), "white")
-    ImageDraw.Draw(image).rectangle((0, 0, 512, 300), fill="navy")
+    if not blank:
+        ImageDraw.Draw(image).rectangle((0, 0, 512, 300), fill="navy")
     out = io.BytesIO()
     image.save(out, format="PNG")
     return out.getvalue()
 
 
-def _result(*, accepted: bool = True) -> dict:
-    item = {"http_status": 200, "ready": True, "png_b64": base64.b64encode(_png()).decode(), "failed_requests": []}
+def _result(*, accepted: bool = True, blank: bool = False, status: int = 200) -> dict:
+    item = {
+        "http_status": status,
+        "ready": True,
+        "png_b64": base64.b64encode(_png(blank=blank)).decode(),
+        "failed_requests": [],
+    }
     result: dict = {"ok": True, "results": [item], "generation": 1}
     if accepted:
         result["accepted"] = {"cookies": 1, "ready_marker": True}
@@ -33,6 +40,7 @@ def _result(*, accepted: bool = True) -> dict:
 class _Store:
     def __init__(self) -> None:
         self.blobs: dict[str, bytes] = {}
+        self.modified: dict[str, datetime] = {}
         self.fail_puts = 0
 
     def put_bytes(self, key: str, data: bytes, md5: str) -> None:
@@ -40,6 +48,7 @@ class _Store:
             self.fail_puts -= 1
             raise OSError("bucket unavailable")
         self.blobs[key] = data
+        self.modified[key] = datetime.now(UTC)
 
     def get_bytes(self, key: str) -> bytes | None:
         return self.blobs.get(key)
@@ -49,6 +58,9 @@ class _Store:
 
     def list_keys(self, prefix: str):
         return [k for k in list(self.blobs) if k.startswith(prefix)]
+
+    def last_modified(self, key: str) -> datetime | None:
+        return self.modified.get(key)
 
 
 def _app(slug: str = SLUG, owner: str = "analyst1") -> str:
@@ -100,6 +112,20 @@ def _run() -> str:
     row = data_app_screenshots_repo().claim(lease_s=300, max_attempts=app_screenshots.MAX_ATTEMPTS)
     assert row is not None
     return app_screenshots.process(row)
+
+
+def _picture(app_id: str) -> dict | None:
+    from src.repositories import data_app_screenshots_repo
+
+    return data_app_screenshots_repo().pictures([app_id]).get(app_id)
+
+
+def _drain_once() -> None:
+    from app.render import app_screenshots
+
+    assert app_screenshots._drain_lock.acquire(blocking=False)
+    app_screenshots._again.set()
+    app_screenshots._drain_then_release()
 
 
 def _audits(app_id: str) -> list[str]:
@@ -200,7 +226,7 @@ def test_a_deployment_queues_a_picture_that_waits_for_the_app_to_run_and_then_sh
     spec = pg.specs[-1]
     assert spec["url"] == f"https://{SLUG}.{BASE}/" and spec["ready_marker"] is True
     assert spec["allow_hosts"] == [f"{SLUG}.{BASE}"] and spec["cookies"][0]["domain"] == f"{SLUG}.{BASE}"
-    picture = repo.picture(pg.app_id)
+    picture = _picture(pg.app_id)
     assert picture["deployment_id"] == deployment_id and picture["cover_key"] in pg.store.blobs
     assert _audits(pg.app_id) == ["rendered"]
 
@@ -223,7 +249,7 @@ def test_a_wake_redeploy_queues_nothing_and_the_sweep_does_not_reshoot_the_same_
 
     assert repo.get(pg.app_id, woken) is None
     assert app_screenshots.sweep()["queued_backfill"] == 0
-    assert repo.picture(pg.app_id)["deployment_id"] == first
+    assert _picture(pg.app_id)["deployment_id"] == first
     assert _listed(pg, pg.owner)["cover_source"] == "rendered"
 
 
@@ -234,13 +260,13 @@ def test_a_failed_store_keeps_the_old_picture_and_the_retry_stores_exactly_one_n
     repo = data_app_screenshots_repo()
     _deploy(pg.app_id)
     assert _run() == "rendered"
-    old = repo.picture(pg.app_id)
+    old = _picture(pg.app_id)
 
     newer = _deploy(pg.app_id)
     pg.store.fail_puts = 1
     assert _run() == "retry"
     assert repo.get(pg.app_id, newer)["outcome"] == "storage_failed"
-    assert repo.picture(pg.app_id)["cover_key"] == old["cover_key"] and set(pg.store.blobs) == {old["cover_key"]}
+    assert _picture(pg.app_id)["cover_key"] == old["cover_key"] and set(pg.store.blobs) == {old["cover_key"]}
 
     real = DataAppScreenshotsPgRepository.complete_in
 
@@ -250,12 +276,12 @@ def test_a_failed_store_keeps_the_old_picture_and_the_retry_stores_exactly_one_n
     monkeypatch.setattr(DataAppScreenshotsPgRepository, "complete_in", broken)
     _due(pg.app_id)
     assert _run() == "retry"
-    assert repo.picture(pg.app_id)["cover_key"] == old["cover_key"] and set(pg.store.blobs) == {old["cover_key"]}
+    assert _picture(pg.app_id)["cover_key"] == old["cover_key"] and set(pg.store.blobs) == {old["cover_key"]}
 
     monkeypatch.setattr(DataAppScreenshotsPgRepository, "complete_in", real)
     _due(pg.app_id)
     assert _run() == "rendered"
-    current = repo.picture(pg.app_id)
+    current = _picture(pg.app_id)
     assert current["deployment_id"] == newer and set(pg.store.blobs) == {current["cover_key"]}
     assert _audits(pg.app_id) == ["rendered", "rendered"]
 
@@ -388,7 +414,7 @@ def test_the_picture_is_served_privately_with_an_etag_to_people_who_may_open_the
 
 def test_deleting_an_app_removes_its_pictures(pg):
     from app.api import data_apps
-    from src.repositories import data_app_screenshots_repo, data_apps_repo
+    from src.repositories import data_apps_repo
 
     _deploy(pg.app_id)
     assert _run() == "rendered"
@@ -397,7 +423,7 @@ def test_deleting_an_app_removes_its_pictures(pg):
     data_apps_repo().delete(pg.app_id)
     data_apps._purge_app_screenshots(pg.app_id)
 
-    assert data_app_screenshots_repo().picture(pg.app_id) is None and pg.store.blobs == {}
+    assert _picture(pg.app_id) is None and pg.store.blobs == {}
 
 
 def test_on_duckdb_apps_have_no_picture_and_nothing_is_queued(world):
@@ -411,3 +437,164 @@ def test_on_duckdb_apps_have_no_picture_and_nothing_is_queued(world):
     assert world.client.get(f"/api/data-apps/{SLUG}/screenshot", headers=_auth(world.owner)).status_code == 404
     assert app_screenshots.enqueue_deployment(world.app_id, "d1") is False
     assert app_screenshots.sweep() == {"skipped": "duckdb"}
+
+
+def test_a_blank_first_attempt_is_tried_again_when_due_without_the_sweep(pg, monkeypatch):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    repo = data_app_screenshots_repo()
+    scheduled: list[float] = []
+    monkeypatch.setattr(app_screenshots, "_kick_at", scheduled.append)
+    monkeypatch.setattr(app_screenshots, "_wake_artifact_previews", lambda: None)
+    deployment_id = _deploy(pg.app_id)
+    pg.respond = lambda spec: _result(blank=True)
+
+    _drain_once()
+
+    waiting = repo.get(pg.app_id, deployment_id)
+    assert (waiting["status"], waiting["outcome"], waiting["attempts"]) == ("queued", "blank", 1)
+    assert len(scheduled) == 1 and 29 <= scheduled[0] <= 32
+
+    pg.respond = lambda spec: _result()
+    _due(pg.app_id)
+    _drain_once()
+
+    assert _picture(pg.app_id)["deployment_id"] == deployment_id
+    assert len(pg.specs) == 2
+
+
+def test_cancelling_and_queueing_a_deployment_again_never_opens_the_app_more_than_three_times(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo, data_apps_repo
+
+    repo = data_app_screenshots_repo()
+    deployment_id = _deploy(pg.app_id)
+    pg.respond = lambda spec: _result(blank=True)
+    assert _run() == "retry"
+    _due(pg.app_id)
+    assert _run() == "retry"
+
+    data_apps_repo().set_state(pg.app_id, "sleeping")
+    _due(pg.app_id)
+    assert _run() == "skipped_not_running"
+    data_apps_repo().set_state(pg.app_id, "running")
+    assert app_screenshots.sweep()["queued_backfill"] == 1
+    assert repo.get(pg.app_id, deployment_id)["attempts"] == 2
+
+    _due(pg.app_id)
+    assert _run() == "failed"
+    assert app_screenshots.sweep()["queued_backfill"] == 0
+    assert not repo.enqueue(pg.app_id, deployment_id, "backfill", deadline_s=900)
+    assert len(pg.specs) == 3
+
+
+def test_a_superseded_job_does_not_queue_the_wake_redeploy_that_replaced_it(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    repo = data_app_screenshots_repo()
+    _deploy(pg.app_id)
+    woken = _deploy(pg.app_id, "wake-redeploy")
+
+    assert _run() == "superseded"
+
+    assert repo.get(pg.app_id, woken) is None
+    assert app_screenshots.sweep()["queued_backfill"] == 0
+    assert pg.specs == []
+
+
+def test_a_deadline_expiry_is_audited_once_and_a_finish_that_changed_nothing_is_not(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    repo = data_app_screenshots_repo()
+    _deploy(pg.app_id)
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE data_app_screenshots SET deadline_at = now() - interval '1 second'"))
+
+    assert app_screenshots.drain() == 0
+    assert app_screenshots.drain() == 0
+    assert _audits(pg.app_id) == ["deadline_passed"]
+
+    _deploy(pg.app_id)
+    running = repo.claim(lease_s=300, max_attempts=app_screenshots.MAX_ATTEMPTS)
+    _deploy(pg.app_id)
+    assert _audits(pg.app_id) == ["deadline_passed", "superseded"]
+
+    app_screenshots._finish(running, status="cancelled", outcome="skipped_not_running", slug=SLUG)
+    assert _audits(pg.app_id) == ["deadline_passed", "superseded"]
+
+
+def test_a_redirect_that_shows_a_page_is_not_kept_as_the_picture(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    deployment_id = _deploy(pg.app_id)
+    pg.respond = lambda spec: _result(status=302)
+
+    assert _run() == "retry"
+
+    assert data_app_screenshots_repo().get(pg.app_id, deployment_id)["outcome"] == "http_status"
+    assert pg.store.blobs == {}
+    assert app_screenshots.document_succeeded(_result(status=204))
+    assert not app_screenshots.document_succeeded(_result(status=199))
+
+
+def test_the_sweep_deletes_old_pictures_nothing_refers_to_and_keeps_the_rest(pg):
+    from app.render import app_screenshots
+
+    _deploy(pg.app_id)
+    assert _run() == "rendered"
+    live = _picture(pg.app_id)["cover_key"]
+    gone_app = "data-app-screenshots/app-that-was-deleted/d1-l1.jpg"
+    crashed = app_screenshots.screenshot_key(pg.app_id, "d0", "crashed")
+    in_flight = app_screenshots.screenshot_key(pg.app_id, "d9", "inflight")
+    for key in (gone_app, crashed, in_flight):
+        pg.store.put_bytes(key, b"x", "")
+    two_hours_ago = datetime.now(UTC) - timedelta(hours=2)
+    for key in (gone_app, crashed, live):
+        pg.store.modified[key] = two_hours_ago
+
+    assert app_screenshots.sweep()["blobs_deleted"] == 2
+
+    assert set(pg.store.blobs) == {live, in_flight}
+
+
+def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it(pg, monkeypatch):
+    from app.render import app_screenshots, previews
+    from src.repositories import artifact_previews_repo, data_app_screenshots_repo
+
+    woken: list[str] = []
+    monkeypatch.setattr(previews, "kick", lambda: woken.append("previews"))
+    monkeypatch.setattr(app_screenshots, "_kick_at", lambda delay: None)
+    _deploy(pg.app_id)
+
+    def queue_a_preview_during_capture(spec: dict) -> dict:
+        with data_app_screenshots_repo().engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifacts (id, share_id, owner_user_id, title) VALUES ('art1', 'sh1', 'analyst1', 't')"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_previews (artifact_id, version_number, status, reason) "
+                    "VALUES ('art1', 1, 'queued', 'new_version')"
+                )
+            )
+        assert artifact_previews_repo().claim(lease_s=120, max_attempts=3) is None
+        return _result()
+
+    pg.respond = queue_a_preview_during_capture
+    _drain_once()
+
+    assert woken == ["previews"]
+    assert artifact_previews_repo().claim(lease_s=120, max_attempts=3) is not None
+
+    monkeypatch.setattr(previews, "drain", lambda: 1)
+    monkeypatch.setattr(app_screenshots, "kick", lambda: woken.append("app_screenshots"))
+    assert previews._drain_lock.acquire(blocking=False)
+    previews._again.set()
+    previews._drain_then_release()
+    assert woken == ["previews", "app_screenshots"]

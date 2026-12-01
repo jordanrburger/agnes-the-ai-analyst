@@ -19,6 +19,8 @@ _COLUMNS = (
 PENDING = ("queued", "running")
 REQUEUEABLE = ("superseded", "cancelled")
 PRIORITY_REASON = "deployed"
+CAPTURE_BUDGET = 3
+WAKE_TRIGGER = "wake-redeploy"
 
 CURRENT_DEPLOYMENT_SQL = (
     "SELECT d.id FROM data_app_deployments d WHERE d.app_id = :a AND d.mode = 'prod' AND d.state = 'succeeded' "
@@ -32,6 +34,10 @@ def _row(r: Any) -> dict[str, Any]:
         m[key] = m[key].isoformat() if m.get(key) is not None else None
     m["authority"] = dict(m["authority"]) if isinstance(m.get("authority"), dict) else None
     return m
+
+
+def _closed(rows: Any) -> list[dict[str, str]]:
+    return [{"app_id": str(r.app_id), "deployment_id": str(r.deployment_id), "outcome": str(r.outcome)} for r in rows]
 
 
 def _lock_app(conn: Connection, app_id: str) -> None:
@@ -48,46 +54,56 @@ class DataAppScreenshotsPgRepository:
 
     def enqueue(self, app_id: str, deployment_id: str, reason: str, *, deadline_s: int) -> bool:
         with self._engine.begin() as conn:
-            return self.enqueue_in(conn, app_id, deployment_id, reason, deadline_s=deadline_s)
+            return self.enqueue_in(conn, app_id, deployment_id, reason, deadline_s=deadline_s)[0]
 
-    def enqueue_in(self, conn: Connection, app_id: str, deployment_id: str, reason: str, *, deadline_s: int) -> bool:
+    def enqueue_in(
+        self, conn: Connection, app_id: str, deployment_id: str, reason: str, *, deadline_s: int
+    ) -> tuple[bool, list[dict[str, str]]]:
         _lock_app(conn, app_id)
-        conn.execute(
+        superseded = conn.execute(
             sa.text(
                 "UPDATE data_app_screenshots SET status = 'superseded', outcome = 'superseded', lease_token = NULL, "
                 "lease_until = NULL, finished_at = now(), updated_at = now() "
-                "WHERE app_id = :a AND deployment_id <> :d AND status IN ('queued', 'running')"
+                "WHERE app_id = :a AND deployment_id <> :d AND status IN ('queued', 'running') "
+                "RETURNING app_id, deployment_id, outcome"
             ),
             {"a": app_id, "d": deployment_id},
-        )
+        ).fetchall()
         inserted = conn.execute(
             sa.text(
                 "INSERT INTO data_app_screenshots AS s (app_id, deployment_id, status, reason, deadline_at) "
                 "VALUES (:a, :d, 'queued', :r, now() + make_interval(secs => :dl)) "
                 "ON CONFLICT (app_id, deployment_id) DO UPDATE SET status = 'queued', reason = EXCLUDED.reason, "
-                "outcome = NULL, attempts = 0, run_after = NULL, deadline_at = EXCLUDED.deadline_at, "
+                "outcome = NULL, run_after = NULL, deadline_at = EXCLUDED.deadline_at, "
                 "lease_token = NULL, lease_until = NULL, cover_key = NULL, cover_sha256 = NULL, authority = NULL, "
                 "created_at = now(), updated_at = now(), finished_at = NULL "
-                "WHERE s.status IN ('superseded', 'cancelled') "
+                "WHERE s.status IN ('superseded', 'cancelled') AND s.attempts < :m "
                 "RETURNING 1"
             ),
-            {"a": app_id, "d": deployment_id, "r": reason, "dl": int(deadline_s)},
+            {"a": app_id, "d": deployment_id, "r": reason, "dl": int(deadline_s), "m": CAPTURE_BUDGET},
         ).fetchone()
-        return inserted is not None
+        return inserted is not None, _closed(superseded)
+
+    def fail_overdue(self) -> list[dict[str, str]]:
+        with self._engine.begin() as conn:
+            return _closed(
+                conn.execute(
+                    sa.text(
+                        "UPDATE data_app_screenshots SET status = 'failed', outcome = 'deadline_passed', "
+                        "lease_token = NULL, lease_until = NULL, finished_at = now(), updated_at = now() "
+                        "WHERE (app_id, deployment_id) IN (SELECT app_id, deployment_id FROM data_app_screenshots "
+                        "WHERE deadline_at <= now() "
+                        "AND (status = 'queued' OR (status = 'running' AND lease_until <= now())) "
+                        "FOR UPDATE SKIP LOCKED) "
+                        "RETURNING app_id, deployment_id, outcome"
+                    )
+                ).fetchall()
+            )
 
     def claim(self, *, lease_s: int, max_attempts: int) -> dict[str, Any] | None:
         token = secrets.token_hex(16)
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": BROWSER_LOCK_KEY})
-            conn.execute(
-                sa.text(
-                    "UPDATE data_app_screenshots SET status = 'failed', outcome = 'deadline_passed', "
-                    "lease_token = NULL, lease_until = NULL, finished_at = now(), updated_at = now() "
-                    "WHERE (app_id, deployment_id) IN (SELECT app_id, deployment_id FROM data_app_screenshots "
-                    "WHERE deadline_at <= now() AND (status = 'queued' OR (status = 'running' AND lease_until <= now())) "
-                    "FOR UPDATE SKIP LOCKED)"
-                )
-            )
             if conn.execute(sa.text(BROWSER_BUSY_SQL)).fetchone() is not None:
                 return None
             row = conn.execute(
@@ -130,6 +146,8 @@ class DataAppScreenshotsPgRepository:
         if not token:
             return False
         _lock_app(conn, app_id)
+        if conn.execute(sa.text("SELECT 1 FROM data_apps WHERE id = :a FOR SHARE"), {"a": app_id}).fetchone() is None:
+            return False
         row = conn.execute(
             sa.text(
                 "SELECT 1 FROM data_app_screenshots WHERE app_id = :a AND deployment_id = :d "
@@ -172,16 +190,19 @@ class DataAppScreenshotsPgRepository:
             ).fetchone()
         return str(row[0]) if row is not None else None
 
-    def close(self, app_id: str, deployment_id: str, token: str, *, status: str, outcome: str) -> bool:
+    def close(
+        self, app_id: str, deployment_id: str, token: str, *, status: str, outcome: str, opened: bool = True
+    ) -> bool:
         with self._engine.begin() as conn:
             return bool(
                 conn.execute(
                     sa.text(
                         "UPDATE data_app_screenshots SET status = :st, outcome = :o, lease_token = NULL, "
-                        "lease_until = NULL, finished_at = now(), updated_at = now() "
+                        "lease_until = NULL, finished_at = now(), updated_at = now(), "
+                        "attempts = CASE WHEN :op THEN attempts ELSE GREATEST(attempts - 1, 0) END "
                         "WHERE app_id = :a AND deployment_id = :d AND status = 'running' AND lease_token = :t"
                     ),
-                    {"a": app_id, "d": deployment_id, "t": token, "st": status, "o": outcome},
+                    {"a": app_id, "d": deployment_id, "t": token, "st": status, "o": outcome, "op": bool(opened)},
                 ).rowcount
             )
 
@@ -227,9 +248,6 @@ class DataAppScreenshotsPgRepository:
             if k
         ]
 
-    def picture(self, app_id: str) -> dict[str, Any] | None:
-        return self.pictures([app_id]).get(app_id)
-
     def pictures(self, app_ids: list[str]) -> dict[str, dict[str, Any]]:
         if not app_ids:
             return {}
@@ -252,54 +270,56 @@ class DataAppScreenshotsPgRepository:
             value = conn.execute(sa.text(CURRENT_DEPLOYMENT_SQL), {"a": app_id}).scalar()
         return str(value) if value else None
 
-    def keys_in(self, conn: Connection, app_id: str) -> list[str]:
-        return [
-            str(k)
-            for k in conn.execute(
-                sa.text("SELECT cover_key FROM data_app_screenshots WHERE app_id = :a AND cover_key IS NOT NULL"),
-                {"a": app_id},
-            ).scalars()
-            if k
-        ]
-
-    def cancel_for_app_in(self, conn: Connection, app_id: str, outcome: str) -> int:
-        _lock_app(conn, app_id)
-        return int(
-            conn.execute(
-                sa.text(
-                    "UPDATE data_app_screenshots SET status = 'cancelled', outcome = :o, lease_token = NULL, "
-                    "lease_until = NULL, finished_at = now(), updated_at = now() "
-                    "WHERE app_id = :a AND status IN ('queued', 'running')"
-                ),
-                {"a": app_id, "o": outcome},
-            ).rowcount
-        )
-
-    def cancel_pending(self, outcome: str) -> int:
+    def cancel_pending(self, outcome: str) -> list[dict[str, str]]:
         with self._engine.begin() as conn:
-            return int(
+            return _closed(
                 conn.execute(
                     sa.text(
                         "UPDATE data_app_screenshots SET status = 'cancelled', outcome = :o, lease_token = NULL, "
-                        "lease_until = NULL, finished_at = now(), updated_at = now() WHERE status = 'queued'"
+                        "lease_until = NULL, finished_at = now(), updated_at = now() WHERE status = 'queued' "
+                        "RETURNING app_id, deployment_id, outcome"
                     ),
                     {"o": outcome},
-                ).rowcount
+                ).fetchall()
             )
 
-    def fail_exhausted(self, *, max_attempts: int) -> int:
+    def fail_exhausted(self, *, max_attempts: int) -> list[dict[str, str]]:
         with self._engine.begin() as conn:
-            return int(
+            return _closed(
                 conn.execute(
                     sa.text(
                         "UPDATE data_app_screenshots SET status = 'failed', "
                         "outcome = COALESCE(outcome, 'lease_expired'), lease_token = NULL, lease_until = NULL, "
                         "finished_at = now(), updated_at = now() "
-                        "WHERE status = 'running' AND lease_until <= now() AND attempts >= :m"
+                        "WHERE status = 'running' AND lease_until <= now() AND attempts >= :m "
+                        "RETURNING app_id, deployment_id, outcome"
                     ),
                     {"m": int(max_attempts)},
-                ).rowcount
+                ).fetchall()
             )
+
+    def next_due_s(self) -> float | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text(
+                    "SELECT EXTRACT(EPOCH FROM min(CASE WHEN status = 'queued' THEN COALESCE(run_after, now()) "
+                    "ELSE lease_until END) - now()) FROM data_app_screenshots "
+                    "WHERE status IN ('queued', 'running') AND deadline_at > now()"
+                )
+            ).scalar()
+        return max(0.0, float(value)) if value is not None else None
+
+    def live_cover_keys(self) -> set[str]:
+        with self._engine.connect() as conn:
+            return {
+                str(k)
+                for k in conn.execute(
+                    sa.text(
+                        "SELECT cover_key FROM data_app_screenshots WHERE status = 'done' AND cover_key IS NOT NULL"
+                    )
+                ).scalars()
+                if k
+            }
 
     def backfill_candidates(self, *, limit: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -308,21 +328,22 @@ class DataAppScreenshotsPgRepository:
                     sa.text(
                         "SELECT a.id AS app_id, cur.id AS deployment_id FROM data_apps a "
                         "JOIN LATERAL ("
-                        "SELECT d.id FROM data_app_deployments d WHERE d.app_id = a.id AND d.mode = 'prod' "
+                        "SELECT d.id, d.trigger FROM data_app_deployments d WHERE d.app_id = a.id AND d.mode = 'prod' "
                         "AND d.state = 'succeeded' ORDER BY d.finished_at DESC NULLS LAST, d.started_at DESC LIMIT 1"
                         ") cur ON TRUE "
                         "WHERE a.state = 'running' AND a.trashed_at IS NULL AND COALESCE(a.is_draft, FALSE) = FALSE "
                         "AND a.repo_mode <> 'linked' AND COALESCE(a.deployed_sha, '') <> '' "
-                        "AND a.data_identity <> 'viewer' "
+                        "AND a.data_identity <> 'viewer' AND COALESCE(cur.trigger, '') <> :wake "
                         "AND NOT EXISTS (SELECT 1 FROM data_app_files f WHERE f.app_id = a.id "
                         "AND f.path ~ '^_cover[.](png|jpe?g|webp)$') "
                         "AND NOT EXISTS (SELECT 1 FROM data_app_screenshots s WHERE s.app_id = a.id "
-                        "AND ((s.deployment_id = cur.id AND s.status NOT IN ('superseded', 'cancelled')) "
+                        "AND ((s.deployment_id = cur.id AND (s.status NOT IN ('superseded', 'cancelled') "
+                        "OR s.attempts >= :m)) "
                         "OR s.status IN ('queued', 'running') "
                         "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
-                    {"l": int(limit)},
+                    {"l": int(limit), "wake": WAKE_TRIGGER, "m": CAPTURE_BUDGET},
                 )
                 .mappings()
                 .all()
@@ -340,19 +361,3 @@ class DataAppScreenshotsPgRepository:
                     {"s": int(seconds)},
                 ).scalar_one()
             )
-
-    def queue_stats(self) -> dict[str, Any]:
-        with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    "SELECT count(*) FILTER (WHERE status = 'queued') AS queued, "
-                    "count(*) FILTER (WHERE status = 'running') AS running, "
-                    "EXTRACT(EPOCH FROM now() - min(created_at) FILTER (WHERE status = 'queued')) AS oldest "
-                    "FROM data_app_screenshots WHERE status IN ('queued', 'running')"
-                )
-            ).one()
-        return {
-            "queued": int(row.queued or 0),
-            "running": int(row.running or 0),
-            "oldest_queued_age_s": float(row.oldest) if row.oldest is not None else None,
-        }
