@@ -1,7 +1,7 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient, type Query } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { AppLink, ConfirmAction, SidePanel, StateView } from '../../patterns'
+import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
@@ -318,13 +318,6 @@ export function CompactAgentPanel({
                   </PanelCard>
                 )}
               />
-            ) : null}
-            {canManage && retired ? (
-              <div className="agent-panel-compact__footer">
-                <ButtonInline color="link" asChild>
-                  <AppLink href={settingsHref(agent)}>Technical settings</AppLink>
-                </ButtonInline>
-              </div>
             ) : null}
             {probe}
           </div>

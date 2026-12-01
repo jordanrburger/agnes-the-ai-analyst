@@ -70,7 +70,7 @@ Where your admin retired the agent builder, you make and change agents without i
   agent its role, instructions, tone and greeting; the data and schedule it suggests arrive as a
   card you apply or decline. **Use template** in the template gallery does the same for a new agent.
 - The [agent panel](#the-agent-panel) beside the conversation is where you set the agent up:
-  - **About**: its name, what it's for and what it answers for, its instructions (how it works and
+  - **About**: its name, what it's for and what it is responsible for, its instructions (how it works and
     how it talks to you) and what it checks with you before acting;
   - **Works with**: data and files, skills and plugins, connections, its Git access and, for your
     personal agent, the artifacts it watches;
@@ -80,10 +80,9 @@ Where your admin retired the agent builder, you make and change agents without i
 - Schedules, triggers and Git access are easiest to set up by asking the agent in its chat; it asks
   for a token through a secure card, never in the chat. The panel shows them and pauses or removes
   them.
-- **Technical settings**, at the bottom of the panel, holds the rest: where its instructions come
-  from and how they changed, what it may do in runs nobody watches, its run limits and its address
-  for scripts and the CLI. Each change saves as you make it. Links to the old builder open this
-  page, or the agent's chat for what moved to the panel.
+- Everything else (what it may do in runs nobody watches, which actions it may take, its run
+  limits, its instruction history) you change by asking the agent in its chat. Links to the old
+  builder open the agent's chat with its panel.
 - Asking {{ brand }} in a chat to create or change an agent works as before.
 
 ## Building an agent
@@ -757,9 +756,10 @@ small cards. A card shows only once it has something in it:
   the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
-- **Place** and **Responsibilities**: where [People](/people) is on, who the
-  agent answers to, its backup and what it answers for. The agent's owner
-  changes them here.
+- **Where it belongs** and **Responsibilities**: where [People](/people) is on,
+  who the agent answers to, its backup and what it answers for. The agent's owner
+  changes them here. Where the agent builder is retired, the Responsibilities
+  sit in **About** as **Responsible for**.
 - **Admin tools**: for an admin, on their own agent. Turn it on and the agent
   can read and change what needs admin rights, with your admin rights, in your
   own conversations with it; some changes ask you on a card first. Nobody else

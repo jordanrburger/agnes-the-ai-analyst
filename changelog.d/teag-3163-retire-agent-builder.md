@@ -6,10 +6,9 @@
   sets the agent's role, instructions, tone and greeting, and proposes its data and schedule as a card to
   apply. The agent panel is where the agent is set up: what it's for and what it answers for, its
   instructions, what it works with (data, skills, connections, Git access, watched artifacts), when it
-  runs (schedules and triggers) and where you reach it (team channels, voice calls). A Technical settings
-  page, linked at the bottom of the panel, holds the rest (instruction sources, unattended approvals and
-  allowed actions, run limits, the CLI address; runtime and sandbox for admins only), and old builder
-  links open it. See [Agents](/documentation/agents).
+  runs (schedules and triggers) and where you reach it (team channels, voice calls). Everything else is
+  changed by asking the agent in its chat, and old builder links open the agent's chat. The panel's Place
+  card is now called Where it belongs. See [Agents](/documentation/agents).
 - **Apply a template to an agent you own.** `POST /api/v1/agents/{agent_id}/apply-template`,
   `agnes agent apply-template` and the MCP tool `agent_template_apply` give a New agent a template's role,
   instructions, tone and greeting at once; on an agent already set up they, and the template's suggested

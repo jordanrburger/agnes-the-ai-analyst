@@ -49,7 +49,7 @@ export function saveTemplateProblem(error: Error): SaveTemplateProblem {
   if (code === 'template_instructions_too_short' || code === 'agent_has_no_instructions')
     return {
       field: 'instructions',
-      text: `This agent’s instructions are too short to share${min ? ` (at least ${min} characters)` : ''}. Add more in ${builderRetired() ? 'Advanced settings' : 'the builder'}, then save it again.`,
+      text: `This agent’s instructions are too short to share${min ? ` (at least ${min} characters)` : ''}. Add more in ${builderRetired() ? 'its panel' : 'the builder'}, then save it again.`,
     }
   if (code === 'template_description_too_long')
     return {

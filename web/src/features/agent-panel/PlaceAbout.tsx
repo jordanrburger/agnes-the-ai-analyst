@@ -70,11 +70,15 @@ export function PlaceAbout({
     retry: false,
   })
   if (query.isPending)
-    return frame('place', 'Place', <StateView state="loading" message="Loading its place…" />)
+    return frame(
+      'place',
+      'Where it belongs',
+      <StateView state="loading" message="Loading where it belongs…" />,
+    )
   if (query.isError)
     return frame(
       'place',
-      'Place',
+      'Where it belongs',
       <Note tone="danger" actions={[{ label: 'Try again', onClick: () => void query.refetch() }]}>
         Couldn’t load where this agent sits.
       </Note>,
@@ -86,7 +90,7 @@ export function PlaceAbout({
     <>
       {frame(
         'place',
-        'Place',
+        'Where it belongs',
         <PlaceSection agentId={agentId} accountability={accountability} canEdit={canEdit} />,
       )}
       {withResponsibilities ? (

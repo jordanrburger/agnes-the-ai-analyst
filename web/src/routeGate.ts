@@ -423,9 +423,9 @@ export function offFor(
 export function retiredBuilderTarget(search: URLSearchParams): string {
   if (search.get('open')) {
     const kept = new URLSearchParams()
-    for (const key of ['open', 'section', 'schedule', 'new_schedule', 'focus', 'tool'])
+    for (const key of ['open', 'schedule'])
       if (search.get(key)) kept.set(key, search.get(key) ?? '')
-    return `/agents/settings?${kept.toString()}`
+    return `/agents?${kept.toString()}`
   }
   const template = search.get('template')
   return template
@@ -442,8 +442,7 @@ export function clientRedirect(
   const retired = bootstrap.switches?.agent_builder_retired ?? false
   if (entry.redirect === 'agents_builder') {
     if (retired) {
-      if (search.get('open') && search.get('section'))
-        return `/agents/settings?${search.toString()}`
+      if (search.get('open') && search.get('section')) return retiredBuilderTarget(search)
       if (search.get('template'))
         return retiredBuilderTarget(new URLSearchParams({ template: search.get('template') ?? '' }))
       return search.get('new') ? '/agents' : null

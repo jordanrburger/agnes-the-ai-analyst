@@ -1075,8 +1075,9 @@ export function ShareDialog({
                 <Alert variant="warning">
                   <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
                     <span>
-                      Give “{request.title || 'this agent'}” a role in{' '}
-                      {builderRetired() ? 'Advanced settings' : 'the builder'} before you share it.
+                      {builderRetired()
+                        ? `Say what “${request.title || 'this agent'}” is for in its panel before you share it.`
+                        : `Give “${request.title || 'this agent'}” a role in the builder before you share it.`}
                     </span>
                     <Button
                       type="button"
@@ -1084,7 +1085,7 @@ export function ShareDialog({
                       size="small"
                       onClick={() => window.location.assign(settingsHref({ id }))}
                     >
-                      {builderRetired() ? 'Advanced settings' : 'Open builder'}
+                      {builderRetired() ? 'Open the agent' : 'Open builder'}
                     </Button>
                   </span>
                 </Alert>

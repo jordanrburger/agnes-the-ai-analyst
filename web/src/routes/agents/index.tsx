@@ -140,7 +140,6 @@ import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
 import { clearWhenChanged } from '../../patterns/listState'
 import { defaultAgentChatPath } from '../../features/chat-connections/returnParams'
-import { PANEL_SECTIONS } from '../../features/agent-builder/sectionLink'
 
 type AgentsSearch = {
   q?: string
@@ -513,7 +512,7 @@ function AgentsRoute() {
 
   useEffect(() => {
     if (!search.open || !search.section) return
-    if (bootstrap.switches?.agent_builder_retired && PANEL_SECTIONS.includes(search.section)) {
+    if (bootstrap.switches?.agent_builder_retired) {
       void navigate({ search: (s) => ({ ...s, section: undefined }), replace: true })
       return
     }

@@ -5395,7 +5395,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
-        "panel edits its name, schedules and data; Advanced settings replaces the agent builder. Off by default.",
+        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
         "control": "toggle",
     },
     "features.simple_agents_list": {

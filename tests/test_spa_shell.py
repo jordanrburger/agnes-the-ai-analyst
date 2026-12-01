@@ -1742,9 +1742,7 @@ def test_builder_links_lead_to_advanced_settings_once_retired(seeded_app_fresh, 
     assert location(old) is None
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_builder_retired" else real(name))
-    assert location(old) == "/agents/settings?open=retired-agent&section=schedules&schedule=s1"
+    assert location(old) == "/agents?open=retired-agent&schedule=s1"
     assert location("/agents/build?template=builtin%3Aweekly-kpi-digest") == "/agents?view=templates&tpl=builtin%3Aweekly-kpi-digest"
     assert location("/agents/build?new=1") == "/agents"
-    assert location("/agents?open=retired-agent&section=triggers") == (
-        "/agents/settings?open=retired-agent&section=triggers"
-    )
+    assert location("/agents?open=retired-agent&section=triggers") == "/agents?open=retired-agent"

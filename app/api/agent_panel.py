@@ -138,7 +138,7 @@ def get_agent_panel(
         "description": agent.get("description"),
         "owner_name": owner_name,
         "can_manage": can_manage,
-        "builder_path": f"{_settings_base()}?open={agent['id']}" if can_manage else None,
+        "builder_path": f"/agents/build?open={agent['id']}" if can_manage and not _builder_retired() else None,
         "personal_settings_path": "/me/personal-agent" if owner and kind == "personal" else None,
         "reach": reach,
         "channels": channels,
@@ -147,7 +147,7 @@ def get_agent_panel(
     }
 
 
-def _settings_base() -> str:
+def _builder_retired() -> bool:
     from app.instance_config import get_agent_builder_retired
 
-    return "/agents/settings" if get_agent_builder_retired() else "/agents/build"
+    return get_agent_builder_retired()

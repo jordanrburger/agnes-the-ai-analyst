@@ -359,7 +359,7 @@ An owner can give an agent a place beyond the default:
   account is deactivated they stop being the backup of every agent, and the
   agent's page shows **No backup** until the owner names another.
 
-You set these in two ways. On the agent's page, the **Place** section lists
+You set these in two ways. On the agent's page, the **Where it belongs** section lists
 Unit ("Owner's unit · Controlling", or "… · follows ‹agent›" when it sits under
 another agent), Accountable person, Backup, Under, who answers for it, and the
 agents under it; as the owner you see **Change** next to Unit, Backup and Under,

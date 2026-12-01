@@ -467,12 +467,8 @@ REQUIRES: Final[dict[str, Callable[..., Any]]] = {
 
 def _retired_builder_target(query: Any) -> str:
     if query.get("open"):
-        kept = [
-            (key, query.get(key))
-            for key in ("open", "section", "schedule", "new_schedule", "focus", "tool")
-            if query.get(key)
-        ]
-        return "/agents/settings?" + urlencode(kept)
+        kept = [(key, query.get(key)) for key in ("open", "schedule") if query.get(key)]
+        return "/agents?" + urlencode(kept)
     template = query.get("template")
     return "/agents?" + urlencode({"view": "templates", "tpl": template}) if template else "/agents"
 
@@ -481,7 +477,7 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     query = request.query_params
     if get_agent_builder_retired():
         if query.get("open") and query.get("section"):
-            return "/agents/settings?" + urlencode(list(query.items()))
+            return _retired_builder_target(query)
         if query.get("template"):
             return "/agents?" + urlencode({"view": "templates", "tpl": query.get("template")})
         return "/agents" if query.get("new") else None

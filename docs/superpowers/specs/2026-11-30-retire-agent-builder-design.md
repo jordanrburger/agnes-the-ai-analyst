@@ -304,3 +304,8 @@ together, treat repository access as a connection, and hide runtime settings), Z
   the bottom of the panel, holds instruction sources and history, unattended approvals, allowed
   actions, spending, run limits and the CLI address; runtime, sandbox template and egress are shown
   to admins only.
+
+Same day, after Zdeněk's look at it on zs-test: there is no Technical settings page at all. Everything
+the panel does not show is changed by asking the agent in its chat (or by workflows), and
+`/agents/build` and `/agents/settings` links open the agent's chat with its panel. The panel's Place
+card is called **Where it belongs**, and the Responsibilities in About read **Responsible for**.

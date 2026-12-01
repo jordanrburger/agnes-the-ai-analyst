@@ -29,7 +29,7 @@ export function AboutResponsibilities({ agentId, canEdit }: { agentId: string; c
       canPropose={proposals.available}
       isAdmin={proposals.isAdmin}
       missing={proposals.missing}
-      frame={(body) => <PanelField label="Answers for">{body}</PanelField>}
+      frame={(body) => <PanelField label="Responsible for">{body}</PanelField>}
     />
   )
 }

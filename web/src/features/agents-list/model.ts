@@ -328,8 +328,15 @@ export function settingsHref(
   section?: string,
   extra: Record<string, string> = {},
 ): string {
+  if (builderRetired()) {
+    const kept = new URLSearchParams({
+      open: a.id,
+      ...(extra.schedule ? { schedule: extra.schedule } : {}),
+    })
+    return `/agents?${kept.toString()}`
+  }
   const query = new URLSearchParams({ open: a.id, ...(section ? { section } : {}), ...extra })
-  return `${builderRetired() ? '/agents/settings' : '/agents/build'}?${query.toString()}`
+  return `/agents/build?${query.toString()}`
 }
 
 export function chatHref(a: AgentIndexRow): string | null {
