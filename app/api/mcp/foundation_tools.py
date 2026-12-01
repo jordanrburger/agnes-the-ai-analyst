@@ -2624,7 +2624,7 @@ CAPABILITIES_TOOL_NAMES = frozenset(
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (frozenset(MONITORING_TOOL_NAMES), "features", "monitored_indicators", "", False),
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", get_switch("graph").default),
-    (BRAIN_SCORE_TOOL_NAMES, "features", "brain_score", "", True),
+    (BRAIN_SCORE_TOOL_NAMES, "features", "brain_score", "", get_switch("brain_score").default),
     (
         frozenset({"knowledge_repository_lease"})
         | KNOWLEDGE_REPOSITORY_TOOL_NAMES
