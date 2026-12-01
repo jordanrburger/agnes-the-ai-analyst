@@ -115,6 +115,8 @@ class TestBareRepo:
         assert commits[0] != commits[1]
         assert all(len(commit) == 40 and int(commit, 16) >= 0 for commit in commits)
         assert commits[1] == resolve_ref("moving", "main") == resolve_ref("moving", "agnes-live")
+        assert fast_forward_live("moving", sha=commits[0][:8]) == commits[0]
+        assert resolve_ref("moving", "agnes-live") == commits[0]
         with pytest.raises(ValueError, match="not found"):
             fast_forward_live("moving", sha="no-such-branch")
 

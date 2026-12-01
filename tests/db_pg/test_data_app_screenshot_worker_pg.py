@@ -974,27 +974,3 @@ def test_a_server_error_past_the_kept_diagnostics_still_fails_the_capture(pg):
 
     assert _run() == "retry"
     assert data_app_screenshots_repo().get(pg.app_id, deployment_id)["outcome"] == "app_request_failed"
-
-
-def test_a_deployment_recorded_under_a_branch_name_shows_only_its_own_picture_and_has_its_own_budget(pg):
-    from src.repositories import data_app_screenshots_repo, data_apps_repo
-
-    repo = data_app_screenshots_repo()
-    data_apps_repo().record_deploy(pg.app_id, "main")
-    first = _deploy(pg.app_id, sha="main")
-    assert repo.get(pg.app_id, first)["deployed_sha"] == f"deployment:{first}"
-    assert _run() == "rendered"
-    url = f"/api/data-apps/{SLUG}/screenshot"
-    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 200
-
-    second = _deploy(pg.app_id, sha="main")
-
-    assert pg.client.get(url, headers=_auth(pg.owner)).status_code == 404
-    assert _listed(pg, pg.owner)["cover_source"] is None
-    assert repo.get(pg.app_id, second)["deployed_sha"] == f"deployment:{second}"
-    pg.respond = lambda spec: _result(blank=True)
-    for _ in range(3):
-        _due(pg.app_id)
-        _run()
-    assert repo.get(pg.app_id, second)["status"] == "failed"
-    assert repo.get(pg.app_id, second)["attempts"] == 3

@@ -46,9 +46,6 @@ def _code_openings(app_sql: str, sha_sql: str) -> str:
 _SPENT = f"(r.attempts >= :m OR {_code_openings('r.app_id', 'r.deployed_sha')} >= :m)"
 
 
-_BACKFILL_CODE = "(CASE WHEN a.deployed_sha ~ '^[0-9a-f]{40}$' THEN a.deployed_sha ELSE 'deployment:' || cur.id END)"
-
-
 def _closed(rows: Any) -> list[dict[str, str]]:
     return [{"app_id": str(r.app_id), "deployment_id": str(r.deployment_id), "outcome": str(r.outcome)} for r in rows]
 
@@ -408,9 +405,8 @@ class DataAppScreenshotsPgRepository:
                         "AND ((s.deployment_id = cur.id AND (s.status NOT IN ('superseded', 'cancelled') "
                         "OR s.attempts >= :m)) "
                         "OR s.status IN ('queued', 'running') "
-                        "OR (s.status = 'done' AND a.deployed_sha ~ '^[0-9a-f]{40}$' "
-                        "AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
-                        f"AND {_code_openings('a.id', _BACKFILL_CODE)} < :m "
+                        "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
+                        f"AND {_code_openings('a.id', 'a.deployed_sha')} < :m "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
                     {"l": int(limit), "m": CAPTURE_BUDGET},
