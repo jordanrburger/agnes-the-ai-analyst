@@ -70,6 +70,8 @@ def test_patch_first_order_reaches_the_same_schema(pg_under_app):
     assert not sa.inspect(pg_under_app).has_table("user_agent_admin_tools")
     command.upgrade(cfg, "heads")
     _assert_at_head_with_menu_table(pg_under_app)
+    assert sa.inspect(pg_under_app).has_table("user_agent_admin_tools")
+    assert "directory_absences_view" in sa.inspect(pg_under_app).get_view_names()
 
 
 def test_main_line_first_order_reaches_the_same_schema(pg_under_app):
@@ -108,7 +110,7 @@ def test_a_database_stamped_at_an_old_app_menu_id_is_repaired_to_head(pg_under_a
         assert conn.execute(sa.text("SELECT label FROM app_menu_sections WHERE app_slug = 'demo-app'")).scalar() == "Financial"
 
 
-def test_the_lifted_migration_can_be_exported_as_sql_without_a_database():
+def test_the_lifted_menu_migration_can_be_exported_as_sql_without_a_database():
     import io
 
     from alembic import command
@@ -122,13 +124,13 @@ def test_the_lifted_migration_can_be_exported_as_sql_without_a_database():
 
 
 @pytest.mark.parametrize(
-    ("stranded", "base"),
+    ("stranded", "base", "body"),
     [
-        ("0696_passthrough_tool_names", "0695_absences_view_one_account"),
-        ("0697_upload_collection_labels", "0696_user_agent_admin_tools"),
+        ("0696_passthrough_tool_names", "0695_absences_view_one_account", LIFTED_PASSTHROUGH),
+        ("0697_upload_collection_labels", "0696_user_agent_admin_tools", "0699_upload_collection_labels"),
     ],
 )
-def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(pg_under_app, stranded, base):
+def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(pg_under_app, stranded, base, body):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
@@ -141,11 +143,27 @@ def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(pg_unde
     command.upgrade(cfg, base)
     script = ScriptDirectory.from_config(cfg)
     with pg_under_app.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO mcp_sources (id, name, transport, command) "
+                "VALUES ('src_coa', 'fi_chart_of_accounts', 'stdio', 'coa-mcp')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode) "
+                "VALUES ('src_coa.coa_chart', 'src_coa', 'coa_chart', :name, 'passthrough')"
+            ),
+            {"name": "fi_chart_of_accounts.coa_chart"},
+        )
         with Operations.context(MigrationContext.configure(conn)):
-            script.get_revision(LIFTED_PASSTHROUGH).module.upgrade()
+            script.get_revision(body).module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
 
     ensure_pg_at_head()
 
     _assert_at_head_with_menu_table(pg_under_app)
     assert sa.inspect(pg_under_app).has_table("user_agent_admin_tools")
+    with pg_under_app.connect() as conn:
+        name = conn.execute(sa.text("SELECT exposed_name FROM tool_registry WHERE tool_id = 'src_coa.coa_chart'")).scalar()
+    assert name == "fi_chart_of_accounts_coa_chart"

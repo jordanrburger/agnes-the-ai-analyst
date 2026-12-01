@@ -1,2 +1,2 @@
 ### Internal
-- Migration `0697_passthrough_tool_names` now follows `0692_session_claude_account`, `0701_app_menu_sections` follows `0697_passthrough_tool_names`, and `0698_agent_flags` is the merge point of both lines, so a patch release on `release/2026.49` can carry the passthrough tool rename together with the app menu section. No schema or data change.
+- Migrations `0697_passthrough_tool_names` and `0701_app_menu_sections` now follow the 2026.49 release head `0692_session_claude_account` in that order, and `0698_agent_flags` and `0702_chunks_missing_embed_index` are the merge points with the main line, so a patch release on `release/2026.49` can carry the passthrough tool rename and the app menu section without a broken revision chain. No schema or data change.
