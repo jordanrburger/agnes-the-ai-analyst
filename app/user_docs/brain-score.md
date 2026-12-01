@@ -2,7 +2,7 @@
 title: Brain Score
 summary: Check how well {{ brand }} answers questions with known answers, asked as real people, and see why each miss happened.
 section: For admins
-order: 58
+order: 57
 audience: admin
 requires: brain_score
 ---
@@ -62,8 +62,11 @@ The set page shows the score of the last run, its change since the run before, t
 | Right (a muted tick) | The answer is right. |
 | Refused, as expected (a muted lock) | The answer refused, and refusing was expected. |
 | Wrong, Leak | Failed. A leak is a figure or name the expected answer says must not appear, even inside a refusal. |
+| Incomplete, Failed | Failed. The answer gave only part of what was expected or ran out of time, or the question could not be asked. |
 | Answer changed | Needs you: a new figure that probably means the data moved. |
+| Needs a look | Needs you: the grading could not settle the answer, so read it yourself. |
 | Asked back, Skipped | Grey. {{ brand }} asked a clarifying question instead of answering, or the budget ran out before the answer. |
+| Waiting, Running | The run has not asked the question yet, or is asking it now. |
 | An arrow beside a mark | The grade changed since the last comparable run, up or down. |
 | `·` | The question was not asked as that person. |
 
@@ -88,7 +91,7 @@ For a miss with a diagnosis, choose **Send to review**. {{ brand }} turns the su
 
 ## Archive and unarchive a set
 
-Archiving a set takes it out of Brain Score and the Brain menu. Its runs stay on record. Open the Archived list and choose **Unarchive** to bring it back. A set that is archived cannot be run.
+**Show in Brain menu**, in a set's menu, puts that set's score on the Brain menu; one set is shown there at a time. Archiving a set takes it out of Brain Score and the Brain menu. Its runs stay on record. Open the Archived list and choose **Unarchive** to bring it back. A set that is archived cannot be run.
 
 ## What only the command line does
 

@@ -1119,6 +1119,8 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 - Uses:
   - → `appState` App state — Brain Score sets, questions, Expected answers, Personas, runs, attempts and their grades [SQL]
   - → `wkRuntime` Job runtime — Queues brain-score-run after the admin confirms the price [job queue]
+- Used by:
+  - ← `apiMcp` MCP server — brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins [HTTP]
 
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
@@ -1296,6 +1298,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
   - → `apiDirectory` Directory API — directory_person and directory_unit, listed only while the directory switch is on [HTTP]
   - → `apiPeople` People API — directory_search, directory_units, directory_groups, directory_group, directory_reporting_lines, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
+  - → `apiBrainScore` Brain Score API — brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `edgeIdentityProxy` Identity-aware edge proxy — MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]

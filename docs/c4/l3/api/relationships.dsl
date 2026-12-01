@@ -652,3 +652,4 @@ apiPolicies -> apiInstanceAdmin "Runs job policy writes through the shared admin
 dataApp -> apiPolicies "Writes allowed policies and reads narrow mapping and group context with a run-scoped token" "HTTPS"
 apiBrainScore -> appState "Brain Score sets, questions, Expected answers, Personas, runs, attempts and their grades" "SQL"
 apiBrainScore -> wkRuntime "Queues brain-score-run after the admin confirms the price" "job queue"
+apiMcp -> apiBrainScore "brain_score_sets_list, brain_score_run_show and brain_score_compare over loopback with the caller's bearer, for admins" "HTTP"
