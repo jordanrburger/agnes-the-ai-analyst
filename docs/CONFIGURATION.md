@@ -514,7 +514,8 @@ arrays and each app process ranks them in memory, up to
 
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
-| Built-in model of the image (`bge-small` or `bge-m3`) | `search.embeddings.builtin_model` | empty: `bge-small`, or `bge-m3` with the switch `bge_m3_default` on |
+| Search model: a built-in model of the image (`bge-small` or `bge-m3`), or `keboola-gpu`, which is never stored here and instead copies the preset below into the endpoint and re-ranker settings | `search.embeddings.builtin_model` | empty: `bge-small`, or `bge-m3` with the switch `bge_m3_default` on |
+| Keboola GPU preset, written by whoever runs the server: `embeddings_url` and `embeddings_model` (required), `dimensions`, `reranker_url` and `reranker_model` (together or not at all), `reranker_prompt_template`, `timeout_ms`. Read when `keboola-gpu` is chosen, which also needs the rollout switch `keboola_gpu_search`; the access key is the vault row `search/api_key`. See [Keboola GPU](admin/better-search-setup.md#keboola-gpu) | `search.keboola_gpu.*` | empty: the choice is greyed out |
 | Share of a CPU the background embedding of stored texts may use on the built-in model, 1 to 100 | `search.embeddings.background_cpu_percent` | `25` |
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |

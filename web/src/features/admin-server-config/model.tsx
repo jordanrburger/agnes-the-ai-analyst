@@ -182,7 +182,12 @@ function optionsOf(s: ApiSetting) {
     if (unknown.includes(value))
       return { value, label: `${value} (not recognised)`, description: undefined }
     const [label, description] = labels[value] ?? []
-    return { value, label: label || optionLabel(value), description: description || undefined }
+    return {
+      value,
+      label: label || optionLabel(value),
+      description: description || undefined,
+      unavailable: s.unavailable_options?.[value],
+    }
   })
 }
 

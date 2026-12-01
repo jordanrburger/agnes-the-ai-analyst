@@ -152578,6 +152578,20 @@
             "title": "Tier",
             "type": "string"
           },
+          "unavailable_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Options"
+          },
           "unit": {
             "anyOf": [
               {

@@ -50996,6 +50996,9 @@ export interface components {
             section: string;
             source: "default" | "changed" | "config_file" | "env";
             tier: "basic" | "advanced";
+            unavailable_options?: {
+                [key: string]: string;
+            } | null;
             unit?: string | null;
             value?: unknown;
         };

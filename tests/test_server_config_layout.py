@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from app.api import admin
 from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
 from app.api.server_config_settings import ServerConfigUpdateResponse
-from app.instance_config import reset_cache
+from app.instance_config import get_value, reset_cache
 from app.secrets import _state_dir
+from src.artifacts import search_preset
+from src.artifacts.search_models import endpoint_embeddings_config, reranker_config
 
 SETTINGS_URL = "/api/admin/server-config/settings"
 
@@ -436,3 +439,67 @@ def test_owner_sleep_limits_are_saved_from_admin_and_bounded(seeded_app):
         sections = {"data_apps": {"max_idle_timeout_s": bad}}
         response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
         assert response.status_code == 422, bad
+
+
+_SEARCH_MODEL = "search.embeddings.builtin_model"
+_PRESET = {
+    "embeddings_url": "https://gpu.example.com/v1/embeddings",
+    "embeddings_model": "example/embed",
+    "dimensions": 768,
+    "reranker_url": "https://gpu.example.com/v1/rerank",
+    "reranker_model": "example/rerank",
+    "reranker_prompt_template": "qwen3",
+}
+
+
+def _choose_search_model(seeded_app, value):
+    sections = {"search": {"embeddings": {"builtin_model": value}}}
+    return seeded_app["client"].post("/api/admin/server-config", headers=_auth(seeded_app), json={"sections": sections})
+
+
+@pytest.mark.parametrize(
+    ("overlay", "reason"),
+    [
+        ({"search": {"keboola_gpu": _PRESET}}, search_preset.NOT_SWITCHED_ON),
+        ({"features": {"keboola_gpu_search": True}}, search_preset.NOT_SET_UP),
+    ],
+)
+def test_keboola_gpu_is_greyed_out_and_refused_without_the_switch_or_the_preset(seeded_app, overlay, reason):
+    _write_overlay(overlay)
+    assert _settings(seeded_app)[_SEARCH_MODEL]["unavailable_options"] == {"keboola-gpu": reason}
+    response = _choose_search_model(seeded_app, "keboola-gpu")
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == {"error": "search_model_unavailable", "message": reason}
+    assert yaml.safe_load((_state_dir() / "instance.yaml").read_text()) == overlay
+
+
+def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gpu.example.com:443")
+    _write_overlay(
+        {
+            "features": {"keboola_gpu_search": True},
+            "search": {"keboola_gpu": _PRESET, "embeddings": {"builtin_model": "bge-m3"}},
+        }
+    )
+    response = _choose_search_model(seeded_app, "keboola-gpu")
+    assert response.status_code == 200, response.text
+    row = _settings(seeded_app)[_SEARCH_MODEL]
+    assert (row["value"], row["unavailable_options"]) == ("keboola-gpu", None)
+    assert get_value("search", "embeddings", "builtin_model") == "bge-m3"
+    embeddings, reranker = endpoint_embeddings_config(), reranker_config()
+    assert (embeddings.url, embeddings.model, embeddings.dimensions) == (
+        _PRESET["embeddings_url"],
+        "example/embed",
+        768,
+    )
+    assert (reranker.url, reranker.model, reranker.prompt_template) == (
+        _PRESET["reranker_url"],
+        "example/rerank",
+        "qwen3",
+    )
+
+    response = _choose_search_model(seeded_app, "bge-small")
+    assert response.status_code == 200, response.text
+    assert _settings(seeded_app)[_SEARCH_MODEL]["value"] == "bge-small"
+    assert endpoint_embeddings_config() is None
+    assert reranker_config() is None
