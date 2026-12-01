@@ -128,7 +128,8 @@ remembers which you chose.
 Press `Ctrl+Shift+O` (`Shift+Cmd+O` on a Mac) on any page to start a new chat,
 even while you are typing. When your instance has Home turned on, the shortcut
 opens **Ask or search** instead, with **New chat** at the top. **Keyboard shortcuts** in the Help menu lists every
-shortcut.
+shortcut. When side panels are stacked, **Escape** closes the top panel even
+while a button's tooltip is visible.
 
 ### Search
 
