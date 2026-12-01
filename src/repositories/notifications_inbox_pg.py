@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -830,12 +831,25 @@ class NotificationsInboxPgRepository:
         )
         return _signalled_on(conn, int(result.rowcount or 0), CLOSED)
 
+    @contextmanager
+    def target_lock(self, key: str) -> Iterator[None]:
+        with self._engine.connect() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), {"k": f"notice-target:{key}"})
+            try:
+                yield
+            finally:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), {"k": f"notice-target:{key}"}
+                )
+                conn.rollback()
+
     def prune_older_than(self, days: int) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "DELETE FROM notifications WHERE created_at < now() - make_interval(days => :days) "
-                    "AND NOT (kind = ANY(CAST(:kept AS text[])) AND resolved_at IS NULL)"
+                    "AND NOT (kind = ANY(CAST(:kept AS text[])) "
+                    "AND (resolved_at IS NULL OR resolved_at >= now() - make_interval(days => :days)))"
                 ),
                 {"days": int(days), "kept": list(KEPT_WHILE_OPEN_KINDS)},
             )

@@ -53,17 +53,23 @@ def _require_inbox() -> None:
 
 def _sender(request: Request, user: Any, slug: str) -> tuple[dict[str, Any], str, str]:
     row = _get_row_or_404(slug, user=user)
-    if views_service.unsupported_row(row) or row.get("repo_mode") == "external":
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "notifications_unsupported",
-                "message": "Notifications need a hosted app, not a draft, a linked app or one hosted from an external repository.",
-            },
-        )
-    via, _, actor_id = _authorize_sender(request, user, row, slug, allow_viewer=False)
+    unsupported = HTTPException(
+        status_code=409,
+        detail={
+            "error": "notifications_unsupported",
+            "message": "Notifications need a hosted app, not a draft, a linked app or one hosted from an external repository.",
+        },
+    )
+    try:
+        via, _, actor_id = _authorize_sender(request, user, row, slug, allow_viewer=False)
+    except HTTPException as exc:
+        if exc.status_code == 400 and views_service.unsupported_row(row):
+            raise unsupported from exc
+        raise
     if via != "service_token" and str(row["owner_user_id"]) != str(user["id"]) and not admin_reach(user):
         raise HTTPException(status_code=403, detail="forbidden")
+    if views_service.unsupported_row(row) or row.get("repo_mode") == "external":
+        raise unsupported
     return row, via, actor_id
 
 

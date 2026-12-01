@@ -312,6 +312,7 @@ def record_in_inbox(
     reopen: bool = False,
     visible_after: datetime | None = None,
     expires_at: datetime | None = None,
+    quiet_repeat: bool = False,
 ) -> bool:
     """Store the item; False only when the inbox already held this ``event_key``
     (a repeat of something the person already has), so the caller can skip the
@@ -327,7 +328,8 @@ def record_in_inbox(
         except RequiresPostgresBackend:
             return True
         if reopen:
-            repo.upsert_rolling(user_id=user, rearm=False, **envelope)
+            announced = repo.upsert_rolling(user_id=user, rearm=False, **envelope)
+            return bool(announced) or not quiet_repeat
         else:
             return repo.add(user_id=user, visible_after=visible_after, expires_at=expires_at, **envelope) is not False
     except Exception:
@@ -497,7 +499,9 @@ def resolve_target_notifications(
         logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
 
 
-def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen: bool = False) -> None:
+def publish_notification(
+    user: str, payload: dict, *, inbox: bool = True, reopen: bool = False, quiet_repeat: bool = False
+) -> None:
     """Publish a desktop/browser notification for ``user`` and keep it in their inbox.
 
     ``payload`` is an arbitrary JSON-serializable dict — the WS consumer
@@ -514,7 +518,7 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
     work that can come back after it was done; one that is still open is
     updated in place and keeps its read state.
     """
-    if inbox and not record_in_inbox(user, payload, reopen=reopen):
+    if inbox and not record_in_inbox(user, payload, reopen=reopen, quiet_repeat=quiet_repeat):
         return  # already in their inbox: a repeat must not toast twice
     try:
         message = json.dumps(payload)
