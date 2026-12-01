@@ -850,23 +850,25 @@ class BrainScoreRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.update(self._attempts).where(self._attempts.c.id == attempt_id).values(**values))
 
-    def claim_review(self, attempt_id: str) -> bool:
+    @contextmanager
+    def transaction(self) -> Iterator[Connection]:
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE brain_score_attempts SET review_proposal_id = 'pending' "
-                    "WHERE id = :id AND review_proposal_id IS NULL"
-                ),
-                {"id": attempt_id},
-            )
-            return bool(result.rowcount)
+            yield conn
 
-    def set_review_proposal(self, attempt_id: str, proposal_id: str | None) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE brain_score_attempts SET review_proposal_id = :p WHERE id = :id"),
-                {"id": attempt_id, "p": proposal_id},
-            )
+    def claim_review(self, attempt_id: str, *, conn: Connection) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE brain_score_attempts SET review_proposal_id = '' WHERE id = :id AND review_proposal_id IS NULL"
+            ),
+            {"id": attempt_id},
+        )
+        return bool(result.rowcount)
+
+    def set_review_proposal(self, attempt_id: str, proposal_id: str, *, conn: Connection) -> None:
+        conn.execute(
+            sa.text("UPDATE brain_score_attempts SET review_proposal_id = :p WHERE id = :id"),
+            {"id": attempt_id, "p": proposal_id},
+        )
 
     def get_attempt(self, attempt_id: str) -> dict | None:
         with self._engine.connect() as conn:

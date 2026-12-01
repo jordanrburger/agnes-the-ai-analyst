@@ -6336,7 +6336,7 @@ _EXEMPT: dict[str, str] = {
         "exemption"
     ),
     "/api/admin/brain-score/attempts/{attempt_id}/review": (
-        "turns another person's graded answer into a proposal; CLI and web only, decided per answer by a person"
+        "turns another person's graded answer into a proposal; web only, decided per answer by a person"
     ),
 }
 

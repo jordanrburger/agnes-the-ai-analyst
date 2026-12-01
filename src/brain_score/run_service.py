@@ -50,7 +50,7 @@ def _set_or_404(set_id: str) -> dict:
     return found
 
 
-def _run_or_404(run_id: str) -> dict:
+def run_or_404(run_id: str) -> dict:
     found = brain_score_repo().get_run(run_id)
     if found is None:
         raise BrainScoreRefusal(404, "run_not_found", "There is no Brain Score run with this id.")
@@ -203,11 +203,11 @@ def start_run(
 
 
 def cancel_run(run_id: str, *, user: dict) -> dict:
-    _run_or_404(run_id)
+    run_or_404(run_id)
     cancelled = brain_score_repo().transition_run(
         run_id, ACTIVE_STATUSES, "cancelled", stop_reason="cancelled", finished_at=datetime.now(UTC)
     )
-    current = _run_or_404(run_id)
+    current = run_or_404(run_id)
     return {"run_id": run_id, "status": current["status"], "cancelled": cancelled}
 
 
@@ -296,7 +296,7 @@ def breakdown_out(stored: dict | None) -> dict | None:
     }
 
 
-def _plan(run: dict) -> planning.Plan:
+def plan_of(run: dict) -> planning.Plan:
     return planning.Plan.from_json(run["plan"])
 
 
@@ -309,7 +309,7 @@ def _with_outcome(attempts: list[dict], plan: planning.Plan) -> list[dict]:
 
 
 def _run_pairs(run: dict) -> list[PairResult]:
-    return aggregate_repeats(_with_outcome(brain_score_repo().list_attempts(run["id"]), _plan(run)))
+    return aggregate_repeats(_with_outcome(brain_score_repo().list_attempts(run["id"]), plan_of(run)))
 
 
 def _previous_finished(run: dict) -> dict | None:
@@ -325,7 +325,7 @@ def _previous_finished(run: dict) -> dict | None:
 
 
 def scored_breakdown(run: dict) -> Breakdown:
-    plan = _plan(run)
+    plan = plan_of(run)
     previous = _previous_finished(run)
     stored = previous.get("breakdown") if previous else None
     breakdown = compute_breakdown(
@@ -343,7 +343,7 @@ def scored_breakdown(run: dict) -> Breakdown:
 
 
 def _rescored(run_id: str) -> Breakdown:
-    run = _run_or_404(run_id)
+    run = run_or_404(run_id)
     breakdown = scored_breakdown(run)
     fields: dict[str, Any] = {"breakdown": breakdown_to_json(breakdown)}
     if run["status"] == "finished":
@@ -377,8 +377,8 @@ def _change(current: PairResult | None, before: PairResult | None) -> str | None
 
 
 def run_detail(run_id: str) -> dict:
-    run = _run_or_404(run_id)
-    plan = _plan(run)
+    run = run_or_404(run_id)
+    plan = plan_of(run)
     attempts = brain_score_repo().list_attempts(run_id)
     graded = {(p.question_id, p.persona_id): p for p in aggregate_repeats(_with_outcome(attempts, plan))}
     previous = _previous_finished(run)
@@ -413,23 +413,23 @@ def run_ended(run: dict) -> bool:
     return run["status"] not in ACTIVE_STATUSES
 
 
-def _attempt_or_404(attempt_id: str) -> dict:
+def attempt_or_404(attempt_id: str) -> dict:
     found = brain_score_repo().get_attempt(attempt_id)
     if found is None:
         raise BrainScoreRefusal(404, "attempt_not_found", "There is no Brain Score answer with this id.")
     return found
 
 
-def _persona_user_id(persona_id: str) -> str | None:
+def persona_user_id(persona_id: str) -> str | None:
     persona = brain_score_repo().get_persona(persona_id)
     return persona["user_id"] if persona else None
 
 
-def _visible(user: dict, persona_id: str, cache: dict[str, bool] | None = None) -> bool:
+def may_view(user: dict, persona_id: str, cache: dict[str, bool] | None = None) -> bool:
     if cache is not None and persona_id in cache:
         return cache[persona_id]
-    persona_user_id = _persona_user_id(persona_id)
-    shown = persona_user_id is not None and access.visible_fields(user["id"], persona_user_id)
+    owner = persona_user_id(persona_id)
+    shown = owner is not None and access.visible_fields(user["id"], owner)
     if cache is not None:
         cache[persona_id] = shown
     return shown
@@ -504,11 +504,17 @@ def _usd_or_none(value: Any) -> float | None:
     return None if value is None else float(Decimal(str(value)))
 
 
-def attempt_view(attempt_id: str, *, user: dict) -> dict:
-    attempt = _attempt_or_404(attempt_id)
-    run = _run_or_404(attempt["run_id"])
+def graded_expectation(attempt: dict) -> dict | None:
+    run = run_or_404(attempt["run_id"])
     key = planning.pair_key(attempt["question_id"], attempt["persona_id"])
-    version = _plan(run).expectation_versions.get(key)
+    return expectation_at(attempt["question_id"], attempt["persona_id"], plan_of(run).expectation_versions.get(key))
+
+
+def attempt_view(attempt_id: str, *, user: dict) -> dict:
+    attempt = attempt_or_404(attempt_id)
+    run = run_or_404(attempt["run_id"])
+    key = planning.pair_key(attempt["question_id"], attempt["persona_id"])
+    version = plan_of(run).expectation_versions.get(key)
     out: dict[str, Any] = {
         "id": attempt["id"],
         "run_id": attempt["run_id"],
@@ -527,12 +533,12 @@ def attempt_view(attempt_id: str, *, user: dict) -> dict:
         "drift_decided_by": attempt["drift_decided_by"],
         "drift_decided_at": attempt["drift_decided_at"],
         "expectation_version": version,
-        "review_proposal_id": attempt["review_proposal_id"],
+        "review_proposal_id": attempt["review_proposal_id"] if attempt["review_proposal_id"] != "pending" else None,
         "error": attempt["error"],
         "started_at": attempt["started_at"],
         "finished_at": attempt["finished_at"],
     }
-    if not _visible(user, attempt["persona_id"]):
+    if not may_view(user, attempt["persona_id"]):
         out["content_hidden"] = True
         return out
     expectation = expectation_at(attempt["question_id"], attempt["persona_id"], version)
@@ -699,19 +705,19 @@ def decide_drift(
     attempt_id: str, *, user: dict, action: Literal["confirm", "reject"], expectation_version: int
 ) -> dict:
     repo = brain_score_repo()
-    attempt = _attempt_or_404(attempt_id)
+    attempt = attempt_or_404(attempt_id)
     if not attempt["drift"]:
         raise BrainScoreRefusal(404, "no_drift", "This answer has no changed figure to decide on.")
     if attempt["drift_state"] != "open":
         raise _already_decided()
-    if not _visible(user, attempt["persona_id"]):
+    if not may_view(user, attempt["persona_id"]):
         raise BrainScoreRefusal(
             403,
             "content_hidden",
             "You may not view as this person, so you can't decide on their answer.",
         )
-    run = _run_or_404(attempt["run_id"])
-    weights = _plan(run).weights
+    run = run_or_404(attempt["run_id"])
+    weights = plan_of(run).weights
     if action == "reject":
         decided = repo.decide_drift(
             attempt_id, state="rejected", decided_by=user["id"], answer_grade="wrong", points=weights.wrong
@@ -737,7 +743,7 @@ def decide_drift(
         params={"attempt_id": attempt_id, "action": action, "expectation_version": expectation_version},
         result="success",
     )
-    final = _attempt_or_404(attempt_id)
+    final = attempt_or_404(attempt_id)
     return {"attempt_id": attempt_id, "drift_state": final["drift_state"], "answer_grade": final["answer_grade"]}
 
 
@@ -762,8 +768,8 @@ def _first_answers(run_id: str) -> dict[tuple[str, str], str | None]:
 
 
 def compare_runs(run_id: str, against: str | None, *, user: dict) -> dict:
-    run = _run_or_404(run_id)
-    other = _run_or_404(against) if against else _previous_finished(run)
+    run = run_or_404(run_id)
+    other = run_or_404(against) if against else _previous_finished(run)
     comparable = _comparable(run, other)
     changes: list[dict] = []
     if comparable and other is not None:
@@ -782,7 +788,7 @@ def compare_runs(run_id: str, against: str | None, *, user: dict) -> dict:
                 "from": previous.answer_grade,
                 "to": pair.answer_grade,
             }
-            if _visible(user, pair.persona_id, visible):
+            if may_view(user, pair.persona_id, visible):
                 change["from_answer"] = old_answers.get(key)
                 change["to_answer"] = new_answers.get(key)
             else:
