@@ -161,8 +161,8 @@ def prepared_numbers_state(artifact_id: str, request: Request, user: Any = Depen
     Only the person in their own browser session. Never carries a number.
     """
     _enabled()
-    person = _person(request, user)
     artifact = _readable(artifact_id, user)
+    person = _person(request, user)
     from src.artifacts import prepared_numbers
     from src.artifacts.live_data import live_data_service
 
@@ -182,9 +182,9 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
     encryption key.
     """
     _enabled()
+    artifact = _readable(artifact_id, user)
     person = _person(request, user)
     _csrf(request)
-    artifact = _readable(artifact_id, user)
     from src.artifacts import prepared_numbers
     from src.artifacts.errors import ArtifactError
     from src.artifacts.live_data import live_data_service

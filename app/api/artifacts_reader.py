@@ -6556,7 +6556,7 @@ def _prepared_consent_reader(ctx: ReaderContext) -> tuple[dict, dict]:
 def prepared_numbers_consent(request: Request, ctx: ReaderContext = _READ, live=_LIVE) -> Response:
     """The trusted page where a reader switches Keep my numbers ready on or off.
 
-    Rendered by Agnes outside the author's sandbox under the reader-host
+    Rendered by the server outside the author's sandbox under the reader-host
     session; a GET changes nothing.
     """
     from src.artifacts import prepared_numbers

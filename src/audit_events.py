@@ -5023,7 +5023,7 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.prepared_numbers.consent_on": AuditEvent(
         "artifact.prepared_numbers.consent_on",
         "mutation",
-        "A reader switched on prepared numbers for one per-reader report in their own browser: Agnes keeps that "
+        "A reader switched on prepared numbers for one per-reader report in their own browser: the server keeps that "
         "reader's numbers encrypted and prepares them each working-day morning with the reader's own sign-in.",
     ),
     "artifact.prepared_numbers.consent_off": AuditEvent(
@@ -5040,7 +5040,7 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.prepared_numbers.prepare": AuditEvent(
         "artifact.prepared_numbers.prepare",
         "system",
-        "Agnes prepared one reader's numbers of one report in the morning window with that reader's own sign-in "
+        "The server prepared one reader's numbers of one report in the morning window with that reader's own sign-in "
         "(params carry the outcome, error code and call count, never a value).",
     ),
     "artifact.data.filtered_run": AuditEvent(

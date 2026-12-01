@@ -4561,7 +4561,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Prepared numbers for per-reader reports: a reader of a report in viewer data mode may switch on "
-            "Keep my numbers ready in their own signed-in browser. Agnes then keeps that reader's last numbers "
+            "Keep my numbers ready in their own signed-in browser. The server then keeps that reader's last numbers "
             "encrypted for at most 72 hours, shows them first when the report opens, and computes them again "
             "each working-day morning with the reader's own sign-in (`artifacts.prepared_numbers.*`). Only that "
             "reader's browser session reads them. Needs a stable vault key (`AGNES_VAULT_KEY`). Off: no route "
