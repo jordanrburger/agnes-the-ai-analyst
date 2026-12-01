@@ -11,6 +11,7 @@ from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
 from src.brain_score.grading.path import classify_path
 from src.brain_score.grading.trace import build_trace
+from src.brain_score.review import _figures_out
 from src.brain_score.types import Checks, ExpectedValue
 from src.observability import current_llm_context
 
@@ -381,3 +382,13 @@ def test_path_is_trusted_only_by_a_current_certified_run():
         == "sourced"
     )
     assert classify_path(build_trace([_msg(mrr, subs)]), "There are 12.", _checks(), None, hashes).grade == "trusted"
+
+
+def test_review_text_hides_spelled_out_figures():
+    assert _figures_out("The bonus is twenty-seven percent for Novak.", ["Novak"]) == (
+        "The bonus is [figure] percent for [figure]."
+    )
+    assert _figures_out("Bonus je sedmadvacet procent, tedy pět set tisíc Kč.", []) == (
+        "Bonus je [figure] procent, tedy [figure] Kč."
+    )
+    assert _figures_out("It was 27 thousand CZK in a data set.", []) == "It was [figure] CZK in a data set."

@@ -17,11 +17,37 @@ SUBJECT_MAX = 200
 TITLE_MAX = 120
 _NUMBER = re.compile(r"\d+(?:[.,'   ]\d+)*")
 
+_EN_UNITS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen"
+).split()
+_EN_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_EN_SCALES = "hundred hundreds thousand thousands million millions billion billions".split()
+_CS_UNITS = (
+    "nula nuly nule jeden jedna jedno jednu jednoho jedné dva dvě dvou dvěma tři tří třem třemi čtyři čtyř "
+    "čtyřem čtyřmi pět pěti šest šesti sedm sedmi osm osmi devět devíti deset deseti jedenáct jedenácti "
+    "dvanáct dvanácti třináct třinácti čtrnáct čtrnácti patnáct patnácti šestnáct šestnácti sedmnáct "
+    "sedmnácti osmnáct osmnácti devatenáct devatenácti"
+).split()
+_CS_TENS = "dvacet třicet čtyřicet padesát šedesát sedmdesát osmdesát devadesát".split()
+_CS_TENS_DECLINED = "dvaceti třiceti čtyřiceti padesáti šedesáti sedmdesáti osmdesáti devadesáti".split()
+_CS_INVERTED = [f"{unit}a{tens}" for unit in "jedna dva tři čtyři pět šest sedm osm devět".split() for tens in _CS_TENS]
+_CS_SCALES = "sto sta stě tisíc tisíce tisících milion miliony milionů milionu miliarda miliardy miliard".split()
+_NUMBER_WORDS = sorted(
+    {*_EN_UNITS, *_EN_TENS, *_EN_SCALES, *_CS_UNITS, *_CS_TENS, *_CS_TENS_DECLINED, *_CS_INVERTED, *_CS_SCALES},
+    key=len,
+    reverse=True,
+)
+_NUMBER_WORD = "(?:" + "|".join(re.escape(w) for w in _NUMBER_WORDS) + ")"
+_JOIN = r"(?:[\s-]+(?:(?:and|a)[\s-]+)?)"
+_SPELLED = re.compile(rf"(?<!\w){_NUMBER_WORD}(?:{_JOIN}(?:{_NUMBER_WORD}|set(?!\w)))*(?!\w)", re.IGNORECASE)
+_RUN = re.compile(rf"{re.escape(FIGURE)}(?:[\s-]+{re.escape(FIGURE)})+")
+
 
 def _figures_out(text: str, forbidden: list[str]) -> str:
     for value in sorted({v.strip() for v in forbidden if v and v.strip()}, key=len, reverse=True):
         text = re.sub(re.escape(value), FIGURE, text, flags=re.IGNORECASE)
-    return _NUMBER.sub(FIGURE, text)
+    return _RUN.sub(FIGURE, _NUMBER.sub(FIGURE, _SPELLED.sub(FIGURE, text)))
 
 
 def _title(text: str) -> str:
