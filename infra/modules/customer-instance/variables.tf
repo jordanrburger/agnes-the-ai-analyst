@@ -39,8 +39,9 @@ variable "prod_instance" {
     `search_models` seeds `search.embeddings` and, when `reranker_url` is set,
     `search.reranker` into the FIRST-boot instance.yaml. It stores no API key:
     set it after the first boot with `agnes admin search-key set --value-stdin`,
-    before the first document is uploaded. Both hosts must be on
-    `llm_base_url_host_allowlist`.
+    best before the first upload: until then new documents match by words, the
+    embedding backfill job fails, and their vectors are built once the key is
+    stored. Both hosts must be on `llm_base_url_host_allowlist`.
 
     `instance_slug` and `llm_vertex` seed the FIRST-boot instance.yaml, like the
     branding fields: `instance_slug` becomes `instance.slug`, and `llm_vertex`
