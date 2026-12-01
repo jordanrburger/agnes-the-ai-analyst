@@ -1124,6 +1124,12 @@ def test_a_job_that_waited_out_its_deadline_on_the_store_is_queued_again_once_th
 
     pg.store.fail_lists = False
 
+    assert app_screenshots.sweep()["queued_backfill"] == 0
+    assert repo.get(pg.app_id, deployment_id)["status"] == "failed"
+
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE data_app_screenshots SET finished_at = now() - interval '61 minutes'"))
+
     assert app_screenshots.sweep()["queued_backfill"] == 1
     assert repo.get(pg.app_id, deployment_id)["status"] == "queued"
     assert _run() == "rendered"

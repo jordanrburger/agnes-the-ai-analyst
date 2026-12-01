@@ -20,6 +20,7 @@ PENDING = ("queued", "running")
 REQUEUEABLE = ("superseded", "cancelled", "failed")
 PRIORITY_REASON = "deployed"
 CAPTURE_BUDGET = 3
+FAILED_RETRY_COOLDOWN_S = 3600
 WAKE_TRIGGER = "wake-redeploy"
 
 CURRENT_DEPLOYMENT_SQL = (
@@ -94,7 +95,9 @@ class DataAppScreenshotsPgRepository:
                 "outcome = NULL, run_after = NULL, deadline_at = EXCLUDED.deadline_at, "
                 "lease_token = NULL, lease_until = NULL, cover_key = NULL, cover_sha256 = NULL, authority = NULL, "
                 "created_at = now(), updated_at = now(), finished_at = NULL "
-                "WHERE s.status IN ('superseded', 'cancelled', 'failed') AND s.attempts < :m "
+                "WHERE (s.status IN ('superseded', 'cancelled') "
+                "OR (s.status = 'failed' AND s.finished_at < now() - make_interval(secs => :cool))) "
+                "AND s.attempts < :m "
                 "RETURNING 1"
             ),
             {
@@ -104,6 +107,7 @@ class DataAppScreenshotsPgRepository:
                 "sha": deployed_sha,
                 "dl": int(deadline_s),
                 "m": CAPTURE_BUDGET,
+                "cool": FAILED_RETRY_COOLDOWN_S,
             },
         ).fetchone()
         return inserted is not None, _closed(superseded)
@@ -403,11 +407,13 @@ class DataAppScreenshotsPgRepository:
                         "AND f.path ~ '^_cover[.](png|jpe?g|webp)$') "
                         "AND NOT EXISTS (SELECT 1 FROM data_app_screenshots s WHERE s.app_id = a.id "
                         "AND (s.status IN ('queued', 'running') "
-                        "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
+                        "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha) "
+                        "OR (s.status = 'failed' AND s.deployment_id = cur.id "
+                        "AND s.finished_at >= now() - make_interval(secs => :cool)))) "
                         f"AND {_code_openings('a.id', 'a.deployed_sha')} < :m "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
-                    {"l": int(limit), "m": CAPTURE_BUDGET},
+                    {"l": int(limit), "m": CAPTURE_BUDGET, "cool": FAILED_RETRY_COOLDOWN_S},
                 )
                 .mappings()
                 .all()
