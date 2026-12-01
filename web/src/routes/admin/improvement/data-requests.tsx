@@ -26,6 +26,7 @@ import {
 import { DATA_REQUESTS_PATH, REVIEW_GUIDE_MENU } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'Data that is not in Agnes, reported by agents when they could not answer without it. One request per missing thing.'
@@ -63,7 +64,7 @@ function DataRequestsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const queryClient = useQueryClient()
 
   const { term: openFilter, setTerm: setOpenFilter } = useUrlSearchTerm()

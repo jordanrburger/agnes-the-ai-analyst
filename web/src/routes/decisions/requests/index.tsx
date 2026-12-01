@@ -18,6 +18,7 @@ import {
 import { DECISIONS_PATH } from '../../../features/decisions/types'
 import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 import { useUrlSearchTerm } from '../../../patterns/listState'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type RequestView = 'routed' | 'mine' | 'drafts' | 'all'
 
@@ -60,7 +61,7 @@ function DecisionRequestsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => decisionRequestsApi(api), [api])
   const decisions = useMemo(() => decisionsApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { term, setTerm } = useUrlSearchTerm()
 

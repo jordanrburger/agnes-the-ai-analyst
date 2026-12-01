@@ -19,7 +19,7 @@ import { copyText } from '../../patterns/useCopy'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import { ownerNameOf, readsAs, whatYouSee, whoCanOpen } from '../data-app-detail/accessWords'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
-import { AppThumb } from './appArt'
+import { AppThumb, authorCoverUrl } from './appArt'
 import { stateBadge } from './columns'
 import { opensOf, ownerOf, type DataAppRow } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -223,7 +223,7 @@ export function AppDetailsPanel({
               name={row.name}
               slug={row.slug}
               description={row.effective_description}
-              coverUrl={row.cover_url}
+              coverUrl={authorCoverUrl(row)}
             />
             <h2 className="tw:m-0 tw:text-xl tw:font-semibold tw:leading-tight">{row.name}</h2>
           </div>

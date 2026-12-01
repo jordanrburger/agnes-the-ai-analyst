@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Header, HTTPException
 
@@ -19,6 +20,7 @@ from services.apps_runner.render_api import (
     _own_image,
     _parse_output,
 )
+from services.apps_runner.preview_cookies import BadCookies, validate_cookies
 from services.apps_runner.sandbox_api import _docker_errors
 
 logger = logging.getLogger(__name__)
@@ -58,6 +60,16 @@ def _validate(payload: dict) -> dict[str, Any]:
     ):
         raise HTTPException(status_code=400, detail="bad_preview_allowlist")
     timeout_s = int(_bounded(payload, "timeout_s", 10, 120, 45))
+    try:
+        target = urlsplit(url)
+        cookies = validate_cookies(
+            payload.get("cookies"), scheme=target.scheme, host=(target.hostname or "").rstrip(".").lower()
+        )
+    except (BadCookies, ValueError):
+        raise HTTPException(status_code=400, detail="bad_preview_cookies") from None
+    ready_marker = payload.get("ready_marker", False)
+    if not isinstance(ready_marker, bool):
+        raise HTTPException(status_code=400, detail="bad_preview_marker")
     raw_limits = payload.get("limits")
     limits: dict[str, Any] = raw_limits if isinstance(raw_limits, dict) else {}
     return {
@@ -66,6 +78,8 @@ def _validate(payload: dict) -> dict[str, Any]:
         "ports": sorted(ports) if ports is not None else None,
         "block_private": bool(payload.get("block_private", True)),
         "timeout_s": timeout_s,
+        "cookies": cookies,
+        "ready_marker": ready_marker,
         "wait_ms": int(_bounded(payload, "wait_ms", 0, 30_000, 15_000)),
         "recycle_after_renders": int(_bounded(payload, "recycle_after_renders", 1, 10_000, 200)),
         "recycle_after_s": int(_bounded(payload, "recycle_after_minutes", 1, 24 * 60, 60)) * 60,
@@ -246,6 +260,8 @@ def _exec_shot(session: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
         "color_scheme": "light",
         "full_page": False,
         "deadline_s": max(5, job["timeout_s"] - 5),
+        "cookies": job["cookies"],
+        "ready_marker": job["ready_marker"],
     }
     encoded = base64.urlsafe_b64encode(json.dumps(spec).encode()).decode()
     command = ["timeout", "-s", "KILL", str(job["timeout_s"]), "python3", "-I", DRIVER, encoded]
@@ -329,6 +345,7 @@ def preview_shot(payload: dict = Body(...), x_runner_token: str | None = Header(
             result = {"ok": False, "error": "browser_crashed"}
         problem = _problem(result)
         result["generation"] = session["generation"]
+        result["accepted"] = {"cookies": len(job["cookies"]), "ready_marker": job["ready_marker"]}
         if problem is not None:
             _drop_session(client, problem)
             recycled.append(problem)

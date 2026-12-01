@@ -16,6 +16,7 @@ import {
   watchChannelApi,
   watchErrorText,
 } from '../../features/artifacts-filters/watchChannelApi'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type WatchesSearch = { from?: string }
 
@@ -36,7 +37,7 @@ function backLink(lookNext: boolean, from: string | undefined) {
 function ArtifactWatchesRoute() {
   const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
-  const { from } = Route.useSearch()
+  const { from } = useValidatedSearch(Route)
   const queryClient = useQueryClient()
   const channelApi = useMemo(() => watchChannelApi(client), [client])
   const api = useMemo(() => artifactWatchesApi(client), [client])

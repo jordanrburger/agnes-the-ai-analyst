@@ -41,6 +41,7 @@ import {
 import type { MCPToolProposal, MCPToolSummary } from '../../features/mcp-source-detail/types'
 import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
 import { sourceLabel } from '../../features/mcp-sources/displayName'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type SourceSearch = { connected?: string; connect_error?: string }
 
@@ -80,7 +81,7 @@ function str(values: FormValues, name: string): string {
 
 function McpSourceDetailRoute() {
   const { source_id } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => mcpSourceDetailApi(api), [api])

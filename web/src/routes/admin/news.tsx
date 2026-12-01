@@ -13,6 +13,7 @@ import {
 import { searchText, VERSION_COLUMNS, versionRowActions } from '../../features/admin-news/columns'
 import { DraftPanel } from '../../features/admin-news/DraftPanel'
 import { humanError } from '../../api/errorMessages'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const QUERY_KEY = ['admin-news'] as const
 
@@ -32,7 +33,7 @@ function AdminNewsRoute() {
   const forms = useFormSections()
 
   const navigate = Route.useNavigate()
-  const filter = Route.useSearch().q ?? ''
+  const filter = useValidatedSearch(Route).q ?? ''
   const setFilter = (value: string) =>
     void navigate({ search: value ? { q: value } : {}, replace: true })
   const [editing, setEditing] = useState(false)

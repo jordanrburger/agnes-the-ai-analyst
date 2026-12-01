@@ -159,7 +159,8 @@
     "0702_chunks_missing_embed_index",
     "0703_corpus_chunk_embed_model",
     "0704_schedule_tool_grants",
-    "0705_agent_app_append"
+    "0705_agent_app_append",
+    "0706_data_app_screenshots"
   ],
-  "stamp": "0706_account_merges"
+  "stamp": "0707_account_merges"
 }

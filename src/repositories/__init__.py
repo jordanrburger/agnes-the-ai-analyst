@@ -322,6 +322,7 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_deployments_repo",
+    "data_app_screenshots_repo",
     "data_app_jobs_repo",
     "access_policy_writers_repo",
     "data_app_usage_repo",
@@ -1327,6 +1328,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "data_app_screenshots": {
+        PG: ("src.repositories.data_app_screenshots_pg", "DataAppScreenshotsPgRepository"),
     },
     "access_policy_writers": {
         PG: ("src.repositories.access_policy_writers_pg", "AccessPolicyWritersPgRepository"),
@@ -2694,6 +2698,10 @@ def data_app_files_repo() -> Any:
 
 def data_app_deployments_repo() -> Any:
     return _build("data_app_deployments")
+
+
+def data_app_screenshots_repo() -> Any:
+    return _build("data_app_screenshots")
 
 
 def data_app_jobs_repo() -> Any:

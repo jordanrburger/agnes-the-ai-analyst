@@ -7053,6 +7053,16 @@ FIELDS: dict[str, _Field] = {
         "that is safe. Postgres only.",
         "control": "toggle",
     },
+    "features.data_app_screenshots": {
+        "label": "App screenshots",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "After each new deployment reaches running, the server takes an app screenshot of the app's first "
+        "screen and shows it on the app's card, unless the author uploaded a cover. Off takes no new app "
+        "screenshots and cards show only author covers.",
+        "control": "toggle",
+    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",
@@ -7527,6 +7537,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "KB",
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
+    },
+    "query.max_rows": {
+        "label": "Max rows per query answer",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A query answer returns up to this many rows. Larger request limits are clamped to this ceiling.",
     },
     "query.max_result_bytes": {
         "label": "Max query answer size",

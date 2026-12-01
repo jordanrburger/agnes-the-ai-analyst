@@ -77,6 +77,7 @@ from app.marketplace_server.router import (
 )
 from app.resource_types import ResourceType
 from app.api.agents_admin import get_agent, get_agent_reach
+from app.api.data_apps import get_data_app_screenshot
 from app.api.knowledge_search import knowledge_search
 from app.api.library import add_library_membership, get_library, get_library_item, remove_library_membership
 from app.api.library_collection import get_collection_facts, get_collection_page
@@ -201,6 +202,7 @@ _OFFLOADED_API_HANDLERS = [
     knowledge_search,
     preview_entity,
     dryrun_entity,
+    get_data_app_screenshot,
 ]
 
 

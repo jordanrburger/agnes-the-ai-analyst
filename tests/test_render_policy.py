@@ -147,3 +147,19 @@ def test_only_plain_http_urls_without_credentials_are_accepted(monkeypatch, url)
         plan_for_url(url)
 
     assert refused.value.code == "invalid_url"
+
+
+def test_an_app_shot_reaches_only_the_apps_own_host_and_port():
+    from app.render.policy import plan_for_app
+
+    plan = plan_for_app("https://sales.apps.example.com/")
+    private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", 443))]
+
+    assert (plan.allow_hosts, plan.allow_ports) == (("sales.apps.example.com",), (443,))
+    assert _reader_decide(plan, "sales.apps.example.com", 443, resolver=lambda h, p: private).allowed
+    assert not _reader_decide(plan, "other.apps.example.com", 443).allowed
+    assert not _reader_decide(plan, "sales.apps.example.com", 5432, resolver=lambda h, p: private).allowed
+    assert not _reader_decide(plan, "cdn.example.net", 443).allowed
+    for origin in ("http://sales.apps.example.com", "https://*.apps.example.com", "https://a:b@x.example.com", ""):
+        with pytest.raises(RenderRefused):
+            plan_for_app(origin)

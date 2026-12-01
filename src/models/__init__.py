@@ -18,7 +18,7 @@ from src.models.agent_credentials import AgentCredential
 from src.models.sharing_rules import AgentExchangePolicy
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
-from src.models.render import ArtifactPreview, RenderEvidence, RenderJob
+from src.models.render import ArtifactPreview, DataAppScreenshot, RenderEvidence, RenderJob
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
@@ -511,6 +511,7 @@ __all__ = [
     "ComputerLogin",
     "ComputerRecording",
     "ArtifactPreview",
+    "DataAppScreenshot",
     "RenderEvidence",
     "RenderJob",
     "AgentContact",

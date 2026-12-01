@@ -49,6 +49,7 @@ import type {
 } from '../../features/admin-semantic-layer/types'
 import { humanError } from '../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const KEY = ['admin-semantic-layer'] as const
 const LENSES: readonly Lens[] = ['coverage', 'health', 'mute', 'feedback']
@@ -120,7 +121,7 @@ function AdminSemanticLayerRoute() {
   const client = useMemo(() => semanticLayerApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const lens: Lens = search.tab ?? 'coverage'
   const filterText = search.q ?? ''
