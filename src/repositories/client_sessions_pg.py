@@ -475,7 +475,7 @@ _SCRUB_EVENT = _with_attrs(
         "update client_session_events set content = :content, attrs = :attrs, telemetry_row = :telemetry_row "
         "where part = :part and session_id = :session_id and event_key = :event_key"
     )
-).bindparams(sa.bindparam("telemetry_row", type_=JSONB))
+).bindparams(sa.bindparam("telemetry_row", type_=JSONB(none_as_null=True)))
 _RESTORE_TELEMETRY_ROWS = sa.text(
     f"insert into client_session_events ({', '.join(_ROW_COLUMNS)}) "
     f"select {', '.join(_ROW_COLUMNS)} "
@@ -497,7 +497,7 @@ _KEEP_TELEMETRY_ROW = sa.text(
     f"where {_MERGE_KEY} and {_KEEPS_TELEMETRY}"
 )
 _MAIN_HASHED_USAGE = sa.text(
-    "select event_key, model, input_tokens, cache_read_tokens, cache_write_tokens, occurred_at "
+    "select event_key, input_tokens, cache_read_tokens, cache_write_tokens, occurred_at "
     "from client_session_events where part = :part and session_id = :session_id and source = 'telemetry' "
     "and kind = 'usage' and starts_with(event_key, 'u:h:') and (agent is null or agent = '')"
 )
@@ -508,6 +508,12 @@ _TAKE_TELEMETRY_ROWS = sa.text(
     "delete from client_session_events where part = :part and session_id = :session_id "
     "and source = 'telemetry' and event_key = any(cast(:keys as text[])) "
     "returning event_key, to_jsonb(client_session_events) - 'telemetry_row' as telemetry_row"
+)
+_DROP_KEPT_HASHED_USAGE = sa.text(
+    "delete from client_session_events t where t.part = :part and t.session_id = :session_id "
+    "and t.source = 'telemetry' and t.kind = 'usage' and starts_with(t.event_key, 'u:h:') "
+    "and exists (select 1 from client_session_events f where f.part = t.part and f.session_id = t.session_id "
+    "and f.source = 'file' and f.telemetry_row ->> 'event_key' = t.event_key)"
 )
 _ATTACH_TELEMETRY_ROWS = sa.text(
     "update client_session_events e set telemetry_row = v.telemetry_row "
@@ -646,12 +652,12 @@ def _event_row(event: SessionEvent, part: date, sid: str, source: str, now: date
     return row
 
 
-def _usage_signature(usage: Any) -> tuple[str, int, int, int]:
-    return (usage.model or "", usage.input_tokens or 0, usage.cache_read_tokens or 0, usage.cache_write_tokens or 0)
+def _usage_signature(usage: Any) -> tuple[int, int, int]:
+    return (usage.input_tokens or 0, usage.cache_read_tokens or 0, usage.cache_write_tokens or 0)
 
 
 def _replaced_hashed_usage(hashed: Sequence[Any], usage: Sequence[SessionEvent]) -> dict[str, str]:
-    pool: dict[tuple[str, int, int, int], list[Any]] = {}
+    pool: dict[tuple[int, int, int], list[Any]] = {}
     for row in hashed:
         pool.setdefault(_usage_signature(row), []).append(row)
     replaced: dict[str, str] = {}
@@ -987,8 +993,8 @@ class ClientSessionsPgRepository:
             ).rowcount
         taken: list[dict[str, Any]] = []
         if drop_hashed_usage:
-            taken = self._take_replaced_hashed_usage(conn, part, sid, events)
-            removed += len(taken)
+            dropped, taken = self._take_replaced_hashed_usage(conn, part, sid, events)
+            removed += dropped + len(taken)
         inserted = replaced = filled = 0
         rows: dict[str, dict[str, Any]] = {}
         for event in events:
@@ -1065,23 +1071,24 @@ class ClientSessionsPgRepository:
 
     def _take_replaced_hashed_usage(
         self, conn: Connection, part: date, sid: str, events: Sequence[SessionEvent]
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[int, list[dict[str, Any]]]:
         usage: dict[str, SessionEvent] = {}
         for event in events:
             if event.kind == "usage" and not event.agent:
                 usage.setdefault(event.event_key, event)
         if not usage:
-            return []
+            return 0, []
         where = {"part": part, "session_id": sid}
+        dropped = conn.execute(_DROP_KEPT_HASHED_USAGE, where).rowcount
         hashed = conn.execute(_MAIN_HASHED_USAGE, where).all()
         if not hashed:
-            return []
+            return dropped, []
         held = set(conn.execute(_KEYS_HOLDING_TELEMETRY, {**where, "keys": list(usage)}).scalars())
         replaced = _replaced_hashed_usage(hashed, [event for key, event in usage.items() if key not in held])
         if not replaced:
-            return []
+            return dropped, []
         rows = conn.execute(_TAKE_TELEMETRY_ROWS, {**where, "keys": list(replaced)}).all()
-        return [{"event_key": replaced[row.event_key], "telemetry_row": row.telemetry_row} for row in rows]
+        return dropped, [{"event_key": replaced[row.event_key], "telemetry_row": row.telemetry_row} for row in rows]
 
     def _insert_events(self, conn: Connection, rows: list[dict[str, Any]]) -> int:
         return conn.execute(_INSERT_EVENT, rows).rowcount

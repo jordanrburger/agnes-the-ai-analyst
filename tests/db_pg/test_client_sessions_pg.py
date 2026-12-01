@@ -1204,7 +1204,7 @@ def _merge_then_retract(repo, *, private):
             make_event("claude_code", "s1", "p:1", "prompt", T0, content="typed, from the file"),
             _usage("u:r1", T0, 5, output_tokens=41),
             _usage("u:r2", T0 + timedelta(seconds=2), 7, cache_read_tokens=200),
-            _usage("u:r3", T0, 11),
+            _usage("u:r3", T0, 11, attrs={"cwd": "/work"}),
             make_event("claude_code", "s1", "r:x", "tool_result", T0, ref="x", content="file only"),
         ],
         legacy_key="u1/s1.jsonl",
@@ -1215,10 +1215,9 @@ def _merge_then_retract(repo, *, private):
     )
     merged = {e["event_key"] for e in repo.events(sid)}
     assert merged == {"p:1", "u:r1", "u:r2", "u:r3", "r:x", "u:h:" + "b" * 32}
-    late = _usage("u:r3", T0, 11)
-    repo.append([late], source="telemetry", owner=owner, received_at=T0)
     if private:
         repo.mark_private("s1", "u1")
+    repo.append([_usage("u:r3", T0, 11)], source="telemetry", owner=owner, received_at=T0)
     assert repo.retract_files(["u1/s1.jsonl"]) == (1, [sid])
     return before, {e["event_key"]: e for e in repo.events(sid)}
 

@@ -1765,7 +1765,7 @@ or unassigned.
   transcript lacks, such as subagent model calls; for Codex the uploaded
   transcript replaces the telemetry rows. When telemetry came through a
   proxy that hides request ids, each of the transcript's model calls
-  replaces the telemetry call with the same model and token counts. Opening such a session shows
+  replaces the telemetry call with the same input and cache token counts. Opening such a session shows
   the uploaded transcript, and its token totals include the calls only
   telemetry recorded; downloading it returns the uploaded file.
 - When the telemetry and the transcript of one session belong to two
@@ -1786,9 +1786,9 @@ or unassigned.
   session, the uploaded transcript keeps its tags, note and review state
   and reappears as a plain upload.
 - Deleting an uploaded transcript, which also happens when its session is
-  marked private, removes its content from a merged session. For a Codex
-  session that is the whole session; a Claude Code session goes back to what
-  telemetry recorded, with all its tokens.
+  marked private, removes its content from a merged session. A Codex session
+  also loses the telemetry recorded before the upload; a Claude Code session
+  goes back to what telemetry recorded, with all its tokens.
 
 ### The telemetry inbox
 
