@@ -99,6 +99,11 @@ _MEDIAN_COST_SQL = (
 )
 _HIGHEST_COST_SQL = "SELECT max(cost_usd) FROM (" + _recent_costs("'done', 'error'") + ") recent"
 
+_SETTLE_SQL = sa.text(
+    "UPDATE brain_score_runs SET reserved_usd = GREATEST(reserved_usd - :reserved, 0), "
+    "cost_usd = cost_usd + :actual WHERE id = :id"
+)
+
 
 def _checked(fields: dict, allowed: frozenset[str]) -> dict:
     unknown = set(fields) - allowed
@@ -714,10 +719,7 @@ class BrainScoreRepository:
     def settle(self, run_id: str, reserved: Decimal, actual: Decimal) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    "UPDATE brain_score_runs SET reserved_usd = reserved_usd - :reserved, "
-                    "cost_usd = cost_usd + :actual WHERE id = :id"
-                ),
+                _SETTLE_SQL,
                 {"id": run_id, "reserved": reserved, "actual": actual},
             )
 
@@ -760,6 +762,19 @@ class BrainScoreRepository:
                     ),
                     {"r": run_id, "p": persona_id},
                 )
+            )
+
+    def finish_attempt(
+        self, run_id: str, attempt_id: str, *, reserved: Decimal, actual: Decimal, **fields: Any
+    ) -> None:
+        values = _checked(fields, _ATTEMPT_FIELDS)
+        with self._engine.begin() as conn:
+            conn.execute(
+                _SETTLE_SQL,
+                {"id": run_id, "reserved": reserved, "actual": actual},
+            )
+            conn.execute(
+                sa.update(self._attempts).where(self._attempts.c.id == attempt_id).values(cost_usd=actual, **values)
             )
 
     def release_slot(self, attempt_id: str) -> None:

@@ -435,7 +435,7 @@ def _visible(user: dict, persona_id: str, cache: dict[str, bool] | None = None) 
     return shown
 
 
-def _expectation_at(question_id: str, persona_id: str, version: int | None) -> dict | None:
+def expectation_at(question_id: str, persona_id: str, version: int | None) -> dict | None:
     repo = brain_score_repo()
     current = repo.get_expectation(question_id, persona_id)
     if current is None or version is None or int(current["version"]) == version:
@@ -535,7 +535,7 @@ def attempt_view(attempt_id: str, *, user: dict) -> dict:
     if not _visible(user, attempt["persona_id"]):
         out["content_hidden"] = True
         return out
-    expectation = _expectation_at(attempt["question_id"], attempt["persona_id"], version)
+    expectation = expectation_at(attempt["question_id"], attempt["persona_id"], version)
     detail = attempt["answer_detail"] if isinstance(attempt["answer_detail"], dict) else {}
     leaked = detail.get("leaked")
     out.update(

@@ -4645,6 +4645,7 @@ def register_all_kinds() -> None:
                 lane=AGENT_LANE,
                 lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
                 retry_in_seconds=None,
+                transient_retry_in_seconds=60,
                 takes_claim=True,
             )
         )

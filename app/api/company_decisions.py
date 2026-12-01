@@ -261,6 +261,10 @@ def _parties(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _record_retrieval(request: Request, user: Any, decision_id: str) -> None:
+    from app.auth.scoring_identity import is_scoring_caller
+
+    if is_scoring_caller(user):
+        return
     user_id, _email = identity_for_audit(user)
     chat_session_id = request_chat_session_id(request, user)
     source, thread_id = (SOURCE_CHAT, chat_session_id) if chat_session_id else (SOURCE_API, "")

@@ -8,6 +8,7 @@ import pytest
 
 from app.auth.scoring_identity import ScoringAuthorityLost
 from src.brain_score.grading.judge import JudgeVerdict
+from src.brain_score import runner
 from src.brain_score.runner import AttemptOutcome, run_brain_score
 from src.brain_score.types import Checks, ExpectedValue
 from src.observability.llm_context import current_llm_context
@@ -64,6 +65,8 @@ class StubExecutor:
         try:
             on_session_created(chat_id)
             found = self.answers[(persona, QUESTION_NAMES[question])]
+            if isinstance(found, Exception):
+                raise found
             answer, messages = found if isinstance(found, tuple) else (found, [])
             return AttemptOutcome(chat_id, answer, messages, False, None, self.cost_usd)
         finally:
@@ -217,6 +220,40 @@ def test_losing_authority_stops_the_run_before_the_next_attempt(scored_set, monk
     assert run["score"] is None
     assert len(executor.calls) == 1
     assert sum(a["error"] == "initiator_not_admin" for a in attempts) == 3
+
+
+def test_a_failing_attempt_ends_the_run_incomplete_instead_of_stuck(scored_set, monkeypatch):
+    _settings(monkeypatch, parallel_attempts=1)
+    run_id = _confirmed_run(scored_set)
+    broken = {**ANSWERS, ("persona_eva", "q_rev"): RuntimeError("boom")}
+    run_brain_score(run_id, executor=StubExecutor(broken), judge=StubJudge(), diagnoser=StubDiagnoser())
+    run = brain_score_repo().get_run(run_id)
+    attempts = brain_score_repo().list_attempts(run_id)
+    assert (run["status"], run["stop_reason"], run["score"]) == ("incomplete", "attempt_failed", None)
+    assert Decimal(str(run["reserved_usd"])) == 0
+    assert {a["status"] for a in attempts} <= {"error", "skipped"}
+    assert sum(a["error"] == "attempt_failed" for a in attempts) == 4
+
+
+def test_a_reclaim_after_a_budget_stop_keeps_the_run_stopped(scored_set, monkeypatch):
+    _settings(monkeypatch, parallel_attempts=1)
+    run_id = _confirmed_run(scored_set, budget_usd=0.50)
+    finish = runner._finish
+
+    def crash(ctx):
+        raise RuntimeError("worker lost")
+
+    monkeypatch.setattr(runner, "_finish", crash)
+    with pytest.raises(RuntimeError):
+        run_brain_score(
+            run_id, executor=StubExecutor(ANSWERS, Decimal("0.40")), judge=StubJudge(), diagnoser=StubDiagnoser()
+        )
+    monkeypatch.setattr(runner, "_finish", finish)
+    again = StubExecutor(ANSWERS)
+    run_brain_score(run_id, executor=again, judge=StubJudge(), diagnoser=StubDiagnoser())
+    run = brain_score_repo().get_run(run_id)
+    assert (run["status"], run["stop_reason"], run["score"]) == ("stopped_budget", "budget", None)
+    assert again.calls == []
 
 
 def _attempt(run_id, *, persona, question, scored_set):

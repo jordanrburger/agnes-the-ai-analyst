@@ -12,24 +12,16 @@ from app.auth.scoring_identity import ScoringAuthorityLost, ScoringBinding
 from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
 from app.chat.check_executor import _as_dict, _error_code, _result_error_code
 from app.chat.headless import _finish_scoring_attempt, run_one_shot
-from src.brain_score.runner import CANCELLED_ERROR, AttemptOutcome
+from src.brain_score.runner import CANCELLED_ERROR, AttemptOutcome, session_cost_usd
 from src.observability import llm_context
 
 logger = logging.getLogger(__name__)
 
+LOG_LABEL = "brain score"
 UNSUPPORTED_RUNTIME = "unsupported_runtime"
+RUNTIME_REFUSAL = "scoring_requires_sandbox"
 WAIT_MARGIN_S = 60
 CLOSE_TIMEOUT_S = 60
-
-
-def _session_cost(chat_id: str) -> Decimal:
-    from src.repositories import llm_calls_repo
-
-    try:
-        return Decimal(str(llm_calls_repo().session_cost_usd(chat_id)))
-    except Exception:
-        logger.exception("brain score: reading the cost of session %s failed", chat_id)
-        return Decimal(0)
 
 
 class ScoringExecutor:
@@ -68,10 +60,9 @@ class ScoringExecutor:
                 )
         except ScoringAuthorityLost:
             raise
-        except ValueError:
-            error = UNSUPPORTED_RUNTIME
         except Exception as exc:  # noqa: BLE001
-            error = _error_code(exc)
+            refused = isinstance(exc, ValueError) and str(exc) == RUNTIME_REFUSAL
+            error = UNSUPPORTED_RUNTIME if refused else _error_code(exc, LOG_LABEL)
         messages: list[dict] = []
         if created:
             try:
@@ -79,14 +70,14 @@ class ScoringExecutor:
             except Exception:
                 logger.exception("brain score: reading session %s failed", created[0])
         if error is None and result.get("error"):
-            error = _result_error_code(result.get("error"))
+            error = _result_error_code(result.get("error"), LOG_LABEL)
         return AttemptOutcome(
             chat_id=created[0] if created else None,
             answer=str(result.get("answer") or ""),
             messages=messages,
             timed_out=bool(result.get("timed_out")),
             error=error,
-            cost_usd=await asyncio.to_thread(_session_cost, created[0]) if created else Decimal(0),
+            cost_usd=await asyncio.to_thread(session_cost_usd, created[0]) if created else Decimal(0),
         )
 
     def kill(self, chat_id: str) -> None:
@@ -107,7 +98,7 @@ class ScoringExecutor:
             messages=[],
             timed_out=bool(fields.get("timed_out")),
             error=fields.get("error"),
-            cost_usd=_session_cost(chat_id) if chat_id else Decimal(0),
+            cost_usd=session_cost_usd(chat_id),
         )
 
     def run(
@@ -134,7 +125,7 @@ class ScoringExecutor:
             except ScoringAuthorityLost:
                 raise
             except Exception as exc:  # noqa: BLE001
-                return self._abandoned(future, created, error=_error_code(exc))
+                return self._abandoned(future, created, error=_error_code(exc, LOG_LABEL))
             if should_stop():
                 return self._abandoned(future, created, error=CANCELLED_ERROR)
             if time.monotonic() > deadline:
