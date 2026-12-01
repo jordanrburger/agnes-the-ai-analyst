@@ -32,8 +32,9 @@ from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.collection_kinds import collection_is_file, library_origin
 from src.corporate_memory.curation import memory_review_reachable
-from src.sharepoint_access import turn_marks
+from src.filenames import stored_file_search_name
 from src.marketplace import STORE_MARKETPLACE_LABEL
+from src.sharepoint_access import turn_marks
 from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)
@@ -1747,11 +1748,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             file_type_key, file_type_label = _artefact_type(file_count, first_file)
             origin = library_origin(col)
             created = col.get("created_at")
-            fname = first_file.get("filename") if first_file else ""
+            title = c.get("title") or ""
+            fname = (first_file.get("filename") or "") if first_file else ""
+            readable_name = "" if is_folder else stored_file_search_name(title, file_type_label)
             row = _library_row_base(
                 item_id=col["id"],
                 kind="artifact",
-                title=c.get("title") or "",
+                title=title,
                 description=c.get("description") or "",
                 href=(
                     f"{library_file_href(col.get('slug') or '', first_file['id'])}?from=library"
@@ -1777,7 +1780,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 visibility_label=visibility_label,
                 meta_text=c.get("meta_text") or "",
                 share_type=ct,
-                extra_search=fname or "",
+                extra_search=" ".join(filter(None, (fname, readable_name))),
                 owner_key="me" if owned else (col.get("created_by") or ""),
             )
             # What this collection is ABOUT, from the fact graph — the values
