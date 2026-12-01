@@ -538,10 +538,34 @@ def test_a_changed_document_embeds_only_its_changed_chunks_and_a_model_change_em
     assert len(embedded) == len(after)
     assert models() == {embedding_model_name()}
 
+    from src.artifacts import search_models
+
+    embedded.clear()
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    live_text = search_models._text
+    monkeypatch.setattr(
+        search_models,
+        "_text",
+        lambda *keys: "r1" if keys == ("embeddings", "model_revision") else live_text(*keys),
+    )
+    wiki.edit(_doc("p1", page("wordZZZZ"), modified_at=EARLIER))
+    sync_documents(wiki, CORPUS_ID, "2")
+    assert len(embedded) == len(after)
+    assert models() == {f"{embedding_model_name()}@r1"}
+    monkeypatch.setattr(search_models, "_text", live_text)
+
     embedded.clear()
     monkeypatch.setattr("src.ingest.runner.embedding_reuse_identity", lambda: "another-model")
     wiki.edit(_doc("p1", page("wordYYYY"), modified_at=EARLIER))
-    sync_documents(wiki, CORPUS_ID, "2")
+    sync_documents(wiki, CORPUS_ID, "3")
     assert len(embedded) == len(after)
     assert models() == {"another-model"}
+    assert kept() == 0
+
+    from app.api.collections import _purge_children_and_content
+
+    row = repos.corpus_files_repo().get(file_id)
+    _purge_children_and_content(CORPUS_ID, row, new_filename="p1.md")
+    assert kept() == len(after)
+    _purge_children_and_content(CORPUS_ID, row, new_filename="p1.csv")
     assert kept() == 0
