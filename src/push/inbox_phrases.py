@@ -50,6 +50,7 @@ PHRASES: dict[str, Phrase] = {
     "personal_agent_message": Phrase(AGENTS, "Your artifact agent wrote to you"),
     "personal_agent_budget": Phrase(AGENTS, "Your artifact agent ran out of budget"),
     "report_action_outcome": Phrase(ARTIFACTS, "A report action finished"),
+    "artifact_row_cap": Phrase(ARTIFACTS, "A query is over its row cap"),
     "artifact_expiry": Phrase(ARTIFACTS, "Expires soon"),
     "artifact_access_end": Phrase(ARTIFACTS, "Access ends soon"),
     "artifact_data_approval": Phrase(ARTIFACTS, "You can now see the numbers"),

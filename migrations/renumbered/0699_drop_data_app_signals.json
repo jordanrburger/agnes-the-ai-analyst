@@ -1,7 +1,8 @@
 {
   "apply": [
     "0699_upload_collection_labels",
-    "0700_clear_false_outside_marks"
+    "0700_clear_false_outside_marks",
+    "0701_app_menu_sections"
   ],
-  "stamp": "0701_drop_data_app_signals"
+  "stamp": "0702_drop_data_app_signals"
 }

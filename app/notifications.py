@@ -58,6 +58,7 @@ _REASONS: dict[str, str] = {
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
     "report_action_outcome": "You ran this report action",
+    "artifact_row_cap": "You own this artifact",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_access_end": "You own this artifact",
     "artifact_data_approval": "An admin allowed you the numbers of an artifact",

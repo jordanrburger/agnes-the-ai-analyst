@@ -738,9 +738,14 @@ same dialog:
 - **General access** decides who can open the link: **Private** (only the
   people and groups listed), **Everyone** signed in to {{ brand }}, or a
   **Public link** that opens without signing in.
-- **Copy link** copies the saved link. **Save** keeps your changes; **Done**
-  closes the dialog when nothing changed. **More options** opens the full
-  sharing section for passwords and access end dates.
+- **Copy link** copies the saved link and confirms who can open it today, from
+  the saved sharing, naming the owner unless that is you: access whose end date
+  has passed is left out, a public link with a password says the password is
+  needed, and when your admin has turned public links off it names only the
+  people and groups listed. While you have unsaved changes it adds that they are
+  not saved yet. **Save** keeps your changes; **Done** closes the dialog when
+  nothing changed. **More options** opens the full sharing section for passwords
+  and access end dates.
 
 When the artifact's live data runs under a service account, the **Share** dialog
 and the inline **Sharing** section also say who will get the numbers:
@@ -1643,6 +1648,25 @@ admin raises it. Queries published before October 2026 had 5,000 written
 in for them and keep that limit until you publish them again without
 `max_rows`.
 
+A query whose result would have more rows than that shows an error and no
+numbers, never the first part of its rows: "query 'orders' returns more than
+5000 rows; live data is never shown in part". The other queries of the report
+keep working. A query that returns exactly the allowance is complete. To fix
+it, sum or group the rows in the query, add a date the reader picks (a date
+parameter), keep a top list to `ORDER BY … LIMIT 20`, or build a hosted data
+App for a report that needs every row. An admin can also raise the allowance,
+up to 50,000.
+
+With shared data, publishing a report or a new version of it runs each new or
+changed query once first. If one returns more rows than its allowance, the
+publish is refused with that message and nothing is published. If the check
+cannot run in time or the data source does not answer, the report is
+published anyway and the publish answer warns that the query was not checked
+(`agnes artifact create` and `update` print the warning). With per-reader
+data nothing is checked at publish, because every reader's rows differ. When
+a later refresh of shared data turns a query into this error, the report's
+owner gets one notification in the inbox.
+
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
 with. A report starts with live data off, so its numbers appear once its
@@ -1671,7 +1695,10 @@ interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time. While a refresh is running, *Refresh data* says *Refreshing
-data…* and stays off until it finishes. A reload or a second tab that has no
+data…* and stays off until it finishes. When the data runs as each reader,
+each number appears as soon as it is ready instead of after the whole
+refresh; if you close the tab, the refresh starts no further queries. A
+reload or a second tab that has no
 numbers yet waits for that refresh instead of starting another one; a tab
 that already has numbers shows those and does not wait. If the refresh runs
 longer than the waiting limit (three minutes unless an admin changed the
@@ -1728,9 +1755,29 @@ applies. Numbers from your own SQL stay marked *Not verified*. A period
 someone already picked is answered from a short-lived cache, and each new one
 counts against the report's hourly limit. From the command line use `agnes
 artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`; a
-relative date is written `--param from=date:months_ago:12`. A
+relative date is written `--param from=date:months_ago:12`. One query
+declares at most 20 parameters unless your admin raised the limit (up to
+100); a lower limit set later never stops an artifact you already published. A
 read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
+
+**Other choices readers pick.** The same SQL can declare other parameters,
+such as a region or a list of accounts, and the report offers them with a
+filter: `<agnes-filter param="region">` drives the parameter of that name on
+the components listed in `for`, or with `scope="report"` on every component
+whose query declares it. Without `multiple` the reader picks one value from a
+list; with `multiple` (list parameters only) they tick several and choose
+*Apply*. The choices come from `options="EMEA,US"` or from another query of
+the report with `options-query` and `options-column`, and a search box
+appears when there are more than six. A list parameter is declared as
+`string[]` or `int[]` and goes in the SQL as `account IN ($accounts)`; order
+and repeats do not matter, and a reader can pick up to 100 values. An empty
+choice matches nothing unless the query guards for it with
+`($accounts IS NULL OR account IN ($accounts))`; only then does the filter
+offer *All*. The report opens on the published default, and each choice runs
+the query again with the same access, cache and hourly limit as a period.
+From the command line repeat the name for a list, `--param accounts=A
+--param accounts=B`, or send an empty list with `--param accounts=list:`.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the
@@ -1786,21 +1833,28 @@ answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
-When you open such a report again, it shows your own last numbers at once and
-fetches newer ones behind them; the numbers update when the newer ones arrive.
-When those numbers are older than one refresh period, are from an earlier day,
-or the last update failed, the status bar and the artifact viewer's data menu
-say **Numbers as of** *time* (the time the oldest number on the page was
-fetched), add **The last update failed.** when it did, and name the numbers
-that are not shown or not computed yet. Numbers from an earlier day keep the period they were computed
-for: a report set to *today* shows yesterday's figures for yesterday until the
-new ones arrive, and their verification says the dates moved. If fetching
-newer numbers fails for a passing reason (the tool timed out, was busy or
-over its limit, or returned only part of its answer), you keep seeing your
-last numbers with a note about the failed attempt. Your last numbers are kept
-for you alone, for at most 72 hours by default, and are checked against your
-current access every time you open the report: losing access, a changed
-query or a new certification hides them at once.
+When you open such a report again, or any report that uses each reader's own
+access, it shows your own last numbers at once and fetches newer ones behind
+them; the numbers update when the newer ones arrive. When those numbers are
+older than one refresh period, are from an earlier day, or the last update
+failed, the status bar and the artifact viewer's data menu say **Numbers as
+of** *time* (the time the oldest number on the page was fetched), add **The
+last update failed.** when it did, and name the numbers that are not shown or
+not computed yet. Numbers from an earlier day keep the period they were
+computed for: a report set to *today* shows yesterday's figures for yesterday
+until the new ones arrive, and their verification says the dates moved. If
+fetching newer numbers fails for a passing reason (the tool timed out, was
+busy or over its limit, or returned only part of its answer), you keep seeing
+your last numbers with a note about the failed attempt. Your last numbers are
+kept for you alone, for at most 72 hours by default, and are checked against
+your current access every time you open the report: losing access, a changed
+query or a new certification hides them at once. Numbers from a table with a
+row filter for you, or from a report that asks the warehouse with your own
+account, are kept only for two refresh periods. When your admin has turned
+keeping last numbers off, numbers from an earlier day are not kept: they are
+computed again when you open the report. Numbers that need your own sign-in to
+a tool are then not kept after a failed update; other numbers stay for up to
+two refresh periods, as before.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
@@ -1831,8 +1885,11 @@ minutes: the cards then say it is still running and fill in when the numbers
 are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
-offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
-opens the proof of exactly the filtered result.
+offer that filter for it. A target that ignores the filter says so. *Reset*
+clears only that filter's choice: a filter on a choice from the author's own
+SQL goes back to its published default, any other filter to the report as
+published, and the other filters stay. *Check numbers* opens the proof of
+exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say
@@ -2332,7 +2389,8 @@ it is presented.
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
 refresh may run when the author limits how often it refreshes, how a refresh
-is going, and whether numbers may be incomplete, older or cut at a row limit.
+is going, and whether numbers may be incomplete or older, or a query returns
+more rows than live data allows.
 The notice under the bar says when a source needs connecting (**Connect …**
 opens Settings → Connections in a new tab), when you have no access to a
 source, when the daily limit was reached, and when a refresh did not start or

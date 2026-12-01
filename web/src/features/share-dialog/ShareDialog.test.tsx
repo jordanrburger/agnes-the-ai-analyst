@@ -173,6 +173,7 @@ function mountArtifact(
         people={[{ user_id: 'u1', name: 'Ann', level: 'read' }]}
         peopleCount={1}
         ownerLabel="Owner"
+        isOwner
         brand="Agnes"
         publicLinks={publicLinks}
         canShare={canShare}
@@ -540,6 +541,7 @@ describe('artifact sharing panels', () => {
           people={[]}
           peopleCount={0}
           ownerLabel="Owner"
+          isOwner
           brand="Agnes"
           publicLinks
           canShare={false}

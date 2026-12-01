@@ -726,6 +726,8 @@ data*.
 | `max_webhook_tests_per_hour` | 20 |
 | `max_reads_listed` | 200 |
 | `max_rows_per_query` (live data) | 5000 |
+| `publish_row_check_s` (live data, row check at publish) | 20 |
+| `max_parameters_per_query` (live data, 1 to 100) | 20 |
 | `query_timeout_s` (live data) | 60 |
 | `max_result_bytes` (live data) | 5 MiB (`5242880`) |
 | `max_refreshes_per_day` (live data) | 500 |

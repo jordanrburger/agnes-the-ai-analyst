@@ -23,6 +23,7 @@ import hashlib
 import secrets
 from typing import Any, Literal
 
+from src.artifacts import row_cap
 from src.artifacts.errors import ArtifactError
 from src.artifacts.export_markdown import SOURCE_CONVERTED, SOURCE_ORIGINAL
 from src.artifacts.selectors import text_of_html
@@ -570,6 +571,9 @@ def read_query(
 
     if snapshot is None:
         raise ArtifactError("no_snapshot", 404, "no snapshot for this query yet")
+    refusal = row_cap.refused_snapshot(snapshot)
+    if refusal is not None:
+        raise refusal
 
     manifest = live.manifest(artifact)
     query = manifest.get(name) if manifest is not None else None
@@ -612,6 +616,12 @@ def read_query(
         for key in ("complete", "completeness", "stale", "run_date", "refusal", "as_of", "attempt"):
             if key in snapshot:
                 result[key] = snapshot[key]
+    if mode == "viewer" and snapshot.get("refreshed_at"):
+        result.setdefault("as_of", snapshot.get("as_of") or snapshot["refreshed_at"])
+        if snapshot.get("run_date"):
+            result.setdefault("run_date", snapshot["run_date"])
+        if "due" in snapshot:
+            result["due"] = bool(snapshot["due"])
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)

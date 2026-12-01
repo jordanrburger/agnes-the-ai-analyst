@@ -115,6 +115,13 @@ as collaborators), **Groups**, or **Everyone**. As
 the owner, change it from the app's detail page (reached from its row in
 [Artifacts](/apps)), or ask {{ brand }} in chat.
 
+**Copy link** in the Share dialog copies the app's address and confirms who can
+open it today, from the saved sharing: the owner (named, unless that is you),
+the groups that **Can see** it and the people and groups on its **Can edit**
+list, each group counted once. While the dialog holds changes you
+have not saved, it says so, and the confirmation still describes the saved
+sharing.
+
 Decide how the app **reads data** before you share it widely:
 
 | Mode | What viewers see |
