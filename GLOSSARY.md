@@ -1015,7 +1015,7 @@ The record of how often an App was opened and by whom, shown as Usage on the App
 _Avoid_: Telemetry, readership, views, hits, page views
 
 **App screenshot**:
-The picture of an App's first screen that Agnes takes once after a new deployment reaches running and shows on the App's card, unless its owner uploaded a cover image, which always wins. Agnes opens the App as a neutral visitor with no name, email or groups, and only for an App that reads data as its owner or a Service account. The picture stops showing when the App changes owner or the identity it reads data as.
+The image of an App's first screen that Agnes takes after a new deployment reaches running (at most three openings per deployment) and shows on the App's card, unless its owner uploaded a cover image, which always wins. Agnes opens the App as a neutral visitor with no name, email or groups, and only for an App that reads data as its owner or a Service account. An app screenshot stops showing when the App changes owner or the identity it reads data as.
 _Avoid_: Thumbnail, preview image (alone), snapshot (that is a stored copy of data)
 
 **App criticality**:

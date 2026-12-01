@@ -40,18 +40,19 @@ shared with you. **Filter → Where it runs** separates apps **In Agnes**, which
 from **External** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
 can replace it with a cover image under **Cover image** on the app's page.
 
-After a new deployment of an app {{ brand }} runs reaches running, {{ brand }} opens the app once and
-takes a picture of its first screen for the card, unless the owner uploaded a cover image, which always wins.
-The app sees a neutral visitor, not a person: no name, email or groups. The picture
+After a new deployment of an app {{ brand }} runs reaches running, {{ brand }} opens the app and
+takes an app screenshot of its first screen for the card, unless the owner uploaded a cover image, which always wins.
+The app sees a neutral visitor, not a person: no name, email or groups. An app screenshot
 is taken only for apps that read data as their owner or a Service account, never for apps that read
 data as each viewer, and only on an instance where apps have their own web address. It stops showing
-when the app changes owner or the identity it reads data as, and the next deployment takes a new one. A
-failed attempt is retried at most three times per deployment and never replaces an earlier picture.
-If your app needs a signed-in person to draw anything, or opening it
-has a side effect, upload a cover image instead. An app can tell {{ brand }} its first screen is ready by adding
+when the app changes owner or the identity it reads data as, and the next deployment takes a new one.
+{{ brand }} opens the app at most three times per deployment in total, and a failed attempt never replaces
+an earlier app screenshot. If your app needs a signed-in person to draw anything, or opening it
+has a side effect, upload a cover image instead. An app can tell {{ brand }} its first screen is ready by setting
+`window.__agnesReady = true` once its first data has rendered, or by adding
 `<meta name="agnes-ready">` to the page (in Streamlit,
 `st.markdown('<meta name="agnes-ready">', unsafe_allow_html=True)`); otherwise {{ brand }} waits until the page stops
-loading. Content loaded from other sites does not show in the picture.
+loading. Content loaded from other sites does not show in the app screenshot.
 Clicking a running app opens it in a new tab. An app that isn't published yet,
 has failed or is stopped opens its detail page instead, and the row's **⋯**
 menu always reaches it (**Open settings** for owners, **Open details** for
