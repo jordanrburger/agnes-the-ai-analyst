@@ -220,19 +220,24 @@ next correct step, not just echo the server error:
 
 ## Bad input is a usage error, never an internal error
 
-A parameter value the command cannot use ends in exit code 2 and a message
-naming the parameter, before any request is sent. `Error: internal CLI error`
-is reserved for bugs.
+A parameter value the command cannot use is a usage error (exit 2) that names
+the parameter, raised while the arguments are parsed or before the command
+sends its own request. Command-specific refusals keep their documented exit
+code. `Error: internal CLI error` is reserved for bugs.
 
-- A scalar or repeated float parameter is declared with `parser=FiniteFloat(minimum=..., maximum=...)`
-  from `cli/lib/numbers.py`, never a plain `float` with Typer's `min`/`max`:
-  `nan` passes a `<= 0` or range check and infinity passes a minimum, and both
-  then fail later (in `json.dumps`, a timeout). The parser does not render a
-  range in `--help`, so put the bounds in the help text. Typer applies a
-  parser to every slot of a tuple, so a tuple with a float slot checks that
-  slot in the command instead.
+- A float parameter (scalar or repeated) is declared with
+  `parser=FiniteFloat(minimum=..., maximum=...)` from `cli/lib/numbers.py`,
+  never a plain `float` with Typer's `min`/`max`: `nan` passes a `<= 0` or
+  range check and infinity passes a minimum, and both then fail later (in
+  `json.dumps`, a timeout). The parser does not render a range in `--help`, so
+  put the bounds in the help text. Typer applies a parser to every slot of a
+  tuple, so a float goes in its own option, never in a tuple.
   `tests/test_cli_finite_numbers.py` walks the whole command tree and fails on
-  a float parameter that accepts `nan`, `inf` or `-inf`.
+  a float parameter that accepts `nan`, `inf` or `-inf`, and on a tuple with a
+  float slot.
+- A number parsed from text inside a command (a `float:` filter value) is
+  checked with `math.isfinite` and refused with `typer.BadParameter` naming the
+  input; the tree guard cannot see it.
 - A file is read through `cli/lib/user_input.py` (`read_user_text`), which
   accepts UTF-8 and BOM-marked UTF-16 and, for other bytes, names the file and
   the byte and exits 1 (`not_utf8`); `-` for stdin goes through
@@ -248,8 +253,11 @@ is reserved for bugs.
 A command that prints a server response also prints every field in which the
 server says something was left out, hidden, refused or cut: lists such as
 `omitted_keys`, `hidden_invalid_keys`, `hidden_unknown_keys` or `skipped`, and
-flags such as `truncated`. Human output names them on stderr (or in a header
-comment of an exported file, which must still parse), `--json` keeps them. A
+flags such as `truncated`. A CLI command names them on stderr in human output
+(or in a header comment of an exported file, which must still parse) and keeps
+them in `--json` where its documented shape has room (a bare-array shape
+reports them on stderr instead); an MCP tool keeps them in its structured
+result. A
 changelog fragment or a doc that promises such a listing is verified by
 running the command against a response that has the field set.
 
@@ -306,8 +314,9 @@ running the command against a response that has the field set.
       envelope; no existing `--json` shape changed without a `**BREAKING**`
       changelog entry.
 - [ ] "Not found" paths hint the next step (shared helpers where they exist).
-- [ ] An invalid parameter value exits 2 with the parameter named; float
-      parameters use `FiniteFloat` and state their bounds in the help text.
+- [ ] An invalid parameter value is a usage error naming the parameter; float
+      parameters use `FiniteFloat`, state their bounds in the help text and
+      never sit in a tuple.
 - [ ] Every "left out" field of the server response (hidden, omitted,
       skipped, truncated) reaches the human output and `--json`.
 - [ ] MCP: foundation tool added via `foundation_tools.py` +

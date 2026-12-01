@@ -8,6 +8,8 @@ from typer.main import get_command
 
 from cli.main import app
 
+_NON_FINITE = ("nan", "inf", "-inf")
+
 
 def _command_tree(command, path=()):
     yield list(path), command
@@ -27,32 +29,20 @@ def _without_optional(annotation):
     return annotation
 
 
-_NON_FINITE = ("nan", "inf", "-inf")
-
-
-def _probes(annotation) -> list[tuple[int | None, str]]:
+def _float_kind(annotation) -> str | None:
     annotation = _without_optional(annotation)
-    origin = typing.get_origin(annotation)
-    if origin in (list, set, frozenset):
+    if typing.get_origin(annotation) in (list, set, frozenset):
         annotation = _without_optional(typing.get_args(annotation)[0])
-        origin = typing.get_origin(annotation)
     if annotation is float:
-        return [(None, value) for value in _NON_FINITE]
-    if origin is tuple:
-        return [
-            (index, value)
-            for index, member in enumerate(typing.get_args(annotation))
-            if _without_optional(member) is float
-            for value in _NON_FINITE
-        ]
-    return []
+        return "scalar"
+    if typing.get_origin(annotation) is tuple and float in map(_without_optional, typing.get_args(annotation)):
+        return "tuple"
+    return None
 
 
-def _accepts(param, command, slot: int | None, value: str) -> bool:
-    context = command.context_class(command, info_name="agnes")
-    converter = param.type if slot is None else param.type.types[slot]
+def _accepts(param, command, value: str) -> bool:
     try:
-        converter.convert(value, param, context)
+        param.type.convert(value, param, command.context_class(command, info_name="agnes"))
     except typer.BadParameter:
         return False
     return True
@@ -64,20 +54,19 @@ def test_every_float_parameter_of_the_cli_refuses_nan_and_infinity_as_a_usage_er
         callback = getattr(command, "callback", None)
         hints = typing.get_type_hints(callback) if callback is not None else {}
         for param in command.params:
-            probes = _probes(hints.get(param.name))
-            if not probes:
+            kind = _float_kind(hints.get(param.name))
+            if kind is None:
                 continue
             name = f"agnes {' '.join(path)} {param.name}"
             checked.append(name)
-            offenders += [
-                f"{name}={value}" if slot is None else f"{name}[{slot}]={value}"
-                for slot, value in probes
-                if _accepts(param, command, slot, value)
-            ]
+            if kind == "tuple":
+                offenders.append(f"{name} (a tuple with a float slot)")
+            else:
+                offenders += [f"{name}={value}" for value in _NON_FINITE if _accepts(param, command, value)]
     assert checked, "The walk over the CLI command tree found no float parameter, so it checked nothing."
     assert not offenders, (
         "A float parameter accepts a non-finite value, which reaches json.dumps or a timeout as an internal "
-        "CLI error. Declare a scalar or repeated float with `parser=FiniteFloat(...)` from cli/lib/numbers.py; "
-        "a tuple applies a parser to every slot, so check its float slot in the command instead: "
+        "CLI error. Declare it with `parser=FiniteFloat(...)` from cli/lib/numbers.py. A tuple cannot use it "
+        "(Typer applies a parser to every slot), so split a tuple with a float slot into separate options: "
         + ", ".join(offenders)
     )

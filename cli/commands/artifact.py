@@ -17,6 +17,7 @@ TOP level and ``detail`` is a plain string (``app/main.py``'s
 
 from __future__ import annotations
 
+import math
 import base64
 import html
 import json
@@ -2107,7 +2108,10 @@ def _filter_value(raw: str) -> Any:
         if kind == "int":
             return int(rest)
         if kind == "float":
-            return float(rest)
+            number = float(rest)
+            if not math.isfinite(number):
+                raise typer.BadParameter(f"{raw!r} is not a finite float")
+            return number
     except ValueError:
         raise typer.BadParameter(f"{raw!r} is not a valid {kind}") from None
     if rest.lower() not in ("true", "false"):

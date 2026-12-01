@@ -1,5 +1,5 @@
 ### Fixed
 - `agnes agent profile set --run-budget-usd`, `agnes app fetch --timeout`, `agnes chat admin-change wait --timeout`,
-  `agnes admin memory use-judge --max-usd` and `agnes admin user daily-budget set` refuse `nan` and infinity while
-  reading their arguments, with a usage error naming the parameter. The help of the two bounded options now states
-  their range.
+  `agnes admin memory use-judge --max-usd`, `agnes admin user daily-budget set` and the `float:` values of
+  `agnes artifact query --filter` and `--param` refuse `nan` and `inf` with a usage error, instead of sending them on
+  or failing with an internal CLI error.
