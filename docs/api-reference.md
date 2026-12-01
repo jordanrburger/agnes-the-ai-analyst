@@ -7387,14 +7387,16 @@ still answers the original.
   for a report this connector filed with `expect_screenshot`. Answers `204`.
   `404 unknown_report`, `409 screenshot_not_expected`, `409 screenshot_taken`
   (a retry treats it as done), `409 already_sent` once the report has gone on
-  without it, `415 unsupported_media_type`, `413 screenshot_too_large`,
+  without it, `409 screenshot_too_late` past 14 minutes after filing,
+  `415 unsupported_media_type`, `413 screenshot_too_large`,
   `400 screenshot_not_image`. Audited as `issue.screenshot` with
   `connector_id`.
 - `POST /api/issue-connector/v1/comments` — body `{thread_ref | report_id,
   message_id, poster, body, attachment_count?, verdict?}`, exactly one of `thread_ref` and `report_id`.
   `attachment_count` (0 to 5) announces files that follow on the route below;
   the comment does not go on to the support tracker until that many have
-  landed or 15 minutes pass, and its `body` may then be empty or left out.
+  landed or 15 minutes pass after the comment or its latest file, and its
+  `body` may then be empty or left out.
   Adds the comment and answers `201 {comment_id, replayed: false, echo:
   false, verdict_applied}`. `verdict` (`resolved`, `escalate` or `none`,
   optional): what a reporter's or participant's reply to an automated answer
@@ -7423,7 +7425,8 @@ still answers the original.
   comment_not_found` for any comment it did not add or on a report it no
   longer carries, `409 uploads_not_expected` for a comment that announced no
   files, `409 already_sent` once the comment has gone on to the support
-  tracker, `415 unsupported_media_type`, `400 empty_upload`, `400
+  tracker, `409 comment_refused` once the tracker refused it, `409
+  comment_sending` while it is being sent (retry), `415 unsupported_media_type`, `400 empty_upload`, `400
   missing_filename`, `400 filename_too_long`, `409 replies_closed`, `409
   marked_duplicate` (with `original` as on `POST /comments`). Uploads do not
   count against `comment_cap_per_min`. Audited as `issue.comment_upload` with

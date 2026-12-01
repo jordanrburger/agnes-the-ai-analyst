@@ -32,8 +32,8 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -1148,7 +1148,7 @@ def _attach_screenshot(repo: Any, issue_id: str, png: bytes) -> None:
     repo.set_screenshot(issue_id, f"issues/{issue_id}/screenshot.png")
 
 
-async def attach_streamed_screenshot(repo: Any, request: Request, issue_id: str) -> int:
+async def streamed_screenshot(request: Request) -> bytes:
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
@@ -1156,9 +1156,18 @@ async def attach_streamed_screenshot(repo: Any, request: Request, issue_id: str)
         if size > _MAX_SCREENSHOT_BYTES:
             raise _screenshot_too_large()
         chunks.append(chunk)
-    png = await screenshot_png(b"".join(chunks))
-    await run_in_threadpool(_attach_screenshot, repo, issue_id, png)
-    return len(png)
+    return await screenshot_png(b"".join(chunks))
+
+
+def store_expected_screenshot(repo: Any, issue_id: str, png: bytes) -> str | None:
+    from app.services.support_sender import SCREENSHOT_ACCEPT_SECONDS
+
+    return repo.set_expected_screenshot(
+        issue_id,
+        f"issues/{issue_id}/screenshot.png",
+        lambda: publish_bytes(_screenshot_dir(issue_id), "screenshot.png", png),
+        within_seconds=SCREENSHOT_ACCEPT_SECONDS,
+    )
 
 
 def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str, data: bytes) -> dict:
@@ -1181,6 +1190,30 @@ def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str,
         (upload_dir(issue_id) / upload_id).unlink(missing_ok=True)
         raise _too_many_uploads()
     return {**upload, "sent": False, "removed": False, "deletable": True}
+
+
+_FENCE_TRIES = 10
+_FENCE_PAUSE_SECONDS = 0.3
+_FENCED = {
+    "sent": (409, "already_sent", "the comment has gone on to the support tracker without this file"),
+    "refused": (409, "comment_refused", "the support tracker refused the comment, so this file cannot follow it"),
+    "claimed": (409, "comment_sending", "the comment is being sent right now; retry in a few seconds"),
+}
+
+
+async def _record_upload(repo: Any, fenced: bool, **fields: Any) -> dict | None:
+    import anyio
+
+    from src.repositories.issue_reports_pg import UploadFenced
+
+    for attempt in range(_FENCE_TRIES):
+        try:
+            return await run_in_threadpool(lambda: _create_upload(repo, fenced=fenced, **fields))
+        except UploadFenced as refused:
+            if refused.reason != "claimed" or attempt == _FENCE_TRIES - 1:
+                raise _err(*_FENCED[refused.reason]) from None
+        await anyio.sleep(_FENCE_PAUSE_SECONDS)
+    return None
 
 
 def _too_many_uploads() -> HTTPException:
@@ -1321,12 +1354,31 @@ def publishing(directory: Path, name: str) -> Iterator[Path]:
     uploads running in one worker.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    tmp = directory / f".{name}.{uuid4().hex}.part"
+    tmp = _part_path(directory, name)
     try:
         yield tmp
         os.replace(tmp, directory / name)
     except BaseException:
         tmp.unlink(missing_ok=True)  # never leave a .part behind on failure
+        raise
+
+
+def _part_path(directory: Path, name: str) -> Path:
+    return directory / f".{name}.{uuid4().hex}.part"
+
+
+@asynccontextmanager
+async def publishing_off_loop(directory: Path, name: str) -> AsyncIterator[Path]:
+    import anyio
+
+    await run_in_threadpool(lambda: directory.mkdir(parents=True, exist_ok=True))
+    tmp = _part_path(directory, name)
+    try:
+        yield tmp
+        await run_in_threadpool(os.replace, tmp, directory / name)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(lambda: tmp.unlink(missing_ok=True))
         raise
 
 
@@ -1854,8 +1906,11 @@ async def store_comment_upload(
     media_type: str | None,
     *,
     user_id: str | None,
+    fenced: bool = False,
     **audit: Any,
 ) -> dict:
+    import anyio
+
     # Minted here, never taken from the caller: it names the file on disk, and
     # it is written into a path below. A hex uuid is inside `ATTACHMENT_ID_RE`
     # by construction, which is what lets the serve route re-validate the
@@ -1871,8 +1926,8 @@ async def store_comment_upload(
     # `Content-Length` guard is skipped entirely by a chunked body, so a
     # client that does not declare a length walked past it.
     size = 0
-    with publishing(upload_dir(row["id"]), upload_id) as tmp:
-        with tmp.open("wb") as fh:
+    async with publishing_off_loop(upload_dir(row["id"]), upload_id) as tmp:
+        async with await anyio.open_file(tmp, "wb") as fh:
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > cap:
@@ -1880,28 +1935,32 @@ async def store_comment_upload(
                     # is unlinked on the way out and a refused upload leaves
                     # nothing behind.
                     raise _err(413, "upload_too_large", _too_large_message(cap))
-                await run_in_threadpool(fh.write, chunk)
+                await fh.write(chunk)
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    upload = await run_in_threadpool(
-        _create_upload,
-        repo,
-        upload_id=upload_id,
-        comment_id=comment_id,
-        issue_id=row["id"],
-        filename=name,
-        media_type=_declared_media_type(media_type),
-        size_bytes=size,
-        stored_path=upload_rel_path(row["id"], upload_id),
-        max_uploads=_MAX_UPLOADS_PER_COMMENT,
-    )
+    try:
+        upload = await _record_upload(
+            repo,
+            fenced,
+            upload_id=upload_id,
+            comment_id=comment_id,
+            issue_id=row["id"],
+            filename=name,
+            media_type=_declared_media_type(media_type),
+            size_bytes=size,
+            stored_path=upload_rel_path(row["id"], upload_id),
+            max_uploads=_MAX_UPLOADS_PER_COMMENT,
+        )
+    except HTTPException:
+        await run_in_threadpool(lambda: (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True))
+        raise
     if upload is None:
         # The cap, decided under the comment's own row lock rather than by a
         # count this route took a moment earlier: two concurrent uploads both
         # read four and both inserted a fifth and sixth. The bytes are already
         # on disk, so they come back off.
-        (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True)
+        await run_in_threadpool(lambda: (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True))
         raise _too_many_uploads()
 
     from src.audit_helpers import log_safe

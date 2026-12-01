@@ -164,6 +164,26 @@ def test_only_the_connectors_own_comments_announcing_files_take_them(env, monkey
     assert [len(c["uploads"]) for c in comments if c["id"] == own] == [5]
 
 
+def test_a_file_its_comments_delivery_could_not_carry_is_refused(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    monkeypatch.setattr("app.api.issues._FENCE_PAUSE_SECONDS", 0.0)
+    _file(env)
+    comment_id = _say(env, "M2", attachment_count=2)
+    marks = (
+        ("delivery_claimed_until = current_timestamp + interval '1 minute'", "comment_sending"),
+        ("delivery_claimed_until = NULL, external_error = 'refused'", "comment_refused"),
+    )
+    for set_clause, error in marks:
+        with get_engine().begin() as conn:
+            conn.execute(sa.text(f"UPDATE issue_comments SET {set_clause} WHERE id = :id"), {"id": comment_id})
+        refused = _upload(env, comment_id)
+        assert refused.status_code == 409 and refused.json()["detail"]["error"] == error, refused.text
+    assert repo().count_uploads(comment_id) == 0
+
+
 def test_the_filing_screenshot_rides_the_filing_and_the_filing_goes_on_without_it(env):
     from PIL import Image
 
@@ -194,6 +214,8 @@ def test_the_filing_screenshot_rides_the_filing_and_the_filing_goes_on_without_i
     waiting = _file(env, thread="T2", expect_screenshot=True)
     assert sender.deliver_report(waiting) is False
     backdate(waiting, datetime.now(UTC) - timedelta(hours=1))
+    too_late = _screenshot(env, waiting)
+    assert too_late.status_code == 409 and too_late.json()["detail"]["error"] == "screenshot_too_late", too_late.text
     assert sender.deliver_report(waiting) is True
     assert env["sent"]["reports"][-1]["id"] == waiting and not env["sent"]["reports"][-1]["screenshot_path"]
     late = _screenshot(env, waiting)
