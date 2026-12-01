@@ -1896,3 +1896,17 @@ def test_workflow_runs_get_a_lane_of_their_own_with_live_slots(monkeypatch):
     assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(4)] == [True, True, True, False]
     slots["value"] = 1
     assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(2)] == [True, False]
+
+
+def test_filtered_runs_get_a_lane_of_their_own_next_to_light():
+    from app.worker import runtime
+    from app.worker.kinds import register_all_kinds
+    from app.worker.registry import JOB_KINDS, PERSON_LANE, JobKind, register_kind
+
+    register_all_kinds()
+    assert JOB_KINDS["artifacts-filtered-run"].lane == PERSON_LANE
+    assert runtime._kinds_for_lane(PERSON_LANE) == ["artifacts-filtered-run"]
+    assert PERSON_LANE in runtime.spawned_lanes(("light",))
+    assert PERSON_LANE not in runtime.spawned_lanes(("heavy", "agent"))
+    with pytest.raises(ValueError):
+        register_kind(JobKind(name="knowledge-packaging", handler=lambda *a: None, lane=PERSON_LANE))
