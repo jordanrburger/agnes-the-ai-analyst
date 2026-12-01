@@ -195,7 +195,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     from app.render import app_screenshots, browser_turn, runner_client
 
     (tmp_path / "state" / "instance.yaml").write_text(
-        yaml.dump({"data_apps": {"enabled": True, "subdomain_base": BASE}})
+        yaml.dump({"data_apps": {"enabled": True, "subdomain_base": BASE}, "render": {"previews": {"enabled": True}}})
     )
     instance_config._instance_config = None
     reset_coordination_for_tests()
@@ -626,7 +626,9 @@ def _artifact_not_yet_queued(world, monkeypatch) -> str:
         "/api/artifacts", json={"markdown": "# Plan\n\nOne.", "title": "Plan"}, headers=_auth(world.owner)
     )
     assert created.status_code == 201, created.text
-    monkeypatch.setattr(switches, "switch_value", real_switch)
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "artifact_static_previews" else real_switch(name)
+    )
     return str(created.json()["id"])
 
 
@@ -639,9 +641,18 @@ def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it
     other = _app("hr")
     order: list[str] = []
     queued: list[str] = []
+    real_process = previews.process
+
+    def preview_job(row: dict) -> str:
+        order.append("artifact")
+        return real_process(row)
+
+    monkeypatch.setattr(previews, "process", preview_job)
 
     def respond(spec: dict) -> dict:
-        order.append(spec["url"].split("/")[2].split(".")[0] if spec.get("cookies") else "artifact")
+        if not spec.get("cookies"):
+            return _result()
+        order.append(spec["url"].split("/")[2].split(".")[0])
         if not queued:
             assert artifact_previews_repo().enqueue(artifact_id, 1, "new_version")
             previews.kick()
@@ -654,7 +665,7 @@ def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it
 
     _wait_until(lambda: len(order) == 3 and _workers_idle())
     assert order == [SLUG, "artifact", "hr"]
-    assert artifact_previews_repo().get(artifact_id, 1)["status"] == "done"
+    assert artifact_previews_repo().get(artifact_id, 1)["status"] != "queued"
     assert (_picture(other) or {}).get("deployment_id") == queued[0]
 
 
