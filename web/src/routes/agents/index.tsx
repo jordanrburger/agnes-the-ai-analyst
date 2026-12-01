@@ -1102,6 +1102,7 @@ function AgentsRoute() {
     try {
       await conversationApi.updateTopic(sessionId, body)
       topicChanged()
+      return true
     } catch (err) {
       const code =
         err instanceof ApiError ? (err.detail as { code?: string } | undefined)?.code : undefined
@@ -1111,6 +1112,7 @@ function AgentsRoute() {
           : failed,
         'error',
       )
+      return false
     }
   }
   const topicActions = {
@@ -1136,12 +1138,15 @@ function AgentsRoute() {
         'The topic could not be renamed. Try again.',
       )
     },
-    onDone: (topic: TopicItem) =>
-      void updateTopic(
+    onDone: async (topic: TopicItem) => {
+      const done = await updateTopic(
         topic.session_id,
         { closed: true },
         'The topic could not be marked done. Try again.',
-      ),
+      )
+      if (done && search.session === topic.session_id)
+        void navigate({ search: (s) => ({ ...s, session: undefined, run: undefined }) })
+    },
     onReopen: (topic: TopicItem) =>
       void updateTopic(
         topic.session_id,

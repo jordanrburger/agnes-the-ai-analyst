@@ -1874,7 +1874,10 @@ export const ChatPage = ({
       patchTopic.mutate(
         { closed: true },
         {
-          onSuccess: topicsChanged,
+          onSuccess: () => {
+            topicsChanged()
+            openMainConversation()
+          },
           onError: (error) =>
             toast.warning(
               topicErrorMessage(error, 'The topic could not be marked done. Try again.'),
