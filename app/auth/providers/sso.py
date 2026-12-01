@@ -405,7 +405,14 @@ def _audit_email_drift(user_id: str, reason: str, email: str) -> None:
     log_safe(user_id=user_id, action="sso.identity.email_drift", resource=f"user:{user_id}", params=params)
 
 
-async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
+def _identity_still_linked(user_id: str, provider_type: str, tenant_id: str, subject: str) -> bool:
+    hit = user_external_identities_repo().get_by_subject(provider_type, tenant_id, subject)
+    return hit is not None and str(hit["user_id"]) == str(user_id)
+
+
+async def follow_idp_email(
+    user_id: str, email: str, request: Request, *, provider_type: str, tenant_id: str, subject: str
+) -> None:
     from app.api.users import stop_user_sessions
     from src.accounts import feature_on
     from src.accounts.email_change import (
@@ -423,8 +430,14 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
         logger.info("sso login: user %s keeps its email; account email changes are switched off", user_id)
         return True
 
+    async def unlinked() -> bool:
+        if await run_in_threadpool(_identity_still_linked, user_id, provider_type, tenant_id, subject):
+            return False
+        logger.info("sso login: user %s keeps its email; its identity was unlinked after the sign-in", user_id)
+        return True
+
     try:
-        if await switched_off():
+        if await switched_off() or await unlinked():
             return
         person = await run_in_threadpool(check_email_change, user_id, email, source="sso")
         await stop_user_sessions(
@@ -437,7 +450,7 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
             kill_reason=EMAIL_CHANGE_KILL_REASON,
             fence_user_runs=False,
         )
-        if await switched_off():
+        if await switched_off() or await unlinked():
             return
         await run_in_threadpool(change_account_email, user_id, email, actor_id=user_id, source="sso")
     except AccountChangeRefused as refused:
@@ -816,7 +829,15 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         background = BackgroundTasks()
         background.add_task(on_identity_bound, bound_user["id"], provider_type)
         if follow_to:
-            background.add_task(follow_idp_email, bound_user["id"], follow_to, request)
+            background.add_task(
+                follow_idp_email,
+                bound_user["id"],
+                follow_to,
+                request,
+                provider_type=provider_type,
+                tenant_id=realm,
+                subject=subject,
+            )
         response = RedirectResponse(url=target, status_code=302, background=background)
         response.set_cookie(
             key="access_token",

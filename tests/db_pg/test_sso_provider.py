@@ -396,6 +396,25 @@ def _link_analyst(subject: str = "oid-1") -> None:
     )
 
 
+def _follow(client, follow_to: str) -> None:
+    import asyncio
+
+    from starlette.requests import Request
+
+    from app.auth.providers.sso import follow_idp_email
+
+    asyncio.run(
+        follow_idp_email(
+            "analyst1",
+            follow_to,
+            Request({"type": "http", "app": client.app, "headers": []}),
+            provider_type="entra_oidc",
+            tenant_id=TENANT_GUID.lower(),
+            subject="oid-1",
+        )
+    )
+
+
 def _email_drift_rows(pg_engine) -> list[dict]:
     import sqlalchemy as sa
 
@@ -407,11 +426,7 @@ def _email_drift_rows(pg_engine) -> list[dict]:
 
 
 def test_sso_follow_renames_on_subject_hit(sso_pg):
-    import asyncio
 
-    from starlette.requests import Request
-
-    from app.auth.providers.sso import follow_idp_email
     from src.repositories import users_repo
 
     client, admin_token = sso_pg
@@ -423,7 +438,7 @@ def test_sso_follow_renames_on_subject_hit(sso_pg):
     assert error is None
     assert user["id"] == "analyst1"
     assert follow_to == RENAMED
-    asyncio.run(follow_idp_email("analyst1", follow_to, Request({"type": "http", "app": client.app, "headers": []})))
+    _follow(client, follow_to)
     assert users_repo().get_by_id("analyst1")["email"] == RENAMED
 
 
@@ -436,11 +451,7 @@ def _email_change_sources(pg_engine) -> list[str]:
 
 
 def test_sso_follow_does_nothing_when_switched_off_before_it_runs(sso_pg, pg_engine):
-    import asyncio
 
-    from starlette.requests import Request
-
-    from app.auth.providers.sso import follow_idp_email
     from src.repositories import users_repo
 
     client, admin_token = sso_pg
@@ -450,19 +461,32 @@ def test_sso_follow_does_nothing_when_switched_off_before_it_runs(sso_pg, pg_eng
     assert follow_to == RENAMED
     _switch_account_changes(client, admin_token, on=False)
 
-    asyncio.run(follow_idp_email("analyst1", follow_to, Request({"type": "http", "app": client.app, "headers": []})))
+    _follow(client, follow_to)
+
+    assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
+    assert _email_change_sources(pg_engine) == []
+
+
+def test_sso_follow_does_nothing_when_the_identity_was_unlinked_before_it_runs(sso_pg, pg_engine):
+    from src.repositories import user_external_identities_repo, users_repo
+
+    client, admin_token = sso_pg
+    _switch_account_changes(client, admin_token)
+    _link_analyst()
+    _, _, follow_to = _bind_full(email=RENAMED)
+    assert follow_to == RENAMED
+    user_external_identities_repo().unlink("analyst1")
+
+    _follow(client, follow_to)
 
     assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
     assert _email_change_sources(pg_engine) == []
 
 
 def test_sso_follow_losing_the_address_race_at_the_rename_is_audited(sso_pg, pg_engine):
-    import asyncio
 
     import sqlalchemy as sa
-    from starlette.requests import Request
 
-    from app.auth.providers.sso import follow_idp_email
     from src.repositories import users_repo
 
     client, admin_token = sso_pg
@@ -486,7 +510,7 @@ def test_sso_follow_losing_the_address_race_at_the_rename_is_audited(sso_pg, pg_
             )
         )
 
-    asyncio.run(follow_idp_email("analyst1", follow_to, Request({"type": "http", "app": client.app, "headers": []})))
+    _follow(client, follow_to)
 
     assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
     assert _email_drift_rows(pg_engine) == [{"user_id": "analyst1", "params": {"reason": "email_taken"}}]
