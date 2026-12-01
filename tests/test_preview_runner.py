@@ -320,7 +320,11 @@ class _Page:
     async def wait_for_timeout(self, ms) -> None:
         pass
 
-    async def evaluate(self, script) -> dict:
+    async def evaluate(self, script) -> dict | None:
+        from services.render import render_driver
+
+        if script == render_driver.SETTLED_JS:
+            return None
         return {"horizontal_overflow": False, "text_chars": 10, "document_height": 768}
 
     async def screenshot(self, **kwargs) -> bytes:
