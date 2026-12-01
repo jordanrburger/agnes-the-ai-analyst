@@ -13,3 +13,13 @@
   per-query limit up to 50,000. Scripts get `422 row_cap_exceeded` from the
   data endpoint of that query and a per-query `error_code` in data listings.
   See [Artifacts](/documentation/artifacts).
+- **Publishing a report with shared data now checks its new or changed
+  queries against the row cap first.** Each one runs once, as the backing
+  account; one over its cap refuses the publish with `422 row_cap_exceeded`
+  naming the query, and nothing is published (no empty artifact on create).
+  Text-only edits run nothing. When the check cannot run in time (20 seconds
+  by default, `artifacts.limits.publish_row_check_s`) or the data source does
+  not answer, the report is published and the answer, `agnes artifact
+  create`/`update` and the MCP tools carry a `row_check_unavailable` warning;
+  per-reader reports are not checked at publish. When a later shared refresh
+  turns a query into this error, the owner gets one inbox notification.

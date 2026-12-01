@@ -16451,6 +16451,14 @@
             ],
             "title": "Visibility"
           },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
           "writing_style_ref": {
             "anyOf": [
               {
@@ -24626,6 +24634,37 @@
         "title": "ArtifactPresenceRoster",
         "type": "object"
       },
+      "ArtifactPublishWarning": {
+        "properties": {
+          "code": {
+            "const": "row_check_unavailable",
+            "title": "Code",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The query the row cap could not be checked for; null when none was checked.",
+            "title": "Query"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "reason"
+        ],
+        "title": "ArtifactPublishWarning",
+        "type": "object"
+      },
       "ArtifactQueriesChange": {
         "properties": {
           "added": {
@@ -28582,6 +28621,14 @@
               }
             ],
             "title": "Versions Url"
+          },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
           },
           "writing_style_digest": {
             "anyOf": [

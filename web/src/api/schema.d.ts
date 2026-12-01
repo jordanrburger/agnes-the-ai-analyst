@@ -30854,6 +30854,7 @@ export interface components {
             url?: string | null;
             versions_url?: string | null;
             visibility?: string | null;
+            warnings?: components["schemas"]["ArtifactPublishWarning"][];
             writing_style_ref?: string | null;
         };
         ArtifactDataApprovalCreate: {
@@ -31860,6 +31861,11 @@ export interface components {
             people: components["schemas"]["ArtifactPresencePerson"][];
             visibility: "unset" | "visible" | "hidden";
         };
+        ArtifactPublishWarning: {
+            code: "row_check_unavailable";
+            query?: string | null;
+            reason: string;
+        };
         ArtifactQueriesChange: {
             added: string[];
             changed: string[];
@@ -32390,6 +32396,7 @@ export interface components {
             title?: string | null;
             url?: string | null;
             versions_url?: string | null;
+            warnings?: components["schemas"]["ArtifactPublishWarning"][];
             writing_style_digest?: string | null;
             writing_style_ref?: string | null;
         };

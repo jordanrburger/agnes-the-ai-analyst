@@ -1484,7 +1484,7 @@ def create_artifact(
             **_lock_params(body.queries),
         },
     )
-    return {**pub, "notices": publish_notices(pub, pub)}
+    return {**pub, "notices": publish_notices(pub, pub), "warnings": pub.get("warnings") or []}
 
 
 def _lock_params(queries: Any) -> dict[str, Any]:
@@ -1550,7 +1550,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
             **_lock_params(body.queries),
         },
     )
-    return {**pub, "notices": publish_notices(pub, pub)}
+    return {**pub, "notices": publish_notices(pub, pub), "warnings": pub.get("warnings") or []}
 
 
 # ---------------------------------------------------------------------------
@@ -2052,6 +2052,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
         "notices": publish_notices(v, fresh),
+        "warnings": v.get("warnings") or [],
     }
 
 
@@ -2089,6 +2090,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
         "notices": publish_notices(v, fresh),
+        "warnings": v.get("warnings") or [],
     }
 
 

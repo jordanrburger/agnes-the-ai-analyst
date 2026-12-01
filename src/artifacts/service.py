@@ -1759,6 +1759,9 @@ class ArtifactsService:
                 manifest=lambda: manifest,
                 grants=lambda: ([], []),
             )
+        row_check = self._publish_row_check(
+            data_patch.get("data_mode"), data_patch.get("data_identity_user_id"), manifest, None
+        )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
             artifact = self._create_uploaded(
@@ -1814,7 +1817,34 @@ class ArtifactsService:
             source_ref=("artifact", created["id"]),
             attrs={"data_mode": created.get("data_mode") or "none"},
         )
-        return {**self._decorated(created), **built_embed_flags(built[0].html)}
+        return {
+            **self._decorated(created),
+            **built_embed_flags(built[0].html),
+            **({"warnings": row_check} if row_check else {}),
+        }
+
+    def _publish_row_check(
+        self,
+        data_mode: str | None,
+        identity_user_id: str | None,
+        candidate: Manifest | None,
+        head: Callable[[], Manifest | None] | None,
+    ) -> list[dict[str, Any]]:
+        if candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
+            return []
+        from src.artifacts import publish_row_check
+
+        try:
+            current = head() if head is not None else None
+        except ArtifactError:
+            current = None
+        return publish_row_check.check(
+            self.live_data,
+            data_mode=data_mode,
+            identity_user_id=identity_user_id,
+            candidate=candidate,
+            head=current,
+        )
 
     def _creation_origin(self, actor: Any, system_origin: str | None) -> str:
         if system_origin is None:
@@ -2063,6 +2093,12 @@ class ArtifactsService:
             sealed_actions = self._inherited_actions(base, manifest)
         else:
             sealed_actions = self._sealed_actions(checked["actions"], manifest, actor)
+        row_check = self._publish_row_check(
+            artifact.get("data_mode"),
+            artifact.get("data_identity_user_id"),
+            manifest if checked["queries"] is not None else None,
+            lambda: self._head_manifest(artifact),
+        )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -2112,7 +2148,11 @@ class ArtifactsService:
             source_ref=("artifact_version", f"{artifact_id}:{published_number}"),
             attrs={"version_number": published_number, "data_mode": artifact.get("data_mode") or "none"},
         )
-        return {**written, **built_embed_flags(built[0].html)}
+        return {
+            **written,
+            **built_embed_flags(built[0].html),
+            **({"warnings": row_check} if row_check else {}),
+        }
 
     def require_summary_editor(self, *, actor: Any, artifact_id: str, number: int) -> dict:
         """The version, if ``actor`` may edit its summary — else raise.

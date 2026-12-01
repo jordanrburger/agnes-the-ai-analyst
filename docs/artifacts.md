@@ -1037,7 +1037,39 @@ says only that it "exceeded its row limit". The relief is in the instance's
 hands: an admin raises `max_rows_per_query` live (up to 50 000), or the
 author aggregates, adds a reader filter (a date parameter) or builds a
 hosted data App. There is no rollout switch: the rule is a correctness fix.
-A page already open when the rule shipped keeps the rows it received. A `shared` snapshot answers for the authority that
+A page already open when the rule shipped keeps the rows it received.
+
+**Row check at publish.** Creating an artifact (`POST /api/artifacts`) or
+publishing a version (`POST /api/artifacts/{id}/versions`, so also the CLI
+and the MCP `artifact_create` / `artifact_update` tools) in `shared` mode runs
+each new or changed query once before anything is written
+(`src/artifacts/publish_row_check.py`). A query counts as changed when its
+execution definition differs from the current head's: the SQL, parameters,
+`max_rows`, the metric or certified definition, its time range or pin (the
+description does not count). It runs at its default binding — what a reader
+sees on open — as the backing account, through the same run path and row cap
+as a refresh. One over its cap refuses the publish with `422
+row_cap_exceeded` naming the query, and nothing is written: no artifact row
+on create, no version on update. The check is advisory: it runs after every
+authorization, lifecycle and data-settings check of the publish and before
+any lock, transaction or upload, under a total deadline of
+`artifacts.limits.publish_row_check_s` (20 seconds by default, below the
+CLI's 30 second request timeout); each query gets the lower of
+`query_timeout_s` and the time left. A query the check cannot run (the
+deadline ran out, a timeout, the engine is down, no usable backing account,
+a lapsed entry) does not stop the publish: the response lists it in
+`warnings` as `{code: "row_check_unavailable", query, reason}`, and readers
+are still protected by the runtime rule. In `viewer` mode nothing is run,
+because each reader's rows differ; a publish that changed queries carries one
+warning with `query: null` saying so. A publish that sends no `queries`
+(text-only, the web editor, pages, workflows) inherits the bundle and runs
+nothing; `set_head` (restoring a version) and transfer import are not
+checked. When a committed shared refresh — one that won the refresh fence —
+turns a query from servable into over its cap, the artifact's owner gets one
+inbox notification (`artifact_row_cap`, event key
+`artifact_row_cap:<artifact>:<query>:<version>`, no SQL, rows or filter
+values); a repeat failure and a run that lost the fence send none, and a
+failed notification never fails the refresh. A `shared` snapshot answers for the authority that
 produced it: it is served only while its backing account and the artifact's
 `data_generation` still match what it was produced under. `data_generation`
 moves only when what PRODUCES the rows changes — the data mode, the backing

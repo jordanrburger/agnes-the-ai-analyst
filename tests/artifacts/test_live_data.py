@@ -2748,3 +2748,171 @@ def test_a_query_over_fetches_never_reaches_the_catalog_runner(monkeypatch, swit
     assert entry["error_code"] == code and entry["rows"] == [] and entry["row_count"] == 0
     assert live._query_table_ids(over) == []
     assert runner.calls == []
+
+
+def _publish(svc, pub, queries=None, content="<p>b</p>") -> dict:
+    return svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": content},
+        note=None,
+        base_version=pub["head_version"],
+        title=None,
+        design_system_ref=None,
+        queries=queries,
+    )
+
+
+def test_a_shared_create_whose_query_is_over_its_cap_is_refused_and_leaves_no_artifact(
+    svc, repos, runner, limits, monkeypatch
+):
+    monkeypatch.setattr(svc, "_check_data_settings_gates", lambda **kwargs: None)
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(truncated=True)
+
+    with pytest.raises(ArtifactError) as exc:
+        svc.create(
+            actor={"id": "u1"},
+            title="t",
+            content={"html": "<p>a</p>"},
+            visibility="instance",
+            instance_audience="everyone",
+            reader_menu=True,
+            password=None,
+            design_system_ref=None,
+            queries=QUERIES,
+            data_settings={"data_mode": "shared", "data_identity_user_id": "svc"},
+        )
+
+    assert (exc.value.code, exc.value.status) == ("row_cap_exceeded", 422)
+    assert "'revenue'" in exc.value.message
+    assert repos["pub"].list_all() == []
+    assert {c["user"]["id"] for c in runner.calls} == {"svc"}
+    assert {c["shared_identity"] for c in runner.calls} == {True}
+
+
+def test_a_shared_update_whose_changed_query_is_over_its_cap_is_refused(svc, repos, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+
+    with pytest.raises(ArtifactError) as exc:
+        _publish(svc, pub, [QUERIES[0], {"name": "regions", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert (exc.value.code, exc.value.status) == ("row_cap_exceeded", 422)
+    assert "'regions'" in exc.value.message
+    assert [c["sql"] for c in runner.calls] == ["SELECT 3 AS n FROM orders"]
+    assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
+
+
+def test_a_text_only_or_unchanged_publish_runs_no_query(svc, repos, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.calls.clear()
+
+    written = _publish(svc, pub)
+    pub = repos["pub"].get(pub["id"])
+    again = _publish(svc, pub, [{**QUERIES[0], "description": "renamed"}, QUERIES[1]])
+
+    assert runner.calls == []
+    assert "warnings" not in written and "warnings" not in again
+
+
+def test_lowering_max_rows_counts_as_a_changed_query(svc, repos, runner):
+    pub = _artifact(svc, repos, mode="shared", queries=[{**QUERIES[0], "max_rows": 10}])
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2]], truncated=True)
+
+    with pytest.raises(ArtifactError) as exc:
+        _publish(svc, pub, [{**QUERIES[0], "max_rows": 2}])
+
+    assert exc.value.code == "row_cap_exceeded"
+    assert [c["max_rows"] for c in runner.calls] == [2]
+
+
+def test_a_viewer_mode_publish_is_not_checked_and_says_why(svc, repos, runner, limits):
+    pub = _artifact(svc, repos, mode="viewer")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+
+    written = _publish(svc, pub, [{"name": "regions", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert runner.calls == []
+    [warning] = written["warnings"]
+    assert warning["code"] == "row_check_unavailable" and warning["query"] is None
+    assert "each reader" in warning["reason"]
+
+
+def test_a_check_that_cannot_run_lets_the_publish_through_with_a_warning(svc, repos, runner, limits, monkeypatch):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["publish_row_check_s"] = 3
+    runner.results["SELECT 3 AS n FROM orders"] = TimeoutError("the warehouse did not answer in time")
+    ticks = iter([0.0, 0.0, 10.0])
+    monkeypatch.setattr("src.artifacts.publish_row_check.monotonic", lambda: next(ticks, 10.0))
+
+    written = _publish(
+        svc,
+        pub,
+        [
+            {"name": "revenue", "sql": "SELECT 3 AS n FROM orders"},
+            {"name": "regions", "sql": "SELECT 4 AS n FROM orders"},
+        ],
+    )
+
+    assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
+    assert [(c["sql"], c["timeout_s"]) for c in runner.calls] == [("SELECT 3 AS n FROM orders", 3)]
+    warnings = {w["query"]: w for w in written["warnings"]}
+    assert set(warnings) == {"revenue", "regions"}
+    assert {w["code"] for w in warnings.values()} == {"row_check_unavailable"}
+    assert "deadline" in warnings["regions"]["reason"]
+
+
+def test_a_shared_artifact_without_a_usable_account_publishes_with_a_warning(svc, repos, live, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    live.users.rows["svc"]["active"] = False
+
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert runner.calls == []
+    [warning] = written["warnings"]
+    assert (warning["code"], warning["query"]) == ("row_check_unavailable", "revenue")
+
+
+def _notifications(monkeypatch) -> list[tuple[str, dict]]:
+    sent: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        "app.notifications.publish_notification", lambda user, payload, **kw: sent.append((user, payload))
+    )
+    return sent
+
+
+def test_the_owner_is_told_once_when_a_shared_refresh_goes_over_the_cap(svc, repos, live, runner, limits, monkeypatch):
+    sent = _notifications(monkeypatch)
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(truncated=True)
+
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    [(user, payload)] = sent
+    assert user == "u1"
+    assert payload["kind"] == "artifact_row_cap"
+    assert payload["event_key"] == f"artifact_row_cap:{pub['id']}:revenue:{pub['head_version']}"
+    assert payload["target_id"] == pub["id"] and payload["url"].startswith(f"/artifacts/{pub['id']}")
+    assert "SELECT" not in json.dumps(payload)
+
+
+def test_an_over_cap_refresh_that_lost_the_fence_tells_nobody(svc, repos, live, runner, limits, monkeypatch):
+    sent = _notifications(monkeypatch)
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(truncated=True)
+
+    out = live.refresh_shared({**pub, "head_version": (pub["head_version"] or 1) + 5}, actor_user_id="u1")
+
+    assert out.get("superseded") is True
+    assert sent == []

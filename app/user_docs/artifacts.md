@@ -1657,6 +1657,16 @@ parameter), keep a top list to `ORDER BY … LIMIT 20`, or build a hosted data
 App for a report that needs every row. An admin can also raise the allowance,
 up to 50,000.
 
+With shared data, publishing a report or a new version of it runs each new or
+changed query once first. If one returns more rows than its allowance, the
+publish is refused with that message and nothing is published. If the check
+cannot run in time or the data source does not answer, the report is
+published anyway and the publish answer warns that the query was not checked
+(`agnes artifact create` and `update` print the warning). With per-reader
+data nothing is checked at publish, because every reader's rows differ. When
+a later refresh of shared data turns a query into this error, the report's
+owner gets one notification in the inbox.
+
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
 with. A report starts with live data off, so its numbers appear once its

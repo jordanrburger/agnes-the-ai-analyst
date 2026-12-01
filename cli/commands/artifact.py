@@ -230,6 +230,10 @@ def _content_body(
 def _print_notices(row: dict) -> None:
     for notice in row.get("notices") or []:
         typer.echo(f"note: {notice.get('message')}", err=True)
+    for warning in row.get("warnings") or []:
+        query = warning.get("query")
+        where = f"query '{terminal_plain(str(query))}': " if query else ""
+        typer.echo(f"warning: {where}row cap not checked: {terminal_plain(str(warning.get('reason')))}", err=True)
 
 
 def _echo_links(row: dict) -> None:
