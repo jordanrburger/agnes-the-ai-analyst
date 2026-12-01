@@ -317,6 +317,42 @@ def test_a_forked_child_gets_a_free_pdfium_lock_while_the_parent_holds_it():
     assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
 
+def test_a_reingest_paused_by_the_ocr_spend_cap_keeps_the_indexed_text(e2e_env, tmp_path, monkeypatch, no_docling):
+    from src.ingest import scan_ocr
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo
+
+    _enable_upload_scan_ocr()
+    monkeypatch.setattr(scan_ocr, "transcribe_upload_scan", lambda path, *, source_path=None: "Invoice total due 42")
+    file_id = _add_file(_new_corpus("scan-pdf-ocr-cap"), "scan.pdf", "pdf", _scanned_pdf(tmp_path))
+    assert ingest_file(file_id) == "indexed"
+
+    def _capped(path, *, source_path=None):
+        raise scan_ocr.ScanOcrCapped("daily spend cap reached")
+
+    monkeypatch.setattr(scan_ocr, "transcribe_upload_scan", _capped)
+    assert ingest_file(file_id) == "indexed"
+    assert corpus_chunks_repo().list_for_file(file_id)
+    assert "daily spend cap reached" in _detail(file_id)["note"]
+
+
+def test_a_forked_child_does_not_reuse_the_parents_postgres_engine(monkeypatch):
+    import os
+
+    import sqlalchemy as sa
+
+    from src import db_pg
+
+    parent = sa.create_engine("sqlite://")
+    monkeypatch.setattr(db_pg, "_engine", parent)
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0 if db_pg._engine is None else 1)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+    assert db_pg._engine is parent
+
+
 def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monkeypatch, no_docling):
     from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file
