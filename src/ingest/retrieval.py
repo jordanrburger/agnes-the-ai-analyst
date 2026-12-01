@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from collections import Counter
 from contextvars import ContextVar
@@ -805,6 +806,19 @@ def reaches_collections(scope: RetrievalScope) -> bool:
     return readable is None or bool(readable)
 
 
+_LOOKUP_MIN_WORDS = 5
+_LOOKUP_NAME_SHARE = 0.34
+
+
+def _is_lookup_query(query: str) -> bool:
+    if any(ch.isdigit() for ch in query):
+        return True
+    words = re.findall(r"\w[\w'\u2019-]*", query)
+    if len(words) < _LOOKUP_MIN_WORDS:
+        return True
+    return sum(w[0].isupper() for w in words[1:]) / (len(words) - 1) >= _LOOKUP_NAME_SHARE
+
+
 def _rerank_top(
     top: list[tuple[float, dict[str, Any]]], query: str, reranker: RerankerConfig
 ) -> list[tuple[float, dict[str, Any]]]:
@@ -987,7 +1001,7 @@ def _search_with_meta(
 
     from app.switches import switch_value
 
-    reranker = reranker_config() if switch_value("collections_rerank") else None
+    reranker = reranker_config() if switch_value("collections_rerank") and not _is_lookup_query(query) else None
     top, confidence = rank_chunks(body_chunks, query, k=max(k, reranker.top_n) if reranker else k, q_vec=q_vec)
     if reranker is not None and not body_timed_out:
         top = _rerank_top(top, query, reranker)
