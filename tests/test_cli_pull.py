@@ -563,6 +563,10 @@ def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(
         out = _clean(result.output)
         assert "not used in a chat sandbox" in out, argv
         assert "/update-agnes-plugins" not in out and "--bootstrap" not in out, argv
+    for argv in (["update", "--json"], ["onboard", "--json"], ["global", "enable", "--json"]):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == 0, (argv, result.output)
+        assert json.loads(result.stdout)["skipped"] == "chat_sandbox", argv
 
     with (
         patch("cli.commands.marketplace.api_post_json", return_value={}),
@@ -574,4 +578,6 @@ def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(
             for command in ("add", "remove"):
                 result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
                 assert result.exit_code == 0, result.output
-                assert ("/update-agnes-plugins" in _clean(result.output)) is not sandbox
+                out = _clean(result.output)
+                assert ("/update-agnes-plugins" in out) is not sandbox
+                assert ("new conversation" in out) is sandbox

@@ -389,6 +389,7 @@ class TestMarketplaceLifecycleTools:
                 removed = _run(mod.marketplace_remove("curated-eng/reviewer"))
             for result in (added, removed):
                 assert ("/update-agnes-plugins" in result["next_step"]) is not chat
+                assert ("new conversation" in result["next_step"]) is chat
 
     def test_detail_with_a_wrong_id_names_the_accepted_forms(self):
         import httpx

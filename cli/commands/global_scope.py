@@ -1081,7 +1081,7 @@ def enable(
     from cli import clients as client_registry
     from cli.chat_sandbox import SETUP_REASON, stop_in_chat_sandbox
 
-    stop_in_chat_sandbox("global enable", SETUP_REASON)
+    stop_in_chat_sandbox("global enable", SETUP_REASON, json_report={"report": []} if as_json else None)
 
     added = _validated_clients(client)
     if _profile() != "default" and any(c != "claude-code" for c in added):
