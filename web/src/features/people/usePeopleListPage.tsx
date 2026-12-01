@@ -144,7 +144,8 @@ export function usePeopleListPage({
         const key = `${row.kind}:${row.key}`
         if (!merged.has(key)) merged.set(key, row)
       })
-    if (mixed) keep(union.data?.items ?? [])
+    if (mixed)
+      keep(narrow(union.data?.items ?? [], { q: undefined, unit: undefined, outside, units: [] }))
     if (withGroups)
       keep(narrow(groupRows, { q: search.q, unit: scope.unit, outside, units: unitTree ?? [] }))
     if (withFixing)

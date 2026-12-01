@@ -488,4 +488,35 @@ describe('Not in the directory on the List', () => {
       '/people?view=list&who=unit&unit=%21outside&person=out%40x.test',
     )
   })
+
+  it('keeps only accounts outside the directory when a view is lit beside Groups', async () => {
+    const row = (key: string, name: string, inDirectory: boolean) => ({
+      kind: 'person',
+      key,
+      email: key,
+      name,
+      in_directory: inDirectory,
+      title: null,
+      unit: null,
+      unit_path: null,
+      user_id: null,
+      manager: null,
+      accountable: null,
+      under: null,
+      responsibilities: [],
+      matched_responsibility: null,
+      agent_count: 0,
+      agent: null,
+      status: 'active',
+      matched_views: ['leads'],
+    })
+    search.body = {
+      ...SEARCH,
+      data: [row('in@x.test', 'Inside Lead', true), row('out@x.test', 'Outside Lead', false)],
+      total: 2,
+    }
+    mount('/people?view=list&who=unit&unit=%21outside&hl=leads,groups&groups=g1')
+    expect(await screen.findByText('Outside Lead')).toBeTruthy()
+    expect(screen.queryByText('Inside Lead')).toBeNull()
+  })
 })
