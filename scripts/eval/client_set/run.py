@@ -117,6 +117,74 @@ class AskPlan:
     max_usd: float | None = None
     agent_override: str | None = None
     pause_s: float = 0.0
+    handoff_wait_s: float = 300.0
+
+
+HANDOFF_TOOLS = ("message_agent",)
+HANDOFF_POLL_S = 10.0
+
+
+def _handed_off(row: dict[str, Any]) -> bool:
+    return any(str(c.get("name", "")).rsplit("__", 1)[-1] in HANDOFF_TOOLS for c in row.get("tool_calls") or [])
+
+
+def _text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return ""
+
+
+def _answered_after_reply(messages: list[dict[str, Any]]) -> bool:
+    roles = [m.get("role") for m in messages]
+    if "assistant" not in roles or roles[-1] != "assistant":
+        return False
+    return "user" in roles[roles.index("assistant") + 1 :]
+
+
+def _session_messages(base_url: str, token: str, session_id: str) -> list[dict[str, Any]]:
+    path = f"{base_url.rstrip('/')}/api/chat/sessions/{session_id}/messages"
+    params: dict[str, Any] = {"limit": 500}
+    out: list[dict[str, Any]] = []
+    with httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=30.0) as client:
+        while True:
+            resp = client.get(path, params=params)
+            resp.raise_for_status()
+            body = resp.json()
+            out += body.get("messages") or []
+            if not body.get("next_cursor"):
+                return out
+            params = {"limit": 500, "cursor": body["next_cursor"]}
+
+
+def await_handoff(
+    row: dict[str, Any],
+    plan: AskPlan,
+    fetch: Callable[[str], list[dict[str, Any]]] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    if plan.handoff_wait_s <= 0 or row.get("error") or not row.get("session_id") or not _handed_off(row):
+        return row
+    session_id = str(row["session_id"])
+    read = fetch or (lambda sid: _session_messages(plan.base_url, plan.token, sid))
+    started = time.monotonic()
+    seen = None
+    while time.monotonic() - started < plan.handoff_wait_s:
+        try:
+            messages = read(session_id)
+        except httpx.HTTPError:
+            messages = []
+        if _answered_after_reply(messages):
+            if seen == len(messages):
+                row["first_answer"] = row.get("answer")
+                row["answer"] = _text(messages[-1].get("content"))
+                row["handoff"] = {"replied": True, "waited_s": round(time.monotonic() - started, 1)}
+                return row
+            seen = len(messages)
+        sleep(HANDOFF_POLL_S)
+    row["handoff"] = {"replied": False, "waited_s": round(time.monotonic() - started, 1)}
+    return row
 
 
 def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan) -> dict[str, Any]:
@@ -205,6 +273,9 @@ def ask_set(plan: AskPlan, surfaces: SurfaceFactory, log: Callable[[str], None] 
                     log(f"[client_set] {check.id} #{repeat}: {reason}, retrying in {wait:.0f}s")
                     time.sleep(wait)
                     row = run_attempt(surface, check, repeat, plan)
+                if _handed_off(row) and plan.handoff_wait_s > 0:
+                    log(f"[client_set] {check.id} #{repeat}: handed to another agent, waiting for its answer")
+                row = await_handoff(row, plan)
                 spent += row.get("cost_usd") or 0.0
                 sink.write(json.dumps(row, default=str) + "\n")
                 sink.flush()

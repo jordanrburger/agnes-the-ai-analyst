@@ -75,6 +75,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         max_usd=args.max_usd,
         agent_override=args.agent,
         pause_s=args.pause,
+        handoff_wait_s=args.handoff_wait,
     )
     if not args.no_truth:
         _print_truth(resolve_all(plan.checks, args.base_url, token, out_dir))
@@ -140,6 +141,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--timeout", type=float, default=300.0)
     p.add_argument("--max-usd", type=float, default=None)
     p.add_argument("--pause", type=float, default=0.0)
+    p.add_argument(
+        "--handoff-wait",
+        type=float,
+        default=300.0,
+        help="seconds to wait for the answer after the agent hands the question to another agent (0 = do not wait)",
+    )
     p.add_argument("--out", default=None)
     p.add_argument("--compare", default=None, help="a previous run directory")
     p.add_argument("--no-truth", action="store_true", help="skip recomputing truth.sql before asking")

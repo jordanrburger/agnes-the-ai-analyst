@@ -156,3 +156,20 @@ def test_truth_drift_holds_the_check_out_of_the_score(question_set):
     assert summary["checks"]["revenue"]["outcome"] == "held_truth_drift"
     assert (summary["stable_scored"], summary["regressions"]) == (0, [])
     assert list(summary["truth_drift"]) == ["revenue"]
+
+
+def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
+    from scripts.eval.client_set.run import AskPlan, await_handoff
+
+    plan = AskPlan(qs=question_set, checks=[], base_url="http://x", token="t", out_dir=tmp_path, handoff_wait_s=60)
+    first = [{"role": "user", "content": "Q"}, {"role": "assistant", "content": "I asked the close agent."}]
+    later = first + [{"role": "user", "content": "Message from agent"}, {"role": "assistant", "content": "Final."}]
+    reads = iter([first, later, later])
+    row = {"session_id": "s", "answer": "I asked the close agent.", "tool_calls": [{"name": "mcp__x__message_agent"}]}
+
+    out = await_handoff(row, plan, fetch=lambda _sid: next(reads), sleep=lambda _s: None)
+
+    assert out["answer"] == "Final."
+    assert out["first_answer"] == "I asked the close agent."
+    assert out["handoff"]["replied"] is True
+    assert await_handoff({"session_id": "s", "answer": "a", "tool_calls": []}, plan)["answer"] == "a"

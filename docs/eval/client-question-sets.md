@@ -105,6 +105,10 @@ the new value in the file. Grading against the recomputed number automatically c
 - `ask` writes `manifest.json` (set hash, instance version), `attempts.jsonl` (answer, clarifying questions, session id,
   tool calls) and then grades. It resumes: rerunning into the same `--out` skips attempts already answered. `--only`,
   `--repeats`, `--agent`, `--timeout`, `--max-usd` (stops on known spend) and `--pause` shape the run.
+- When the agent hands a question to another agent (`message_agent`), the other agent's reply and the agent's final
+  answer arrive later in the same conversation. `ask` waits for that final answer, up to `--handoff-wait` seconds
+  (default 300), grades it, and keeps the first reply as `first_answer`. A handoff uses one of the caller's running
+  conversations, so a parallel run can be refused at the per-person cap.
 - `grade` re-grades a run directory, for example after fixing an expected value or with a judge. `--compare` names the
   previous run; the scorecard then lists regressions (was correct, now not) and fixes.
 - Exit code 1 when any check is a confident wrong answer.

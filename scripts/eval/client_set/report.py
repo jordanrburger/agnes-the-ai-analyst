@@ -57,7 +57,7 @@ def _latest(rows: list[dict[str, Any]]) -> dict[tuple[str, Any], dict[str, Any]]
     out: dict[tuple[str, Any], dict[str, Any]] = {}
     for r in rows:
         key = (r["check_id"], r["repeat"])
-        if key not in out or out[key]["outcome"] == ERROR:
+        if key not in out or r["outcome"] != ERROR or out[key]["outcome"] == ERROR:
             out[key] = r
     return out
 
