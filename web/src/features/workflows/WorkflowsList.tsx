@@ -67,7 +67,7 @@ const RUN_FACET: Facet<WorkflowListItem> = {
   key: 'run',
   label: 'Last run',
   values: lastRunWord,
-  order: ['Failed', 'Needs you', 'Running', 'Finished', NOT_RUN],
+  order: ['Failed', 'Needs you', 'Running', 'Found something', NOT_RUN],
 }
 
 const STARTS_FACET: Facet<WorkflowListItem> = {

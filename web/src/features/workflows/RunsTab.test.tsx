@@ -178,7 +178,7 @@ describe('Workflow runs', () => {
       }),
     )
     await openSteps()
-    expect(await screen.findByText('escalate')).toBeInTheDocument()
+    expect(await screen.findByText('Escalate')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
   })
@@ -476,7 +476,7 @@ describe('Workflow runs', () => {
         json({ ...RUN_TEST_DETAIL, run: { ...RUN_TEST, parent_run_id: RUN_LIVE.id } }),
     })
     await openRun(/Test/)
-    await screen.findByText('escalate')
+    await screen.findByText('Escalate')
     await openMenu()
     expect(screen.queryByRole('menuitem', { name: 'Replay as test run' })).toBeNull()
   })
@@ -486,7 +486,7 @@ describe('Workflow runs', () => {
       'GET /api/workflow-runs/run-child': () => json(RUN_TEST_DETAIL),
     })
     await openSteps()
-    await screen.findByText('escalate')
+    await screen.findByText('Escalate')
     await openMenu()
     expect(screen.queryByRole('menuitem', { name: 'Replay as test run' })).toBeNull()
   })
@@ -544,7 +544,7 @@ describe('Workflow runs', () => {
     expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull()
   })
 
-  it('leaves finished runs unmarked and marks the ones that need attention', async () => {
+  it('words each run as D32 does: a finished run found something, a failed one failed', async () => {
     renderAt(RUNS, {
       [`GET ${RUNS_PATH}`]: () =>
         json({
@@ -556,8 +556,8 @@ describe('Workflow runs', () => {
     })
     const items = within(await runList()).getAllByRole('listitem')
     expect(items).toHaveLength(2)
-    expect(items[0]!.querySelector('.status-mark')).toBeNull()
-    expect(items[1]!.querySelector('.status-mark')).not.toBeNull()
+    expect(items[0]!.querySelector('.status-mark')?.getAttribute('data-tone')).toBe('found')
+    expect(items[1]!.querySelector('.status-mark')?.getAttribute('data-tone')).toBe('failed')
   })
 
   it('loads older runs after the newest page, keyed on the last run shown', async () => {

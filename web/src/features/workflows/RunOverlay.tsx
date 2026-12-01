@@ -27,7 +27,7 @@ import { agentsListApi } from '../agents-list/api'
 import { Transcript } from '../agents-list/Transcript'
 import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
-import { computePasses, openPass } from './passes'
+import { computePasses, openPass, withRunStart } from './passes'
 import { PassedBetweenSteps } from './PassedBetweenSteps'
 import { stepTitles, summarizeSteps } from './present'
 import { LaneSwitch } from './LaneSwitch'
@@ -273,11 +273,17 @@ export function RunOverlayDiagram({
       ? overlayStatuses(drawing.model, drawing.steps, finished, invocations, sentBack)
       : overlayStatuses(model, rootSteps, finished, invocations, sentBack)
   }, [model, drawing, rootSteps, finished, invocations, sentBack])
+  const triggerKind = detail.data?.run.trigger_kind
   const nodes = useMemo(() => {
-    if (drawing) return annotatedNodes(drawing.model, drawing.steps)
-    if (model && folded) return annotatedNodes({ ...model, nodes: folded.nodes }, rootSteps)
-    return model ? annotatedNodes(model, rootSteps) : []
-  }, [model, drawing, folded, rootSteps])
+    const drawn = drawing
+      ? annotatedNodes(drawing.model, drawing.steps)
+      : model && folded
+        ? annotatedNodes({ ...model, nodes: folded.nodes }, rootSteps)
+        : model
+          ? annotatedNodes(model, rootSteps)
+          : []
+    return withRunStart(drawn, model?.nodes[0]?.id, { trigger_kind: triggerKind })
+  }, [model, drawing, folded, rootSteps, triggerKind])
   const shownEdges = drawing?.edges ?? folded?.edges ?? model?.edges ?? []
   const described = useMemo(
     () =>
