@@ -5037,6 +5037,29 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
     ),
+    "artifact.prepared_numbers.consent_on": AuditEvent(
+        "artifact.prepared_numbers.consent_on",
+        "mutation",
+        "A reader switched on prepared numbers for one per-reader report in their own browser: the server keeps that "
+        "reader's numbers encrypted and prepares them each working-day morning with the reader's own sign-in.",
+    ),
+    "artifact.prepared_numbers.consent_off": AuditEvent(
+        "artifact.prepared_numbers.consent_off",
+        "mutation",
+        "Prepared numbers were switched off for one report or several (by the reader, by a disconnect of the "
+        "sign-in they use, or because the reader lost access); the kept numbers and their key were deleted.",
+    ),
+    "artifact.prepared_numbers.read": AuditEvent(
+        "artifact.prepared_numbers.read",
+        "read",
+        "A reader's own prepared numbers of one report were handed to that reader's browser session.",
+    ),
+    "artifact.prepared_numbers.prepare": AuditEvent(
+        "artifact.prepared_numbers.prepare",
+        "system",
+        "The server prepared one reader's numbers of one report in the morning window with that reader's own sign-in "
+        "(params carry the outcome, error code and call count, never a value).",
+    ),
     "artifact.data.filtered_run": AuditEvent(
         "artifact.data.filtered_run",
         "mutation",

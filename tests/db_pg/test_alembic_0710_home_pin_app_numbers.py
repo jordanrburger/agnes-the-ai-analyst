@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0708_drop_data_app_signals"
-_THIS = "0709_home_pin_app_numbers"
+_PREV = "0709_artifact_prepared_numbers"
+_THIS = "0710_home_pin_app_numbers"
 
 
 def _cfg(db_url: str):

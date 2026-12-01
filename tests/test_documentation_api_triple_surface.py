@@ -5928,6 +5928,14 @@ _EXEMPT: dict[str, str] = {
         "consent to being shown to other readers is given by the person in a browser, never by a tool (ART-6): "
         "personal access tokens and agents are refused"
     ),
+    "/api/me/prepared-numbers": (
+        "consent to prepared numbers is given and listed only by the reader in their own browser session, never "
+        "by a tool: personal access tokens and agents are refused, and an agent may neither consent nor read them"
+    ),
+    "/api/me/prepared-numbers/{artifact_id}": (
+        "consent to prepared numbers is given only by the reader in their own browser session, never by a tool: "
+        "personal access tokens and agents are refused, and an agent may neither consent nor read them"
+    ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "
         "docked artifact frame (`purpose=ask`): mints single-use codes the reader host "

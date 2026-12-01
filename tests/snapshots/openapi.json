@@ -125062,6 +125062,198 @@
         "title": "PrepareStarted",
         "type": "object"
       },
+      "PreparedNumbersItem": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_open_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Open At"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared At"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "paused_signin",
+              "paused_failures",
+              "paused_budget",
+              "paused_capacity",
+              "paused_inactive",
+              "needs_reconsent"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "switched_on_at": {
+            "format": "date-time",
+            "title": "Switched On At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "state",
+          "switched_on_at"
+        ],
+        "title": "PreparedNumbersItem",
+        "type": "object"
+      },
+      "PreparedNumbersList": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreparedNumbersItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "items"
+        ],
+        "title": "PreparedNumbersList",
+        "type": "object"
+      },
+      "PreparedNumbersState": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "offer_after_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offer After S"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "paused_signin",
+                  "paused_failures",
+                  "paused_budget",
+                  "paused_capacity",
+                  "paused_inactive",
+                  "needs_reconsent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "available",
+          "consent"
+        ],
+        "title": "PreparedNumbersState",
+        "type": "object"
+      },
       "PreviewAgentRequest": {
         "description": "The draft template to try out. Body only \u2014 a template carries no data\naccess of its own, and the preview must not invent any.",
         "properties": {
@@ -290307,6 +290499,293 @@
         "summary": "Set Question Offers",
         "tags": [
           "me-preferences"
+        ]
+      }
+    },
+    "/api/me/prepared-numbers": {
+      "delete": {
+        "description": "Switch off prepared numbers for every report and delete what the server kept.\n\nOnly the person in their own browser session. ``404\nprepared_numbers_disabled`` while the switch is off.",
+        "operationId": "switch_off_all_prepared_numbers_api_me_prepared_numbers_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Off All Prepared Numbers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "The reports this instance keeps ready for the caller with their own sign-in.\n\nOnly the person in their own browser session: a personal access token, an\nagent, a chat session or an admin's view-as get ``403\ninteractive_session_required``. ``404 prepared_numbers_disabled`` while the\n``artifact_prepared_numbers`` switch is off. Carries no numbers.",
+        "operationId": "list_prepared_numbers_api_me_prepared_numbers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedNumbersList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Prepared Numbers",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/prepared-numbers/{artifact_id}": {
+      "delete": {
+        "description": "Stop keeping the caller's numbers of this report and delete what the server kept.\n\nOnly the person in their own browser session. Switching off an artifact the\ncaller can no longer read still works: it only deletes their own row.",
+        "operationId": "switch_off_prepared_numbers_api_me_prepared_numbers__artifact_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Off Prepared Numbers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Whether the caller keeps their numbers of this report ready, and since when.\n\nOnly the person in their own browser session with read access to the report; anyone else, and a\nreport that does not exist, get the same ``404 artifact_not_found``. Never carries a number.",
+        "operationId": "prepared_numbers_state_api_me_prepared_numbers__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedNumbersState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepared Numbers State",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Keep the caller's numbers of this per-reader report ready.\n\nThe server keeps the caller's last numbers encrypted for at most 72 hours and\ncomputes them again each working-day morning with the caller's own sign-in.\nOnly the person in their own browser session may switch it on (an admin's view-as browser gets\n``403 view_as_read_only`` from the read-only view-as guard before any check here): a personal\naccess token, an agent, a chat session or an admin's view-as get ``403\ninteractive_session_required`` on the list routes and ``404 artifact_not_found`` here, the same\nanswer as for a missing report. ``409 not_per_reader`` for a report without\nper-reader data, ``409 vault_key_unstable`` when the server has no stable\nencryption key.",
+        "operationId": "switch_on_prepared_numbers_api_me_prepared_numbers__artifact_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedNumbersState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch On Prepared Numbers",
+        "tags": [
+          "artifacts"
         ]
       }
     },
