@@ -621,6 +621,9 @@ of about 7,000 changed lines was analysed and one of about 40,000 was not. Check
 - Stack the parts. Only the bottom one targets `main`; retarget the next one
   after it merges. When one merged change is too big alone, cut inside its own
   commits.
+- After retargeting, push a commit, such as a merge of `main`. Changing the base
+  starts no CI, and the old `Devin Review` status stays on the unchanged commit,
+  also when a smaller base has made the diff reviewable.
 - Each part passes CI by itself, carries its own migrations in order and ends
   with a finished `Devin Review` status. Check that status on every part.
 - Closing and reopening the same diff does not help.

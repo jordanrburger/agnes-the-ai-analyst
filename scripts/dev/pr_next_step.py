@@ -529,7 +529,8 @@ RULES: tuple[Rule, ...] = (
         "Devin will not review {head}: the diff is over its size limit, and retrying or reopening the same diff "
         "changes nothing. Split PR #{n} into PRs that each pass CI and Devin and can merge on their own "
         "(CONTRIBUTING.md, 'Keep a PR small enough for Devin'), check the 'Devin Review' status of every part, "
-        "then close this one. Do not ask for a manual approval instead. If no split builds on its own, tell the "
+        "then close this one. If you already made the diff smaller by changing the base, push a commit: this status "
+        "stays on the old one. Do not ask for a manual approval instead. If no split builds on its own, tell the "
         "human you work for what you tried.",
     ),
     Rule(
