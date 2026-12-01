@@ -545,6 +545,75 @@ def test_unreferenced_old_blob_is_cleaned_up_after_content_change(pg_repos, tmp_
     del file_id
 
 
+def test_atomic_document_replacement_preserves_index_and_blobs_until_indexing_succeeds(
+    pg_repos, pg_engine_at_head, monkeypatch, tmp_path
+):
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from src.ingest.source_sync import CollectionSink, IncomingDocument, IngestOutcome, IngestRejected
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    sink = CollectionSink(atomic_replacement=True)
+    first = IncomingDocument(
+        "confluence-service:pilot:example.atlassian.net:page:720",
+        "8401/Runbook [720]",
+        "Runbook",
+        "Original searchable instructions.",
+        source_url="https://example.atlassian.net/wiki/pages/viewpage.action?pageId=720",
+        modified_at=datetime(2026, 11, 26, tzinfo=UTC),
+    )
+    latest = replace(
+        first,
+        path="8401/Renamed runbook [720]",
+        filename="Renamed runbook",
+        markdown="Replacement candidate instructions.",
+        source_url="https://example.atlassian.net/wiki/pages/viewpage.action?pageId=721",
+        modified_at=first.modified_at + timedelta(hours=1),
+    )
+    file_id = sink.ingest(CORPUS_ID, first).file_id
+    peer = replace(latest, stable_id="peer", path="8401/Peer [722]", filename="Peer")
+    peer_id = sink.ingest(CORPUS_ID, peer).file_id
+    files = pg_repos.corpus_files_repo()
+    sources = pg_repos.corpus_file_sources_repo()
+    chunks = pg_repos.corpus_chunks_repo()
+    first_row, first_mapping, first_chunks = files.get(file_id), sources.get(file_id), chunks.list_for_file(file_id)
+    original_blob = Path(first_row["storage_path"])
+    shared_blob = Path(files.get(peer_id)["storage_path"])
+    assert first_row["processing_status"] == "indexed"
+    assert [chunk["text"] for chunk in first_chunks] == [first.markdown]
+    assert original_blob.read_text() == first.markdown
+    assert shared_blob.read_text() == latest.markdown
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "ALTER TABLE corpus_chunks ADD CONSTRAINT reject_candidate_chunk "
+                "CHECK (text NOT LIKE '%Replacement candidate%') NOT VALID"
+            )
+        )
+    with pytest.raises(IngestRejected, match="reject_candidate_chunk"):
+        sink.ingest(CORPUS_ID, latest)
+    assert files.get(file_id) == first_row
+    assert sources.get(file_id) == first_mapping
+    assert chunks.list_for_file(file_id) == first_chunks
+    assert original_blob.read_text() == first.markdown
+    assert shared_blob.read_text() == latest.markdown
+    assert chunks.list_text_for_file(peer_id) == [latest.markdown]
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE corpus_chunks DROP CONSTRAINT reject_candidate_chunk"))
+    assert sink.ingest(CORPUS_ID, latest) == IngestOutcome(file_id, "updated")
+    assert files.get(file_id)["processing_status"] == "indexed"
+    assert files.get(file_id)["path"] == latest.path
+    assert sources.resolve(CORPUS_ID, first.stable_id) == file_id
+    assert sources.get(file_id)["source_url"] == latest.source_url
+    assert chunks.list_text_for_file(file_id) == [latest.markdown]
+    assert not original_blob.exists()
+    assert shared_blob.read_text() == latest.markdown
+
+
 def test_upload_files_endpoint_with_source_stable_id_end_to_end(pg_engine_at_head, monkeypatch, tmp_path):
     """HTTP round trip proving the form-field wiring itself, on the real PG
     backend."""
@@ -581,6 +650,83 @@ def _e2e_client(pg_engine_at_head, monkeypatch, tmp_path):
     cr = client.post("/api/collections", json={"name": "PG Preflight"}, headers=auth)
     assert cr.status_code == 201, cr.text
     return client, auth, cr.json()["id"]
+
+
+def test_manual_upload_with_one_postgres_worker_connection(pg_engine_at_head, monkeypatch, tmp_path):
+    import asyncio
+
+    from src import db_pg
+    from src.repositories import corpus_files_repo
+
+    monkeypatch.setenv("AGNES_PG_POOL_SIZE", "3")
+    monkeypatch.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+    monkeypatch.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+    monkeypatch.setattr(db_pg, "_reserved_loop", None)
+
+    async def reserve_for_app_loop():
+        db_pg.reserve_connections_for_running_loop()
+
+    asyncio.run(reserve_for_app_loop())
+    try:
+        client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
+        response = client.post(
+            f"/api/collections/{corpus_id}/files",
+            files={"files": ("notes.md", b"# Notes", "text/markdown")},
+            headers=auth,
+        )
+        assert response.status_code == 201, response.text
+        [uploaded] = response.json()
+        assert corpus_files_repo().get(uploaded["file_id"])["filename"] == "notes.md"
+    finally:
+        db_pg.dispose()
+
+
+@pytest.mark.parametrize("reserve_while_storing", [False, True])
+def test_storage_rejection_respects_a_new_document_reservation(
+    pg_engine_at_head, monkeypatch, tmp_path, reserve_while_storing
+):
+    from fastapi import HTTPException
+    from fastapi.concurrency import run_in_threadpool
+
+    from app.api import collections
+    from src.repositories import corpus_files_repo, document_reader_access_repo, source_connections_repo
+
+    client, auth, corpus_id = _e2e_client(pg_engine_at_head, monkeypatch, tmp_path)
+    if reserve_while_storing:
+        source_connections_repo().create(
+            id="upload-race",
+            name="Upload race",
+            source_type="google_drive_documents",
+            config={"collection_id": corpus_id},
+        )
+
+    async def reject_storage(collection_id, _filename, _upload):
+        if reserve_while_storing:
+            reserved = await run_in_threadpool(
+                document_reader_access_repo().reserve_collection, "upload-race", collection_id
+            )
+            assert reserved
+        raise HTTPException(status_code=413, detail="synthetic_size_limit")
+
+    monkeypatch.setattr(collections, "store_corpus_file", reject_storage)
+    response = client.post(
+        f"/api/collections/{corpus_id}/files",
+        files={"files": ("document.md", b"content", "text/markdown")},
+        data={"paths": "docs/document.md"},
+        headers=auth,
+    )
+    repo = corpus_files_repo()
+    if reserve_while_storing:
+        assert response.status_code == 409, response.text
+        assert response.json() == {"detail": "collection_source_managed"}
+        assert repo.count_for_corpus(corpus_id) == 0
+    else:
+        assert response.status_code == 422, response.text
+        [file] = response.json()
+        assert file["processing_status"] == "rejected"
+        assert file["processing_detail"] == {"reason": "storage_error:synthetic_size_limit"}
+        assert file["path"] is None
+        assert repo.get(file["file_id"])["storage_path"] is None
 
 
 def test_cross_anchor_collision_in_one_batch_rejected(pg_engine_at_head, monkeypatch, tmp_path):

@@ -826,7 +826,7 @@ class TestSearchCompaction:
             return _run(coro_factory(mod))
 
     def test_knowledge_search_oversized_result_is_compacted_not_refused(self):
-        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, SEARCH_WHOLE_HITS, wire_size
 
         mod = _import_mod()
         big = _big_search_payload()
@@ -835,7 +835,10 @@ class TestSearchCompaction:
         assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
         assert out["truncated"] is True
         assert len(out["results"]) == 10
-        assert all(h["truncated_fields"] == ["text"] for h in out["results"])
+        top = out["results"][:SEARCH_WHOLE_HITS]
+        assert all("truncated_fields" not in h for h in top)
+        assert all(sent["text"] in h["text"] for sent, h in zip(big["results"], top))
+        assert all(h["truncated_fields"] == ["text"] for h in out["results"][SEARCH_WHOLE_HITS:])
         assert "collection_file_read" in out["truncated_note"]
 
     def test_collections_search_oversized_result_is_compacted_too(self):

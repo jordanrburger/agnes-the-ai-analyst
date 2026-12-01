@@ -230,6 +230,28 @@ def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
     assert [tuple(row) for row in outcomes] == [("answered", True)]
 
 
+def test_a_lookalike_by_meaning_alone_gets_its_own_ask(ask_world, monkeypatch):
+    from src.corporate_memory import item_vectors, question_inbox
+    from src.corporate_memory.open_questions import list_open_questions
+    from src.repositories import search_index_repo
+
+    paraphrase = "When a client leaves, is their money still in the retention figure?"
+    _signal(NRR, "asker", "c1")
+    _signal(paraphrase, "asker", "c2")
+    model = item_vectors.VectorModel("bge-m3|3|test", "bge-m3", None)
+    monkeypatch.setattr(item_vectors, "vector_model", lambda: model)
+    ids = {q.subject: q.question_id for q in list_open_questions(include_decided=False, limit=50)}
+    item_vectors.refresh(item_vectors.QUESTION_KIND, {question_id: subject for subject, question_id in ids.items()})
+    index = search_index_repo()
+    rows = index.documents_missing(model.fingerprint, 10, kinds=[item_vectors.QUESTION_KIND])
+    index.set_vectors(model.fingerprint, [(doc_id, [1.0, 0.0, 0.0]) for doc_id, _, _ in rows])
+
+    admin_view = {q.question_id: q for q in list_open_questions(include_decided=False, limit=50)}
+    assert [other for other, _ in admin_view[ids[NRR]].suggested] == [ids[paraphrase]]
+    assert question_inbox.run_asks()["asked"] == 2
+    assert {subject for _, subject, _ in _open_asks(ask_world)} == {NRR, paraphrase}
+
+
 def test_an_ask_the_person_can_no_longer_open_does_not_cover_its_lookalikes(ask_world):
     from src.corporate_memory import question_inbox
     from src.corporate_memory.open_questions import set_open_question_domain

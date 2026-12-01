@@ -113,7 +113,6 @@ summary-too-long agnes chat topic
 summary-too-long agnes chat topic close
 summary-too-long agnes chat topic read
 summary-too-long agnes chat topics
-summary-too-long agnes collections cat
 summary-too-long agnes collections reindex-folder
 summary-too-long agnes collections reingest
 summary-too-long agnes config set-server

@@ -10,6 +10,7 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field
 
 from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
+from src.artifacts import search_preset
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,7 @@ class SettingEntry(BaseModel):
     essential: int | None = None
     control: str | None = None
     option_labels: dict[str, list[str]] | None = None
+    unavailable_options: dict[str, str] | None = None
     tier: Literal["basic", "advanced"]
     kind: SettingKind
     options: list[str] | None = None
@@ -322,6 +324,7 @@ def _load_static_config() -> dict:
 def build_settings_response() -> ServerConfigSettingsResponse:
     from app.api import admin
     from app.switches import SWITCHES
+    from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 
     registry = _walk_registry(admin._known_fields_resolved())
     switches = {tuple(s.config_keys): s for s in SWITCHES if s.config_keys}
@@ -449,7 +452,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             default = None
 
         overridden = not wildcard and _dig(overlay, parts) is not _MISSING
-        in_static = _MISSING if wildcard else _dig(static, parts)
+        in_static = _MISSING if wildcard or tuple(parts) == REVIEWED_MANIFESTS_PATH else _dig(static, parts)
         reset_source: Literal["default", "config_file"] = "config_file" if in_static is not _MISSING else "default"
         reset_raw = in_static if in_static is not _MISSING else default
 
@@ -476,6 +479,17 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if key in _TOOL_LIST_SETTINGS:
             tool_option_labels = tool_option_labels if tool_option_labels is not None else _tool_option_labels()
             option_labels = tool_option_labels or None
+        unavailable_options: dict[str, str] | None = None
+        if key == "search.embeddings.builtin_model":
+            search = merged.get("search")
+            if search_preset.in_use(search):
+                value = search_preset.CHOICE
+                set_here = _dig(overlay, ["search", "embeddings", "url"]) is not _MISSING
+                source = "changed" if set_here else "config_file"
+            if reason := search_preset.unavailable_reason(search):
+                if search_preset.still_applied(search):
+                    reason = search_preset.STILL_IN_USE
+                unavailable_options = {search_preset.CHOICE: reason}
         settings.append(
             SettingEntry(
                 key=key,
@@ -488,6 +502,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 essential=meta.get("essential"),
                 control=meta.get("control"),
                 option_labels=option_labels,
+                unavailable_options=unavailable_options,
                 tier=cast(Literal["basic", "advanced"], meta["tier"]),
                 kind=kind,
                 options=options,

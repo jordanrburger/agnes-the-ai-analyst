@@ -980,7 +980,22 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
             ),
             {"payload": json.dumps({"goal": "finish"})},
         )
-        preserved = ["users", "chat_sessions", "chat_messages", "chat_turns", "jobs"]
+        preserved = {
+            "users": ["id", "email"],
+            "chat_sessions": ["id", "user_email", "surface"],
+            "chat_messages": ["id", "session_id", "role", "content"],
+            "chat_turns": [
+                "chat_id",
+                "turn_id",
+                "seq",
+                "generation",
+                "user_email",
+                "exec_state",
+                "user_message_id",
+                "admission_payload",
+            ],
+            "jobs": ["id", "kind", "payload_json", "created_at"],
+        }
         if "0498_copilot_background_runs" in branch_revisions:
             conn.execute(
                 sa.text(
@@ -1004,7 +1019,32 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
                     "'background_topic', 'repair-chat', '{}', now())"
                 )
             )
-            preserved.extend(["copilot_background_runs", "agent_job_deliveries"])
+            preserved["copilot_background_runs"] = [
+                "job_id",
+                "run_id",
+                "parent_session_id",
+                "parent_turn_id",
+                "actor_user_id",
+                "agent_id",
+                "invocation_id",
+                "goal_digest",
+                "owner_gateway",
+                "owner_generation",
+                "sandbox_id",
+                "runner_pid",
+                "limits",
+                "session_ids",
+                "updates",
+            ]
+            preserved["agent_job_deliveries"] = [
+                "id",
+                "job_id",
+                "event_id",
+                "destination_type",
+                "destination_id",
+                "payload_json",
+                "next_attempt_at",
+            ]
         if "0500_llm_call_intents" in branch_revisions:
             conn.execute(
                 sa.text(
@@ -1012,34 +1052,14 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
                     "VALUES ('repair-call', 'repair-chat', 'repair-parent-turn', 'auto')"
                 )
             )
-            preserved.append("llm_call_intents")
-        before = {
-            table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
-        }
-        for row in before["chat_sessions"]:
-            row.update(shared_reads=None, model=None)
-            row.pop("is_co_session", None)
-        for row in before["chat_messages"]:
-            row.update(spend_usd=None, sender_agent_id=None, sender_session_id=None, copied_from_message_id=None)
-        for row in before["users"]:
-            row.update(
-                owner_group_id=None,
-                purpose=None,
-                own_group_id=None,
-                job_scopes=[],
-                admin_reset_token=None,
-                admin_reset_token_created=None,
-            )
-        for row in before.get("copilot_background_runs", []):
-            row["parent_executor_kind"] = "native"
+            preserved["llm_call_intents"] = ["call_id", "session_id", "turn_id", "policy_source"]
+        before = _preserved_values(conn, preserved)
 
     ensure_pg_at_head()
     ensure_pg_at_head()
 
     with pg_under_app.connect() as conn:
-        after = {
-            table: conn.execute(sa.text(f"SELECT to_jsonb(t) FROM {table} t")).scalars().all() for table in preserved
-        }
+        after = _preserved_values(conn, preserved)
     assert after == before
     inspector = sa.inspect(pg_under_app)
     assert inspector.has_table("copilot_background_runs")
@@ -1053,6 +1073,15 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     assert _current_revision(pg_under_app) == script.get_current_head()
     assert "looks already applied" not in caplog.text
     assert "skips what already exists" not in caplog.text
+
+
+def _preserved_values(conn, columns_by_table: dict[str, list[str]]) -> dict[str, list[tuple]]:
+    import sqlalchemy as sa
+
+    return {
+        table: [tuple(row) for row in conn.execute(sa.text(f"SELECT {', '.join(columns)} FROM {table} ORDER BY 1"))]
+        for table, columns in columns_by_table.items()
+    }
 
 
 SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {

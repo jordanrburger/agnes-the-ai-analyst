@@ -295,6 +295,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/collections/search": ("collections search", "collections_search"),
     # Collections re-ingest (status-honesty, spec 2026-07-08).
     "/api/collections/{collection_id}/files/{file_id}/reingest": ("collections reingest", "collections_reingest"),
+    "/api/collections/{collection_id}/document-counts": ("collections document-counts", "collections_document_counts"),
+    "/api/collections/{collection_id}/exhaustive-query": (
+        "collections exhaustive-query",
+        "collections_exhaustive_query",
+    ),
     "/api/collections/{collection_id}/folder-reindex": ("collections reindex-folder", "collection_folder_reindex"),
     # Config-surface introspection (built-in marketplace spec Phase 1).
     "/api/admin/config-surface": ("admin config-surface", "admin_config_surface"),
@@ -4584,6 +4589,15 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
+    "/api/admin/source-connections/{connection_id}/document-readers": (
+        "Admin-only roster for assigning and reviewing delegated source credentials in Data Sources."
+    ),
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}": (
+        "Admin-only credential provisioning, status and revocation for a person in Data Sources."
+    ),
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs": (
+        "Admin-only verification of a configured delegated credential with status shown in Data Sources."
+    ),
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/instructions": (
@@ -4865,6 +4879,7 @@ _EXEMPT: dict[str, str] = {
         "per-run resync/force_reprocess options without a browser) but deliberately "
         "not MCP-exposed, same cost-surface reasoning as facts-extract below"
     ),
+    "/api/admin/document-reader-schedules/run-due": "Internal authenticated scheduler dispatch. Operators refresh one configured reader through the connection.",
     "/api/admin/sharepoint/extraction/run-due": (
         "scheduler-driven sweep firing corpus-extraction for every due SharePoint "
         "connection — admin/scheduler maintenance op, mirrors the "
@@ -5271,6 +5286,11 @@ _EXEMPT: dict[str, str] = {
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
+    "/api/admin/graph/collections/{collection_id}/extract": (
+        "admin/ops trigger for fact extraction over one Collection — CLI-reachable "
+        "(agnes admin graph collection extract) but deliberately not MCP-exposed: it spends model tokens "
+        "on every new or changed document, an operator decision no analyst query needs"
+    ),
     "/api/admin/graph/merges": (
         "admin Knowledge Graph repair — CLI-reachable (agnes admin graph merges) but not MCP-exposed, "
         "because the undo and apply routes beside it rewrite which evidence a Node holds"
@@ -5351,6 +5371,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/ontology/drafts/{draft_id}/import": (
         "translate a pasted/uploaded ontology into the unsaved draft — admin-only "
         "builder action, no analyst CLI/MCP analogue"
+    ),
+    "/api/admin/ontology/drafts/{draft_id}/propose": (
+        "draft a wide starting ontology from a sample of a collection's documents via the server-side LLM — "
+        "admin-only builder action, no analyst CLI/MCP analogue"
     ),
     "/api/admin/ontology/drafts/{draft_id}/save": (
         "materialize the frozen draft into a semantic model — admin-only builder "
