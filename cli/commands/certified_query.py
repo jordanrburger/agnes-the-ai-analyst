@@ -15,7 +15,7 @@ from cli.client import (
     error_detail,
     error_detail_object,
 )
-from cli.lib.numbers import require_finite
+from cli.lib.numbers import loads_finite_json, require_finite
 from cli.lib.user_input import decode_user_text, read_user_text
 from cli.query_hints import row_scope_note
 
@@ -40,7 +40,7 @@ def _fail(resp) -> None:
 
 def _read_json(path: Path, what: str) -> Any:
     try:
-        return json_lib.loads(decode_user_text(path))
+        return loads_finite_json(decode_user_text(path))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
         raise typer.Exit(2) from e
