@@ -111,8 +111,16 @@ def ensure_query_output_size(payload: Any) -> Any:
     Shared by both MCP query surfaces (HTTP foundation + CLI stdio) so a
     borderline result cannot fail on one transport and succeed on the other.
     """
-    if isinstance(payload, dict) and (hint := query_truncation_hint(payload)):
-        payload = {**payload, "truncation_note": hint}
+    output = _fit_query_output(payload)
+    if isinstance(output, dict) and (hint := query_truncation_hint(output)):
+        try:
+            return ensure_output_size({**output, "truncation_note": hint}, "query")
+        except MCPOutputTooLarge:
+            pass
+    return output
+
+
+def _fit_query_output(payload: Any) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("semantic_validation"), dict):
         return ensure_output_size(payload, "query")
     advisory: dict = payload["semantic_validation"]

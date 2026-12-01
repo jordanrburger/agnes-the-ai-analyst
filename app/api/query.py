@@ -900,13 +900,13 @@ class _TruncationFields(TypedDict):
 
 
 def _query_truncation(
-    cutoff: RowCutoff | None, requested_limit: int, row_limit: int, bytes_cap: int
+    cutoff: RowCutoff | None, requested_limit: int, row_ceiling: int, bytes_cap: int
 ) -> _TruncationFields:
     if cutoff == "bytes":
         return {"truncated": True, "truncated_reason": "size_cap", "truncated_limit": bytes_cap}
     if cutoff == "rows":
-        reason: QueryTruncatedReason = "row_ceiling" if row_limit < requested_limit else "limit"
-        return {"truncated": True, "truncated_reason": reason, "truncated_limit": row_limit}
+        reason: QueryTruncatedReason = "row_ceiling" if row_ceiling <= requested_limit else "limit"
+        return {"truncated": True, "truncated_reason": reason, "truncated_limit": min(requested_limit, row_ceiling)}
     return {"truncated": False, "truncated_reason": None, "truncated_limit": None}
 
 
@@ -1047,7 +1047,8 @@ def _execute_internal_statement(
         )
         return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
-    row_limit = min(request.limit, _max_query_rows())
+    row_ceiling = _max_query_rows()
+    row_limit = min(request.limit, row_ceiling)
     result_bytes_cap = max_result_bytes()
     try:
         columns, rows, cutoff = execute_internal_query(
@@ -1080,7 +1081,7 @@ def _execute_internal_statement(
     except duckdb.Error as exc:
         raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}") from exc
     people_refs = [ref for ref in internal_refs if is_people_table(ref)]
-    truncation = _query_truncation(cutoff, request.limit, row_limit, result_bytes_cap)
+    truncation = _query_truncation(cutoff, request.limit, row_ceiling, result_bytes_cap)
     return columns, rows, truncation, is_admin, _internal_row_scope(scoped_refs, shared_refs, people_refs)
 
 
@@ -3019,7 +3020,8 @@ def run_catalog_query(
                 )
                 _audit_dry_run(user, request.sql, report, _t0, delegated=_passthrough is not None)
                 return QueryResult.planned(report, _t0)
-            row_limit = min(request.limit, _max_query_rows())
+            row_ceiling = _max_query_rows()
+            row_limit = min(request.limit, row_ceiling)
             result_bytes_cap = max_result_bytes()
             if _dbx_plan is not None:
                 # Databricks: the statement was rewritten to warehouse-native
@@ -3238,7 +3240,7 @@ def run_catalog_query(
             row_scope=row_scope_payload(
                 policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
             ),
-            **_query_truncation(cutoff, request.limit, row_limit, result_bytes_cap),
+            **_query_truncation(cutoff, request.limit, row_ceiling, result_bytes_cap),
         )
         _steps.lap("access_ms")
         # Soft-enforce semantic check (consumption loop): the statement ran

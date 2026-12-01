@@ -120,7 +120,17 @@ def _snapshot(ctx: StepContext, content: Mapping[str, Any], tables: list[str]) -
     result, table_ids = data_sources.run_pinned_query(content["sql"], tables, user)
     shaped = data_sources.shape_query_result(result, table_ids)
     if shaped["truncated"]:
-        snapshot = {"input_digest": digest_of(dict(content)), "over_cap": True, "found": shaped["row_count"]}
+        reason = getattr(result, "truncated_reason", None)
+        limit = getattr(result, "truncated_limit", None)
+        if shaped["row_count"] < len(result.rows) or not getattr(result, "truncated", False):
+            reason, limit = "size_cap", data_sources.MAX_RESULT_BYTES
+        snapshot = {
+            "input_digest": digest_of(dict(content)),
+            "over_cap": True,
+            "found": shaped["row_count"],
+            "truncated_reason": reason,
+            "truncated_limit": limit,
+        }
     else:
         recipients, skipped = normalise(shaped["columns"], shaped["rows"], content)
         snapshot = {
@@ -172,11 +182,24 @@ class AgnesRecipients:
         snapshot = _snapshot(ctx, content, tables)
         cap = min(int(content["max"]), ceiling())
         if snapshot.get("over_cap") or int(snapshot.get("found") or 0) > cap:
-            raise ActionRefused(
-                f"The query found more people than this step may contact in one run (at most {cap}), so nobody "
-                "was contacted. Narrow the query, or raise the step's max.",
-                code="recipients_over_cap",
-            )
+            reason = snapshot.get("truncated_reason")
+            limit = snapshot.get("truncated_limit")
+            if reason == "row_ceiling" and limit is not None:
+                message = (
+                    f"The recipient query reached the server row ceiling query.max_rows of {limit:,}. "
+                    "Nobody was contacted. Narrow the query or ask an admin to raise the ceiling."
+                )
+            elif reason == "size_cap" and limit is not None:
+                message = (
+                    f"The recipient query reached its result size limit ({limit:,} bytes). "
+                    "Nobody was contacted. Select fewer columns or narrow the query."
+                )
+            else:
+                message = (
+                    f"The query found more people than this step may contact in one run (at most {cap}), so nobody "
+                    "was contacted. Narrow the query, or raise the step's max."
+                )
+            raise ActionRefused(message, code="recipients_over_cap")
         plan = build_plan(ctx, contract, content=content, destination={"tables": tables})
         return replace(
             plan,

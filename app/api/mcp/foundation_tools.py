@@ -8504,8 +8504,11 @@ def register_foundation_tools(
         "row_scope": {"policied_tables": [...], "note": str} | None,
         "semantic_validation": {...} | None}``.
         A truncated answer includes ``truncated_reason`` (``limit``,
-        ``row_ceiling`` or ``size_cap``), its value in ``truncated_limit`` and a
-        ``truncation_note`` explaining what to change.
+        ``row_ceiling`` or ``size_cap``) and its value in ``truncated_limit``.
+        Increase ``limit`` for a request cutoff. Filter the rows or ask an admin
+        to raise ``query.max_rows`` for a server row ceiling. Select fewer columns
+        or filter the rows for the ``query.max_result_bytes`` size cap.
+        ``truncation_note`` repeats the applicable guidance when it fits.
         ``row_scope`` is present when a table this query touched has an
         access policy applied — the result is YOUR scoped slice, not the
         whole table. When present, state that qualification in your answer;

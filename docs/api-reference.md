@@ -13761,12 +13761,13 @@ When a row is left out, the answer includes `truncated: true`,
 | Reason | Value | How to return more |
 |--------|-------|--------------------|
 | `limit` | Request limit in rows (default 1000) | Increase the request's `limit`. |
-| `row_ceiling` | Server ceiling `query.max_rows` in rows (default 1000000), when it clamps a larger request limit | Filter the rows or ask an admin to raise the ceiling. |
+| `row_ceiling` | Server ceiling `query.max_rows` in rows (default 1000000), when the requested limit meets or exceeds it | Filter the rows or ask an admin to raise the ceiling. |
 | `size_cap` | Approximate size cap `query.max_result_bytes` in bytes (default 256 MiB) | Select fewer columns, filter the rows, or ask an admin to raise the cap. |
 
 The result reports the first limit that prevents another row from being
 returned. When the request limit equals the server ceiling, the reason is
-`limit`. Both fields are `null` on a complete answer, even when its row count
+`row_ceiling`, since raising the request alone leaves the same cap. Both
+fields are `null` on a complete answer, even when its row count
 equals the effective limit. The byte cap also applies to `POST /api/query/hybrid`.
 
 A statement longer than `query.max_sql_bytes` (UTF-8 bytes, default 1 MiB)
