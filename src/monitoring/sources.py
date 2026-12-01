@@ -76,7 +76,7 @@ def _home_pin(source: dict, principal: Any) -> dict | None:
 
     identifier = source.get("_home_pin_id")
     if identifier is None:
-        if source.get("kind") == "usage":
+        if source.get("kind") in ("usage", "app"):
             raise MonitoringRefused("monitoring_home_pin_required")
         return None
     uid = principal.personal_user_id
@@ -91,12 +91,19 @@ def _home_pin(source: dict, principal: Any) -> dict | None:
         if kind == "metric"
         else ("", source.get("key"))
         if kind == "usage"
+        else (source.get("app"), source.get("metric"))
+        if kind == "app"
         else (source.get("artifact_id"), source.get("query_name"))
     )
     if pin.get("kind") != kind or (pin.get("artifact_id"), pin.get("query_name")) != expected:
         raise MonitoringRefused("monitoring_home_pin_changed")
     if kind == "metric" and not home_metric_numbers.enabled():
         raise MonitoringRefused("monitoring_home_metrics_disabled")
+    if kind == "app":
+        from app.services import home_app_numbers
+
+        if not home_app_numbers.enabled():
+            raise MonitoringRefused("monitoring_home_apps_disabled")
     return {key: pin[key] for key in ("id", "user_id", "kind", "artifact_id", "query_name", "created_at")}
 
 
@@ -122,6 +129,41 @@ def _usage(source: dict, principal: Any) -> tuple[Any, dict]:
     return number, person
 
 
+def _app(source: dict, principal: Any) -> tuple[Any, dict, dict]:
+    from app.services import home_app_numbers
+
+    pin = _home_pin(source, principal)
+    people = _people(principal)
+    if not principal.personal_user_id or len(people) != 1 or people[0]["id"] != principal.personal_user_id:
+        raise MonitoringRefused("monitoring_home_pin_personal_only")
+    if pin is None:
+        raise MonitoringRefused("monitoring_home_pin_required")
+    person = people[0]
+    try:
+        resolved = home_app_numbers.resolve(person, str(source.get("app") or ""), str(source.get("metric") or ""))
+    except home_app_numbers.AppNumberUnavailable as exc:
+        raise MonitoringRefused("monitoring_app_number_unavailable", message=exc.reason) from None
+    return resolved, person, pin
+
+
+def _app_descriptor(source: dict, principal: Any) -> dict:
+    from src.monitoring.authority import digest
+    from src.repositories import data_app_agent_access_repo
+
+    resolved, person, _pin = _app(source, principal)
+    synced = data_app_agent_access_repo().get(str(resolved.row["id"])) or {}
+    metric = resolved.metric
+    return {
+        "kind": "app",
+        "id": f"{resolved.row['slug']}:{metric.name}",
+        "owner_user_id": person["id"],
+        "app_id": str(resolved.row["id"]),
+        "label": metric.label,
+        "definition": digest(metric.public()),
+        "manifest": synced.get("manifest_sha"),
+    }
+
+
 def _source_descriptor(source: dict, principal: Any) -> dict:
     origin = _home_pin(source, principal)
     kind = source.get("kind")
@@ -129,6 +171,8 @@ def _source_descriptor(source: dict, principal: Any) -> dict:
         descriptor = _metric_descriptor(source, principal)
     elif kind == "artifact":
         descriptor = _artifact_descriptor(source["artifact_id"], principal, source["query_name"])
+    elif kind == "app":
+        descriptor = _app_descriptor(source, principal)
     elif kind == "usage":
         number, person = _usage(source, principal)
         descriptor = {
@@ -449,6 +493,14 @@ def _observation(indicator: dict, principal: Any) -> tuple[dict, dict]:
                 "definition_approved": approval.get("state") == "approved",
                 "number_verified": False,
             }
+        elif source["kind"] == "app":
+            from app.services import home_app_numbers
+
+            resolved, person, pin = _app(source, principal)
+            reading = home_app_numbers.current(person, pin, resolved)
+            if reading.error is not None:
+                return {**base, "status": "unavailable", "error": reading.error}, evidence
+            result = home_app_numbers.result(resolved, reading)
         elif source["kind"] == "usage":
             from app.services import home_usage_numbers
 
@@ -709,6 +761,8 @@ def validate_indicator_source(row: dict, source: dict, user: Any) -> None:
         _artifact_descriptor(source["artifact_id"], principal, source["query_name"])
     elif source.get("kind") == "usage":
         _usage(source, principal)
+    elif source.get("kind") == "app":
+        _app_descriptor(source, principal)
     else:
         raise MonitoringRefused("monitoring_source_invalid", status=422)
     if isinstance(user, AgentPrincipal):

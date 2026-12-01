@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -96,3 +97,52 @@ class HomePinsPgRepository:
                     {"p": position, "id": pin_id, "u": user_id},
                 )
             return self._list_on(conn, user_id)
+
+    def get_value(self, pin_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT pin_id, value, previous, period, target, unit, fetched_at, attempted_at, last_error "
+                        "FROM home_pin_values WHERE pin_id = :id"
+                    ),
+                    {"id": pin_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def record_attempt(
+        self,
+        pin_id: str,
+        *,
+        now: datetime,
+        value: float | None = None,
+        previous: float | None = None,
+        period: str | None = None,
+        target: float | None = None,
+        unit: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        with self._engine.begin() as conn:
+            if error is None:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO home_pin_values "
+                        "(pin_id, value, previous, period, target, unit, fetched_at, attempted_at, last_error) "
+                        "VALUES (:id, :v, :p, :per, :t, :u, :now, :now, NULL) "
+                        "ON CONFLICT (pin_id) DO UPDATE SET value = :v, previous = :p, period = :per, "
+                        "target = :t, unit = :u, fetched_at = :now, attempted_at = :now, last_error = NULL"
+                    ),
+                    {"id": pin_id, "v": value, "p": previous, "per": period, "t": target, "u": unit, "now": now},
+                )
+            else:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO home_pin_values (pin_id, attempted_at, last_error) "
+                        "VALUES (:id, :now, :e) "
+                        "ON CONFLICT (pin_id) DO UPDATE SET attempted_at = :now, last_error = :e"
+                    ),
+                    {"id": pin_id, "now": now, "e": error},
+                )

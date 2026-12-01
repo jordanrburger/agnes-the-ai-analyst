@@ -3303,6 +3303,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",
+    "/api/me/home/pins/app": "pins a number a hosted app declares as a metric to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/apps/{slug}/numbers/{metric}": "one hosted-app number for a Home tile - the CLI and MCP already read the same data through the app's own views and read-only actions",
     "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (

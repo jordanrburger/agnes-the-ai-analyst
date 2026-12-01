@@ -17023,6 +17023,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/apps/{slug}/numbers/{metric}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["app_number_api_me_home_apps__slug__numbers__metric__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/day/brief": {
         parameters: {
             query?: never;
@@ -17113,6 +17129,22 @@ export interface paths {
         get: operations["list_pins_api_me_home_pins_get"];
         put?: never;
         post: operations["create_pin_api_me_home_pins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_app_pin_api_me_home_pins_app_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30419,6 +30451,15 @@ export interface components {
             reason?: string | null;
             status: "accepted" | "late" | "ignored";
         };
+        AppCandidate: {
+            app: string;
+            app_name: string;
+            description: string;
+            label: string;
+            metric: string;
+            pinned: boolean;
+            unit?: string | null;
+        };
         AppMenuItem: {
             aliases?: string[];
             href: string;
@@ -40595,13 +40636,17 @@ export interface components {
             artifact_title?: string | null;
             available: boolean;
             id: string;
-            kind: "artifact" | "usage" | "metric";
+            kind: "artifact" | "usage" | "metric" | "app";
             last_value?: components["schemas"]["ArtifactQueryResult"] | null;
             position: number;
             query_description?: string | null;
             query_name: string;
-            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off" | "metrics_off" | "metric_gone") | null;
+            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off" | "metrics_off" | "metric_gone" | "app_off") | null;
             usage_scope?: ("personal" | "instance") | null;
+        };
+        HomePinApp: {
+            app: string;
+            metric: string;
         };
         HomePinCreate: {
             artifact_id: string;
@@ -44494,10 +44539,12 @@ export interface components {
             total: number;
         };
         MonitoringSourceOut: {
+            app?: string | null;
             artifact_id?: string | null;
             home_pin_id?: string | null;
             key?: string | null;
-            kind: "metric" | "artifact" | "usage";
+            kind: "metric" | "artifact" | "usage" | "app";
+            metric?: string | null;
             metric_id?: string | null;
             query_name?: string | null;
             stale_after_s?: number | null;
@@ -53265,6 +53312,7 @@ export interface components {
             query_name: string;
         };
         TileCandidateList: {
+            apps?: components["schemas"]["AppCandidate"][];
             candidates: components["schemas"]["TileCandidate"][];
             metrics?: components["schemas"]["MetricCandidate"][];
             usage?: components["schemas"]["UsageCandidate"][];
@@ -113864,6 +113912,52 @@ export interface operations {
             };
         };
     };
+    app_number_api_me_home_apps__slug__numbers__metric__get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                metric: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     day_brief_api_me_home_day_brief_post: {
         parameters: {
             query?: never;
@@ -114229,6 +114323,51 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["HomePinCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePin"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_app_pin_api_me_home_pins_app_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinApp"];
             };
         };
         responses: {

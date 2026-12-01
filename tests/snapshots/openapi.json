@@ -12747,6 +12747,55 @@
         "title": "AnswerOut",
         "type": "object"
       },
+      "AppCandidate": {
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "app",
+          "app_name",
+          "metric",
+          "label",
+          "description",
+          "pinned"
+        ],
+        "title": "AppCandidate",
+        "type": "object"
+      },
       "AppMenuItem": {
         "properties": {
           "aliases": {
@@ -83753,7 +83802,8 @@
             "enum": [
               "artifact",
               "usage",
-              "metric"
+              "metric",
+              "app"
             ],
             "title": "Kind",
             "type": "string"
@@ -83799,7 +83849,8 @@
                   "held",
                   "usage_off",
                   "metrics_off",
-                  "metric_gone"
+                  "metric_gone",
+                  "app_off"
                 ],
                 "type": "string"
               },
@@ -83834,6 +83885,30 @@
           "available"
         ],
         "title": "HomePin",
+        "type": "object"
+      },
+      "HomePinApp": {
+        "properties": {
+          "app": {
+            "description": "A hosted app's slug from `tile-candidates`.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          },
+          "metric": {
+            "description": "A metric the app declares, from `tile-candidates`.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Metric",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "metric"
+        ],
+        "title": "HomePinApp",
         "type": "object"
       },
       "HomePinCreate": {
@@ -109624,6 +109699,17 @@
       },
       "MonitoringSourceOut": {
         "properties": {
+          "app": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App"
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -109661,10 +109747,22 @@
             "enum": [
               "metric",
               "artifact",
-              "usage"
+              "usage",
+              "app"
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
           },
           "metric_id": {
             "anyOf": [
@@ -167564,6 +167662,14 @@
       },
       "TileCandidateList": {
         "properties": {
+          "apps": {
+            "description": "Numbers hosted apps declare as metrics that the caller may read and pin; empty while the `agent_data_app_access` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/AppCandidate"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
           "candidates": {
             "items": {
               "$ref": "#/components/schemas/TileCandidate"
@@ -189090,7 +189196,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.46.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -284121,6 +284227,92 @@
         ]
       }
     },
+    "/api/me/home/apps/{slug}/numbers/{metric}": {
+      "get": {
+        "description": "A hosted app's number for the caller's Home: the stored value while it is fresh, else read from the app.\n\nThe value is stored per pin, so two people never share one reading. While the app is asleep or down the\nstored value comes back with `stale: true` and the reason in `refusal.kind`; with no stored value `error`\ncarries the reason in words. Needs the number to be pinned by the caller.",
+        "operationId": "app_number_api_me_home_apps__slug__numbers__metric__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "metric",
+            "required": true,
+            "schema": {
+              "title": "Metric",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ask the app again now, at most once a minute.",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Ask the app again now, at most once a minute.",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "App Number",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/day/brief": {
       "post": {
         "description": "A short cited brief on one of the caller's meetings or issues from\ntoday's Home lists, written on request from what their own connections\nreturn (the item, the meeting's previous occurrence, related issues) and\nthe Home numbers the page sends, and kept for the rest of the day.",
@@ -284720,6 +284912,72 @@
           }
         },
         "summary": "Create Pin",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/pins/app": {
+      "post": {
+        "description": "Pin one number a hosted app declares as a metric to the caller's Home; no artifact is involved.\n\n`404 app_number_not_found` for an unknown app or metric, an app the caller cannot open, an app whose agent\naccess is off or not synced, a metric that needs input, or the `agent_data_app_access` switch off.",
+        "operationId": "create_app_pin_api_me_home_pins_app_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePinApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create App Pin",
         "tags": [
           "me-home"
         ]

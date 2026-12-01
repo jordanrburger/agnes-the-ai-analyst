@@ -27,9 +27,9 @@ FROM_QUERY_PER_MINUTE = 10
 logger = logging.getLogger(__name__)
 
 UnavailableReason = Literal[
-    "removed", "no_access", "query_gone", "no_live_data", "held", "usage_off", "metrics_off", "metric_gone"
+    "removed", "no_access", "query_gone", "no_live_data", "held", "usage_off", "metrics_off", "metric_gone", "app_off"
 ]
-PinKind = Literal["artifact", "usage", "metric"]
+PinKind = Literal["artifact", "usage", "metric", "app"]
 UsageScope = Literal["personal", "instance"]
 
 
@@ -88,6 +88,11 @@ class HomePinMetric(BaseModel):
     metric_id: str = Field(min_length=1, max_length=500, description="A metric's id from `tile-candidates`.")
 
 
+class HomePinApp(BaseModel):
+    app: str = Field(min_length=1, max_length=200, description="A hosted app's slug from `tile-candidates`.")
+    metric: str = Field(min_length=1, max_length=200, description="A metric the app declares, from `tile-candidates`.")
+
+
 class HomePinFromQuery(BaseModel):
     sql: str = Field(min_length=1, max_length=20_000, description="The read-only statement the chat answer ran.")
     title: str | None = Field(default=None, max_length=500, description="The tile's name; defaults to a generic one.")
@@ -125,6 +130,16 @@ class MetricCandidate(BaseModel):
     pinned: bool
 
 
+class AppCandidate(BaseModel):
+    app: str
+    app_name: str
+    metric: str
+    label: str
+    description: str
+    unit: str | None = None
+    pinned: bool
+
+
 class TileCandidateList(BaseModel):
     candidates: list[TileCandidate]
     usage: list[UsageCandidate] = Field(
@@ -136,6 +151,13 @@ class TileCandidateList(BaseModel):
         description=(
             "Semantic-layer metrics the caller may read and pin; empty while the "
             "`home_semantic_metric_numbers` switch is off."
+        ),
+    )
+    apps: list[AppCandidate] = Field(
+        default_factory=list,
+        description=(
+            "Numbers hosted apps declare as metrics that the caller may read and pin; empty while the "
+            "`agent_data_app_access` switch is off."
         ),
     )
 
@@ -191,6 +213,19 @@ def _metric_view(user: Any, base: dict) -> HomePin:
     return HomePin(**base, **info, available=True)
 
 
+def _app_view(user: Any, base: dict) -> HomePin:
+    from app.services import home_app_numbers as apps
+
+    info: dict[str, Any] = {"kind": "app", "artifact_title": apps.SOURCE}
+    try:
+        resolved = apps.resolve(user, base["artifact_id"], base["query_name"])
+    except apps.AppNumberUnavailable as exc:
+        return HomePin(**base, **info, available=False, unavailable_reason=exc.reason)
+    info["artifact_title"] = apps.app_name(resolved.row)
+    info["query_description"] = resolved.metric.label
+    return HomePin(**base, **info, available=True)
+
+
 def _view(user: Any, row: dict) -> HomePin:
     base = {
         "id": row["id"],
@@ -202,6 +237,8 @@ def _view(user: Any, row: dict) -> HomePin:
         return _usage_view(user, base)
     if row.get("kind") == "metric":
         return _metric_view(user, base)
+    if row.get("kind") == "app":
+        return _app_view(user, base)
     pub = artifacts_repo().get(row["artifact_id"])
     if pub is None or pub.get("status") == "trashed":
         return HomePin(**base, available=False, unavailable_reason="removed")
@@ -245,6 +282,22 @@ def _usage_value(user: Any, key: str) -> ArtifactQueryResult | None:
     return ArtifactQueryResult.model_validate(usage.value(number, human_id(user)))
 
 
+def _app_value(user: Any, pin: Any, *, run: bool, force: bool = False) -> ArtifactQueryResult | None:
+    from app.services import home_app_numbers as apps
+
+    row = next((p for p in _repo().list_for_user(human_id(user)) if p["id"] == pin.id), None)
+    if row is None:
+        return None
+    try:
+        resolved = apps.resolve(user, row["artifact_id"], row["query_name"])
+    except apps.AppNumberUnavailable:
+        return None
+    reading = apps.current(user, row, resolved, force=force, run=run)
+    if reading.value is None and not run:
+        return None
+    return ArtifactQueryResult.model_validate(apps.result(resolved, reading))
+
+
 def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResult | None:
     from app.artifacts.reader_auth import browser_reader
     from src.artifacts.agent_access import read_query
@@ -253,6 +306,8 @@ def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResul
         return _usage_value(user, pin.query_name)
     if pin.kind == "metric":
         return None
+    if pin.kind == "app":
+        return _app_value(user, pin, run=False)
 
     pub = artifacts_repo().get(pin.artifact_id)
     if pub is None:
@@ -331,6 +386,15 @@ def add_home_pin(
             raise HTTPException(status_code=422, detail={"error": "metric_not_a_number", "message": current["error"]})
         artifact_id, query_name = "", metric["id"]
         resource, params = f"metric:{metric['id']}", {"metric_id": metric["id"]}
+    elif kind == "app":
+        from app.services import home_app_numbers as apps
+
+        try:
+            resolved = apps.resolve(user, source["app"], source["metric"])
+        except apps.AppNumberUnavailable:
+            raise HTTPException(status_code=404, detail={"error": "app_number_not_found"}) from None
+        artifact_id, query_name = resolved.row["slug"], resolved.metric.name
+        resource, params = f"data_app:{artifact_id}", {"app": artifact_id, "metric": query_name}
     elif kind == "usage":
         from app.services import home_usage_numbers as usage
 
@@ -445,6 +509,73 @@ def create_metric_pin(
         response.status_code = 200
     _sync_monitored_pins(uid)
     return _view(user, row)
+
+
+@router.post("/pins/app", response_model=HomePin, status_code=201)
+def create_app_pin(
+    body: HomePinApp,
+    request: Request,
+    response: Response,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> HomePin:
+    """Pin one number a hosted app declares as a metric to the caller's Home; no artifact is involved.
+
+    `404 app_number_not_found` for an unknown app or metric, an app the caller cannot open, an app whose agent
+    access is off or not synced, a metric that needs input, or the `agent_data_app_access` switch off.
+    """
+    uid = human_id(user)
+    row, created = add_home_pin({"kind": "app", **body.model_dump()}, user, request, svc)
+    if not created:
+        response.status_code = 200
+    _sync_monitored_pins(uid)
+    return _view(user, row)
+
+
+@router.get("/apps/{slug}/numbers/{metric}", response_model=ArtifactQueryResult)
+async def app_number(
+    slug: str,
+    metric: str,
+    refresh: bool = Query(False, description="Ask the app again now, at most once a minute."),
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> ArtifactQueryResult:
+    """A hosted app's number for the caller's Home: the stored value while it is fresh, else read from the app.
+
+    The value is stored per pin, so two people never share one reading. While the app is asleep or down the
+    stored value comes back with `stale: true` and the reason in `refusal.kind`; with no stored value `error`
+    carries the reason in words. Needs the number to be pinned by the caller.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    from app.services import home_app_numbers as apps
+
+    def read() -> tuple[Any, Any]:
+        pin = next(
+            (
+                p
+                for p in _repo().list_for_user(human_id(user))
+                if p.get("kind") == "app" and p["artifact_id"] == slug and p["query_name"] == metric
+            ),
+            None,
+        )
+        if pin is None:
+            raise HTTPException(status_code=404, detail={"error": "app_number_not_found"})
+        try:
+            resolved = apps.resolve(user, slug, metric)
+        except apps.AppNumberUnavailable:
+            raise HTTPException(status_code=404, detail={"error": "app_number_not_found"}) from None
+        return resolved, apps.current(user, pin, resolved, force=refresh)
+
+    resolved, reading = await run_in_threadpool(read)
+    if reading.needs_wake:
+        from app.api.data_apps_proxy import _trigger_wake
+
+        await _trigger_wake(resolved.row)
+    from app.api.activity import audit_filtered_read
+
+    audit_filtered_read(user, "home.app_number.read", {"app": slug, "metric": metric})
+    return ArtifactQueryResult.model_validate(apps.result(resolved, reading))
 
 
 @router.get("/metrics/{metric_id:path}", response_model=ArtifactQueryResult)
@@ -746,8 +877,29 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
         if len(out) >= CANDIDATE_LIMIT:
             break
     return TileCandidateList(
-        candidates=out, usage=_usage_candidates(user, pins), metrics=_metric_candidates(user, pins)
+        candidates=out,
+        usage=_usage_candidates(user, pins),
+        metrics=_metric_candidates(user, pins),
+        apps=_app_candidates(user, pins),
     )
+
+
+def _app_candidates(user: Any, pins: list[dict]) -> list[AppCandidate]:
+    from app.services import home_app_numbers as apps
+
+    pinned = {(p["artifact_id"], p["query_name"]) for p in pins if p.get("kind") == "app"}
+    return [
+        AppCandidate(
+            app=c.app,
+            app_name=c.app_name,
+            metric=c.metric.name,
+            label=c.metric.label,
+            description=c.metric.description,
+            unit=c.metric.unit or None,
+            pinned=(c.app, c.metric.name) in pinned,
+        )
+        for c in apps.offered(user)
+    ]
 
 
 def _metric_candidates(user: Any, pins: list[dict]) -> list[MetricCandidate]:

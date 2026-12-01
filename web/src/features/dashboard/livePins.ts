@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { PINS_KEY, type HomePin, type TileCandidate, type homeDashboardApi } from './api'
+import { appTileKey } from './appTiles'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -28,6 +29,11 @@ function pinQuery(client: Client, pin: HomePin) {
     return {
       queryKey: metricTileKey(pin.query_name),
       queryFn: () => client.metricData(pin.query_name),
+    }
+  if (pin.kind === 'app')
+    return {
+      queryKey: appTileKey(pin.artifact_id, pin.query_name),
+      queryFn: () => client.appData(pin.artifact_id, pin.query_name),
     }
   return {
     queryKey: ['home-dashboard', 'tile', pin.artifact_id, pin.query_name],

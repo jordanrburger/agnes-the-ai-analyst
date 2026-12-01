@@ -7309,6 +7309,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0,
             "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
         },
+        "home_number_refresh_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Minutes before Home asks a hosted app for a number again; between reads Home shows the last value. "
+                "5 to 1440; anything else means 30. Read on every request."
+            ),
+        },
         "object_store": {
             "kind": "object",
             "hint": (

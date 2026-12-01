@@ -37,6 +37,7 @@ import {
   type AgentResult,
   type HomePin,
   type HomePinList,
+  type AppCandidate,
   type MetricCandidate,
   type TileCandidate,
   type TileCandidateList,
@@ -49,6 +50,15 @@ import { UsageCard } from './UsageCard'
 import { ReportNumberPanel } from './ReportNumberPanel'
 import { MetricCard } from './MetricCard'
 import { UnpinnableMetrics } from './UnpinnableMetrics'
+import { AppCard } from './AppCard'
+import {
+  APPS_GROUP,
+  APP_UNAVAILABLE,
+  appHref,
+  appSearchText,
+  appWhyQuestion,
+  staleLabel,
+} from './appTiles'
 import { useSeen } from './useSeen'
 import {
   METRICS_GROUP,
@@ -138,13 +148,19 @@ function failure(
 function whyQuestion(label: string, pin: HomePin): string {
   if (pin.kind === 'usage') return `Why did “${label}” change against the previous 30 days?`
   if (pin.kind === 'metric') return metricWhyQuestion(label)
+  if (pin.kind === 'app') return appWhyQuestion(label, pin.artifact_title ?? pin.artifact_id)
   return `Why is “${label}” at its current value? It comes from the “${pin.artifact_title ?? 'pinned'}” artifact (query ${pin.query_name}).`
 }
 
 const UNAVAILABLE_BY_KIND: Record<
   HomePin['kind'],
   Record<string, { title: string; message: string }>
-> = { artifact: UNAVAILABLE, usage: USAGE_UNAVAILABLE, metric: METRIC_UNAVAILABLE }
+> = {
+  artifact: UNAVAILABLE,
+  usage: USAGE_UNAVAILABLE,
+  metric: METRIC_UNAVAILABLE,
+  app: APP_UNAVAILABLE,
+}
 
 const unavailableOf = (pin: HomePin) => {
   const reasons = UNAVAILABLE_BY_KIND[pin.kind ?? 'artifact']
@@ -154,6 +170,7 @@ const unavailableOf = (pin: HomePin) => {
 function pinHref(pin: HomePin): string | undefined {
   if (pin.kind === 'usage') return undefined
   if (pin.kind === 'metric') return metricHref(pin.query_name)
+  if (pin.kind === 'app') return appHref(pin.artifact_id)
   return `/artifacts/${encodeURIComponent(pin.artifact_id)}`
 }
 
@@ -351,7 +368,9 @@ function PinnedTile({
         state={{
           ...view.state,
           title: shortTitle(view.state.title),
-          ...(pin.kind === 'metric' && value.error ? { message: value.error } : {}),
+          ...((pin.kind === 'metric' || pin.kind === 'app') && value.error
+            ? { message: value.error }
+            : {}),
           ...(fix.action ? fix : { action: <RetryButton onRetry={retry} /> }),
         }}
       />
@@ -382,7 +401,8 @@ function PinnedTile({
           headline: found.headline,
         }
       }
-      stale={view.stale || data.isError}
+      stale={view.stale || data.isError || !!value.stale}
+      staleLabel={staleLabel(value)}
       updated={value.refreshed_at}
       problem={
         data.isError
@@ -663,6 +683,34 @@ export function AddTileDialog({
     if (unpinMetric.isPending && unpinMetric.variables?.metric_id === m.metric_id) return false
     return m.pinned
   }
+  const appPinId = (a: AppCandidate) =>
+    pins.data?.pins.find(
+      (p) => p.kind === 'app' && p.artifact_id === a.app && p.query_name === a.metric,
+    )?.id
+  const sameApp = (x: AppCandidate, y: AppCandidate) => x.app === y.app && x.metric === y.metric
+  const pinApp = useMutation({
+    mutationFn: (a: AppCandidate) => client.pinApp(a.app, a.metric),
+    meta: { success: { inPlace: true } },
+    onSuccess: refresh,
+    onError: () => toast.error('Could not pin this number. Try again.'),
+  })
+  const unpinApp = useMutation({
+    mutationFn: (a: AppCandidate) => {
+      const id = appPinId(a)
+      return id ? client.unpin(id) : Promise.reject(new Error('not pinned'))
+    },
+    meta: { success: { inPlace: true } },
+    onSuccess: refresh,
+    onError: () => toast.error('Could not remove this number. Try again.'),
+  })
+  const appBusy = (a: AppCandidate) =>
+    (pinApp.isPending && !!pinApp.variables && sameApp(pinApp.variables, a)) ||
+    (unpinApp.isPending && !!unpinApp.variables && sameApp(unpinApp.variables, a))
+  const appPressed = (a: AppCandidate) => {
+    if (pinApp.isPending && pinApp.variables && sameApp(pinApp.variables, a)) return true
+    if (unpinApp.isPending && unpinApp.variables && sameApp(unpinApp.variables, a)) return false
+    return a.pinned
+  }
   const pending = (c: TileCandidate) =>
     (pin.isPending && pin.variables && candidateKey(pin.variables) === candidateKey(c)) ||
     (unpin.isPending && unpin.variables && candidateKey(unpin.variables) === candidateKey(c))
@@ -691,6 +739,12 @@ export function AddTileDialog({
     if (metricPressed(m)) unpinMetric.mutate(m)
     else if (!atLimit) pinMetric.mutate(m)
   }
+  const toggleApp = (a: AppCandidate) => {
+    if (appBusy(a)) return
+    if (appPressed(a)) unpinApp.mutate(a)
+    else if (!atLimit) pinApp.mutate(a)
+  }
+  const apps = (catalog.data?.apps ?? []).filter((a) => matchesAllTerms(appSearchText(a), term))
   const metrics = (catalog.data?.metrics ?? []).filter((m) =>
     matchesAllTerms(metricSearchText(m), term),
   )
@@ -774,7 +828,35 @@ export function AddTileDialog({
     catalog.isSuccess &&
     catalog.data.candidates.length === 0 &&
     (catalog.data.usage ?? []).length === 0 &&
-    (catalog.data.metrics ?? []).length === 0
+    (catalog.data.metrics ?? []).length === 0 &&
+    (catalog.data.apps ?? []).length === 0
+  const appsGroup =
+    apps.length > 0 ? (
+      <section
+        className="metric-gallery__group"
+        aria-label={APPS_GROUP}
+        data-span={Math.min(apps.length, GALLERY_COLUMNS)}
+      >
+        <h3 className="metric-gallery__heading">{APPS_GROUP}</h3>
+        <div
+          className="metric-gallery__cards"
+          role="group"
+          aria-label={APPS_GROUP}
+          data-count={Math.min(apps.length, GALLERY_COLUMNS)}
+        >
+          {apps.map((a) => (
+            <AppCard
+              key={`${a.app}:${a.metric}`}
+              candidate={a}
+              pressed={appPressed(a)}
+              busy={appBusy(a)}
+              disabled={atLimit}
+              onToggle={() => toggleApp(a)}
+            />
+          ))}
+        </div>
+      </section>
+    ) : null
   const usageGroup =
     usage.length > 0 ? (
       <section
@@ -895,11 +977,12 @@ export function AddTileDialog({
           <LoadFailed what="the numbers you can pin" query={candidates} />
         ) : none ? (
           <NoNumbersYet guided={guided} brand={brand} canAsk={Boolean(onTrack) && !atLimit} />
-        ) : groups.length === 0 && !usageGroup && !metricsGroup ? (
+        ) : groups.length === 0 && !usageGroup && !metricsGroup && !appsGroup ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
           <div className="metric-gallery__groups">
             {metricsGroup}
+            {appsGroup}
             {usageGroup}
             {packed(groups).map(({ group, span }) => (
               <section
@@ -1147,7 +1230,7 @@ export function Tiles({
     enabled: addTile || (guided && filled === 0),
     select: (list: TileCandidateList) => ({
       usage: (list.usage ?? []).length > 0,
-      metrics: (list.metrics ?? []).length > 0,
+      metrics: (list.metrics ?? []).length > 0 || (list.apps ?? []).length > 0,
     }),
   })
   const starterChecks = useQueries({

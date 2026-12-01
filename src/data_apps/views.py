@@ -123,6 +123,7 @@ class MetricDeclaration:
     description: str
     unit: str = ""
     view: str = ""
+    action: str = ""
     warning: int | float | None = None
     critical: int | float | None = None
     direction: str = ""
@@ -134,6 +135,8 @@ class MetricDeclaration:
             out["unit"] = self.unit
         if self.view:
             out["view"] = self.view
+        if self.action:
+            out["action"] = self.action
         thresholds = {k: v for k, v in (("warning", self.warning), ("critical", self.critical)) if v is not None}
         if thresholds:
             out["thresholds"] = thresholds
@@ -484,6 +487,11 @@ def _parse_metric(raw: Any) -> MetricDeclaration:
     view = raw.get("view", "")
     if not isinstance(view, str):
         raise _invalid("metric_invalid", metric=name, field="view")
+    action = raw.get("action", "")
+    if not isinstance(action, str):
+        raise _invalid("metric_invalid", metric=name, field="action")
+    if view and action:
+        raise _invalid("metric_source_ambiguous", metric=name)
     direction = raw.get("direction", "")
     if direction != "" and direction not in DIRECTIONS:
         raise _invalid("metric_invalid", metric=name, field="direction", allowed=list(DIRECTIONS))
@@ -501,6 +509,7 @@ def _parse_metric(raw: Any) -> MetricDeclaration:
         description=description,
         unit=unit,
         view=view,
+        action=action,
         warning=values["warning"],
         critical=values["critical"],
         direction=direction,
@@ -786,6 +795,14 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     identity_headers = _parse_identity_headers(data.get("identity_headers"))
     if actions and not identity_headers:
         raise _invalid("identity_headers_missing")
+    for metric in metrics:
+        if not metric.action:
+            continue
+        source = next((a for a in actions if a.name == metric.action), None)
+        if source is None:
+            raise _invalid("metric_action_unknown", metric=metric.name, action=metric.action)
+        if not source.read_only:
+            raise _invalid("metric_action_not_read_only", metric=metric.name, action=metric.action)
     signals, signals_source = _parse_signals(data.get("signals"), actions)
     ui_targets = _parse_ui(data.get("ui"))
     tab_ids = {t.id for t in tabs}

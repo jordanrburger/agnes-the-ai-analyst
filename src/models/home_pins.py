@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,5 +27,19 @@ class HomePin(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "artifact_id", "query_name", name="uq_home_pins_user_artifact_query"),
         Index("ix_home_pins_user_id", "user_id"),
-        CheckConstraint("kind IN ('artifact', 'usage', 'metric')", name="ck_home_pins_kind"),
+        CheckConstraint("kind IN ('artifact', 'usage', 'metric', 'app')", name="ck_home_pins_kind"),
     )
+
+
+class HomePinValue(Base):
+    __tablename__ = "home_pin_values"
+
+    pin_id: Mapped[str] = mapped_column(String, ForeignKey("home_pins.id", ondelete="CASCADE"), primary_key=True)
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous: Mapped[float | None] = mapped_column(Float, nullable=True)
+    period: Mapped[str | None] = mapped_column(String, nullable=True)
+    target: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unit: Mapped[str | None] = mapped_column(String, nullable=True)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
