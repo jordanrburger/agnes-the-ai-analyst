@@ -4136,7 +4136,7 @@ def _bq_physical_reference_block(
         if len(parts) > 3 or any("*" in p or ":" in p or not p for p in parts):
             return _bq_not_registered(spelled), []
         project, dataset, name = parts if len(parts) == 3 else [billing_project, *parts]
-        matches = _bq_rows_reaching(all_bq_rows, parts, billing_project, data_project)
+        matches = [r for r in all_bq_rows if _bq_row_reached(r, project, dataset, name, data_project)]
         if not matches:
             return _bq_not_registered(spelled), []
         if not any(str(r.get("id")) in granted for r in matches):
@@ -4214,11 +4214,6 @@ def _bq_path_policied(path: str, row: dict, spelled_as: str) -> dict:
             f"name. Query {row['name']!r} instead of {spelled_as}."
         ),
     }
-
-
-def _bq_rows_reaching(rows: list[dict], parts: list[str], billing_project: str, data_project: str) -> list[dict]:
-    project, dataset, name = parts if len(parts) == 3 else [billing_project, *parts]
-    return [r for r in rows if _bq_row_reached(r, project, dataset, name, data_project)]
 
 
 def _bq_row_reached(row: dict, project: str, dataset: str, table: str, data_project: str) -> bool:
@@ -5085,7 +5080,7 @@ def resolve_table_dependencies(
         if require_resolved:
             _require_bigquery_relations_resolved(text, ids, repo)
         elif require_registered:
-            _require_bare_names_registered(text, _registered_names(ids, rows) | skipped, ids, repo)
+            _require_bare_names_registered(text, _registered_names(ids, rows) | skipped)
     return ids
 
 
@@ -5094,43 +5089,29 @@ def _registered_names(ids: list[str], rows: list[dict]) -> set[str]:
     return {str(r.get("id") or "").lower() for r in matched} | {str(r.get("name") or "").lower() for r in matched}
 
 
-def _require_bare_names_registered(text: str, known: set[str], ids: list[str], repo) -> None:
+def _require_bare_names_registered(text: str, known: set[str]) -> None:
     import sqlglot
     from sqlglot import exp
     from sqlglot.optimizer.scope import traverse_scope
 
-    try:
-        statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
-        scopes = [scope for statement in statements for scope in traverse_scope(statement)]
-    except sqlglot.errors.SqlglotError:
-        return
-    for scope in scopes:
+    def unresolved(scope) -> str | None:
         visible = {name.lower() for name in scope.cte_sources}
         for table in scope.tables:
-            if not isinstance(table.this, exp.Identifier) or not table.name or table.catalog:
-                continue
-            if table.db.lower() in ("information_schema", "pg_catalog"):
-                continue
-            if table.db and table.db.lower() != "main":
-                _require_dataset_path_registered(table, scope, ids, repo)
+            if not isinstance(table.this, exp.Identifier) or not table.name or table.db or table.catalog:
                 continue
             name = table.name.lower()
             if name not in visible and name not in known and name not in _recursive_cte_names(table):
-                raise UnresolvedTableDependency(table.name)
+                return str(table.name)
+        return None
 
-
-def _require_dataset_path_registered(table, scope, ids: list[str], repo) -> None:
-    own = table.alias_or_name.lower()
-    bound = {str(name).lower() for name in scope.selected_sources if str(name).lower() != own}
-    if table.db.lower() in bound:
+    try:
+        statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
+        scopes = [scope for statement in statements for scope in traverse_scope(statement)]
+        missing = next((name for name in map(unresolved, scopes) if name is not None), None)
+    except Exception:  # noqa: BLE001
         return
-    data_project, billing_project = _bq_guardrail_projects()
-    rows = list(repo.list_by_source("bigquery"))
-    matches = _bq_rows_reaching(rows, [table.db, table.name], billing_project, data_project)
-    if not matches:
-        raise UnresolvedTableDependency(f"{table.db}.{table.name}")
-    if not any(str(r.get("id")) in ids for r in matches):
-        ids.append(str(matches[0].get("id")))
+    if missing is not None:
+        raise UnresolvedTableDependency(missing)
 
 
 def _recursive_cte_names(node) -> set[str]:
