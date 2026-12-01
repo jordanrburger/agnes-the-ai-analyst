@@ -1828,7 +1828,8 @@ class ArtifactsPgRepository:
                         return _semantic_entries(rows)
             statement = _semantic_candidates_sql(where, None, pages=include_pages)
             remaining = statement_budget_ms()
-            cap = max(1, remaining // 2) if rows and remaining is not None else 0
+            has_nearest = any(r["in_top"] for r in rows)
+            cap = max(1, remaining // 2) if has_nearest and remaining is not None else 0
             try:
                 with capped_statements(cap):
                     rows = conn.execute(sa.text(statement), params).mappings().all()

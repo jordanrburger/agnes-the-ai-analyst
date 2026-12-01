@@ -3316,7 +3316,7 @@ artifacts is scored exactly; when fewer than 100 readable artifacts survive, it 
 with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
 `hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
 predicate, so no unreadable artifact ever reaches re-ranking or the answer. When the
-nearest passes found readable artifacts, the exact scan gets half of the time left; if the
+nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
 deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
 scan runs directly. The one search index only picks the nearest sections: every score comes
 from the section table. The nearest pass of Nearby and Similar sections still leaves out an

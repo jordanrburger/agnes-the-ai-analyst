@@ -1404,14 +1404,16 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
             body = c.get("/api/artifacts", params={"q": "alpha", "sort": "relevance"}, headers=me).json()
             assert (body["search_mode"], body["partial"]) == ("semantic", True)
             assert {row["id"] for row in body["data"]} == {source, secret, shared, far}
+            slow.setattr(artifacts_pg, "_ANN_MAX_INDEX_SECTIONS", 1)
             with pytest.raises(sa.exc.DBAPIError) as cut, bounded_statements(1000):
                 artifacts_repo().semantic_candidates(
-                    "nobody",
-                    query_vector="[1,0,0,0]",
+                    "other1",
+                    query_vector="[0,0,1,0]",
                     fingerprint=config.fingerprint,
                     dimensions=config.dimensions,
                     index_model=config.fingerprint,
-                    include_everyone=False,
+                    include_ids=[shared],
+                    include_everyone=True,
                 )
             assert exceeded_statement_bound(cut.value)
 
