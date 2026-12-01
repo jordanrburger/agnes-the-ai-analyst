@@ -63,9 +63,11 @@ client* below. If they name Gemini, go to *Gemini, and clients that want a
 Client ID* below.
 
 **Claude Desktop, claude.ai or ChatGPT**: these reach this instance from
-their vendor's cloud. First ask whether **/home#connect** lists their tool;
-if it does not, this instance is not reachable from there, so offer Claude
-Code, Cursor or VS Code instead and stop here. Otherwise skip Step 2. Give them
+their vendor's cloud. First have them open **/home?tool=<id>#connect** with
+`claude-desktop`, `claude-ai` or `chatgpt` as `<id>`; if the guide that
+opens is not for their tool, this instance is not reachable from there, so
+offer Claude Code, Cursor or VS Code instead and stop here. Otherwise skip
+Step 2. Give them
 `<BASE_URL>/api/mcp/http` as the connector URL, or send them to
 **/home#connect**, which shows it and has the steps for their tool.
 `<BASE_URL>` is this instance's public origin, as Step 3 says: if you are
@@ -165,8 +167,8 @@ and do not invent a setting or a config path.
   so a work account cannot add Agnes there.
 
 When it cannot connect, offer a client that works: Claude Code, Cursor or
-VS Code, or, where **/home#connect** lists them, Claude Desktop, claude.ai or
-ChatGPT with the connector URL.
+VS Code, or, where their **/home?tool=<id>#connect** guide opens, Claude
+Desktop, claude.ai or ChatGPT with the connector URL.
 
 ## Step 4 — confirm it actually landed
 
