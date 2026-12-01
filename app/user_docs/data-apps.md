@@ -1250,70 +1250,39 @@ a file that is only in a draft or in a commit you have not deployed is reported 
 missing; deploy the app first. An app hosted from an external repository has no
 description Agnes can read.
 
-## Putting what needs a person on Home
+## Sending notifications from your app to the Inbox
 
-An app can tell people about what needs them. Each such thing is an **app signal**:
-something the app found that a person has to act on, such as a failed check, a
-payment waiting for approval or a number that went out of range. A signal is one
-item in the [Inbox](/inbox), counted under **Needs you** on [Home](/dashboard), that
-opens the app (or a tab of it). When the app stops reporting it, the item is
-resolved. A signal is not an [alert](#alerts-for-your-app), which tells the owner
-that a deploy succeeded or failed or that the app errored. It is part of agent
-access to data apps, so it works once an admin has turned that on.
+An app can tell its owner, or the admins, that something happened: a check failed, a report is
+ready, a payment waits for approval. Each one is an **app notification**, an item in the
+[Inbox](/inbox) that opens the app. It is not an [alert](#alerts-for-your-app), which {{ brand }}
+sends about a deploy or an error. It is part of agent access to data apps, so it works once an
+admin has turned that on.
 
-Until an app lists its kinds of signal, the **Signals** section of its page says
-what signals are and how to add them, and offers to start that in chat.
+The app sends it itself, from its own code or from a [scheduled job](#running-jobs-on-a-schedule),
+with its own token (the `AGNES_TOKEN` variable, which the running app and every job run have):
 
-**For the person who builds the app.** List the kinds of signal in
-`agnes-config/views.json`:
-
-```json
-{
-  "signals": {
-    "kinds": [
-      {"kind": "month-end", "label": "Month-end findings", "description": "Checks that failed for the open month."},
-      {"kind": "cash", "label": "Cash warnings"}
-    ]
-  }
-}
+```
+PUT $AGNES_URL/api/data-apps/$AGNES_APP_SLUG/notifications/invoice-4411
+Authorization: Bearer $AGNES_TOKEN
+{"title": "Two bank items have no match", "body": "Account 221, 2 lines",
+ "severity": "warning", "to": "owner", "needs_you": true, "tab": "bank"}
 ```
 
-Then the app reports what is open right now. It sends the full list of open
-signals, each time it knows them:
-`PUT /api/data-apps/<slug>/signals` with the app's own token (`AGNES_TOKEN`) and
-`{"signals": [{"id": "invoice-4411", "kind": "month-end", "title": "Two bank items have no match",
-"body": "optional detail", "severity": "warning", "tab": "bank"}]}`. From a terminal,
-`agnes app signals publish <slug> --file signals.json`. The `id` is yours and stays
-the same for the same thing, so sending it again changes nothing, and a signal left
-out of the list is resolved. `severity` is `info`, `warning` (the default) or
-`critical`; `tab` must be a tab the app declares. Publish only what a person has to
-act on: every signal lands in Needs you. Draft apps and linked apps cannot publish.
+- **`key`** (in the path) is the app's own stable name for the thing, such as a document number.
+  Sending the same key again updates the same Inbox item and reopens it if it was closed, so a job
+  that runs every hour does not pile up copies.
+- **`to`** is `owner` (the default) or `admins`. `admins` is allowed only for an app an admin owns.
+- **`needs_you`**: `true` counts it under **Needs you** on [Home](/dashboard), `false` (the default)
+  puts it under Updates. Use `true` only for what a person has to act on.
+- **`severity`** is `info` (the default), `warning` or `critical`; `title` is one line up to 200
+  characters; `body` up to 380; `tab` is a tab of the app to open.
+- **Closing.** `DELETE /api/data-apps/<slug>/notifications/<key>` closes it when the problem is
+  gone, so it leaves Needs you. Closing a key that was never sent is not an error.
+  Deleting the app closes its open notifications.
 
-**Reporting while the app sleeps.** An app that is asleep runs no code, so it
-cannot report. Let a [scheduled job](#running-jobs-on-a-schedule) do it: declare
-a job in `agnes-config/jobs.json` that computes the signals and sends them with
-the job's own token (the `AGNES_TOKEN` variable, as in the running app), and it
-runs on its schedule while the app is asleep:
-
-```json
-[{"name": "signals", "command": "node report-signals.js", "schedule": "every 30m"}]
-```
-
-The Signals section shows when the app last reported, so a stale list is easy to
-spot. If the app also declares a read-only action that returns the open signals
-(`"read_only": true` on the action) and names it as `"source"` next to `"kinds"`,
-**Refresh** on the Signals section (or `agnes app signals refresh <slug>`) asks the
-app for them right now. That needs the app to be running, and a sleeping app is
-woken first.
-
-**For everyone who uses the app.** The app's owner sees every kind until they choose.
-Anyone else who can open the app chooses what reaches them in the **Signals** section
-of the app page, or with `agnes app signals follow <slug> --kind month-end`
-(`--all`, `--none`), or by asking {{ brand }} in chat or any assistant connected over MCP
-(`data_app_signals_follow`). Everything on the Signals section can be done without the page:
-list, publish, refresh and follow are also CLI commands and MCP tools. Switching a kind off removes its items from your Inbox; switching
-it on brings the open ones back. `agnes app signals list <slug>` shows the kinds and
-the open signals.
+From a terminal: `agnes app notifications send <slug> <key> --title "..." --needs-you` and
+`agnes app notifications close <slug> <key>`. Assistants use the `data_app_notify` and
+`data_app_notification_close` tools.
 
 ## Settings, secrets and environment variables
 

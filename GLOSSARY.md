@@ -830,11 +830,11 @@ _Avoid_: Subscribe, bookmark
 
 **App alert**:
 A message to the owner of a hosted app, and only the owner, that a production deploy succeeded or failed or that the app errored. The owner chooses per app which events alert and where they go: the Agnes bell, their own Telegram chat, Slack channels, signed webhooks. The same app error alerts once per cooldown. Not a Watch, which is a reader's subscription to an Artifact's changes.
-_Avoid_: App notification, deploy notification
+_Avoid_: Deploy notification, app error message
 
-**App signal**:
-Something a hosted app reports as needing a person, such as an open finding or a rule that fired. The app lists its kinds of signal and publishes the ones open right now; each shows as one item in the Inbox and under Needs you on Home until the app stops reporting it. A person chooses which kinds they see, and the app's owner sees every kind until they choose. Not an App alert (a deploy or error message to the owner) and not a Memory Signal.
-_Avoid_: App notification, finding (alone), Signal (alone)
+**App notification**:
+A message an app sends on its own to the Inbox of its owner or of the admins, through the app's own token or a job it runs. It names what happened and where to look, opens the app, and is either information (under Updates) or something a person has to act on (under Needs you). The same key updates the same item and the app can close it. Not an App alert, which Agnes sends about a deploy or an error.
+_Avoid_: Signal, alert (alone), app message
 
 **Watch channel**:
 A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram, Slack or Google Chat, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.

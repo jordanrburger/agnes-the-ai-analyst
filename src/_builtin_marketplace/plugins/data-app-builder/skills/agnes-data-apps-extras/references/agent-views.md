@@ -172,12 +172,3 @@ from the file; `data_app_agent_access_sync` (or `agnes app agent-access <slug>
 `ready` means the file is valid and synced. An error names the rule that failed;
 fix the file, never work around it. Full reference: the *Letting an agent read
 what your app shows* section of the data apps user guide.
-
-## Signals, in the same file
-
-An app that watches something also declares what needs a person, under
-`signals`, in this same file: `"signals": {"kinds": [{"kind": "month-end", "label":
-"Month-end findings"}]}`. Each open signal becomes an Inbox item and counts under
-Needs you on Home. Read `references/signals.md` for how to report them, best from
-a scheduled job so a sleeping app still reports.
-

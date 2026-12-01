@@ -1,7 +1,7 @@
 """home pins of kind app and the last value read from the app
 
-Revision ID: 0707_home_pin_app_numbers
-Revises: 0706_data_app_screenshots
+Revision ID: 0708_home_pin_app_numbers
+Revises: 0707_drop_data_app_signals
 Create Date: 2026-12-01
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0707_home_pin_app_numbers"
-down_revision: str | Sequence[str] | None = "0706_data_app_screenshots"
+revision: str = "0708_home_pin_app_numbers"
+down_revision: str | Sequence[str] | None = "0707_drop_data_app_signals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
