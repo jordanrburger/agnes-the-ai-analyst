@@ -855,9 +855,6 @@ class _Run:
         try:
             stored = memory_signal_placements_repo().placed([signal_id]).get(signal_id)
             placement = None if stored is not None else self._sort(signal)
-            if stored is None and placement is None:
-                return False, None
-            touched = stored.get("proposal_id") if stored is not None else self._route(signal, placement)
         except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
             raise
         except Exception:
@@ -865,10 +862,17 @@ class _Run:
             return False, None
         if stored is not None:
             self.stats["already_placed"] += 1
-            states_rule = stored.get("place") == "brief" and bool(stored.get("states_rule"))
-        else:
+            place = str(stored.get("place") or "")
+            states_rule = place == "brief" and bool(stored.get("states_rule"))
+            touched = stored.get("proposal_id") if place == "brief" else None
+            if place == "question":
+                join_question(self, signal)
+        elif placement is not None:
             self.stats["signals"] += 1
-            states_rule = placement is not None and placement.place == "brief" and placement.states_rule
+            touched = self._route(signal, placement)
+            states_rule = placement.place == "brief" and placement.states_rule
+        else:
+            return False, None
         if states_rule:
             self.handle({**signal, "signal_kind": RULE_KIND, SORTED_KEY: True}, handled)
         handled.add(key)
@@ -896,17 +900,15 @@ class _Run:
             proposal_id=proposal_id,
         )
 
-    def _route(self, signal: dict, placement: Placement | None) -> str | None:
-        if placement is None:
-            return None
+    def _route(self, signal: dict, placement: Placement) -> str | None:
         touched: str | None = None
         if placement.place == "brief":
             touched = join_brief(self, signal, placement)
         elif placement.place == "data_request":
-            touched = file_found_report(signal, placement.subject or str(signal.get("subject") or ""))
-            if touched is None:
+            request_id = file_found_report(signal, placement.subject or str(signal.get("subject") or ""))
+            if request_id is None:
                 logger.info("memory-improvement: signal %s asks for data; no Data Request was filed", signal["id"])
-            self._store(signal, placement, touched)
+            self._store(signal, placement, request_id)
         else:
             self._store(signal, placement)
             if placement.place == "question":
