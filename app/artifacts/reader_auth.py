@@ -1539,7 +1539,7 @@ def reverify_data_context(ctx: DataContext) -> DataContext:
     return _data_context(artifact, ctx.claims, "POST", False)
 
 
-_FILTERED_RUN_PATH = re.compile(r"/p/[^/]+/data/[^/]+/runs")
+_FILTERED_RUN_PATH = re.compile(r"(?:/_pub)?/p/[^/]+/data/[^/]+/runs")
 
 
 def render_bound(claims: dict) -> bool:

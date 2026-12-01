@@ -45,14 +45,20 @@ def request_credential(request: Any) -> dict[str, Any] | None:
     import hashlib
 
     from app.auth.dependencies import is_local_dev_mode, request_credential_token
+    from app.auth.jwt import signing_key_id
 
+    if is_local_dev_mode():
+        return {"k": "dev"}
     state = getattr(request, "state", None)
     payload = getattr(state, "token_payload", None) if state is not None else None
     token = request_credential_token(request)
     if isinstance(payload, dict) and payload and token:
-        return {"k": "claims", "claims": dict(payload), "digest": hashlib.sha256(token.encode()).hexdigest()}
-    if is_local_dev_mode():
-        return {"k": "dev"}
+        return {
+            "k": "claims",
+            "claims": dict(payload),
+            "digest": hashlib.sha256(token.encode()).hexdigest(),
+            "kid": signing_key_id(),
+        }
     return None
 
 
@@ -74,20 +80,27 @@ def _chat_session_open(claims: dict[str, Any]) -> bool:
 
 
 def credential_live(record: dict[str, Any], job: dict[str, Any]) -> bool:
+    import hmac
+
     from app.auth.dependencies import is_local_dev_mode
-    from app.auth.pat_resolver import resolve_verified_claims
+    from app.auth.jwt import signing_key_id
+    from app.auth.pat_resolver import resolve_verified_claims, session_revoked
     from app.render import principal as render_principal
 
     kind = record.get("k")
     if kind == "dev":
         return is_local_dev_mode()
-    claims, digest = record.get("claims"), record.get("digest")
+    claims, digest, kid = record.get("claims"), record.get("digest"), record.get("kid")
     if kind != "claims" or not isinstance(claims, dict) or not isinstance(digest, str) or not digest:
+        return False
+    if not isinstance(kid, str) or not hmac.compare_digest(kid, signing_key_id()):
         return False
     resolved, _reason = resolve_verified_claims(
         dict(claims), token_digest=digest, request=_replay_request(), replay=True
     )
     if resolved is None or render_principal.caller_key(resolved) != job.get("caller_key"):
+        return False
+    if claims.get("typ") is None and isinstance(resolved, dict) and session_revoked(resolved, claims.get("iat")):
         return False
     return _chat_session_open(claims)
 

@@ -284,3 +284,18 @@ def test_item1_a_storage_api_token_has_no_revocation_record_to_bind_a_render_to(
     request = Request({"type": "http", "headers": [(b"x-storageapi-token", b"kbc-token")], "method": "POST"})
 
     assert grants.request_credential(request) is None
+
+
+def test_round3_a_dev_bypass_render_binds_to_dev_mode_not_to_a_stale_cookie(monkeypatch):
+    from starlette.requests import Request
+
+    monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: True)
+    request = Request(
+        {"type": "http", "headers": [(b"cookie", b"access_token=stale-cookie")], "method": "POST", "state": {}}
+    )
+    request.state.token_payload = {"typ": "session"}
+
+    record = grants.request_credential(request)
+
+    assert record == {"k": "dev"}
+    assert grants.credential_live(record, {"caller_key": "user:person1"})

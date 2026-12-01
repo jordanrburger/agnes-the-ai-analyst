@@ -191,6 +191,13 @@ def create_access_token(
     return jwt.encode(payload, _get_cached_secret_key(), algorithm=ALGORITHM)
 
 
+def signing_key_id() -> str:
+    import hashlib
+    import hmac
+
+    return hmac.new(_get_cached_secret_key().encode(), b"agnes-signing-key-id", hashlib.sha256).hexdigest()[:32]
+
+
 def verify_token(token: str) -> Optional[dict]:
     """Verify and decode a JWT token. Returns payload dict or None."""
     try:

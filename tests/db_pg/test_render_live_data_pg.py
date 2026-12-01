@@ -56,9 +56,14 @@ def _agent(artifact_id: str) -> AgentPrincipal:
 def _claims(token: str) -> dict:
     import hashlib
 
-    from app.auth.jwt import verify_token
+    from app.auth.jwt import signing_key_id, verify_token
 
-    return {"k": "claims", "claims": verify_token(token), "digest": hashlib.sha256(token.encode()).hexdigest()}
+    return {
+        "k": "claims",
+        "claims": verify_token(token),
+        "digest": hashlib.sha256(token.encode()).hexdigest(),
+        "kid": signing_key_id(),
+    }
 
 
 def _session_origin(user_id: str = READER, email: str = "r@example.com") -> dict:
@@ -315,7 +320,10 @@ def test_item2_a_render_asked_from_a_conversation_keeps_the_conversation_audienc
 ):
     share = stack["artifact"]["share_id"]
     stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    monkeypatch.setattr("src.artifacts.audience.data_approvals_enabled", lambda: True)
     monkeypatch.setattr("src.artifacts.audience.session_readers", lambda session_id: frozenset())
+    _alone, alone_page = _render_page(client, stack, render_jobs)
+    assert client.get(f"/p/{share}/data/revenue", headers=_token(alone_page)).status_code == 200
 
     _job, page = _render_page(client, stack, render_jobs, extra={"reader_session_id": "chat-session-1"})
 
@@ -326,6 +334,7 @@ def test_item2_a_render_asked_from_a_conversation_keeps_the_conversation_audienc
 
 def test_item3_a_render_of_an_older_version_does_not_read_newer_queries(client, stack, render_jobs, monkeypatch):
     share = stack["artifact"]["share_id"]
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
     _publish(stack, NEW_QUERIES)
     stack["live"].refresh_shared(stack["repo"].get(stack["artifact"]["id"]), actor_user_id=READER)
 
@@ -372,7 +381,7 @@ def _revoke_sessions(stack) -> None:
 
 @pytest.mark.parametrize("end", ["archived", "deleted", "token_expired", "signed_out"])
 def test_item1_a_chat_session_render_reads_while_the_session_lives_and_stops_when_it_ends(
-    client, stack, render_jobs, chat_sessions, monkeypatch, end
+    client, stack, render_jobs, chat_sessions, end
 ):
     from app.auth.access import mint_session_jwt
 
@@ -383,13 +392,13 @@ def test_item1_a_chat_session_render_reads_while_the_session_lives_and_stops_whe
     auth = _token(page)
     assert client.get(f"/p/{share}/data/revenue", headers=auth).json()["rows"] == [[1]]
 
+    assert "typ" not in job["config"]["origin"]["claims"]
     if end == "archived":
         chat_sessions.sessions["chat-render-1"].archived = True
     elif end == "deleted":
         chat_sessions.sessions.clear()
     elif end == "signed_out":
         _revoke_sessions(stack)
-        job["config"]["origin"]["claims"]["typ"] = "session"
     else:
         job["config"]["origin"]["claims"]["exp"] = int(time.time()) - 1
 
@@ -460,3 +469,16 @@ def test_item_c_a_credential_record_of_another_person_does_not_hold_for_this_job
     assert not grants.credential_live(agent_session["origin"], job)
     assert grants.credential_live(agent_session["origin"], agent_job)
     assert not grants.credential_live(_session_origin(), agent_job)
+
+
+def test_round3_a_credential_record_from_a_rotated_out_signing_key_no_longer_holds(stack, monkeypatch):
+    from app.render import grants
+
+    job = {"caller_key": f"user:{READER}"}
+    record = _session_origin()
+    assert grants.credential_live(record, job)
+
+    monkeypatch.setenv("JWT_SECRET_KEY", "a-rotated-signing-key-of-at-least-32-characters")
+
+    assert not grants.credential_live(record, job)
+    assert not grants.credential_live({k: v for k, v in record.items() if k != "kid"}, job)

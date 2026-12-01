@@ -1262,7 +1262,9 @@ revoked PAT or ancestor, a revoked or expired MCP connector token, a paused or
 deleted agent, a yielded task. The credential must still resolve to the same
 caller the render was asked for, so a record cannot be moved to another job.
 A render asked for from a chat also ends when that chat is archived or
-deleted. A Storage API token is verified against Keboola on every request and
+deleted, and a chat-runner token also ends when its person signs out. The
+recorded claims are trusted server state, not a signed credential: whoever can
+write the render job row can rebind it. A Storage API token is verified against Keboola on every request and
 has no local record, so a render it asks for gets no data token and reports
 live data as `refused` with `reason: credential_not_bindable`. The data routes answer the
 token with exactly the caller's authority: a person reads as themselves,
