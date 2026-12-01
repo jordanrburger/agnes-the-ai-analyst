@@ -2,7 +2,7 @@
   height: auto;
   min-height: 0;
   max-height: none;
-  max-width: 100%;
+  max-width: calc(100% - 8px);
   white-space: normal;
 }
 
