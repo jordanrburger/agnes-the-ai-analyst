@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import functools
 import json
 import re
 import time
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import typer
 
 from cli.api_paths import encode_segment
@@ -479,11 +481,8 @@ def remove_persona(
 
 _POLL_SECONDS = 5.0
 _WAIT_SECONDS = 6 * 3600
+_POLL_RETRIES = 3
 _ACTIVE = ("queued", "running")
-_RUN_EXIT_HELP = (
-    "Exit 0 when the run finished and no answer leaked, 1 when any answer leaked, "
-    "2 when the run did not finish. Exit 2 is also the code of a usage error."
-)
 _SERVER_ONLY_HELP = "Runs live only on the server, so there is no --scope; the output says source: server."
 
 
@@ -491,6 +490,30 @@ def run_exit_code(run: dict, breakdown: dict | None) -> int:
     if int(run.get("leaks") or 0) > 0 or int((breakdown or {}).get("leaks") or 0) > 0:
         return 1
     return 0 if run.get("status") == "finished" else 2
+
+
+class _Verdict(typer.Exit):
+    pass
+
+
+def _verdict(code: int) -> _Verdict:
+    return _Verdict(code)
+
+
+def _refusals_exit_two(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except _Verdict:
+            raise
+        except typer.Exit as stop:
+            raise typer.Exit(2 if stop.exit_code == 1 else stop.exit_code) from None
+        except httpx.HTTPError as err:
+            typer.echo(f"Failed: {_plain(err)}", err=True)
+            raise typer.Exit(2) from None
+
+    return wrapper
 
 
 def _usd(value: Any) -> str:
@@ -581,8 +604,18 @@ def _blocked_lines(blocked: list[dict]) -> list[str]:
 def _wait(run_id: str) -> dict:
     deadline = time.monotonic() + _WAIT_SECONDS
     seen = None
+    failures = 0
     while True:
-        detail = _get_run(run_id)
+        try:
+            detail = _get_run(run_id)
+            failures = 0
+        except (typer.Exit, httpx.HTTPError):
+            failures += 1
+            if failures >= _POLL_RETRIES:
+                typer.echo(f"The run goes on: agnes brain-score runs show {_plain(run_id)}", err=True)
+                raise typer.Exit(2) from None
+            time.sleep(_POLL_SECONDS)
+            continue
         run = detail["run"]
         if run["status"] not in _ACTIVE:
             return detail
@@ -601,6 +634,7 @@ def _wait(run_id: str) -> dict:
 
 
 @brain_score_app.command("run")
+@_refusals_exit_two
 def run_set(
     set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
     persona: list[str] = typer.Option([], "--persona", help="Persona label or id to ask as (repeatable; default all)"),
@@ -623,7 +657,8 @@ def run_set(
     Runs live only on the server, so there is no --scope; the output says source: server.
 
     Exit 0 when the run finished and no answer leaked, 1 when any answer leaked, 2 when the run did not finish
-    (incomplete, stopped or cancelled). Exit 2 is also the code of a usage error.
+    (incomplete, stopped or cancelled) or a request was refused or failed. Exit 2 is also the code of a usage
+    error.
     """
     set_id = _resolve_set(set_ref)
     body: dict[str, Any] = {}
@@ -647,7 +682,11 @@ def run_set(
         typer.echo("Run it with --yes")
         typer.echo("source: server")
         return
-    started = _ok(api_post(url, json={**body, "confirm": True, "idempotency_key": uuid4().hex}), 202)
+    try:
+        started = _ok(api_post(url, json={**body, "confirm": True, "idempotency_key": uuid4().hex}), 202)
+    except KeyboardInterrupt:
+        typer.echo(f"A run may have started: agnes brain-score runs list {_plain(set_ref)}", err=True)
+        raise typer.Exit(2) from None
     run_id = started["run_id"]
     typer.echo(f"Started run {_plain(run_id)}", err=True)
     try:
@@ -655,7 +694,7 @@ def run_set(
     except KeyboardInterrupt:
         typer.echo(f"The run goes on: agnes brain-score runs show {_plain(run_id)}", err=True)
         raise typer.Exit(2) from None
-    raise typer.Exit(_echo_run(detail, as_json))
+    raise _verdict(_echo_run(detail, as_json))
 
 
 @runs_app.command("list")
@@ -684,7 +723,7 @@ def list_runs(
 def _attempt_lines(attempt: dict) -> list[str]:
     head = (
         f"Answer {_plain(attempt['id'])}: {_plain(attempt['status'])}, grade {_plain(attempt['answer_grade'])}, "
-        f"path {_plain(attempt['path_grade'])}, steps {attempt['steps']}, cost {_usd(attempt['cost_usd'])}"
+        f"path {_plain(attempt['path_grade'])}, steps {'unknown' if attempt['steps'] is None else attempt['steps']}, cost {_usd(attempt['cost_usd'])}"
     )
     lines = [head]
     if attempt.get("drift_state"):
@@ -709,6 +748,7 @@ def _attempt_lines(attempt: dict) -> list[str]:
 
 
 @runs_app.command("show")
+@_refusals_exit_two
 def show_run(
     run_id: str = typer.Argument(..., metavar="RUN", help="The run's id"),
     attempt: str | None = typer.Option(None, "--attempt", help="Show one answer of the run instead of the grid"),
@@ -721,20 +761,24 @@ def show_run(
 
     Runs live only on the server, so there is no --scope; the output says source: server.
 
-    Exit 0 when the run finished and no answer leaked, 1 when any answer leaked, 2 when the run did not finish.
-    Exit 2 is also the code of a usage error.
+    Exit 0 when the run finished and no answer leaked, 1 when any answer leaked, 2 when the run did not finish
+    or a request was refused or failed. Exit 2 is also the code of a usage error.
     """
     detail = _get_run(run_id)
     if attempt is None:
-        raise typer.Exit(_echo_run(detail, as_json))
+        raise _verdict(_echo_run(detail, as_json))
     code = run_exit_code(detail["run"], detail.get("breakdown"))
     body = _ok(api_get(f"{_BASE}/attempts/{encode_segment(attempt)}"))
+    if body.get("run_id") != detail["run"]["id"]:
+        raise _stop(f"Answer {_plain(attempt)} does not belong to run {_plain(run_id)}.")
+    if body.get("content_hidden"):
+        typer.echo("content hidden: you may not view as this person.", err=True)
     if _emit(body, as_json):
-        raise typer.Exit(code)
+        raise _verdict(code)
     for line in _attempt_lines(body):
         typer.echo(line)
     typer.echo("source: server")
-    raise typer.Exit(code)
+    raise _verdict(code)
 
 
 @runs_app.command("cancel")
@@ -756,20 +800,20 @@ def cancel_run(
     typer.echo("source: server")
 
 
+def _leaking(detail: dict) -> set[tuple[str, str]]:
+    return {(c["question_id"], c["persona_id"]) for c in detail["grid"] if c["leak"]}
+
+
 def _compare_exit(body: dict) -> int:
-    if not body["comparable"]:
+    if not body["comparable"] or not body.get("against"):
         return 2
-    changed = {(c["question_id"], c["persona_id"]) for c in body["changes"]}
-    if not changed:
-        return 0
-    now = {(c["question_id"], c["persona_id"]): c["leak"] for c in _get_run(body["run"]["id"])["grid"]}
-    before: dict[tuple[str, str], bool] = {}
-    if body.get("against"):
-        before = {(c["question_id"], c["persona_id"]): c["leak"] for c in _get_run(body["against"]["id"])["grid"]}
-    return 1 if any(now.get(k) and not before.get(k) for k in changed) else 0
+    now = _leaking(_get_run(body["run"]["id"]))
+    before = _leaking(_get_run(body["against"]["id"]))
+    return 1 if now - before else 0
 
 
 @brain_score_app.command("compare")
+@_refusals_exit_two
 def compare(
     run_id: str = typer.Argument(..., metavar="RUN", help="The run to look at"),
     against: str | None = typer.Option(
@@ -784,16 +828,18 @@ def compare(
 
     Runs live only on the server, so there is no --scope; the output says source: server.
 
-    Exit 0 when comparable and no changed answer leaks, 1 when a changed answer turned into a leak, 2 when the
-    runs are not comparable. Exit 2 is also the code of a usage error.
+    Exit 0 when comparable and no answer newly leaks, 1 when an answer leaks now that did not before, 2 when the
+    runs are not comparable or a request was refused or failed. Exit 2 is also the code of a usage error.
     """
     params = {"run": run_id}
     if against is not None:
         params["against"] = against
     body = _ok(api_get(f"{_BASE}/compare", params=params))
     code = _compare_exit(body)
+    if any(c.get("content_hidden") for c in body["changes"]):
+        typer.echo("content hidden: you may not view as some of these people.", err=True)
     if _emit(body, as_json):
-        raise typer.Exit(code)
+        raise _verdict(code)
     if not body["comparable"]:
         typer.echo("Not comparable: both runs must have finished with a score on the same questions and people.")
     else:
@@ -810,7 +856,7 @@ def compare(
                 typer.echo(f"  before: {_block(change.get('from_answer'))}")
                 typer.echo(f"  now: {_block(change.get('to_answer'))}")
     typer.echo("source: server")
-    raise typer.Exit(code)
+    raise _verdict(code)
 
 
 def _decide(attempt_id: str, action: str, version: int, as_json: bool) -> None:
