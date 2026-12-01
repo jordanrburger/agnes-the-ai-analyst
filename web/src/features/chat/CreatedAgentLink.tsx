@@ -2,7 +2,7 @@ import { ButtonInline, Card } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { ApiError } from '../../api/errors'
-import { AppLink, KindTile, Note } from '../../patterns'
+import { AppLink, ChatFold, KindTile, Note } from '../../patterns'
 import { undoErrorCode, type ConversationalAgentsClient } from '../conversational-agents/api'
 import type { CreatedAgentResult } from './createdAgentResult'
 import { useAgentConversationHost } from '../agent-conversation/host'
@@ -138,7 +138,7 @@ export const CreatedAgentLink = ({
 
   const name = <span className="tw:text-sm tw:font-medium tw:wrap-anywhere">{agent.name}</span>
 
-  return (
+  const view = (
     <section
       ref={section}
       tabIndex={-1}
@@ -229,5 +229,22 @@ export const CreatedAgentLink = ({
         </Note>
       )}
     </section>
+  )
+  if (failure !== null) return view
+  return (
+    <ChatFold
+      summary={
+        <>
+          <KindTile kind="agent" size={18} />
+          <span>
+            {phase === 'live'
+              ? `Created ${agent.name}`
+              : `${agent.name}: ${phase === 'undone' ? UNDONE : GONE}`}
+          </span>
+        </>
+      }
+    >
+      {view}
+    </ChatFold>
   )
 }
