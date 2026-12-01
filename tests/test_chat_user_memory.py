@@ -141,6 +141,7 @@ def test_under_brain_autopilot_a_fact_for_everyone_goes_to_the_brain_with_no_cho
     import src.repositories as repos
 
     erased: list[str] = []
+    handed: list[tuple] = []
 
     class Notes:
         def get(self, _id, *, reader):
@@ -150,6 +151,7 @@ def test_under_brain_autopilot_a_fact_for_everyone_goes_to_the_brain_with_no_cho
             erased.append(_id)
 
     def suggest(**kw):
+        handed.append((kw["note"]["id"], kw["user_id"], kw["content"]))
         if kw["note"]["id"] == "m-refused":
             raise ec.SuggestRefused(429, "memory_rate_limited")
         return {"id": "sig-1"}
@@ -164,6 +166,7 @@ def test_under_brain_autopilot_a_fact_for_everyone_goes_to_the_brain_with_no_cho
 
     out = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization")
     assert (out["status"], out["signal_id"]) == ("suggested", "sig-1")
+    assert handed == [("m-new", "u1", None)]
     assert out["message"] == um.AUTOPILOT_ORGANIZATION_MESSAGE
 
     written["id"] = "m-refused"

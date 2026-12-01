@@ -77,6 +77,7 @@ def _enqueue() -> bool:
 
 INVALID_ORGANIZATION_NOTE = "invalid_organization_note"
 QUOTE_MAX_CHARS = 2000
+QUOTE_WINDOW = 40
 
 
 def persons_words(note: Mapping[str, Any]) -> str:
@@ -87,9 +88,13 @@ def persons_words(note: Mapping[str, Any]) -> str:
         from app.chat.artifact_selection import question_of
         from src.repositories import chat_message_repo
 
-        messages = chat_message_repo().list_messages_for_turn(str(session_id), str(turn_id))
-        asked = next((m for m in messages if m.role == "user" and m.content), None)
-        return question_of(asked.content).strip()[:QUOTE_MAX_CHARS] if asked is not None else ""
+        recent = chat_message_repo().list_recent_messages(str(session_id), limit=QUOTE_WINDOW)
+        said = [m for m in reversed(recent) if m.role == "user" and m.content]
+        at = next((i for i, m in enumerate(said) if m.turn_id == turn_id), None)
+        if at is None:
+            return ""
+        words = [question_of(m.content).strip() for m in said[max(0, at - 1) : at + 1]]
+        return "\n".join(w for w in words if w)[-QUOTE_MAX_CHARS:]
     except Exception:
         logger.warning(
             "explicit capture: the person's words for note %s could not be read", note.get("id"), exc_info=True
@@ -132,7 +137,7 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
             subject=prepared.subject,
             statement=prepared.statement,
             pii_findings=prepared.pii_findings,
-            evidence_quote=redact_contact_details(persons_words(note)),
+            evidence_quote=redact_contact_details(persons_words(note) if content is None else content),
         )
     except ScopeMoveRefused as exc:
         raise SuggestRefused(exc.status, exc.code) from exc

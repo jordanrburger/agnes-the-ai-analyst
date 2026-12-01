@@ -119,17 +119,6 @@ def unsaid(current: dict[str, State], told: dict[str, State]) -> list[tuple[str,
     return changes
 
 
-def _next_step() -> str:
-    from app.chat.user_memory import brain_decides_alone
-
-    if brain_decides_alone():
-        return (
-            "went to the Brain: it is checked within a few minutes and either added for everyone or turned down, with nothing "
-            "for the user to approve; do not say it is saved for them or waiting for a reviewer."
-        )
-    return "waits for a reviewer; do not say it is saved for them."
-
-
 def _quoted(content: str) -> str:
     text = " ".join(content.split()).replace("[", "(").replace("]", ")").replace("“", '"').replace("”", '"')
     if len(text) > _CONTENT_MAX:
@@ -150,7 +139,10 @@ def _line(note_id: str, before: State, now: State) -> str:
     if status == DELETED:
         return f"{note} was deleted by the user. {gone}"
     if status == SUGGESTED:
-        return f"{note} was suggested for everyone by the user. It left their personal notes and {_next_step()}"
+        return (
+            f"{note} was suggested for everyone by the user. It left their personal notes and is checked before "
+            "anyone gets it; do not say it is saved for them."
+        )
     reads = f" It now reads: {_quoted(now[2])}" if now[1] != before[1] else ""
     if status == PENDING:
         return f"{note} is a proposal again, waiting for the user's decision; do not say it is saved.{reads}"

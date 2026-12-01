@@ -460,7 +460,6 @@ class MemorySignalsPgRepository:
                     capture_id=note.id,
                     agent_id=note.agent_id,
                     evidence_quote=evidence_quote,
-                    evidence_turn_ids=[note.source_turn_id] if evidence_quote and note.source_turn_id else [],
                 ),
             )
             if signal is None:

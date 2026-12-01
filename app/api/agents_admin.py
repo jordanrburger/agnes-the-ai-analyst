@@ -17,6 +17,7 @@ agent) — token issuance requires all four scope modes to be `'selected'`.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -3846,8 +3847,12 @@ async def update_agent_memory(
         from app.api.agent_memory import current_memory_config
 
         try:
-            signal = suggest_memory_note(
-                note=target, user_id=user["id"], content=payload.content, cfg=current_memory_config()
+            signal = await asyncio.to_thread(
+                suggest_memory_note,
+                note=target,
+                user_id=user["id"],
+                content=payload.content,
+                cfg=current_memory_config(),
             )
         except SuggestRefused as exc:
             if exc.code in _SCOPE_MOVE_REFUSALS:
