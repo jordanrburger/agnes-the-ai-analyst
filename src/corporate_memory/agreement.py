@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,8 +13,9 @@ logger = logging.getLogger(__name__)
 
 AGREEMENT_KEY = "settled_by_agreement"
 OTHER_VERSIONS_KEY = "other_versions"
+CHECKED_KEY = "agreement_checked"
+SCREENED_STATEMENT_KEY = "agreement_screened_statement"
 MIN_PEOPLE = 2
-CONFLICT_SCAN = 1000
 HIDDEN_EVIDENCE = ("withdrawal", "recheck")
 GROUP_PURPOSE = "memory_agreement_versions"
 GROUP_MAX_TOKENS = 600
@@ -58,6 +61,7 @@ class Version:
     proposal_ids: list[str] = field(default_factory=list)
     people: set[str] = field(default_factory=set)
     worded_by: list[str] = field(default_factory=list)
+    backers: set[tuple[str, str]] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -77,8 +81,15 @@ class Said:
     proposal_id: str
 
 
+class _Stale(Exception):
+    pass
+
+
+Screen = Callable[[dict], bool | None]
+
+
 def _norm(text: Any) -> str:
-    return " ".join(str(text or "").split()).casefold()
+    return " ".join(str(text or "").split())
 
 
 def _reader() -> MemoryReader:
@@ -106,12 +117,18 @@ def _evidence(proposal_ids: list[str]) -> list[dict]:
     return [r for r in rows if r.get("withdrawn_at") is None and r.get("evidence_kind") not in HIDDEN_EVIDENCE]
 
 
+def _voices(rows: list[dict]) -> set[tuple[str, str]]:
+    return {(str(r.get("user_id") or ""), str(r.get("proposal_id") or "")) for r in rows if r.get("user_id")}
+
+
 def _said(proposals: list[dict]) -> list[Said]:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
     by_id = {str(p["id"]): p for p in proposals}
+    live = _evidence(list(by_id))
+    voices = _voices(live)
     found: dict[tuple[str, str], Said] = {}
-    for row in _evidence(list(by_id)):
+    for row in live:
         user = str(row.get("user_id") or "")
         if not user or user == AUTOPILOT_ACTOR:
             continue
@@ -120,23 +137,45 @@ def _said(proposals: list[dict]) -> list[Said]:
         if statement.strip():
             found.setdefault((user, _norm(statement)), Said(user, statement, str(proposal["id"])))
     for proposal in proposals:
+        proposal_id = str(proposal["id"])
         for version in (proposal.get("payload") or {}).get(OTHER_VERSIONS_KEY) or []:
-            if isinstance(version, dict) and version.get("user_id") and version.get("statement"):
-                key = (str(version["user_id"]), _norm(version["statement"]))
-                found.setdefault(key, Said(key[0], str(version["statement"]), str(proposal["id"])))
+            if not isinstance(version, dict) or not version.get("user_id") or not version.get("statement"):
+                continue
+            user = str(version["user_id"])
+            if (user, proposal_id) not in voices or user == AUTOPILOT_ACTOR:
+                continue
+            found.setdefault((user, _norm(version["statement"])), Said(user, str(version["statement"]), proposal_id))
     return list(found.values())
+
+
+def _backers_of(proposal: dict | None) -> list[tuple[str, str]] | None:
+    agreement = ((proposal or {}).get("payload") or {}).get(AGREEMENT_KEY)
+    if not isinstance(agreement, dict) or not isinstance(agreement.get("backers"), list):
+        return None
+    return [(str(b[0]), str(b[1])) for b in agreement["backers"] if isinstance(b, list | tuple) and len(b) == 2]
 
 
 def _stored_people(item_id: str, statement: str) -> set[str]:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
-    from src.repositories import memory_items_repo
+    from src.repositories import improvement_proposals_repo, memory_items_repo
 
     current = _norm(statement)
     revisions = [
         r for r in memory_items_repo().list_revisions(item_id, reader=_reader()) if _norm(r.get("statement")) == current
     ]
     proposal_ids = [str(r["proposal_id"]) for r in revisions if r.get("proposal_id")]
-    people = {str(r["user_id"]) for r in _evidence(proposal_ids) if r.get("user_id")}
+    applied = {str(p["id"]): p for p in improvement_proposals_repo().by_ids(proposal_ids, reader=_reader())}
+    backed: list[tuple[str, str]] = []
+    plain: list[str] = []
+    for proposal_id in proposal_ids:
+        backers = _backers_of(applied.get(proposal_id))
+        if backers is None:
+            plain.append(proposal_id)
+        else:
+            backed += backers
+    voices = _voices(_evidence(sorted({*plain, *(pid for _, pid in backed)})))
+    people = {user for user, pid in voices if pid in plain}
+    people |= {user for user, pid in backed if (user, pid) in voices}
     people |= {str(r["created_by"]) for r in revisions if not r.get("proposal_id") and r.get("created_by")}
     return {p for p in people if p != AUTOPILOT_ACTOR}
 
@@ -185,30 +224,35 @@ def group(
 
 def versions_of(
     item: dict, proposals: list[dict], said: list[Said], model: Callable[[], Any]
-) -> tuple[set[str], list[Version]]:
+) -> tuple[set[str], list[Version]] | None:
     people = {s.user_id for s in said}
-    where: dict[str, set[str]] = {}
+    pairs: dict[str, set[tuple[str, str]]] = {}
     for s in said:
-        where.setdefault(s.user_id, set()).add(s.proposal_id)
+        pairs.setdefault(s.user_id, set()).add((s.user_id, s.proposal_id))
     proposed = _proposed(proposals)
     wordings = {_norm(s.statement) for s in said}
     if len(wordings | {_norm(t) for t in proposed.values()}) == 1:
-        version = Version(said[0].statement, sorted({s.proposal_id for s in said}), set(people), list(proposed))
+        backers = {pair for user in people for pair in pairs[user]}
+        version = Version(
+            said[0].statement, sorted({s.proposal_id for s in said}), set(people), list(proposed), backers
+        )
         return set(), [version]
     grouped = group(model(), str(item.get("statement") or ""), said, str(item["id"]), proposed)
     if grouped is None:
-        return set(), []
+        return None
+    entries = [e for e in grouped if isinstance(e, dict)]
+    people_seen: dict[str, int] = {}
+    wording_seen: dict[str, int] = {}
+    for entry in entries:
+        for person in {str(p) for p in entry.get("people") or [] if str(p) in people}:
+            people_seen[person] = people_seen.get(person, 0) + 1
+        for proposal_id in {str(p) for p in entry.get("proposals") or [] if str(p) in proposed}:
+            wording_seen[proposal_id] = wording_seen.get(proposal_id, 0) + 1
     backing_stored: set[str] = set()
     versions: list[Version] = []
-    claimed: set[str] = set()
-    worded: set[str] = set()
-    for entry in grouped:
-        if not isinstance(entry, dict):
-            continue
-        members = {str(p) for p in entry.get("people") or [] if str(p) in people and str(p) not in claimed}
-        claimed |= members
-        own = [str(p) for p in entry.get("proposals") or [] if str(p) in proposed and str(p) not in worded]
-        worded |= set(own)
+    for entry in entries:
+        members = {str(p) for p in entry.get("people") or [] if people_seen.get(str(p)) == 1}
+        own = sorted({str(p) for p in entry.get("proposals") or [] if wording_seen.get(str(p)) == 1})
         if not members:
             continue
         if entry.get("stored") is True:
@@ -216,8 +260,9 @@ def versions_of(
             continue
         statement = str(entry.get("statement") or "").strip()
         if statement:
-            ids = sorted({pid for m in members for pid in where.get(m, set())})
-            versions.append(Version(statement, ids, members, own))
+            backers = {pair for m in members for pair in pairs[m]}
+            ids = sorted({pid for _, pid in backers})
+            versions.append(Version(statement, ids, members, own, backers))
     return backing_stored, versions
 
 
@@ -235,20 +280,12 @@ def winner(stored: set[str], versions: list[Version]) -> Version | None:
 
 def people_settled(item_id: str) -> bool:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
-    from src.repositories import decision_requests_repo, improvement_proposals_repo
-    from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
-    from src.repositories.improvement_proposals_pg import STATUS_APPLIED, STATUS_REJECTED
+    from src.corporate_memory.conflict_owner import is_conflict
+    from src.repositories import improvement_proposals_repo
 
-    decided = decision_requests_repo().memory_conflicts(statuses=[DECIDED, WITHDRAWN], since=None, limit=CONFLICT_SCAN)
-    origins = [str(r["origin_ref"]) for r in decided if r.get("origin_ref")]
-    if not origins:
-        return False
-    proposals = improvement_proposals_repo().by_ids(origins, reader=_reader())
     return any(
-        str(p.get("target_id") or "") == item_id
-        and p.get("status") in (STATUS_APPLIED, STATUS_REJECTED)
-        and str(p.get("decided_by") or "") not in ("", AUTOPILOT_ACTOR)
-        for p in proposals
+        is_conflict(p) and str(p.get("decided_by") or "") not in ("", AUTOPILOT_ACTOR)
+        for p in improvement_proposals_repo().reviewed_for_item(item_id, reader=_reader())
     )
 
 
@@ -256,43 +293,88 @@ def _people_word(count: int) -> str:
     return "1 person" if count == 1 else f"{count} people"
 
 
-def _choice(chosen: Version, proposals: list[dict]) -> dict | None:
-    from src.corporate_memory.conflict_reports import SCREENED_KEY
-
-    by_id = {str(p["id"]): p for p in proposals}
-    for proposal_id in chosen.worded_by:
-        proposal = by_id.get(proposal_id)
-        payload = (proposal or {}).get("payload") or {}
-        if proposal is not None and payload.get(SCREENED_KEY) and str(payload.get("statement") or "").strip():
-            return proposal
-    return None
-
-
-def _apply(chosen: Version, proposals: list[dict], stored: int, note: str) -> tuple[str, list[str]] | None:
-    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, audit_decision
-    from src.corporate_memory.review import ReviewError, decide
+def _choice(chosen: Version, proposals: list[dict], screen: Screen | None) -> tuple[dict | None, bool]:
     from src.repositories import improvement_proposals_repo
 
-    proposal = _choice(chosen, proposals)
-    if proposal is None:
-        return None
-    current = str((proposal.get("payload") or {}).get("statement") or "")
-    repo = improvement_proposals_repo()
-    applied = str(proposal["id"])
-    repo.set_payload_value(applied, AGREEMENT_KEY, {"people": len(chosen.people), "stored": stored, "note": note})
-    try:
-        result = decide(
-            applied,
+    by_id = {str(p["id"]): p for p in proposals}
+    retry = False
+    for proposal_id in chosen.worded_by:
+        proposal = by_id.get(proposal_id)
+        statement = _norm(((proposal or {}).get("payload") or {}).get("statement"))
+        if proposal is None or not statement:
+            continue
+        if (proposal.get("payload") or {}).get(SCREENED_STATEMENT_KEY) == statement:
+            return proposal, False
+        passed = screen(proposal) if screen is not None else False
+        if passed:
+            improvement_proposals_repo().set_payload_value(proposal_id, SCREENED_STATEMENT_KEY, statement)
+            return proposal, False
+        retry = retry or passed is None
+    return None, retry
+
+
+def _fingerprint(item: dict, said: list[Said], proposed: dict[str, str], stored: set[str]) -> str:
+    data = [
+        int(item.get("revision") or 0),
+        sorted([s.user_id, _norm(s.statement), s.proposal_id] for s in said),
+        sorted([pid, _norm(text)] for pid, text in proposed.items()),
+        sorted(stored),
+    ]
+    return hashlib.sha256(json.dumps(data).encode()).hexdigest()
+
+
+def _commit_winner(item: dict, proposal: dict, agreement: dict, note: str) -> dict:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+    from src.corporate_memory.review import decide
+    from src.repositories import improvement_proposals_repo, memory_items_repo
+
+    items = memory_items_repo()
+    item_id = str(item["id"])
+    with items.transaction() as conn:
+        items.lock_items([item_id], conn=conn)
+        now = items.get(item_id, conn=conn, reader=_reader()) or {}
+        if now.get("status") != "active" or int(now.get("revision") or 0) != int(item.get("revision") or 0):
+            raise _Stale("the stored fact changed while the versions were counted")
+        if people_settled(item_id):
+            raise _Stale("a person settled the fact while the versions were counted")
+        improvement_proposals_repo().set_payload_value(str(proposal["id"]), AGREEMENT_KEY, agreement, conn=conn)
+        return decide(
+            str(proposal["id"]),
             decision="approve",
             actor_id=AUTOPILOT_ACTOR,
             note=note,
             policy_decision="auto",
-            expected_statement=current,
+            within=conn,
+            expected_statement=str((proposal.get("payload") or {}).get("statement") or ""),
         )
+
+
+def _apply(
+    item: dict, chosen: Version, proposals: list[dict], stored: int, note: str, screen: Screen | None
+) -> tuple[tuple[str, list[str]] | None, bool]:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, audit_decision
+    from src.corporate_memory.review import ReviewError, decide
+    from src.repositories import improvement_proposals_repo
+
+    proposal, retry = _choice(chosen, proposals, screen)
+    if proposal is None:
+        return None, retry
+    applied = str(proposal["id"])
+    agreement = {
+        "people": len(chosen.people),
+        "stored": stored,
+        "note": note,
+        "backers": [list(pair) for pair in sorted(chosen.backers)],
+    }
+    try:
+        result = _commit_winner(item, proposal, agreement, note)
+    except _Stale as exc:
+        logger.info("brain agreement: %s not applied: %s", applied, exc)
+        return None, True
     except ReviewError as exc:
-        repo.set_payload_value(applied, AGREEMENT_KEY, None)
         logger.info("brain agreement: %s not applied: %s", applied, exc.code)
-        return None
+        return None, False
+    repo = improvement_proposals_repo()
     item_id = str((result.get("item") or {}).get("id") or proposal.get("target_id") or "")
     audit_decision(applied, approve=True, proposal=proposal, item_id=item_id)
     closed: list[str] = []
@@ -321,12 +403,14 @@ def _apply(chosen: Version, proposals: list[dict], stored: int, note: str) -> tu
             continue
         audit_decision(proposal_id, approve=False, proposal=other, item_id=item_id)
         closed.append(proposal_id)
-    return applied, closed
+    return (applied, closed), False
 
 
-def settle_by_agreement(item_id: str, *, model: Callable[[], Any] | None = None) -> Outcome | None:
+def settle_by_agreement(
+    item_id: str, *, model: Callable[[], Any] | None = None, screen: Screen | None = None
+) -> Outcome | None:
     from src.corporate_memory.autopilot import autopilot_on
-    from src.repositories import memory_items_repo
+    from src.repositories import improvement_proposals_repo, memory_items_repo
 
     if not autopilot_on() or not item_id:
         return None
@@ -339,14 +423,22 @@ def settle_by_agreement(item_id: str, *, model: Callable[[], Any] | None = None)
     stored = _stored_people(item_id, str(item.get("statement") or "")) - speakers
     if len(speakers) < MIN_PEOPLE or len(speakers) <= len(stored):
         return None
+    checked = _fingerprint(item, said, _proposed(proposals), stored)
+    if any((p.get("payload") or {}).get(CHECKED_KEY) == checked for p in proposals):
+        return None
     if model is None:
         from src.corporate_memory.llm_client import build_memory_extractor
 
         model = build_memory_extractor
-    backing, versions = versions_of(item, proposals, said, model)
+    found = versions_of(item, proposals, said, model)
+    if found is None:
+        return None
+    backing, versions = found
     stored |= backing
     chosen = winner(stored, versions)
+    repo = improvement_proposals_repo()
     if chosen is None:
+        repo.set_payload_value(str(proposals[0]["id"]), CHECKED_KEY, checked)
         return None
     behind = (
         f"what the Brain said came from {_people_word(len(stored))}."
@@ -354,8 +446,10 @@ def settle_by_agreement(item_id: str, *, model: Callable[[], Any] | None = None)
         else "nobody had said what the Brain said in a conversation."
     )
     note = f"{_people_word(len(chosen.people))} independently said this, in their own conversations; {behind}"
-    done = _apply(chosen, proposals, len(stored), note)
+    done, retry = _apply(item, chosen, proposals, len(stored), note, screen)
     if done is None:
+        if not retry:
+            repo.set_payload_value(str(proposals[0]["id"]), CHECKED_KEY, checked)
         return None
     applied, closed = done
     logger.info(

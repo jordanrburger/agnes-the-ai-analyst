@@ -2825,7 +2825,10 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
     Goes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call
     each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
     a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
-    (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    (a conflict also gets its decision request), except a conflict settled by agreement: when more people
+    independently back one newer version than the stored item and every other version, and no person has settled
+    that item, the version is applied and the other conflicts on the item are rejected, counted under `approved` and
+    `rejected`. `remaining` counts the open proposals this run did not reach.
     Before judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or
     merged into the open contradiction about the same stored item; `repaired` lists both.
     With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.

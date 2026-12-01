@@ -2196,18 +2196,26 @@ storing. Off, every step below behaves as described in the rest of this document
    `agnes-autopilot`.
    **Settled by agreement** (`src/corporate_memory/agreement.py`). Every time a conflict is touched (a new
    report joins it, or the sweep reaches it), `settle_by_agreement` collects what each person said against the
-   stored item: the statement on each of their evidence rows of the open conflict proposals, plus the
-   `other_versions` a later report added. People who taught the stored item count for it, unless they now say
-   something else. Only when at least 2 people stand against the stored item, and more than stand behind it, is
-   one model call (`memory_agreement_versions`) made to group their statements into versions (the same answer
-   in other words is one version); identical wordings need no call. The version with the most people wins when
-   it has at least 2 (`MIN_PEOPLE`), more than the stored item and more than every other version: its
-   proposal is approved as `agnes-autopilot` with `policy_decision` `auto`, as its own drafted statement (screened
-   when the conflict was held; a version no screened proposal words is left to people), and the payload key `settled_by_agreement` (`{people, stored, note}`), which lifts
-   the conflict hold for that one decision; any other open conflict proposal on the item is rejected with a note
-   naming the winner, and each decision request closes with "Settled by agreement: …". One person against the
-   stored item, a tie, or fewer people than the stored side changes nothing. Once a person decided a conflict
-   about the item (a decided `memory_conflict` decision request whose proposal was not decided by Agnes),
+   stored item: the statement on each of their live evidence rows of the open conflict proposals, plus each
+   `other_versions` entry a later report added while that person's evidence on the proposal is still live (a
+   withdrawn or held report stops counting). People who taught the stored item count for it, unless they now say
+   something else; for a revision applied by agreement only the recorded `backers` (person and proposal) whose
+   evidence is still live count. Only when at least 2 people stand against the stored item, and more than stand
+   behind it, is one model call (`memory_agreement_versions`) made to group their statements into versions (the
+   same answer in other words is one version); identical wordings, compared exactly apart from whitespace, need
+   no call. A person the grouping puts in two versions counts for none. The inputs are fingerprinted (payload
+   key `agreement_checked` on the oldest conflict), so an unchanged tie is not grouped again, and each sweep
+   counts a grouping call against its `limit`. The version with the most people wins when it has at least 2
+   (`MIN_PEOPLE`), more than the stored item and more than every other version: a proposal that states it is
+   approved as `agnes-autopilot` with `policy_decision` `auto`, as its own drafted statement, which must have
+   been screened in exactly this wording (payload key `agreement_screened_statement`; an edited draft is
+   screened again first), and the payload key `settled_by_agreement` (`{people, stored, note, backers}`), which
+   lifts the conflict hold for that one decision. The approval runs in one transaction that locks the item and
+   gives up when its revision changed or a person settled it since the versions were counted. Any other open
+   conflict proposal on the item is rejected with a note naming the winner, and each decision request closes
+   with "Settled by agreement: …". One person against the stored item, a tie, or fewer people than the stored
+   side changes nothing. Once a person decided a conflict about the item in review (an applied or rejected
+   conflict proposal with `policy_decision` `review` not decided by Agnes, with or without a decision request),
    Agnes never settles that item by agreement again; new versions go to people.
    **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
    sweep for facts of the last 14 days checked before the latest ask of some open question (the proposal's payload

@@ -106,6 +106,7 @@ class Judging:
     defined_terms: frozenset[str] | None = None
     results: list[Settled] = field(default_factory=list)
     answered: int = 0
+    agreement_calls: int = 0
 
     def model(self):
         if self.extractor is None:
@@ -281,7 +282,7 @@ def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..
     from src.corporate_memory.conflict_reports import SCREENED_KEY, is_held
     from src.repositories import improvement_proposals_repo
 
-    from src.corporate_memory.agreement import AGREEMENT_KEY
+    from src.corporate_memory.agreement import AGREEMENT_KEY, SCREENED_STATEMENT_KEY
 
     proposal_id = str(proposal["id"])
     payload = proposal.get("payload") or {}
@@ -305,6 +306,9 @@ def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..
         if not verdict.approve:
             return _reject(proposal, verdict.reason, done)
         improvement_proposals_repo().set_payload_value(proposal_id, SCREENED_KEY, True)
+        improvement_proposals_repo().set_payload_value(
+            proposal_id, SCREENED_STATEMENT_KEY, " ".join(str(payload.get("statement") or "").split())
+        )
     file_for_proposal(proposal_id)
     agreed = _settle_by_agreement(str(proposal.get("target_id") or ""), judging)
     if agreed is not None:
@@ -341,8 +345,23 @@ def _settle_by_agreement(item_id: str, judging: Judging):
 
     if not item_id:
         return None
+
+    def model():
+        judging.agreement_calls += 1
+        return judging.model()
+
+    def screen(proposal: dict[str, Any]) -> bool | None:
+        from src.corporate_memory.ai_judge import screen_conflict
+        from src.repositories import improvement_proposals_repo
+
+        fresh = improvement_proposals_repo().get(str(proposal["id"]), reader=MemoryReader.organisation())
+        if fresh is None:
+            return False
+        verdict = screen_conflict(model(), fresh, target=_target(fresh), timeout_s=JUDGE_TIMEOUT_SECONDS)
+        return None if verdict is None else verdict.approve
+
     try:
-        return settle_by_agreement(item_id, model=judging.model)
+        return settle_by_agreement(item_id, model=model, screen=screen)
     except Exception:
         logger.exception("brain agreement: item %s could not be checked; the next sweep retries", item_id)
         return None
@@ -468,8 +487,9 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
         if judged >= limit or (deadline is not None and time.monotonic() >= deadline):
             remaining += len(ids) - position
             break
+        calls = judging.agreement_calls
         result = settle_quietly(proposal_id, judging)
-        if result is None or result.outcome in (APPROVED, REJECTED, "error"):
+        if result is None or result.outcome in (APPROVED, REJECTED, "error") or judging.agreement_calls > calls:
             judged += 1
     return {
         **_summary(judging, opened=len(ids), remaining=remaining),

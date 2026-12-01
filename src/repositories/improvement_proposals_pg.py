@@ -1960,6 +1960,26 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def reviewed_for_item(self, item_id: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_((STATUS_APPLIED, STATUS_REJECTED)),
+                sa.func.coalesce(proposals.c.policy_decision, "review") == "review",
+                sa.or_(
+                    proposals.c.target_id == item_id,
+                    proposals.c.payload["conflict_item_ids"].contains([item_id]),
+                ),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_for_targets(self, target_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         wanted = list(dict.fromkeys(target_ids))

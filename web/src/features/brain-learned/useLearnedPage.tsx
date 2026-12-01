@@ -70,7 +70,7 @@ export const DEFINITIONS = {
   corrected:
     'Facts the Brain already had whose statement changed this week, because someone said otherwise.',
   contradictions:
-    'A new statement that disagrees with what the Brain says. If one person disagrees, it waits for people. When more people independently say the new version than stood behind the old one, the Brain applies it.',
+    'A new statement that disagrees with what the Brain says. It waits for people. With Brain autopilot on, a version that more people independently said than stood behind the stored fact and than said any other version is applied, unless a person already settled that fact.',
   questionsShared:
     'Questions two or more people asked that the Brain could not answer. These are usually the decisions the business is wrestling with right now.',
   questionsSingle:

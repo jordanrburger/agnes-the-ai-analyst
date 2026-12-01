@@ -1316,8 +1316,10 @@ def autopilot_run(
 ):
     """Let Agnes judge the open memory proposals now.
 
-    Agnes stores or rejects each one; conflicts stay with people. Source gaps that carry a contradiction are
-    turned into contradictions first.
+    Agnes stores or rejects each one. Conflicts stay with people, unless more people independently back one
+    newer version than the stored item and every other version and no person has settled it: then that version
+    is applied and the others are closed. Source gaps that carry a contradiction are turned into contradictions
+    first.
     """
     totals = {"approved": 0, "rejected": 0, "held": 0, "skipped": 0, "error": 0}
     results: list[dict] = []
