@@ -100,8 +100,13 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
             "VALUES ('w-1', '0xabc', 'base-sepolia', 84532, '0xdef')",
             "INSERT INTO spending_mandates (id, wallet_id, funding_user_id, agent_id, task, amount_atomic, expires_at) "
             "VALUES ('m-1', 'w-1', 'owner1', 'ag-old-cos', 'Buy reports', 1000, now() + interval '30 days')",
+            "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, "
+            "origin_prompt, state) VALUES "
+            "('t-kept', :default, 'owner1', 'dana', 'Dana', :topic, 'Ask Dana.', 'queued'), "
+            "('t-clash', 'ag-old-cos', 'owner1', 'dana', 'Dana', :topic, 'Ask Dana.', 'queued'), "
+            "('t-moves', 'ag-old-cos', 'owner1', 'petr', 'Petr', :topic, 'Ask Petr.', 'queued')",
         ):
-            conn.execute(sa.text(statement), {"default": default_id})
+            conn.execute(sa.text(statement), {"default": default_id, "topic": plain.id})
 
     headers = _auth(tokens["owner_token"])
     mine = client.get("/api/v1/me/chief-of-staff", headers=headers)
@@ -139,6 +144,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
                 "mandates": "SELECT count(*) FROM spending_mandates WHERE agent_id = :default",
             }.items()
         }
+        tasks = dict(conn.execute(sa.text("SELECT id, agent_id || ':' || state FROM agent_tasks")).all())
         duties = conn.execute(
             sa.text("SELECT position, text FROM agent_responsibilities WHERE agent_id = :default ORDER BY position"),
             {"default": default["id"]},
@@ -150,6 +156,11 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
         "approval": "everything",
         "exchange": 1,
         "mandates": 1,
+    }
+    assert tasks == {
+        "t-kept": f"{default['id']}:queued",
+        "t-clash": "ag-old-cos:cancelled",
+        "t-moves": f"{default['id']}:queued",
     }
     assert [tuple(row) for row in duties] == [(1, "Keep the inbox at zero"), (2, "Prepare the Monday brief")]
 

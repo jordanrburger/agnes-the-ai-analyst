@@ -30,6 +30,34 @@ _KEYED_TABLES: dict[str, tuple[str, ...]] = {
     "user_agent_approval_levels": ("user_id",),
 }
 _ARTIFACT_AGENT_COLUMNS = ("chat_agent_id", "expiry_reminder_agent_id")
+_OPEN_TASK_STATES = "('queued', 'running', 'waiting_for_answer')"
+_MOVE_TASKS = (
+    "UPDATE agent_tasks AS t SET agent_id = :into WHERE t.agent_id = :from AND ("
+    f"t.state NOT IN {_OPEN_TASK_STATES} OR NOT EXISTS ("
+    "SELECT 1 FROM agent_tasks o WHERE o.agent_id = :into "
+    f"AND o.state IN {_OPEN_TASK_STATES} "
+    "AND (o.subject_id = t.subject_id OR (o.state = 'running' AND t.state = 'running'))))"
+)
+
+
+def _move_in_flight(conn: Connection, moved: dict[str, str]) -> dict[str, int]:
+    return {
+        "conversations": conn.execute(
+            sa.text("UPDATE chat_sessions SET agent_id = :into, agent_thread = NULL WHERE agent_id = :from"), moved
+        ).rowcount,
+        "agent_runs": conn.execute(
+            sa.text("UPDATE agent_runs SET agent_id = :into WHERE agent_id = :from"), moved
+        ).rowcount,
+        "agent_tasks": conn.execute(sa.text(_MOVE_TASKS), moved).rowcount,
+        "agent_tasks_cancelled": conn.execute(
+            sa.text(
+                "UPDATE agent_tasks SET state = 'cancelled', end_code = 'agent_merged', "
+                "finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+                f"WHERE agent_id = :from AND state IN {_OPEN_TASK_STATES}"
+            ),
+            moved,
+        ).rowcount,
+    }
 
 
 class PersonalAgentsPgRepository:
@@ -197,16 +225,7 @@ class PersonalAgentsPgRepository:
             ),
             moved,
         ).rowcount
-        counts["agent_tasks"] = conn.execute(
-            sa.text(
-                "UPDATE agent_tasks AS t SET agent_id = :into WHERE t.agent_id = :from AND ("
-                "t.state NOT IN ('queued', 'running', 'waiting_for_answer') OR NOT EXISTS ("
-                "SELECT 1 FROM agent_tasks o WHERE o.agent_id = :into "
-                "AND o.state IN ('queued', 'running', 'waiting_for_answer') "
-                "AND (o.subject_id = t.subject_id OR (o.state = 'running' AND t.state = 'running'))))"
-            ),
-            moved,
-        ).rowcount
+        counts["agent_tasks"] = conn.execute(sa.text(_MOVE_TASKS), moved).rowcount
         counts["artifact_watch_channels"] = conn.execute(
             sa.text("UPDATE artifact_watch_channels SET agent_id = :into, agent_slug = :slug WHERE agent_id = :from"),
             {**moved, "slug": str(into_agent.get("slug") or "")},
@@ -227,6 +246,8 @@ class PersonalAgentsPgRepository:
             ),
             {**moved, "uid": user_id},
         )
+        for key, value in _move_in_flight(conn, moved).items():
+            counts[key] = counts.get(key, 0) + value
         counts["retired"] = int(soft_delete_on(conn, from_agent_id))
         return {key: value for key, value in counts.items() if value}
 
