@@ -55,8 +55,14 @@ export function WorksWithCard({
   const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
   const groups = withoutCollectionTables(reachGroups(areas, everywhere))
   const missing = reach.data?.missing ?? 0
+  const addItems = [
+    ...(onAddData ? [{ label: 'Data or files…', onSelect: onAddData }] : []),
+    ...(onAddSkill ? [{ label: 'Skill or plugin…', onSelect: onAddSkill }] : []),
+    ...(onAdd ? [{ label: 'Connection…', onSelect: onAdd }] : []),
+  ]
+  const only = addItems.length === 1 ? addItems[0] : undefined
   const add =
-    onAdd && onAddData ? (
+    addItems.length > 1 ? (
       <OverflowMenu
         label="Add to this agent"
         trigger={
@@ -64,14 +70,10 @@ export function WorksWithCard({
             Add
           </ButtonInline>
         }
-        items={[
-          { label: 'Data or files…', onSelect: onAddData },
-          ...(onAddSkill ? [{ label: 'Skill or plugin…', onSelect: onAddSkill }] : []),
-          { label: 'Connection…', onSelect: onAdd },
-        ]}
+        items={addItems}
       />
-    ) : onAdd ? (
-      <ButtonInline color="link" onClick={onAdd}>
+    ) : only ? (
+      <ButtonInline color="link" onClick={only.onSelect}>
         Add
       </ButtonInline>
     ) : undefined

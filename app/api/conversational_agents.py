@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote
@@ -443,14 +443,19 @@ def agent_in_use(agent: dict[str, Any], owner: dict[str, Any]) -> bool:
     )
 
 
-def delete_unused_agent(agent_id: str, owner: dict[str, Any], audit_params: dict[str, Any]) -> None:
+def delete_unused_agent(
+    agent_id: str,
+    owner: dict[str, Any],
+    audit_params: dict[str, Any],
+    still_eligible: Callable[[dict[str, Any]], bool] | None = None,
+) -> None:
     from app.api.agent_settings_changes import _agent_lock
 
     with agent_delete_fence(agent_id), _agent_lock(agent_id):
         agent = agents_repo().get_by_id(agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             raise _err("agent_not_found", 404)
-        if agent_in_use(agent, owner):
+        if agent_in_use(agent, owner) or (still_eligible is not None and not still_eligible(agent)):
             raise _err("agent_in_use")
         refuse_undeletable(agent)
         agents_repo().soft_delete(agent_id)

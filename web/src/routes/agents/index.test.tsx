@@ -1042,7 +1042,7 @@ describe('AgentsPage', () => {
         { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
         entry,
         false,
-        { plugins_destination: false, agent_builder_retired: true },
+        { plugins_destination: false, agent_builder_retired: true, agent_chat_setup: true },
       )
       await screen.findAllByText('Close checker')
       expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()

@@ -1,8 +1,9 @@
 ### Added
-- **Agents without the agent builder (rollout switch `agent_builder_retired`, off by default).** With it on,
-  + on the Agents page creates an agent at once, where agent chat setup is on: it opens as New agent, asks
-  for its job and what to check before acting, and names itself after the job, with Rename and Undo. A New
-  agent nobody wrote to is removed after 24 hours. The agent panel is where the agent is set up: what it's for and what it answers for, its
+- **Agents without the agent builder (rollout switch `agent_builder_retired`, off by default).** It takes
+  effect together with agent chat setup (`agent_chat_setup`), which replaces the builder. With both on, + on
+  the Agents page creates an agent at once: it opens as New agent, asks for its job and what to check before
+  acting, and names itself after the job, with Rename and Undo. A New agent made this way that nobody wrote
+  to or set up is removed after 24 hours. The agent panel is where the agent is set up: what it's for and what it answers for, its
   instructions, what it works with (data, skills, connections, Git access, watched artifacts), when it
   runs (schedules and triggers) and where you reach it (team channels, voice calls). Everything else is
   changed by asking the agent in its chat, and old builder links open the agent's chat. The panel's Place

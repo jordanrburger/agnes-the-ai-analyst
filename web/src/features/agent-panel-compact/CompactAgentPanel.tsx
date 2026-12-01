@@ -39,6 +39,7 @@ import { WorksWithExtras } from './WorksWithExtras'
 const FIRST_PAINT_HOLD_MS = 10_000
 const UNITS_QUERY = JSON.stringify(unitsKey)
 const PANEL_KEYS = new Set([
+  'agent-detail',
   'agent-panel-settings',
   'agent-reach',
   'agent-panel-activity',
@@ -47,6 +48,7 @@ const PANEL_KEYS = new Set([
   'agent-panel-live-session',
   'agent-panel-run-files',
 ])
+const PANEL_PARTS = new Set(['place', 'voice', 'credentials', 'triggers'])
 
 function SettleProbe({
   quick,
@@ -83,7 +85,10 @@ function usePanelSettled(
           ((PANEL_KEYS.has(String(query.queryKey[0])) &&
             (query.queryKey[1] === agentId || query.queryKey[1] === slug)) ||
             (query.queryKey[0] === 'agent-panel' &&
-              query.queryKey[1] === 'place' &&
+              PANEL_PARTS.has(String(query.queryKey[1])) &&
+              (query.queryKey[2] === agentId || query.queryKey[2] === slug)) ||
+            (query.queryKey[0] === 'agent-builder' &&
+              query.queryKey[1] === 'channels' &&
               query.queryKey[2] === agentId) ||
             JSON.stringify(query.queryKey) === UNITS_QUERY ||
             (query.queryKey[0] === 'agent-panel-files' &&

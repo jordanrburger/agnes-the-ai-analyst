@@ -36,7 +36,7 @@ const retiredBuilder = () => {
     instance: { name: 'Acme', brand: 'Agnes' },
     route: '/agents',
     routes: [{ path: '/agents', spa: true }],
-    switches: { plugins_destination: false, agent_builder_retired: true },
+    switches: { plugins_destination: false, agent_builder_retired: true, agent_chat_setup: true },
   })
   document.body.appendChild(el)
   return () => el.remove()

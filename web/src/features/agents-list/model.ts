@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { builderRetiredIn } from './retired'
 import { readBootstrap } from '../../bootstrap'
 import { avatarStateFor, type AgentAvatarState } from '../../patterns/AgentAvatar'
 import type { Facet, IndexGroup } from '../../patterns'
@@ -313,7 +314,7 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
 
 export function builderRetired(): boolean {
   try {
-    return readBootstrap().switches?.agent_builder_retired ?? false
+    return builderRetiredIn(readBootstrap().switches)
   } catch {
     return false
   }

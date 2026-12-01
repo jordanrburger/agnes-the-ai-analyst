@@ -66,6 +66,25 @@ export const accessModeOf = (row: unknown, mode: AccessMode): 'all' | 'selected'
   return value === 'all' || value === 'selected' ? value : null
 }
 
+const knowledgeOf = (row: unknown): string[] => {
+  const value: unknown = row && typeof row === 'object' ? Reflect.get(row, 'knowledge') : null
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+export function narrowedByKnowledge(
+  before: readonly string[],
+  after: readonly string[],
+  memoryIds: ReadonlySet<string>,
+): AccessMode[] {
+  const held = new Set(before)
+  const kept = new Set(after)
+  const changed = [...after.filter((id) => !held.has(id)), ...before.filter((id) => !kept.has(id))]
+  const narrowed: AccessMode[] = []
+  if (changed.some((id) => !memoryIds.has(id))) narrowed.push('tables_mode')
+  if (changed.some((id) => memoryIds.has(id))) narrowed.push('memory_mode')
+  return narrowed
+}
+
 const switchedOff = (error: unknown) => error instanceof ApiError && error.status === 404
 
 export function compactPanelApi(api: ApiClient) {
@@ -105,23 +124,32 @@ export function compactPanelApi(api: ApiClient) {
     )
     return { ...value, asksBefore: asksBeforeOf(saved) }
   }
-  const otherAccess = async (agentId: string, edited: AccessMode): Promise<AccessModes> => {
-    const row = await unwrap(api.GET('/api/v1/agents/{agent_id}', agentPath(agentId)))
-    return Object.fromEntries(
-      ACCESS_MODES.filter((mode) => mode !== edited)
+  const heldAccess = (row: unknown, narrowed: readonly AccessMode[]): AccessModes =>
+    Object.fromEntries(
+      ACCESS_MODES.filter((mode) => !narrowed.includes(mode))
         .map((mode) => [mode, accessModeOf(row, mode)])
         .filter(([, value]) => value !== null),
     )
-  }
+  const agentRow = (agentId: string) =>
+    unwrap(api.GET('/api/v1/agents/{agent_id}', agentPath(agentId)))
+  const otherAccess = async (agentId: string, edited: AccessMode): Promise<AccessModes> =>
+    heldAccess(await agentRow(agentId), [edited])
   return {
     client: api,
-    saveKnowledge: async (agentId: string, knowledge: string[]) =>
-      unwrap(
+    saveKnowledge: async (
+      agentId: string,
+      knowledge: string[],
+      memoryIds: ReadonlySet<string> = new Set(),
+    ) => {
+      const row = await agentRow(agentId)
+      const narrowed = narrowedByKnowledge(knowledgeOf(row), knowledge, memoryIds)
+      return unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {
           ...agentPath(agentId),
-          body: { knowledge, ...(await otherAccess(agentId, 'tables_mode')) },
+          body: { knowledge, ...heldAccess(row, narrowed) },
         }),
-      ),
+      )
+    },
     savePlugins: async (agentId: string, plugins: string[]) =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {

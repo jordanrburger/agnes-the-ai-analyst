@@ -1,4 +1,5 @@
 import type { ApiClient } from './api/client'
+import { builderRetiredIn } from './features/agents-list/retired'
 import { dropGateAnswer, readArtifactForGate } from './artifactOpen'
 import {
   type Bootstrap,
@@ -436,7 +437,7 @@ export function clientRedirect(
   search: URLSearchParams,
   pathname: string,
 ): string | null {
-  const retired = bootstrap.switches?.agent_builder_retired ?? false
+  const retired = builderRetiredIn(bootstrap.switches)
   if (entry.redirect === 'agents_builder') {
     if (retired) {
       if (search.get('open') && search.get('section')) return retiredBuilderTarget(search)

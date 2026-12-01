@@ -41,7 +41,14 @@ export function AddDataDialog({
   const [attached, setAttached] = useState<string[] | null>(null)
   const current = attached ?? knowledgeOf(detail.data)
   const save = useMutation({
-    mutationFn: (knowledge: string[]) => api.saveKnowledge(agentId, knowledge),
+    mutationFn: (knowledge: string[]) =>
+      api.saveKnowledge(
+        agentId,
+        knowledge,
+        new Set(
+          (context.data?.knowledge ?? []).filter((s) => s.kind === 'memory').map((s) => s.id),
+        ),
+      ),
     meta: { success: { inPlace: true } },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: agentDetailKey(agentId) })

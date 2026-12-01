@@ -26,10 +26,19 @@ export function PanelScheduleEditor({
   const editId = target.kind === 'edit' ? target.id : null
   const row = editId ? state.rows?.find((r) => r.id === editId) : undefined
 
+  const loadedEnabled = useRef<boolean | null>(null)
   useEffect(() => {
-    if (!row || loaded.current === row.id) return
-    loaded.current = row.id
-    state.startEdit(row)
+    if (!row) return
+    if (loaded.current !== row.id) {
+      loaded.current = row.id
+      loadedEnabled.current = row.enabled
+      state.startEdit(row)
+      return
+    }
+    if (loadedEnabled.current === row.enabled) return
+    const held = loadedEnabled.current
+    loadedEnabled.current = row.enabled
+    state.setDraft((draft) => (draft.enabled === held ? { ...draft, enabled: row.enabled } : draft))
   }, [row, state])
 
   useEffect(() => {

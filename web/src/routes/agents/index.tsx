@@ -62,6 +62,7 @@ import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAge
 import { canAddConnection } from '../../features/chat-connections/access'
 import { refreshAbout } from '../../features/agent-panel-compact/useSettingsSave'
 import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
+import { builderRetiredIn } from '../../features/agents-list/retired'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
@@ -322,7 +323,7 @@ function AgentsRoute() {
   )
   const nextLook = useMotionEnv().look
   const simpleList = bootstrap.switches?.simple_agents_list ?? false
-  const retiredBuilder = bootstrap.switches?.agent_builder_retired ?? false
+  const retiredBuilder = builderRetiredIn(bootstrap.switches)
   const galleryTemplates = nextLook || simpleList
   const linkedView = toAgentView(search.view)
   const view: AgentView = simpleList
@@ -504,7 +505,7 @@ function AgentsRoute() {
 
   useEffect(() => {
     if (!search.open || !search.section) return
-    if (bootstrap.switches?.agent_builder_retired) {
+    if (retiredBuilder) {
       void navigate({ search: (s) => ({ ...s, section: undefined }), replace: true })
       return
     }
@@ -512,14 +513,7 @@ function AgentsRoute() {
     if (search.schedule) q.set('schedule', search.schedule)
     if (search.focus) q.set('focus', search.focus)
     window.location.replace(`/agents/build?${q.toString()}`)
-  }, [
-    search.open,
-    search.section,
-    search.schedule,
-    search.focus,
-    bootstrap.switches?.agent_builder_retired,
-    navigate,
-  ])
+  }, [search.open, search.section, search.schedule, search.focus, retiredBuilder, navigate])
 
   useEffect(() => {
     if (!openable || agnesPending) return
@@ -723,9 +717,9 @@ function AgentsRoute() {
 
   const [naming, setNaming] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const oneClick = retiredBuilder && (bootstrap.switches?.agent_chat_setup ?? false)
+  const oneClick = retiredBuilder
   const startNew = () =>
-    oneClick ? createNow.mutate() : simpleList || retiredBuilder ? setNaming(true) : openGallery()
+    oneClick ? createNow.mutate() : simpleList ? setNaming(true) : openGallery()
   const openAgentById = (id: string) => {
     landingHeld.current = false
     setBadLink(false)
