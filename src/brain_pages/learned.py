@@ -587,16 +587,10 @@ def _settled_at(row: Mapping[str, Any]) -> Any:
     return row.get("decided_at") or row.get("closed_at") or row.get("updated_at")
 
 
-def _kept_statement(viewer: Viewer, row: Mapping[str, Any], revisions: Sequence[Mapping[str, Any]]) -> str | None:
-    moment = _stamp(_settled_at(row))
-    kept = [r for r in revisions if _stamp(r.get("created_at")) <= moment]
-    if not kept:
+def _kept_statement(viewer: Viewer, item: Mapping[str, Any] | None, kept: Mapping[str, Any] | None) -> str | None:
+    if item is None or kept is None or not _item_visible(viewer, item, kept):
         return None
-    revision = kept[-1]
-    key = f"kept:{row['id']}"
-    if not _row_readable(viewer, key, revision.get("scope"), revision.get("domain_ids"), revision.get("proposal_id")):
-        return None
-    return str(revision.get("statement") or "") or None
+    return str(kept.get("statement") or "") or None
 
 
 def _settled_in_review(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
@@ -631,12 +625,14 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
         _settled_at,
     )
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
-    kept_ids = [
-        str(item["id"])
+    rejected = [
+        (str(r["id"]), str(item["id"]), _stamp(_settled_at(r)))
         for r in shown
-        if r["status"] != DECIDED and (item := _conflict_item(r, proposals, items)) is not None
+        if r["status"] != DECIDED
+        and (proposals.get(str(r.get("origin_ref") or "")) or {}).get("status") == STATUS_REJECTED
+        and (item := _conflict_item(r, proposals, items)) is not None
     ]
-    history = memory_items_repo().revisions_of(kept_ids, reader=org_reader()) if kept_ids else {}
+    kept = memory_items_repo().revisions_at(rejected, reader=org_reader()) if rejected else {}
     events = []
     for row in shown:
         item = _conflict_item(row, proposals, items)
@@ -651,7 +647,7 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
             fact = (
                 (proposal.get("payload") or {}).get("statement")
                 if applied
-                else _kept_statement(viewer, row, history.get(str((item or {}).get("id") or ""), []))
+                else _kept_statement(viewer, item, kept.get(str(row["id"])))
             )
             reason = row.get("close_note")
             decider = _decider(viewer, proposal.get("decided_by") or row.get("closed_by"))

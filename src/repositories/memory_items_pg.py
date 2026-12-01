@@ -579,30 +579,38 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {str(r.id) for r in conn.execute(stmt)}
 
-    def revisions_of(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, list[dict]]:
+    def revisions_at(
+        self, item_moments: Sequence[tuple[str, str, datetime]], *, reader: MemoryReader
+    ) -> dict[str, dict]:
         reader.require_organisation()
-        wanted = list(dict.fromkeys(i for i in item_ids if i))
-        if not wanted:
+        if not item_moments:
             return {}
         revisions = self._revisions
-        stmt = (
+        asked = sa.values(
+            sa.column("key", sa.String),
+            sa.column("item_id", sa.String),
+            sa.column("at", sa.DateTime(timezone=True)),
+            name="asked",
+        ).data([(key, item_id, at) for key, item_id, at in item_moments])
+        found = (
             sa.select(
-                revisions.c.item_id,
                 revisions.c.revision,
                 revisions.c.statement,
                 revisions.c.scope,
                 revisions.c.domain_ids,
-                revisions.c.proposal_id,
-                revisions.c.created_at,
             )
-            .where(revisions.c.item_id.in_(wanted), reader.revision_clause(revisions))
-            .order_by(revisions.c.item_id, revisions.c.revision)
+            .where(
+                revisions.c.item_id == asked.c.item_id,
+                revisions.c.created_at <= asked.c.at,
+                reader.revision_clause(revisions),
+            )
+            .order_by(revisions.c.revision.desc())
+            .limit(1)
+            .lateral("found")
         )
-        found: dict[str, list[dict]] = {}
+        stmt = sa.select(asked.c.key, found).select_from(asked.join(found, sa.true()))
         with self._engine.connect() as conn:
-            for r in conn.execute(stmt):
-                found.setdefault(str(r.item_id), []).append({**r._mapping, "domain_ids": list(r.domain_ids or [])})
-        return found
+            return {str(r.key): {**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in conn.execute(stmt)}
 
     def retired_since(
         self, since: datetime, *, limit: int, reader: MemoryReader, until: datetime | None = None

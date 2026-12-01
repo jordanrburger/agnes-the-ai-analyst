@@ -287,5 +287,5 @@ def sweep(
                 found += answered
                 closed = {done.question_id for done in answered}
                 questions[:] = [q for q in questions if str(q.question_id) not in closed]
-        _mark(str(row["proposal_id"]), loaded)
+                _mark(str(row["proposal_id"]), loaded)
     return found
