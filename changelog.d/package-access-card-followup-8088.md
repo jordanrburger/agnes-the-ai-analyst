@@ -1,3 +1,0 @@
-### Changed
-- **The Request access card appears by itself in web chat.** When a query touches a table an access policy restricts for the reader, the chat shows the Request access card without the agent calling `package_access_offer`, once per package, and the agent only says in one sentence that it is shown. A restricted result that is empty or all zero is no longer drawn as a key-number card or result table.
-- **`{package}` in `access_requests.url_template` is now the package's name.** Use the new `{package_slug}` for the slug. An existing template that used `{package}` now receives the name instead of the slug; change it to `{package_slug}` to keep the old value.

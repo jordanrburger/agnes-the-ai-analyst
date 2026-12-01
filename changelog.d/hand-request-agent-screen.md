@@ -1,3 +1,0 @@
-### Fixed
-- **Take control after an agent asks for your hand now gives you that agent's own screen and browser.** With a screen for each agent, you used to work in your own browser while the agent that asked saw nothing change; now you work in the browser it was using, its browser waits while you hold it, and after Hand back it continues from the same page. Taking control with no request open is unchanged.
-- **Sign-ins made on a held agent screen stay with that agent, and Teach a task is unavailable there.** To save a sign-in for every agent on the computer, take control of your own screen; Teach a task records your own screen, so it is greyed out (and refused by the server) until you hand the agent's screen back.
