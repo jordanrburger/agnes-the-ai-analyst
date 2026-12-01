@@ -10,6 +10,7 @@ from tests.db_pg.test_artifact_import_pg import (  # noqa: F401
     _auth,
     _export,
     _import_now,
+    _knowledge,
     _one,
     _pg,
     _service,
@@ -844,6 +845,7 @@ def test_r11_a_cleared_summary_stays_cleared_after_export_and_import(
     state_backend, seeded_app_both, monkeypatch, store
 ):
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    _knowledge(monkeypatch)
     aid = _create(c, tok)
     _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="First", keywords=["alpha"])
     _edit(aid, key="clear", ops=[{"op": "set_meta", "summary": "", "keywords": []}])
