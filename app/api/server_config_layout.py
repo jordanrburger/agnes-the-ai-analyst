@@ -5265,6 +5265,16 @@ FIELDS: dict[str, _Field] = {
         "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
         "control": "toggle",
     },
+    "features.brain_learned_page": {
+        "label": "What the Brain learned",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "A page in the Brain Space that shows what changed in company memory and why: facts learned, changed "
+        "and removed, contradictions to settle, each with the reason it was decided. People who may retire memory can undo a "
+        "fact there. Needs Brain pages. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",

@@ -11503,6 +11503,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/brain-pages/learned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["brain_learned_api_brain_pages_learned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/brain-pages/pages/{artifact_id}/sentences": {
         parameters: {
             query?: never;
@@ -33217,6 +33233,112 @@ export interface components {
                 [key: string]: number;
             };
         };
+        BrainLearnedContradictionOut: {
+            conversations: number;
+            current?: string | null;
+            current_by?: string[];
+            id: string;
+            item_id: string | null;
+            last_seen?: string | null;
+            newer?: string | null;
+            newer_by?: string[];
+            page?: components["schemas"]["BrainLearnedPageOut"] | null;
+            people: number;
+            question: string;
+            requested_at: string | null;
+            settle_url?: string | null;
+            used_in: number;
+        };
+        BrainLearnedDayOut: {
+            changed: number;
+            day: string;
+            learned: number;
+        };
+        BrainLearnedEventOut: {
+            at: string;
+            before?: string | null;
+            can_undo: boolean;
+            decided_by?: string | null;
+            fact: string;
+            id: string;
+            item_id: string | null;
+            kind: "learned" | "changed" | "removed" | "refused" | "settled";
+            page?: components["schemas"]["BrainLearnedPageOut"] | null;
+            reason?: string | null;
+            revision?: number | null;
+            sources: components["schemas"]["BrainLearnedSourceOut"][];
+        };
+        BrainLearnedGrownPageOut: {
+            facts: number;
+            title: string;
+            url: string;
+        };
+        BrainLearnedImprovementsOut: {
+            missing_data: number;
+            questions_shared?: number | null;
+            questions_single?: number | null;
+        };
+        BrainLearnedOut: {
+            contradictions: components["schemas"]["BrainLearnedContradictionOut"][];
+            daily: components["schemas"]["BrainLearnedDayOut"][];
+            days: number;
+            events: components["schemas"]["BrainLearnedEventOut"][];
+            events_cut: boolean;
+            improvements?: components["schemas"]["BrainLearnedImprovementsOut"] | null;
+            last_week: components["schemas"]["BrainLearnedTallyOut"];
+            pages: components["schemas"]["BrainLearnedGrownPageOut"][];
+            questions: components["schemas"]["BrainLearnedQuestionOut"][];
+            sees_refused: boolean;
+            settled: components["schemas"]["BrainLearnedSettledOut"][];
+            teachers: components["schemas"]["BrainLearnedTeacherOut"][];
+            week: components["schemas"]["BrainLearnedWeekOut"];
+        };
+        BrainLearnedPageOut: {
+            title: string;
+            url: string;
+        };
+        BrainLearnedQuestionOut: {
+            conversations: number;
+            href: string;
+            id: string;
+            last_seen: string | null;
+            people: number;
+            title: string;
+            who_decides?: string | null;
+            wordings: number;
+        };
+        BrainLearnedSettledOut: {
+            answer: string | null;
+            at: string;
+            decided_by: string | null;
+            id: string;
+            kind: "question" | "contradiction";
+            people: number;
+            title: string;
+        };
+        BrainLearnedSourceOut: {
+            conversation_url?: string | null;
+            name?: string | null;
+        };
+        BrainLearnedTallyOut: {
+            changed: number;
+            learned: number;
+            removed: number;
+            settled: number;
+        };
+        BrainLearnedTeacherOut: {
+            facts: number;
+            name: string;
+        };
+        BrainLearnedWeekOut: {
+            changed: number;
+            contradictions_open: number;
+            learned: number;
+            people: number;
+            refused?: number | null;
+            removed: number;
+            settled: number;
+        };
         BrainPageEntryOut: {
             id: string;
             in_short: string[];
@@ -43383,6 +43505,7 @@ export interface components {
             error: number;
             held: number;
             open: number;
+            questions_answered: number;
             rejected: number;
             remaining: number;
             repaired?: components["schemas"]["MemoryAutopilotRepairOut"];
@@ -43913,6 +44036,7 @@ export interface components {
             to: "memory";
         };
         MemoryRetireIn: {
+            expected_revision?: number | null;
             note?: string | null;
         };
         MemoryRetiredItemOut: {
@@ -96158,6 +96282,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginOptions"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    brain_learned_api_brain_pages_learned_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainLearnedOut"];
                 };
             };
             401: {

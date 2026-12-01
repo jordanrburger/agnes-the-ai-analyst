@@ -12669,6 +12669,42 @@ Behind the `brain_pages` switch: `404` while it is off, on the DuckDB backend
 or while corporate memory is off. Both need a person's own sign-in or personal
 access token.
 
+- /api/brain-pages/learned
+  What the Brain learned: what changed in company memory and why, from
+  recorded events, never from a diff of page text. `?days=` (1 to 90, default
+  30) is how far back `events` go. The answer is `{days, week, contradictions,
+  events, events_cut, sees_refused, last_week, daily, questions, improvements, settled,
+  teachers, pages}`:
+  `week` counts the last seven days (`learned`, `changed`, `removed`,
+  `settled`, `refused` (`null` unless the caller is an admin),
+  `contradictions_open` and `people` who taught); `last_week` has the same
+  counts for the seven days before; `daily` counts facts learned and changed
+  per UTC day over 14 days; `contradictions` come most people first;
+  `questions` are the open knowledge questions asked by two or more people,
+  at most ten (admins with transcript access only) (`{id, title, people, conversations, wordings,
+  last_seen, who_decides, href}`); `improvements` counts
+  `questions_shared`, `questions_single` and `missing_data` (open source
+  gaps), `null` unless the caller is an admin, and the two question counts are
+  `null` for an admin without transcript access; `settled` lists questions and
+  contradictions decided this week; `teachers` and `pages` rank who taught and which Brain
+  pages grew this week; `contradictions` are the open conflicts
+  between stored memory and a new statement (`{id, question, item_id, current,
+  requested_at, settle_url, page}`, `settle_url` the decide page only when the
+  caller may decide the request); each event is `{id, kind, at, fact, item_id,
+  reason, decided_by, sources, page, can_undo, before, revision}` with `kind` one of `learned`,
+  `changed`, `removed`, `refused` (admins only) or `settled`. `reason` is the
+  decision note, `decided_by` is the instance brand for the autopilot, `sources` are
+  `{name, conversation_url}` with the same conversation rule as the source
+  card below (a sensitive conversation is never linked), `page` the Brain page
+  `{url, title}` the caller may read, `before` what the fact said earlier (only
+  when the caller may read that earlier wording), `revision` the revision the change
+  made, and `can_undo` true when the caller may retire the item with
+  `POST /api/memory/items/{item_id}/retire` (Undo sends `expected_revision`).
+  `events_cut` is true when the list stops at the newest changes it could read
+  for the caller. A caller
+  sees only the facts their sessions would receive. Needs a person's own
+  sign-in or token; `404` unless `brain_learned_page` and `brain_pages` are
+  on.
 - /api/brain-pages/pages/{artifact_id}/sentences
   The sentences of a Brain Page in page order, `{sentences: [{id, text}]}`, as
   of the page revision in `?revision=` (default the head). The viewer sends
@@ -13289,8 +13325,9 @@ task_succeeded, outcome_type}], totals: {conversations, delivered, retrieved,
 succeeded, with_facets}}`; `task_succeeded` and `outcome_type` come from session
 analysis and are `null` for a conversation it has not analysed, and `totals`
 counts distinct conversations) and
-`POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
-`422`) are the rebuilt memory's item store, under the same rules: a curator
+`POST /api/memory/items/{item_id}/retire` (`{"note"?, "expected_revision"?}`, an unknown field is a
+`422`; with `expected_revision` it retires only while the item is still at that revision, else
+`409 item_changed`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. Retiring an item also closes its open `retire` proposals as applied and an
@@ -13448,7 +13485,7 @@ reason in `decision_note`. A conflict, a proposal naming an agreed metric or
 glossary term, or one that widens an item is held for people instead (a
 conflict also gets its decision request). With `"rejected": true` it instead
 reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
-`rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
+`rejected`, `held`, `skipped` and `error`, `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
 (`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
 Agnes stored a statement shortened to the person's own words). CLI:

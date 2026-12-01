@@ -2634,6 +2634,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}": "memory.evidence_opened",
     "GET /api/brain-pages/pages/{artifact_id}/suggestions": "memory.proposals_browse",
     "GET /api/brain-pages/read": "artifact.read",
+    "GET /api/brain-pages/learned": "memory.changes_browse",
     "GET /api/memory/reach": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
