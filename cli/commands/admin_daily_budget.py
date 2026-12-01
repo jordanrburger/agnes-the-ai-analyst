@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-import math
 from urllib.parse import quote
 
 import typer
 
 from cli.client import api_delete, api_get, api_put
 from cli.error_render import render_error
+from cli.lib.numbers import FiniteFloat
 
 admin_daily_budget_app = typer.Typer(
     help="Show one person's daily AI budget or give them extra for today.",
@@ -98,7 +98,9 @@ def show(
 @admin_daily_budget_app.command("set")
 def set_topup(
     user: str = typer.Argument(..., help="The person's email or user id"),
-    amount: float = typer.Argument(..., help="Extra US dollars for the rest of today (UTC)"),
+    amount: float = typer.Argument(
+        ..., parser=FiniteFloat(), help="Extra US dollars for the rest of today (UTC), more than 0"
+    ),
     reason: str | None = typer.Option(None, "--reason", help="Why they need it, shown to other admins"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -107,9 +109,6 @@ def set_topup(
     The amount replaces extra budget already given today. It applies to their next
     message without a restart and ends at midnight UTC.
     """
-    if not math.isfinite(amount):
-        typer.echo("The amount must be a finite number.", err=True)
-        raise typer.Exit(2)
     if amount <= 0:
         typer.echo("The amount must be more than 0; use `clear` to remove today's extra budget.", err=True)
         raise typer.Exit(2)

@@ -72,6 +72,7 @@ from cli.error_render import (
     render_response_error,
     validation_errors_text,
 )
+from cli.lib.numbers import FiniteFloat
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -2658,7 +2659,10 @@ chat_app.add_typer(admin_change_app, name="admin-change", rich_help_panel=_SECTI
 def chat_admin_change_wait(
     request_id: str = typer.Argument(..., help="Id of the held admin change"),
     timeout: float = typer.Option(
-        50.0, "--timeout", min=1, help="Seconds to wait before giving up; run it again while it is still waiting"
+        50.0,
+        "--timeout",
+        parser=FiniteFloat(minimum=1),
+        help="Seconds to wait before giving up, at least 1; run it again while it is still waiting",
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit the outcome as JSON"),
 ) -> None:

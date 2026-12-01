@@ -126,6 +126,7 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
 from cli.error_render import plain_sentence
+from cli.lib.numbers import FiniteFloat
 from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
@@ -1107,7 +1108,7 @@ def fetch_app(
     slug: str = typer.Argument(..., help="App slug"),
     path: str = typer.Argument("/", help="Path on the app, e.g. /provenance.json"),
     output: str | None = typer.Option(None, "--output", "-o", help="Write the body to a file instead of stdout"),
-    timeout: float = typer.Option(30.0, "--timeout", help="Seconds to wait for the app"),
+    timeout: float = typer.Option(30.0, "--timeout", parser=FiniteFloat(), help="Seconds to wait for the app"),
 ):
     """Fetch a page from a hosted data app, signed in as you.
 
