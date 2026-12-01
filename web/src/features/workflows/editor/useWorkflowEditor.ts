@@ -46,6 +46,7 @@ export interface WorkflowEditor {
   titles: ReadonlyMap<string, string>
   lastGroup: object | null
   restored: boolean
+  handedOver: boolean
   ownInserts: ReadonlySet<string>
   laterOps: readonly EditOp[]
   groupFor: (turn: string) => object | null
@@ -201,6 +202,8 @@ function named(ops: EditOp[], preview: EditPreview): EditOp[] {
   return changed ? out : ops
 }
 
+const liveEditors = new Map<string, number>()
+
 export function useWorkflowEditor({
   client,
   id,
@@ -217,6 +220,7 @@ export function useWorkflowEditor({
   persist?: string | null
 }): WorkflowEditor {
   const [initial] = useState(() => (persist ? restoredCore(readCopy(persist), start) : null))
+  const [handedOver] = useState(() => persist !== null && liveEditors.has(persist))
   const [core, setCore] = useState<Core>(() => initial ?? freshCore(start))
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [failure, setFailure] = useState<{ edits: number; error: unknown } | null>(null)
@@ -244,12 +248,19 @@ export function useWorkflowEditor({
       holdsCopy.current = false
     }
   }, [persist, core, dirty])
-  useEffect(
-    () => () => {
-      if (persist && holdsCopy.current) saveCopy(persist, null)
-    },
-    [persist],
-  )
+  useEffect(() => {
+    if (!persist) return
+    liveEditors.set(persist, (liveEditors.get(persist) ?? 0) + 1)
+    return () => {
+      const left = (liveEditors.get(persist) ?? 1) - 1
+      if (left > 0) liveEditors.set(persist, left)
+      else liveEditors.delete(persist)
+      if (!holdsCopy.current) return
+      window.setTimeout(() => {
+        if (!liveEditors.has(persist)) saveCopy(persist, null)
+      }, 0)
+    }
+  }, [persist])
 
   useEffect(() => {
     if (seenScope.current === scopeKey) return
@@ -490,6 +501,7 @@ export function useWorkflowEditor({
     titles: titlesRef.current,
     lastGroup: core.units[core.units.length - 1]?.key ?? null,
     restored: initial !== null,
+    handedOver: initial !== null && handedOver,
     ownInserts: hand.inserted,
     laterOps: hand.later,
     groupFor,

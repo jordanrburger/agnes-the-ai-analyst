@@ -32,7 +32,7 @@ const RECIPIENTS = 'agnes.recipients'
 const NOTHING = (): void => {}
 const NO_MODEL: DiagramModel = { nodes: [], edges: [], info: new Map(), slots: [] }
 const NARROW_EDIT =
-  'Editing in the diagram needs a wider screen. Use the designer chat or the Versions tab instead.'
+  'Editing in Design needs a wider screen. Use the designer chat or Version history instead.'
 
 function collectionOf(step: StepSummary): string | undefined {
   return step.details.find((detail) => detail.collection)?.collection
@@ -141,7 +141,9 @@ export function DiagramTab({
   const trashed = show.artifact_status === 'trashed'
   const mayEdit = canEdit && !trashed && head !== null
   const onHead = wanted !== null && wanted === head
-  const editHere = mayEdit && onHead
+  const inRuns = runId != null
+  const editsHead = onHead || inRuns
+  const editHere = mayEdit && editsHead
   const runPicked = chosenRun !== null ? chosenRun !== NO_RUN : fromUrl
   const editorFree = editHere && !narrow && yamlStart === null
   const editing = editorFree && !runPicked
@@ -154,7 +156,6 @@ export function DiagramTab({
   }
   const designerView = useDesignerView()
   const [clearedStep, setClearedStep] = useState<string | null>(null)
-  const inRuns = runId != null
   const toDesign = useCallback(
     (extra: Record<string, string> = {}) => {
       const query = new URLSearchParams({ tab: 'diagram', ...extra }).toString()
@@ -225,10 +226,10 @@ export function DiagramTab({
   const live = surface.live
   const designerSurface = useMemo(
     () =>
-      designable
+      designable && !inRuns
         ? { onMessage: onDesignerMessage, about, onAboutCleared: clearAbout, ready: live }
         : null,
-    [designable, onDesignerMessage, about, clearAbout, live],
+    [designable, inRuns, onDesignerMessage, about, clearAbout, live],
   )
   useDesignerSurface(designerSurface)
   const drawn = surface.definition
@@ -258,9 +259,12 @@ export function DiagramTab({
   )
   const selectStep = surface.selectStep
   const stepKnown = stepParam !== null && steps.some((step) => step.name === stepParam)
+  const [stepTaken, setStepTaken] = useState<string | null>(null)
   useEffect(() => {
-    if (stepKnown && stepParam !== null && editing) selectStep(stepParam)
-  }, [stepKnown, stepParam, editing, selectStep])
+    if (!stepKnown || stepParam === null || !editing || stepTaken === stepParam) return
+    setStepTaken(stepParam)
+    selectStep(stepParam)
+  }, [stepKnown, stepParam, editing, selectStep, stepTaken])
   const plain = useMemo(
     () => (definition ? diagramModel(definition, { actions }) : null),
     [definition, actions],
@@ -275,7 +279,7 @@ export function DiagramTab({
   }, [router, id, show.instance])
   const changeStep = useMemo(
     () =>
-      mayEdit && onHead && !narrow
+      mayEdit && editsHead && !narrow
         ? {
             has: (key: string) => steps.some((step) => step.name === key),
             open: (key: string) => {
@@ -284,7 +288,7 @@ export function DiagramTab({
             },
           }
         : undefined,
-    [mayEdit, onHead, narrow, steps, inRuns, toDesign, selectStep],
+    [mayEdit, editsHead, narrow, steps, inRuns, toDesign, selectStep],
   )
   if (yamlStart) {
     return (
@@ -347,7 +351,7 @@ export function DiagramTab({
       ? readerReason(show)
       : head === null
         ? null
-        : !onHead
+        : !editsHead
           ? `Changes start from the newest version, version ${head}.`
           : narrow
             ? NARROW_EDIT
