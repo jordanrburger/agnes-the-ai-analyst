@@ -287,6 +287,7 @@ class _Page:
         self.marker = list(marker)
         self.handlers: dict = {}
         self.steps: list[str] = []
+        self.marker_timeouts: list[int] = []
         self.url = f"https://{APP_HOST}/?t={TOKEN}"
 
     def on(self, name, handler) -> None:
@@ -302,6 +303,7 @@ class _Page:
 
     def wait_for_function(self, script, timeout, polling) -> None:
         self.steps.append("marker")
+        self.marker_timeouts.append(timeout)
         outcome = self.marker.pop(0)
         if outcome == "navigated":
             raise RuntimeError("Execution context was destroyed")
@@ -321,7 +323,7 @@ class _Page:
         return b"png"
 
 
-def _shoot(page, **spec_extra) -> tuple[dict, _Browser]:
+def _shoot(page, deadline_s: float = 60, **spec_extra) -> tuple[dict, _Browser]:
     import time
 
     from services.apps_runner.preview_cookies import cookie_spec
@@ -330,7 +332,7 @@ def _shoot(page, **spec_extra) -> tuple[dict, _Browser]:
     browser = _Browser(page)
     target = {"label": "desktop", "width": 1024, "height": 768, "url": f"https://{APP_HOST}/"}
     spec = {"cookies": [cookie_spec(TOKEN, APP_HOST)], "wait_ms": 15000, **spec_extra}
-    return render_driver.render_one(browser, target, spec, time.monotonic() + 60), browser
+    return render_driver.render_one(browser, target, spec, time.monotonic() + deadline_s), browser
 
 
 def test_the_grant_cookie_reaches_the_browser_context_and_never_the_diagnostics():
@@ -358,3 +360,12 @@ def test_the_ready_marker_replaces_the_network_wait_and_its_absence_falls_back_t
     assert seen_after_navigation["ready_marker"] == "seen"
     assert absent["ready_marker"] == "absent" and page.steps == ["marker", "networkidle"]
     assert absent["png_b64"]
+
+
+def test_at_the_shortest_preview_timeout_the_ready_marker_is_still_polled():
+    page = _Page(["seen"])
+
+    result, _ = _shoot(page, deadline_s=5, ready_marker=True)
+
+    assert result["ready_marker"] == "seen"
+    assert page.steps == ["marker"] and 2000 < page.marker_timeouts[0] <= 3500

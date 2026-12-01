@@ -15,7 +15,7 @@ MAX_TEXT = 500
 MAX_FULL_PAGE_HEIGHT = 8000
 SETTLE_MS = 500
 READY_POLL_MS = 100
-READY_RESERVE_S = 6
+CAPTURE_RESERVE_S = 1.5
 READY_MARKER_JS = "() => window.__agnesReady === true || document.querySelector('meta[name=\"agnes-ready\"]') !== null"
 _BLOCK_SERVICE_WORKERS = (
     "try { if (navigator.serviceWorker) { navigator.serviceWorker.register = async () => undefined; } } catch (e) {}"
@@ -170,11 +170,13 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
         marker = None
         if ready:
             if spec.get("ready_marker"):
-                until = min(time.monotonic() + budget_ms / 1000, deadline - READY_RESERVE_S)
+                wait_s = (15000 if spec.get("wait_ms") is None else int(spec["wait_ms"])) / 1000
+                until = min(time.monotonic() + wait_s, deadline - CAPTURE_RESERVE_S)
                 marker = "seen" if _wait_for_ready_marker(page, until) else "absent"
-            if marker != "seen":
+            idle_ms = min(3000, budget_ms, int((deadline - CAPTURE_RESERVE_S - time.monotonic()) * 1000))
+            if marker != "seen" and idle_ms > 0:
                 try:
-                    page.wait_for_load_state("networkidle", timeout=min(3000, budget_ms))
+                    page.wait_for_load_state("networkidle", timeout=idle_ms)
                 except Exception:  # noqa: BLE001
                     pass
             page.wait_for_timeout(SETTLE_MS)
