@@ -41,8 +41,6 @@ RANK = {"deny": 0, "ask": 1, "allow": 2}
 PROTECTED_CONFIG_KEYS: tuple[tuple[str, ...], ...] = (
     ("chat_admin_policy",),
     ("chat_admin_trust",),
-    ("features", "chat_admin_writes"),
-    ("features", "chat_admin_reads"),
     ("chat", "broker_admin_reads"),
     ("data_apps", "allow_same_origin"),
     ("auth", "allowed_domain"),

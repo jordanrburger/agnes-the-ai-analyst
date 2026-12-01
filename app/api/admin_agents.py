@@ -239,7 +239,10 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     """The owner's delete, performed by an admin — same cascade, own audit action."""
     # The cascade helper is the owner route's own, imported so the two deletes
     # can never drift apart in what they clean up.
-    from app.api.agents_admin import _cascade_delete_agent_resources
+    import anyio
+
+    from app.api.agents_admin import _cascade_delete_agent_resources, agent_delete_fence, end_runners
+    from src.repositories import chat_session_repo
 
     row = _load_agent_for_delete(agent_id)
     if row.get("is_default"):
@@ -270,10 +273,12 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     # of this agent authenticates whatever happens below. On a retry of a
     # half-finished delete the row is already a tombstone and this is a no-op.
     if row.get("deleted_at") is None:
-        agents_repo().soft_delete(agent_id)
+        with agent_delete_fence(agent_id):
+            agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
 
     sync_owner_declines(agent_id)
+    anyio.from_thread.run(end_runners, agent_id, chat_session_repo())
     # The cleanup steps are independent writes and each is idempotent (revoke
     # of already-revoked rows, deletes of already-deleted rows). If one fails,
     # the audit row says so and the caller gets a retryable 500 — and because

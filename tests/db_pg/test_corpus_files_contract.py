@@ -152,6 +152,20 @@ def test_get_returns_none_when_missing(repo):
     assert repo.get("cf_nonexistent") is None
 
 
+def test_get_many_returns_requested_rows_by_id(repo):
+    first, second, _ = [
+        repo.add(corpus_id=CORPUS_ID, filename=name, sha256=name, file_type=None, size_bytes=None, storage_path=None)
+        for name in ("a.txt", "b.txt", "unrequested.txt")
+    ]
+    repo.set_status(first, status="needs_review", detail={"reason": "manual review"})
+
+    assert repo.get_many([second, "cf_nonexistent", first, second]) == {
+        first: repo.get(first),
+        second: repo.get(second),
+    }
+    assert repo.get_many([]) == {}
+
+
 def test_list_for_corpus_empty_when_no_files(repo):
     assert repo.list_for_corpus("col_nonexistent") == []
 

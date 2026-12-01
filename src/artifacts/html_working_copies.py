@@ -760,6 +760,7 @@ class HtmlWorkingCopies:
                     in_version_txn=guard,
                     revision_title=artifact["title"],
                     inherit_design=True,
+                    check_row_cap=False,
                 )
             else:
                 content: dict[str, Any] = {"html": current["html"]}
@@ -779,6 +780,7 @@ class HtmlWorkingCopies:
                     in_version_txn=guard,
                     revision_title=artifact["title"],
                     inherit_design=True,
+                    check_row_cap=False,
                 )
         except Exception:
             self.editor._settle(token)

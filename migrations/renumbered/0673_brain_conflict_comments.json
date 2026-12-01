@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0669_daily_budget_topups",
+    "0671_orphan_corpus_file_grants",
+    "0672_data_app_signals",
+    "0673_data_app_signal_reports"
+  ],
+  "stamp": "0677_brain_conflict_comments"
+}

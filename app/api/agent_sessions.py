@@ -1285,7 +1285,7 @@ async def cancel_session(
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-    await manager.cancel(session_id)
+    await manager.cancel(session_id, running_only=True)
     log_safe(
         user_id=principal.user["id"],
         action="agent.session.cancel",

@@ -381,6 +381,9 @@ locals {
   # first-boot-seed handoff as studio_enabled above — module-wide, one value
   # for every VM, mirroring its historical `var.data_source` env behavior.
   instance_data_source_map = var.data_source != "" ? { type = var.data_source } : {}
+  instance_features_seed = {
+    better_search = true
+  }
   # Assemble the top-level YAML map, dropping empty sub-blocks: `instance:` gets
   # the scalar branding keys plus custom_scripts (verbatim); `theme:` gets the
   # set colours; `studio:` gets the toggle above; `data_source:` gets the
@@ -424,7 +427,8 @@ locals {
       } : {},
       length(local.instance_theme_colors[inst.name]) > 0 ? { theme = local.instance_theme_colors[inst.name] } : {},
       length(local.instance_studio_map) > 0 ? { studio = local.instance_studio_map } : {},
-      length(local.instance_data_source_map) > 0 ? { data_source = local.instance_data_source_map } : {}
+      length(local.instance_data_source_map) > 0 ? { data_source = local.instance_data_source_map } : {},
+      { features = local.instance_features_seed }
     )
   }
   instance_branding_b64 = {

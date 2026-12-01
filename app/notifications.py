@@ -58,6 +58,7 @@ _REASONS: dict[str, str] = {
     "personal_agent_message": "Your artifact agent wrote this",
     "personal_agent_budget": "Your artifact agent ran out of budget",
     "report_action_outcome": "You ran this report action",
+    "artifact_row_cap": "You own this artifact",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_access_end": "You own this artifact",
     "artifact_data_approval": "An admin allowed you the numbers of an artifact",
@@ -136,6 +137,7 @@ _REASONS: dict[str, str] = {
     "chat_approval": "Your conversation is waiting for your approval",
     "chat_question": "Your conversation is waiting for your answer",
     "data_app_signal": "An app you follow reports something that needs a person",
+    "agent_flag": "An agent flagged this for you or a group you are in",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -183,6 +185,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "chat_approval",
         "chat_question",
         "data_app_signal",
+        "agent_flag",
     }
 )
 UPKEEP_KINDS: frozenset[str] = frozenset(

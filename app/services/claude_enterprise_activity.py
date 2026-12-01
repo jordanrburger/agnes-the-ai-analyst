@@ -14,7 +14,8 @@ from src.access_policy import PolicyError, assert_unique_output_columns, catalog
 from src.access_policy_schema import reader_masked_columns
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
-from src.repositories import sync_state_repo, table_registry_repo
+from src.repositories import sync_state_repo, table_registry_repo, users_repo
+from src.session_telemetry import cowork
 from src.sql_ident import quote_ident
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 SOURCE_TYPE = "claude_enterprise"
 USAGE_SOURCE_TABLE, ENGAGEMENT_SOURCE_TABLE = SOURCE_TABLES
 OTEL_PRODUCT = "claude_code"
+COWORK_PRODUCT = "cowork"
 SEAT_USERS = "actor_type = 'user_actor'"
 ENGAGEMENT_METRICS = (
     "chat_messages",
@@ -45,6 +47,15 @@ ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *(metric for metric in ENGAGEMENT_METRICS 
 NUMERIC_TYPE = re.compile(r"U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|FLOAT|DOUBLE|DECIMAL")
 
 
+LEADERS_TOP_N = 10
+LEADERS_MAX_ROWS = 50
+MAX_EMAILS_PER_SEAT = 2
+LEADERBOARD_COLUMNS = frozenset({"date", "email", "actor_type", "product", "total_tokens", "requests"})
+SEAT_TOKEN_COLUMNS = frozenset({"date", "email", "actor_type", "product", "total_tokens"})
+NO_AGNES_ACCOUNT = "Seat user without an Agnes account"
+OUTSIDE_CLAUDE_CODE = f"product IS DISTINCT FROM '{OTEL_PRODUCT}'"
+
+
 def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.DuckDBPyConnection) -> dict:
     rows = table_registry_repo().list_by_source(SOURCE_TYPE)
     usage_row = _granted(rows, USAGE_SOURCE_TABLE, user, conn)
@@ -64,6 +75,35 @@ def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.D
     finally:
         analytics.close()
     return found
+
+
+def read_seat_tokens_by_email(user: dict, period_days: int, conn: duckdb.DuckDBPyConnection) -> dict[str, dict] | None:
+    usage_row = _granted(table_registry_repo().list_by_source(SOURCE_TYPE), USAGE_SOURCE_TABLE, user, conn)
+    if usage_row is None:
+        return None
+    params = {"since": period_start(period_days).date(), "me": str(user.get("email") or "").lower()}
+    analytics = get_analytics_db_readonly()
+    try:
+        governed = _governed_source(analytics, usage_row, user, tuple(sorted(SEAT_TOKEN_COLUMNS)))
+        if governed is None:
+            return None
+        source, bound, masked, numbers = governed
+        if masked & SEAT_TOKEN_COLUMNS or "total_tokens" not in numbers:
+            return None
+        telemetry_products = (OTEL_PRODUCT, COWORK_PRODUCT) if cowork.enabled() else (OTEL_PRODUCT,)
+        outside = f"coalesce(product, '') NOT IN ({', '.join(repr(product) for product in telemetry_products)})"
+        measured = analytics.execute(
+            f"SELECT lower(email), coalesce(sum(total_tokens) FILTER (WHERE {outside}), 0), "
+            f'count(DISTINCT "date") FILTER (WHERE {outside}), '
+            "sum(total_tokens) IS NOT NULL "
+            f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
+            {**bound, "since": params["since"]},
+        ).fetchall()
+    finally:
+        analytics.close()
+    if not measured or all(email == params["me"] for email, *_ in measured) or not any(row[3] for row in measured):
+        return None
+    return {email: {"tokens": int(tokens), "days": int(days)} for email, tokens, days, _ in measured}
 
 
 def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict | None:
@@ -125,7 +165,7 @@ def _scope(
         'min("date")',
         'max("date")',
         'count(DISTINCT user_id) FILTER (WHERE "date" >= $since)',
-        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND email IS DISTINCT FROM $me)',
+        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND lower(email) IS DISTINCT FROM $me)',
         *(f'sum({quote_ident(column)}) FILTER (WHERE "date" >= $since)' for column in sums),
     )
     first_day, last_day, people, others, *totals = analytics.execute(
@@ -145,7 +185,7 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
     governed = _governed_source(analytics, row, user, USAGE_COLUMNS)
     if governed is None:
         return None
-    source, bound, _, numbers = governed
+    source, bound, masked, numbers = governed
     tokens_sum, requests_sum = (
         f"sum({quote_ident(column)})" if column in numbers else "NULL" for column in ("total_tokens", "requests")
     )
@@ -163,7 +203,140 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
             {"product": product, "tokens": tokens, "requests": requests, "counted_by_otel": product == OTEL_PRODUCT}
             for product, tokens, requests in products
         ],
+        "leaderboard": _leaderboard(analytics, source, bound, params, masked, numbers),
     }
+
+
+def _leaderboard(
+    analytics: duckdb.DuckDBPyConnection,
+    source: str,
+    bound: dict,
+    params: dict,
+    masked: frozenset[str],
+    numbers: frozenset[str],
+) -> dict | None:
+    from app.services.activity_summary import (
+        leaderboard_teams,
+        pooled_small_teams,
+        ranked,
+        team_display,
+        team_names_by_user,
+    )
+    from app.switches import switch_value
+
+    if not switch_value("activity_leaderboard"):
+        return None
+    if masked & LEADERBOARD_COLUMNS or not {"total_tokens", "requests"} <= numbers:
+        return None
+    window = {**bound, "since": params["since"]}
+    seat = (
+        "lower(email)"
+        if _seat_ids_unreliable(analytics, source, window, masked)
+        else "coalesce(CAST(user_id AS VARCHAR), lower(email))"
+    )
+    measured = analytics.execute(
+        f'SELECT {seat}, arg_max(lower(email), "date"), bool_or(lower(email) = $me), '
+        f"coalesce(sum(total_tokens) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
+        f"coalesce(sum(requests) FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), 0), "
+        f"coalesce(sum(total_tokens) FILTER (WHERE NOT ({OUTSIDE_CLAUDE_CODE})), 0), "
+        f'count(DISTINCT "date") FILTER (WHERE {OUTSIDE_CLAUDE_CODE}), sum(total_tokens), sum(requests), '
+        "count(product) "
+        f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
+        {**window, "me": params["me"]},
+    ).fetchall()
+    if measured and (
+        all(row[7] is None for row in measured)
+        or all(row[8] is None for row in measured)
+        or not any(row[9] for row in measured)
+    ):
+        return None
+    if measured and all(row[2] for row in measured):
+        return None
+    try:
+        all_users = users_repo().list_all()
+        teams, no_team = leaderboard_teams(all_users)
+    except Exception:
+        logger.warning("could not read the teams for the claude enterprise leaderboard", exc_info=True)
+        return None
+    user_by_email = {str(u.get("email") or "").lower(): u for u in all_users if u.get("email")}
+    teams_for_user = team_names_by_user(teams)
+    rows = [
+        {
+            "email": email,
+            "is_me": bool(mine),
+            "user": user_by_email.get(email),
+            "tokens": int(tokens),
+            "requests": int(requests),
+            "claude_code_tokens": int(claude_code or 0),
+            "active_days": int(days),
+        }
+        for _, email, mine, tokens, requests, claude_code, days, *_ in measured
+        if tokens or requests
+    ]
+    if not rows:
+        return None
+    ordered = ranked(rows, key=lambda row: (row["tokens"], row["requests"], row["active_days"]))
+    top = [row for row in ordered if row["rank"] <= LEADERS_TOP_N][:LEADERS_MAX_ROWS]
+    shown = {id(row) for row in top}
+    mine_row = next((row for row in ordered if row["is_me"] and id(row) not in shown), None)
+
+    def payload(row: dict) -> dict:
+        person = row["user"]
+        names = teams_for_user.get(person["id"], []) if person else []
+        return {
+            "rank": row["rank"],
+            "display_name": _person_name(person, row["email"]),
+            "team_label": ", ".join(team_display(name)[0] for name in names) or no_team,
+            "tokens": row["tokens"],
+            "requests": row["requests"],
+            "claude_code_tokens": row["claude_code_tokens"],
+            "active_days": row["active_days"],
+            "is_me": row["is_me"],
+        }
+
+    by_user_id = {row["user"]["id"]: row for row in rows if row["user"]}
+    seat_teams = []
+    for name, member_ids in pooled_small_teams(teams):
+        members = [by_user_id[uid] for uid in member_ids if uid in by_user_id]
+        if not members:
+            continue
+        display_name, initials = team_display(name)
+        seat_teams.append(
+            {
+                "name": name,
+                "display_name": display_name,
+                "initials": initials,
+                "seat_users": len(members),
+                "tokens": sum(row["tokens"] for row in members),
+                "requests": sum(row["requests"] for row in members),
+            }
+        )
+    seat_teams.sort(key=lambda team: (-team["tokens"], team["display_name"]))
+    return {
+        "rows": [payload(row) for row in top] + ([payload(mine_row)] if mine_row else []),
+        "top_count": len(top),
+        "teams": seat_teams,
+    }
+
+
+def _seat_ids_unreliable(
+    analytics: duckdb.DuckDBPyConnection, source: str, window: dict, masked: frozenset[str]
+) -> bool:
+    if "user_id" in masked:
+        return True
+    emails_per_seat = analytics.execute(
+        "SELECT max(emails) FROM (SELECT count(DISTINCT lower(email)) AS emails "
+        f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY user_id)',
+        window,
+    ).fetchone()[0]
+    return (emails_per_seat or 0) > MAX_EMAILS_PER_SEAT
+
+
+def _person_name(person: dict | None, email: str) -> str:
+    if person is None:
+        return NO_AGNES_ACCOUNT
+    name = str(person.get("name") or "").strip()
+    return name or email.split("@")[0]
 
 
 def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: dict) -> dict | None:

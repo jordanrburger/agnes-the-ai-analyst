@@ -141,6 +141,47 @@ def test_upsert_replaces_existing_row(repo):
     assert row["description"] == "updated"
 
 
+def test_create_refuses_an_existing_tool_id_and_leaves_the_row(repo):
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    assert (
+        repo.create(
+            tool_id="t1",
+            source_id="src1",
+            original_name="read_file",
+            exposed_name="first_name",
+            mode=PASSTHROUGH,
+            description="first",
+        )
+        is True
+    )
+    before = repo.get("t1")
+    assert (
+        repo.create(
+            tool_id="t1",
+            source_id="src1",
+            original_name="write_file",
+            exposed_name="second_name",
+            mode=PASSTHROUGH,
+            description="second",
+            enabled=False,
+        )
+        is False
+    )
+    assert repo.get("t1") == before
+    assert before["exposed_name"] == "first_name"
+
+
+def test_create_validates_mode_like_upsert(repo):
+    from src.repositories.tool_registry import MATERIALIZE
+
+    with pytest.raises(ValueError):
+        repo.create(tool_id="t1", source_id="src1", original_name="a", exposed_name="b", mode="bogus")
+    with pytest.raises(ValueError):
+        repo.create(tool_id="t1", source_id="src1", original_name="a", exposed_name="b", mode=MATERIALIZE)
+    assert repo.get("t1") is None
+
+
 def test_get_returns_none_for_missing_id(repo):
     assert repo.get("not-here") is None
 

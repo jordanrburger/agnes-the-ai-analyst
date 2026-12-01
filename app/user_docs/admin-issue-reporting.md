@@ -48,7 +48,9 @@ or an email address.
   and when its reporter replies.
 - [Issue reports](/admin/issues), for admins: every report, its conversation,
   its status and who holds it, searched by title, message, reporter or
-  number (`#42`).
+  number (`#42`). After a reporter or commenter’s account is deleted, their
+  reports and comments show **Deleted user**. The recorded addresses are
+  kept in the report history.
 - [Issue triage](/admin/issues/triage), for admins: each team's open reports
   and oldest wait, the reports waiting for triage, and how often triage was
   unsure or failed. Its **Responder history** lists every move between teams
@@ -174,6 +176,11 @@ Admins work any report with `agnes admin issue list`, `show`, `reply`,
 `resolve`, `await-reporter` and `unlink`. `agnes admin issue triage-health`
 and `triage-history` show what [Issue triage](/admin/issues/triage) shows. A team's commands are under
 `agnes issue --help`.
+
+The text output shows **Deleted user** for a removed reporter or commenter.
+Use `agnes admin issue list --json` for recorded reporter addresses and other
+values shortened with an ellipsis in the table. JSON also includes an
+account's deletion status when available.
 
 Chat and MCP clients have the same actions as tools, such as
 `issue_queue_list`, `issue_reply`, `issue_reassign` and

@@ -1,5 +1,4 @@
 import { Badge, Button, Select } from '@keboola/design'
-import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -32,7 +31,12 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
-import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
+import {
+  enterpriseBoardSections,
+  enterpriseSections,
+  type EnterpriseState,
+} from './claudeEnterprise'
+import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
   meActivityApi,
@@ -493,20 +497,30 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
   {
     id: 'person',
     header: 'Person',
+    col: { width: '36%' },
     cell: (row) => (
-      <div className="tw:flex tw:items-center tw:gap-3">
-        <PersonAvatar aria-hidden user={{ name: row.display_name, email: undefined }} size={32} />
-        <div>
-          <div className="tw:flex tw:items-center tw:gap-2">
-            <strong>{row.display_name}</strong>
-            {row.is_me ? <Badge color="blue-inverse">You</Badge> : null}
+      <LeaderboardPerson
+        name={row.display_name}
+        team={row.team_label}
+        isMe={row.is_me}
+        enterprise={row.enterprise}
+      />
+    ),
+  },
+  {
+    id: 'tokens',
+    header: 'Tokens',
+    cell: (row) => (
+      <div>
+        <strong>{formatNumber(row.tokens)}</strong>
+        {row.seat_tokens ? (
+          <div className="tw:text-sm tw:text-muted-foreground">
+            {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise (seat)`}
           </div>
-          <div className="tw:text-sm tw:text-muted-foreground">{row.team_label}</div>
-        </div>
+        ) : null}
       </div>
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
   { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
   { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
 ]
@@ -571,6 +585,7 @@ function leaderboardSections(
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
+  const withSeat = board.with_seat
   const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
@@ -596,7 +611,7 @@ function leaderboardSections(
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise (seat) usage outside Claude Code' : ''}.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',
@@ -1256,6 +1271,7 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
     ...sections,
     ...enterpriseSections(ctx.enterprise),
     ...board,
+    ...enterpriseBoardSections(ctx.enterprise),
     ...skills,
     {
       id: 'record',

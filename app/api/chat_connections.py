@@ -170,12 +170,13 @@ def chat_connection_card(
     if not source_id.strip() and not service.strip():
         raise _err("source_or_service_required", 422)
     context = _caller_context(request, session, user)
-    offer = offers.find_offer(offers.connection_offers(context), source_id.strip(), service)
+    wanted = source_id.strip()
+    offer = offers.find_offer(offers.connection_offers(context, wanted or None), wanted, service)
     return offers.card(context, offer, service or source_id)
 
 
 def _reachable_offer(context: offers.ChatContext, source_id: str) -> dict[str, Any]:
-    offer = offers.find_offer(offers.connection_offers(context), source_id, "")
+    offer = offers.find_offer(offers.connection_offers(context, source_id), source_id, "")
     if offer is None:
         raise _err("mcp_source_not_found", 404)
     return offer
@@ -259,7 +260,12 @@ def create_connection_access_request(
     source = mcp_sources_repo().get(body.source_id)
     if source is None or not source.get("enabled", True):
         raise _err("mcp_source_not_found", 404)
-    if offers.find_offer(offers.connection_offers(_offer_context(person, session_id)), body.source_id, "") is None:
+    if (
+        offers.find_offer(
+            offers.connection_offers(_offer_context(person, session_id), body.source_id), body.source_id, ""
+        )
+        is None
+    ):
         raise _err("mcp_source_not_found", 404)
     if offers.grants_access(body.source_id, person):
         raise _err("already_granted", 409)

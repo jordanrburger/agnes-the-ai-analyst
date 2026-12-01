@@ -233,17 +233,19 @@ def test_waiters_over_the_cap_get_the_pending_answer_at_once(admin_change_world)
     assert time.monotonic() - started < 10
 
 
-def test_every_admin_change_route_answers_404_while_admin_writes_are_off(admin_change_world):
+def test_the_next_message_says_what_happened_to_cards_the_agent_waited_on(admin_change_world):
+    from app.chat.admin_change_outcomes import outcomes_turn
+    from tests.db_pg._chat_admin_change_world import ADMIN_ID
+
     w = admin_change_world
-    change_id, _ = held_request(w, **_ask_knowledge(w))
-    w.overrides["chat_admin_writes"] = False
-    for path in (
-        f"/api/chat/admin-changes/{change_id}",
-        f"/api/chat/sessions/{w.session_id}/admin-changes",
-        "/api/me/admin-changes",
-        f"/api/chat/sessions/{w.session_id}/outside-content",
-    ):
-        answer = w.client.get(path, headers=w.browser_headers())
-        assert answer.status_code == 404 and answer.json()["detail"]["code"] == "chat_admin_writes_disabled", path
-    assert _clear(w).status_code == 404
-    assert chat_admin_changes_repo().get(change_id)["state"] == "pending"
+    ran, ran_digest = held_request(w, **_ask_knowledge(w, "ran"))
+    declined, declined_digest = held_request(w, **_ask_knowledge(w, "declined"))
+    waiting, _ = held_request(w, **_ask_knowledge(w, "waiting"))
+    assert decide_as(w, ran, "run", ran_digest).status_code == 202
+    assert w.client.get(f"/api/chat/admin-changes/{ran}?wait=5", headers=w.chat_headers()).status_code == 201
+    assert decide_as(w, declined, "decline", declined_digest).status_code == 200
+
+    told, note = outcomes_turn(w.session_id, ADMIN_ID, {})
+    assert told == {ran: "executed", declined: "declined"} and waiting not in note
+    assert "the change was made (HTTP 201)" in note and "nothing changed" in note
+    assert outcomes_turn(w.session_id, ADMIN_ID, told) == ({}, "")

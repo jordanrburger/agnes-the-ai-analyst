@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 CORE_MODULES=(
     app/agent_templates
     app/agnes_features
+    app/auth/pat_resolver.py
     app/computer
     app/observability
     connectors/keboola/storage_api.py

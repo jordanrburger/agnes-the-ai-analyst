@@ -409,6 +409,19 @@ def test_counts_by_kind_groups_queued_and_running_per_kind(repo):
     assert counts["sharepoint-facts-extraction"]["running"] == 0
 
 
+def test_oldest_due_queued_by_kind_reports_only_kinds_with_a_queued_job(repo):
+    repo.enqueue("corpus-extraction", {})
+    repo.enqueue("corpus-extraction", {})
+    repo.claim_next(kinds=["corpus-extraction"], worker_id="w1")
+    claimed_only = repo.enqueue("sharepoint-facts-extraction", {})
+    repo.claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+    repo.enqueue("other-kind", {})
+
+    due = repo.oldest_due_queued_by_kind(["corpus-extraction", "sharepoint-facts-extraction", "nothing-here"])
+    assert set(due) == {"corpus-extraction"}
+    assert repo.get(claimed_only["id"])["status"] == "running"
+
+
 def test_counts_by_kind_zero_fills_a_kind_with_no_rows(repo):
     counts = repo.counts_by_kind(["nothing-queued-here"])
     assert counts == {"nothing-queued-here": {"queued": 0, "running": 0}}

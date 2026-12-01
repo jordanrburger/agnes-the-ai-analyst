@@ -323,6 +323,8 @@ public struct RemoteCommentThread: Identifiable, Equatable, Sendable {
   public let pageID: String?
   public let version: Int?
   public let quote: String?
+  public let prefix: String
+  public let suffix: String
   public let body: String
   public let authorName: String?
   public let createdAt: String?
@@ -333,6 +335,7 @@ public struct RemoteCommentThread: Identifiable, Equatable, Sendable {
   public let replies: [RemoteCommentReply]
 
   public var isPassage: Bool { quote != nil }
+  public var anchor: PassageAnchor? { quote.map { PassageAnchor(exact: $0, prefix: prefix, suffix: suffix) } }
 
   public static func decode(_ value: JSONValue) -> RemoteCommentThread? {
     guard let id = remoteText(value["id"]) else { return nil }
@@ -342,6 +345,8 @@ public struct RemoteCommentThread: Identifiable, Equatable, Sendable {
       pageID: remoteText(value["page_id"]),
       version: value["version_number"]?.intValue,
       quote: passage ? value["selector"]?["exact"]?.stringValue ?? "" : nil,
+      prefix: value["selector"]?["prefix"]?.stringValue ?? "",
+      suffix: value["selector"]?["suffix"]?.stringValue ?? "",
       body: value["body"]?.stringValue ?? "",
       authorName: remoteText(value["author_name"]),
       createdAt: remoteText(value["created_at"]),

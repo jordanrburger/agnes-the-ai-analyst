@@ -2,6 +2,7 @@ import { Button, FormGroup, Label } from '@keboola/design'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { Note } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import { OwnerPicker, type OwnerChoice } from '../owner-picker/OwnerPicker'
 import type { metricsApi } from './api'
 import type { ApprovalBlock } from './types'
@@ -42,7 +43,13 @@ export function OwnerAdmin({ api, client, metricId, approval, onChanged, toast }
       <h3>Owner</h3>
       <FormGroup>
         <Label htmlFor="ma-owner">
-          {current ? `Owner: ${current.email ?? current.user_id}` : 'Owner (none assigned)'}
+          {current ? (
+            <span title={current.email ? undefined : current.user_id}>
+              Owner: {personLabel({ id: current.user_id, email: current.email })}
+            </span>
+          ) : (
+            'Owner (none assigned)'
+          )}
         </Label>
         <OwnerPicker api={api} id="ma-owner" value={owner} disabled={busy} onChange={setOwner} />
       </FormGroup>

@@ -787,7 +787,7 @@ def test_pump_skips_the_identity_lookups_for_non_artifact_tools(tmp_path, monkey
         except asyncio.CancelledError:
             pass
         card = live.pending_approvals["appr-b"]
-        assert "arguments" not in card and "preview" not in card and card["reason"] == "hook asked"
+        assert "arguments" not in card and card["preview"]["tool"] == "Bash" and card["reason"] == "hook asked"
         assert calls == [], "no identity lookup for a Bash approval"
 
     asyncio.run(_run())
@@ -1916,16 +1916,11 @@ def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeyp
     assert any("writing" in r or "content_system" in r for r in wrong["refusals"])
 
 
-def _plain_card(tmp_path, monkeypatch, *, enabled: bool, frame: dict) -> dict:
-    from app import switches
+def _plain_card(tmp_path, frame: dict) -> dict:
     from app.chat.manager import Surface
     from tests.chat_fakes import FakeWS
     from tests.test_chat_manager import _attach_fake_live_with_fake_handle
 
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: enabled if name == "plain_approval_cards" else real(name)
-    )
     tmp_path.mkdir(parents=True, exist_ok=True)
     mgr = _manager(tmp_path)
     result: dict = {}
@@ -1960,8 +1955,6 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
     long_text = "Q3 numbers are in.\n" + "x" * 400
     card = _plain_card(
         tmp_path,
-        monkeypatch,
-        enabled=True,
         frame={
             "tool": "mcp__agnes__slack.send_message",
             "command": json.dumps({"channel": "#sales", "text": long_text}),
@@ -1976,8 +1969,6 @@ def test_every_tool_gets_a_plain_sentence_with_the_raw_call_kept(tmp_path, monke
 
     bash = _plain_card(
         tmp_path / "bash",
-        monkeypatch,
-        enabled=True,
         frame={
             "tool": "Bash",
             "command": "echo done\nrm -rf /data/scratch",
@@ -2051,6 +2042,51 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
     assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
 
 
+def test_every_first_party_tool_has_a_plain_wording_whose_placeholders_are_its_arguments():
+    import re
+
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import RETIRED_TOOL_ALIASES
+    from app.chat.approval_actions import ACTIONS
+    from app.chat.approval_phrases import PHRASES, VARIANTS
+    from app.chat.approval_plain import AGNES_WORDINGS
+
+    tools = {t.name: set(t.input_schema.get("properties", {})) for t in asyncio.run(mcp_http.mcp.list_tools())}
+    worded = set(ACTIONS) | set(ap._KINDS) | set(AGNES_WORDINGS) | set(PHRASES) | set(RETIRED_TOOL_ALIASES)
+    assert not sorted(set(tools) - worded), "give each new tool a sentence in app/chat/approval_phrases.py"
+    assert not sorted(set(PHRASES) - set(tools)), "a phrase names a tool that no longer exists"
+    variants = [(name, text) for name, options in VARIANTS.items() for _, text, _ in options]
+    assert all(flag in tools[name] for name, options in VARIANTS.items() for flags, _, _ in options for flag in flags)
+    for name, template in [*PHRASES.items(), *variants]:
+        keys = set(re.findall(r"\{(\w+)", template))
+        assert keys <= tools[name], f"{name}: {sorted(keys - tools[name])} are not its arguments"
+        assert not re.search(r"[_`]|\b(slug|uuid|id|mcp|api)\b", re.sub(r"\{[^}]*\}", "", template), re.I), name
+
+
+def test_the_sentence_names_the_agent_and_never_shows_an_opaque_id(seeded_app):
+    from app.chat.approval_plain import build_plain_preview
+    from src.repositories import agents_repo
+
+    def said(arguments, **kwargs):
+        preview = build_plain_preview("mcp__agnes-foundation__agent_conversation_get", arguments, **kwargs)
+        return "".join(part["text"] for part in preview["sentence"]) + " ".join(preview["notes"])
+
+    uuid = "1786ec84-1e38-5018-bec0-903106cf9e8f"
+    assert said({"agent": uuid}) == "Read your conversation with an agent."
+    agents_repo().create(id=uuid, owner_user_id="admin1", name="Testovací agent", slug="testovaci")
+    assert said({"agent": uuid}, user_email="admin@test.com") == "Read your conversation with “Testovací agent”."
+    assert said({"agent": uuid}, user_email="analyst@test.com") == "Read your conversation with an agent."
+
+    def destructive(arguments):
+        return build_plain_preview("mcp__agnes-foundation__admin_data_apps_gc", arguments)["destructive"]
+
+    assert destructive({"delete": True}) and not destructive({}), "the flag follows the call's mode"
+    trashed = build_plain_preview("mcp__agnes-foundation__data_app_trash", {"slug": "sales"})
+    assert trashed["destructive"], "the operation decides, not the first word of its sentence"
+    unset = build_plain_preview("mcp__agnes-foundation__data_app_secret_unset", {"slug": "sales", "name": "TOKEN"})
+    assert unset["destructive"]
+
+
 def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_app):
     from app.chat.approval_plain import build_plain_preview
     from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -2068,8 +2104,3 @@ def test_a_flat_host_name_is_worded_for_the_source_whose_tool_is_served(seeded_a
     preview = build_plain_preview("mcp__agnes-foundation__send_message", {"chat_id": "42", "text": "hi"})
     sentence = "".join(part["text"] for part in preview["sentence"])
     assert sentence.startswith("Send a Telegram message to 42")
-
-
-def test_plain_sentences_stay_off_while_the_switch_is_off(tmp_path, monkeypatch):
-    card = _plain_card(tmp_path, monkeypatch, enabled=False, frame={"tool": "Bash", "command": "ls"})
-    assert "preview" not in card

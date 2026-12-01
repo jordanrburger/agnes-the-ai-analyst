@@ -50,10 +50,15 @@ describe('money', () => {
 })
 
 describe('identity', () => {
-  it('PersonName shows a deleted user with the id', () => {
+  it('PersonName shows a deleted user and keeps the id available to copy', async () => {
+    const user = userEvent.setup()
+    const writeText = stubClipboard()
     render(<PersonName person={{ id: 'u_42', name: null, email: null, deleted: true }} />)
-    expect(screen.getByText('Deleted user · u_42')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy ID' })).toBeInTheDocument()
+    expect(screen.getByText('Deleted user')).toBeVisible()
+    expect(screen.queryByText(/u_42/)).not.toBeInTheDocument()
+    expect(screen.getByTitle('u_42')).toContainElement(screen.getByText('Deleted user'))
+    await user.click(screen.getByRole('button', { name: 'Copy ID' }))
+    expect(writeText).toHaveBeenCalledWith('u_42')
   })
 
   it('PersonName shows the current name and the same id', async () => {

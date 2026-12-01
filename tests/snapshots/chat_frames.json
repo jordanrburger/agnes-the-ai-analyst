@@ -5,6 +5,18 @@
         "additionalProperties": false,
         "description": "What the engine is doing before any answer text exists.",
         "properties": {
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Emoji"
+          },
           "id": {
             "anyOf": [
               {
@@ -22,7 +34,8 @@
               "starting",
               "thinking",
               "compacting",
-              "tool_input"
+              "tool_input",
+              "reaction"
             ],
             "title": "Kind",
             "type": "string"
