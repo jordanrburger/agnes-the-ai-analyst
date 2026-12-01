@@ -207,9 +207,9 @@ def test_a_running_preparation_stops_before_a_call_past_the_allowance(monkeypatc
     )
     monkeypatch.setattr(authority, "holds", lambda: True)
     spent["calls"] = 99
-    assert authority.proceed() is True
+    assert authority.admits_call() is True
     spent["calls"] = 100
-    assert authority.proceed() is False
+    assert authority.admits_call() is False
     assert authority.over_capacity is True
 
 
@@ -316,3 +316,34 @@ def test_a_report_the_person_can_no_longer_open_shows_no_title(monkeypatch):
     assert me_prepared_numbers._shown_title(row, {"id": "u"}) == me_prepared_numbers.NO_LONGER_OPEN
     monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: "read")
     assert me_prepared_numbers._shown_title(row, {"id": "u"}) == "Board plan Q4"
+
+
+def test_a_certified_run_at_exactly_the_cap_keeps_computing_but_makes_no_further_call(monkeypatch):
+    from src.artifacts.mcp_fetch import AdmissionRefused, call_gate, while_proceeding
+
+    spent = {"calls": 2}
+    authority = prepared_numbers.PreparationAuthority(
+        "art_1", "reader", 7, "digest", allowance=2, spent=lambda: spent["calls"]
+    )
+    monkeypatch.setattr(authority, "holds", lambda: True)
+
+    assert authority.proceed() is True
+    assert authority.confirm() is True
+    assert authority.over_capacity is False
+
+    admitted: list[dict] = []
+    admit = while_proceeding(admitted.append, call_gate(authority))
+    with pytest.raises(AdmissionRefused):
+        admit({"name": "third_page"})
+    assert admitted == []
+    assert authority.over_capacity is True
+
+
+def test_an_ordinary_viewer_run_gates_calls_on_its_own_proceed():
+    from types import SimpleNamespace
+
+    from src.artifacts.mcp_fetch import call_gate
+
+    watch = SimpleNamespace(proceed=lambda: True)
+    assert call_gate(watch) is watch.proceed
+    assert call_gate(None) is None

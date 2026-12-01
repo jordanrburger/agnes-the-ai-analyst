@@ -702,8 +702,11 @@ class PreparationAuthority:
             return False
         return True
 
-    def proceed(self) -> bool:
+    def admits_call(self) -> bool:
         return self.within_allowance() and self.holds()
+
+    def proceed(self) -> bool:
+        return self.holds()
 
     def stopped(self) -> bool:
         return not self.holds()
