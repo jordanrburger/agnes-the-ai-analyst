@@ -120,23 +120,24 @@ def _run_requested_checks(job_id):
 
 def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance, monkeypatch):
     from src.corporate_memory.explicit_capture import suggest_memory_note
-    from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_notes_repo
-
-    import src.repositories as repos
-    from types import SimpleNamespace
+    from app.chat.types import Surface
+    from src.repositories import (
+        chat_message_repo,
+        chat_session_repo,
+        improvement_proposals_repo,
+        memory_checks_repo,
+        memory_notes_repo,
+    )
 
     engine, queued = instance
     said = "Remember for the whole company: our fiscal year starts in July."
-    turns = {
-        ("s1", "t1"): [SimpleNamespace(role="user", content=said), SimpleNamespace(role="assistant", content="ok")]
-    }
+    chat = chat_session_repo().create_session(user_email="u1@example.com", surface=Surface.WEB)
+    chat_message_repo().append_message(session_id=chat.id, role="user", content=said, turn_id="t1")
     note = _remember("Our fiscal year starts in July.")
     assert _signals(engine) == 0
-    monkeypatch.setattr(
-        repos, "chat_session_repo", lambda: SimpleNamespace(list_messages_for_turn=lambda s, t: turns.get((s, t), []))
-    )
     stored = memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1"))
-    suggest_memory_note(note={**stored, "source_turn_id": "t1"}, user_id="u1", content=None, cfg=ChatConfig())
+    turn = {"source_session_id": chat.id, "source_turn_id": "t1"}
+    suggest_memory_note(note={**stored, **turn}, user_id="u1", content=None, cfg=ChatConfig())
     assert queued == [1]
     result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
     [proposal_id] = result["proposal_ids"]

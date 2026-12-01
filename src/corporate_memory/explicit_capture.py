@@ -85,9 +85,9 @@ def persons_words(note: Mapping[str, Any]) -> str:
         return ""
     try:
         from app.chat.artifact_selection import question_of
-        from src.repositories import chat_session_repo
+        from src.repositories import chat_message_repo
 
-        messages = chat_session_repo().list_messages_for_turn(str(session_id), str(turn_id))
+        messages = chat_message_repo().list_messages_for_turn(str(session_id), str(turn_id))
         asked = next((m for m in messages if m.role == "user" and m.content), None)
         return question_of(asked.content).strip()[:QUOTE_MAX_CHARS] if asked is not None else ""
     except Exception:
