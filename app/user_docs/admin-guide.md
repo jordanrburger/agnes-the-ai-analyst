@@ -748,7 +748,8 @@ save configuration changes.
 
 For API patches, unknown settings and unknown keys inside declared
 objects are refused with HTTP 422. You can still remove a previously
-saved unknown key by sending `null`.
+saved unknown key by sending `null`. When a numeric setting is outside
+its allowed range, the save error names the setting and the values it accepts.
 
 If the overview lists stored settings that need attention, choose
 **Review stored settings**. In **Server & operations**, choose **Remove**

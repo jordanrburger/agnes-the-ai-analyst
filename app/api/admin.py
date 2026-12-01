@@ -2432,6 +2432,7 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
 
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
+_MIN_POSITIVE_FLOAT = math.nextafter(0.0, math.inf)
 
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
@@ -2576,6 +2577,91 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
 
     for key, (_default, lo, hi) in TOKEN_SETTING_BOUNDS.items():
         rules[(SETTINGS_SECTION, key)] = (int, lo, hi)
+
+    for key in ("min_lexical", "min_cosine"):
+        rules[("knowledge", "retrieval", key)] = (float, 0.0, 1.0)
+    rules[("knowledge", "retrieval", "max_candidate_chunks")] = (int, 1, None)
+    rules[("knowledge", "packaging", "max_chunks")] = (int, 0, None)
+
+    for key in (
+        "max_concurrent_calls",
+        "agent_max_concurrent_calls",
+        "max_call_minutes",
+        "agent_monthly_minutes",
+        "user_daily_minutes",
+        "connect_timeout_s",
+        "drain_timeout_s",
+        "context_turns",
+        "context_max_chars",
+    ):
+        rules[("voice", key)] = (int, 0, None)
+    rules[("voice", "outbound", "max_calls_per_day")] = (int, 0, None)
+    rules[("voice", "outbound", "telephony_usd_per_minute")] = (float, 0.0, None)
+
+    for key in (
+        "unresolved_alert_minutes",
+        "reconciliation_stale_minutes",
+        "reconciliation_urgent_minutes",
+        "attention_window_days",
+        "access_call_timeout_seconds",
+        "access_provision_timeout_seconds",
+        "access_max_result_bytes",
+        "access_max_receive_bytes",
+        "access_rate_limit_per_minute",
+        "access_expiry_notice_hours",
+        "access_balance_poll_minutes",
+        "access_recovery_retention_days",
+        "access_usage_unknown_after_seconds",
+        "access_operation_lease_seconds",
+        "export_max_concurrent",
+        "export_timeout_seconds",
+    ):
+        rules[("wallet", key)] = (int, 1, None)
+    rules[("wallet", "manifest_refetch_seconds")] = (int, 0, None)
+
+    for connector in ("bigquery", "databricks", "snowflake"):
+        rules[("data_source", connector, "max_bytes_per_materialize")] = (int, 0, None)
+    for key in ("bq_max_scan_bytes", "query_timeout_ms", "session_pool_size"):
+        rules[("data_source", "bigquery", key)] = (int, 0, None)
+    rules[("data_source", "bigquery", "materialize_fetch_timeout_seconds")] = (float, 0.0, None)
+    for key in ("remote_max_rows", "local_rows_warning_threshold"):
+        rules[("data_source", "keboola", key)] = (int, 0, None)
+    rules[("data_source", "databricks", "max_bytes_per_remote_query")] = (int, 0, None)
+    for key in ("statement_timeout_seconds", "scan_timeout_seconds"):
+        rules[("data_source", "databricks", key)] = (float, 0.0, None)
+    rules[("data_source", "databricks", "remote_query_timeout_seconds")] = (float, _MIN_POSITIVE_FLOAT, None)
+
+    for key in (
+        "min_description_chars",
+        "min_command_description_chars",
+        "min_distinct_words",
+        "min_body_chars",
+        "lint_audit_min_interval_hours",
+        "lint_duplicate_top_n",
+        "lint_max_body_chars",
+    ):
+        rules[("guardrails", key)] = (int, 1, None)
+    for key in (
+        "blocked_quota_per_day",
+        "dryrun_reviews_per_hour",
+        "blocked_bundle_ttl_days",
+        "stuck_review_grace_seconds",
+    ):
+        rules[("guardrails", key)] = (int, 0, None)
+
+    for key in (
+        "internal_max_concurrent",
+        "internal_memory_limit_mb",
+        "internal_max_queued",
+        "max_sql_bytes",
+        "max_inspected_sql_bytes",
+        "max_result_bytes",
+    ):
+        rules[("query", key)] = (int, 1, None)
+    for key in ("timeout_s", "internal_queue_timeout_s"):
+        rules[("query", key)] = (float, _MIN_POSITIVE_FLOAT, None)
+    for key in ("web_journeys_days", "session_transcripts_days"):
+        rules[("retention", key)] = (int, 0, None)
     return rules
 
 
@@ -2598,7 +2684,12 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
             noun = "a number"
         if ok and node >= lo and (hi is None or node <= hi):
             continue
-        span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
+        if lo == _MIN_POSITIVE_FLOAT:
+            span = "above 0"
+        elif hi is not None:
+            span = f"from {lo} to {hi}"
+        else:
+            span = f"{lo} or more"
         raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
 
 
