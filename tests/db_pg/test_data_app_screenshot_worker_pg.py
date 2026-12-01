@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -14,6 +15,12 @@ SLUG = "sales"
 BASE = "apps.example.com"
 CODE = "ab" * 20
 NEW_CODE = "de" * 20
+
+
+def _write_config(state, config: dict) -> None:
+    staged = state / "instance.yaml.tmp"
+    staged.write_text(yaml.dump(config))
+    os.replace(staged, state / "instance.yaml")
 
 
 def _png(*, blank: bool = False) -> bytes:
@@ -194,10 +201,11 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     from app import instance_config
     from app.api import data_apps
     from app.coordination.factory import reset_coordination_for_tests
-    from app.render import app_screenshots, browser_turn, runner_client
+    from app.render import app_screenshots, browser_turn, previews, runner_client
 
-    (tmp_path / "state" / "instance.yaml").write_text(
-        yaml.dump({"data_apps": {"enabled": True, "subdomain_base": BASE}, "render": {"previews": {"enabled": True}}})
+    _write_config(
+        tmp_path / "state",
+        {"data_apps": {"enabled": True, "subdomain_base": BASE}, "render": {"previews": {"enabled": True}}},
     )
     instance_config._instance_config = None
     reset_coordination_for_tests()
@@ -207,6 +215,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     monkeypatch.setattr(app_screenshots, "kick", lambda: None)
     monkeypatch.setattr(app_screenshots, "_store", lambda: store)
     monkeypatch.setattr(app_screenshots, "_runner_down_until", 0.0)
+    monkeypatch.setattr(previews, "_runner_down_until", 0.0)
     monkeypatch.setattr(data_apps, "_capture_log_tail", lambda slug: "")
     world = SimpleNamespace(
         client=seeded_app_both["client"],
@@ -615,14 +624,13 @@ def _artifact_not_yet_queued(world, monkeypatch) -> str:
     from app import instance_config, switches
     from tests.artifacts.fakes import FakeObjectStore
 
-    (world.state / "instance.yaml").write_text(
-        yaml.dump(
-            {
-                "data_apps": {"enabled": True, "subdomain_base": BASE},
-                "render": {"previews": {"enabled": True}},
-                "artifacts": {"enabled": True, "host": "hub.agnes.example.com", "external_access": "allow"},
-            }
-        )
+    _write_config(
+        world.state,
+        {
+            "data_apps": {"enabled": True, "subdomain_base": BASE},
+            "render": {"previews": {"enabled": True}},
+            "artifacts": {"enabled": True, "host": "hub.agnes.example.com", "external_access": "allow"},
+        },
     )
     instance_config._instance_config = None
 
