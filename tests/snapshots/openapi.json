@@ -120779,6 +120779,14 @@
               }
             ],
             "title": "View Unavailable"
+          },
+          "views": {
+            "description": "The views this answer applied, in a fixed order; with several, a row is kept when it matches any of them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Views",
+            "type": "array"
           }
         },
         "required": [
@@ -133224,6 +133232,14 @@
             "description": "With `highlight` or `unit`, how many nodes match in the whole tree you may see, or under `root` when given.",
             "title": "Highlight Total",
             "type": "integer"
+          },
+          "highlights": {
+            "description": "The highlights this answer applied, in a fixed order; empty without `highlight`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Highlights",
+            "type": "array"
           },
           "nodes": {
             "description": "The nodes of this answer, each after its parent, siblings in name order.",

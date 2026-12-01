@@ -281,6 +281,10 @@ class PeopleViewCounts(BaseModel):
 
 class PeopleSearchResponse(BaseModel):
     data: list[PeopleSearchRow]
+    views: list[str] = Field(
+        default_factory=list,
+        description="The views this answer applied, in a fixed order; with several, a row is kept when it matches any of them.",
+    )
     has_more: bool
     next_cursor: str | None = None
     total: int
@@ -408,6 +412,10 @@ class ReportingLinesNode(BaseModel):
 
 
 class ReportingLines(BaseModel):
+    highlights: list[str] = Field(
+        default_factory=list,
+        description="The highlights this answer applied, in a fixed order; empty without `highlight`.",
+    )
     nodes: list[ReportingLinesNode] = Field(
         description="The nodes of this answer, each after its parent, siblings in name order."
     )

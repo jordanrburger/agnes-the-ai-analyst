@@ -308,7 +308,7 @@ def search(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    if len(views) > 1 and any("matched_views" not in row for row in body.get("data") or []):
+    if len(views) > 1 and "views" not in body:
         typer.echo(_OLDER_SERVER.format(flag="--view"), err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -780,7 +780,7 @@ def reporting_lines(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    if len(lenses) > 1 and any("highlight_lenses" not in node for node in body.get("nodes") or []):
+    if len(lenses) > 1 and "highlights" not in body:
         typer.echo(_OLDER_SERVER.format(flag="--highlight"), err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2))

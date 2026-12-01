@@ -46207,6 +46207,7 @@ export interface components {
             total: number;
             view_counts?: components["schemas"]["PeopleViewCounts"] | null;
             view_unavailable?: "not_in_directory" | null;
+            views?: string[];
         };
         PeopleSearchRow: {
             absences?: components["schemas"]["AbsenceOut"][] | null;
@@ -48036,6 +48037,7 @@ export interface components {
             focus_id?: string | null;
             highlight_revealed: number;
             highlight_total: number;
+            highlights?: string[];
             nodes: components["schemas"]["ReportingLinesNode"][];
             outside_directory_count: number;
             root_ids: string[];

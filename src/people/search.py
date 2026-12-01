@@ -169,6 +169,7 @@ def search(
         "offset": offset,
         "directory_empty": not directory.has_any_source(),
         "view_unavailable": None,
+        "views": lit or [view],
     }
     branches = unit_branches(a.get("unit_path") for a in attributes.values())
     caller_path, caller_candidates = placed_unit(attributes.get(caller_email), branches)

@@ -2645,7 +2645,7 @@ class TestAbsences:
             headers=analyst,
         ).json()
         nodes = {n["email"]: n for n in lines["nodes"]}
-        assert lines["highlight_total"] == 2
+        assert lines["highlight_total"] == 2 and lines["highlights"] == ["leads", "away"]
         assert nodes["admin@test.com"]["highlight_lenses"] == ["leads", "away"]
         assert nodes["admin@test.com"]["highlight_below"] == 1
         assert nodes["petra@test.com"]["highlight_lenses"] == ["away"]
@@ -2669,7 +2669,7 @@ class TestAbsences:
             "admin@test.com": ["leads", "away"],
             "petra@test.com": ["away"],
         }
-        assert listed["total"] == 2
+        assert listed["total"] == 2 and listed["views"] == ["leads", "away"]
         plain = client.get("/api/directory/people", headers=analyst).json()
         assert all(row["matched_views"] == [] for row in plain["data"])
         everyone = client.get(

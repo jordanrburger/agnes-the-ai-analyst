@@ -532,6 +532,7 @@ def reporting_lines(
             "viewer_outside_directory": False,
             "highlight_total": 0,
             "highlight_revealed": 0,
+            "highlights": lit,
         }
     root_id = node_id(root)
     focus_id = node_id(focus)
@@ -668,4 +669,5 @@ def reporting_lines(
         "viewer_outside_directory": viewer_outside,
         "highlight_total": highlight_total,
         "highlight_revealed": revealed,
+        "highlights": lit,
     }

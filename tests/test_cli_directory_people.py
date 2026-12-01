@@ -402,10 +402,10 @@ def test_a_unit_answered_without_the_people_section_lists_its_members(monkeypatc
 
 def test_several_views_say_what_each_row_is_lit_for_and_warn_on_an_older_server(monkeypatch):
     row = {**_CARD, "kind": "person", "key": "ann@example.com", "responsibilities": []}
-    lit = {"data": [{**row, "matched_views": ["leads", "away"]}], "total": 1}
+    lit = {"data": [{**row, "matched_views": ["leads", "away"]}], "total": 1, "views": ["leads", "away"]}
     out = _run(monkeypatch, "api_get", Reply(200, lit), ["search", "--view", "leads", "--view", "away"])
     assert "lit for leads, away" in out.output
     old = _run(
-        monkeypatch, "api_get", Reply(200, {"data": [row], "total": 1}), ["search", "--view", "leads", "--view", "away"]
+        monkeypatch, "api_get", Reply(200, {"data": [], "total": 0}), ["search", "--view", "leads", "--view", "away"]
     )
     assert "answers one --view at a time" in old.output
