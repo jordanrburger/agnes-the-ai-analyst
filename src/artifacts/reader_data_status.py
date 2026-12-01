@@ -82,6 +82,9 @@ def _numbers(manifest: dict) -> dict[str, Any]:
         name = _text(query.get("name")) or ""
         refreshed = query.get("refreshed_at")
         refused = isinstance(query.get("refusal"), dict)
+        if query.get("withheld"):
+            withheld.append(name)
+            continue
         if not refreshed:
             (withheld if query.get("last_error") or refused else not_computed).append(name)
             continue
@@ -115,6 +118,8 @@ def summarise(manifest: dict) -> dict[str, Any]:
     refusals: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     for query in manifest.get("queries") or []:
+        if query.get("withheld"):
+            continue
         refusal = query.get("refusal") if isinstance(query.get("refusal"), dict) else None
         if query.get("complete") is False and refusal is None:
             incomplete = True
@@ -168,7 +173,9 @@ def summarise(manifest: dict) -> dict[str, Any]:
 def last_attempt(manifest: dict, at: str | None) -> dict[str, Any] | None:
     if at is None:
         return None
-    tried = [q for q in manifest.get("queries") or [] if str(q.get("last_attempt_at") or "") == at]
+    tried = [
+        q for q in manifest.get("queries") or [] if not q.get("withheld") and str(q.get("last_attempt_at") or "") == at
+    ]
     failed = any(q.get("last_error") for q in tried)
     return {"at": at, "outcome": "failed" if failed else "succeeded"}
 

@@ -3445,3 +3445,22 @@ def test_a_withheld_shared_result_hides_its_timing_and_reads_as_withheld(svc, re
     for entry in manifest["queries"]:
         assert entry["withheld"] is True and [entry[k] for k in timing] == [None, None, None]
     assert {q["state"] for q in query_states(manifest)} == {"withheld"}
+
+
+def test_a_held_row_cap_failure_shows_no_timing_in_either_view(svc, repos, live, runner, limits, monkeypatch):
+    from src.artifacts import certified_entries
+
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 3
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2], [3]], truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "revenue")["last_attempt_status"] == "failed"
+
+    hold = certified_entries.Hold(certified_entries.CERTIFICATION_SUPERSEDED, "the certification was revoked")
+    monkeypatch.setattr(
+        live, "_certified_hold", lambda artifact, query, row, mode: hold if query.name == "revenue" else None
+    )
+    timing = ("result_duration_ms", "last_attempt_duration_ms", "last_attempt_status")
+    snapshot = live.snapshot(pub, "revenue")
+    entry = {q["name"]: q for q in live.manifest_for(pub)["queries"]}["revenue"]
+    assert [snapshot[k] for k in timing] == [entry[k] for k in timing] == [None, None, None]

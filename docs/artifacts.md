@@ -5856,8 +5856,11 @@ link**; the created thread and reply carry `url`. A link grants no access.
   not shown to the caller (data approvals, a revoked metric approval, a lapsed
   certification, a passed time bound, passthrough BigQuery) is `withheld`, with
   its counts and both timings hidden wherever its rows are, in the manifest,
-  the snapshot and the status alike; a row-cap failure keeps its attempt
-  timing in both views and has no result duration.
+  the snapshot and the status alike (per-reader results included), and the
+  status's `withheld` list names it while its stamps stay out of the freshness
+  summary; a row-cap failure keeps its attempt timing in both views and has no
+  result duration unless the result is withheld. Metric verification reads
+  each approval and metric once per request.
   Live data belongs to one version, `served_version` (the default); asking for
   another answers `scope: none` with `version_not_current` (or `held`) rather
   than labelling that version's numbers as another's.

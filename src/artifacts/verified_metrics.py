@@ -106,7 +106,15 @@ def load_pinned(query: Query, conn: Any = None) -> tuple[dict[str, Any] | None, 
     approval_id = str((query.pin or {}).get("approval_id") or "")
     if conn is not None:
         return approvals.get_in(conn, approval_id), approvals.metric_in(conn, metric_id)
-    return approvals.get(approval_id), metric_repo().get(metric_id)
+    from src.request_memo import memoized
+
+    approval = memoized(
+        ("metric_approval", approval_id), lambda: approvals.get(approval_id), tables=("metric_approvals",)
+    )
+    metric = memoized(
+        ("metric_definition", metric_id), lambda: metric_repo().get(metric_id), tables=("metric_definitions",)
+    )
+    return approval, metric
 
 
 def lapse_reason(query: Query, approval: dict[str, Any] | None, metric: dict[str, Any] | None) -> str | None:
