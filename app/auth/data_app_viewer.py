@@ -389,6 +389,19 @@ def _carried_session_id(payload: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def viewer_lineage_refusal(payload: Mapping[str, Any], *, check_expiry: bool = True) -> ResolutionReason | None:
+    from app.auth.pat_resolver import lineage_refusal, token_ancestry
+    from src.repositories import access_token_repo
+
+    lineage = payload.get(VIEWER_TOKEN_LINEAGE_CLAIM, [])
+    if not isinstance(lineage, list) or not all(isinstance(token_id, str) and token_id for token_id in lineage):
+        return "invalid_token"
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return "invalid_token"
+    return lineage_refusal(access_token_repo(), [*lineage, *ancestry], check_expiry=check_expiry)
+
+
 def resolve_viewer_principal(
     payload: Mapping[str, Any], request: Any
 ) -> tuple[DataAppViewerPrincipal | None, ResolutionReason | None]:
@@ -420,17 +433,10 @@ def resolve_viewer_principal(
         logger.warning("data-app viewer token refused off-surface: scope=%s path=%s", scope, path or "<no-request>")
         return None, "pat_scope_forbidden"
 
-    lineage = payload.get(VIEWER_TOKEN_LINEAGE_CLAIM, [])
-    if not isinstance(lineage, list) or not all(isinstance(token_id, str) and token_id for token_id in lineage):
-        return None, "invalid_token"
+    from app.auth.pat_resolver import credential_anchor_refusal
+    from src.repositories import data_apps_repo, users_repo
 
-    from app.auth.pat_resolver import credential_anchor_refusal, lineage_refusal, token_ancestry
-    from src.repositories import access_token_repo, data_apps_repo, users_repo
-
-    ancestry = token_ancestry(payload)
-    if ancestry is None:
-        return None, "invalid_token"
-    lineage_refused = lineage_refusal(access_token_repo(), [*lineage, *ancestry])
+    lineage_refused = viewer_lineage_refusal(payload)
     if lineage_refused:
         return None, lineage_refused
 

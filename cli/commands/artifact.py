@@ -198,6 +198,11 @@ def _fail(resp, *, ref: str | None = None, as_json: bool = False) -> None:
     except Exception:  # noqa: BLE001 — error rendering must never itself crash
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
+    if resp.status_code == 401 and isinstance(detail, str):
+        from cli.auth_errors import classify_401, response_request
+
+        auth = classify_401(body, request=response_request(resp))
+        detail = terminal_plain(auth.message)
     names_artifact = _names_missing_artifact(detail)
     if as_json:
         if isinstance(detail, dict):

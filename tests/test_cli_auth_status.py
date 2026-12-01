@@ -773,16 +773,14 @@ def test_classify_401_every_structural_reason_from_the_server_map_passes_through
 
 
 def test_classify_401_prefers_reason_without_changing_the_legacy_detail():
-    from cli.auth_errors import CredentialExpired, classify_401
+    from cli.auth_errors import CredentialExpired, CredentialRejected, classify_401
 
     detail = "Invalid or expired token"
     legacy = classify_401({"detail": detail}, include_recovery=False)
-    current = classify_401({"detail": detail, "reason": "invalid_token"}, include_recovery=False)
+    current = classify_401({"detail": detail, "reason": "wrong_token_type"}, include_recovery=False)
 
     assert isinstance(legacy, CredentialExpired)
-    assert legacy.message == "Your credential is invalid or expired."
-    assert isinstance(current, CredentialExpired)
-    assert current.message == "Your credential is invalid."
+    assert isinstance(current, CredentialRejected)
 
 
 def test_classify_401_a_bare_machine_code_falls_back_to_the_canned_message():

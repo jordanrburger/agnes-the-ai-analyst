@@ -587,10 +587,19 @@ def _pat_record_refusal(record: Mapping[str, Any], token: str) -> ResolutionReas
     return None
 
 
-def _expired_token_refusal(payload: dict, token: str) -> ResolutionReason:
+def _expired_token_refusal(payload: dict, token: str, request: Request | None) -> ResolutionReason:
     from src.repositories import access_token_repo, users_repo
 
     typ = payload.get("typ")
+    if typ == DATA_APP_VIEWER_TYP:
+        from app.auth.data_app_viewer import viewer_lineage_refusal
+
+        scope = payload.get("scope")
+        if not isinstance(scope, str) or not scope.startswith(DATA_APP_VIEWER_SCOPE_PREFIX):
+            return "invalid_token"
+        if not _data_app_path_allowed(request.url.path if request is not None else ""):
+            return "pat_scope_forbidden"
+        return viewer_lineage_refusal(payload, check_expiry=False) or "token_expired"
     if typ not in _PAT_LIKE_TYPES and typ != "session":
         return "token_expired"
 
@@ -677,7 +686,7 @@ def resolve_token_to_user(
     if typ not in GENERAL_AUTH_TOKEN_TYPES:
         return None, "wrong_token_type"
     if expired:
-        return None, _expired_token_refusal(payload, token)
+        return None, _expired_token_refusal(payload, token, request)
 
     if ADMIN_CHANGE_CLAIM in payload:
         mark = verified_admin_change(request, payload, bound=True)
