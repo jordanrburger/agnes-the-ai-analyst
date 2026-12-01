@@ -68,7 +68,7 @@ const window = {
   setInterval: (fn, ms) => { timers.push({fn, ms, kind: 'interval'}); return timers.length; },
   clearInterval: id => { if (timers[id - 1]) { timers[id - 1].cleared = true; } },
 };
-const settle = () => new Promise(r => setTimeout(r, 20));
+const settle = async () => { for (let turn = 0; turn < 50; turn++) { await new Promise(r => setImmediate(r)); } };
 async function runNext() {
   const live = timers.filter(t => t.kind === 'timeout' && !t.cleared && !t.ran);
   if (!live.length) { return false; }
