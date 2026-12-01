@@ -929,7 +929,7 @@ def test_locate_chat_record_passes_full_mode_through_without_an_anonymizer(monke
 
     captured = {}
 
-    def _fake_records_for_session_ids(bundle, thread_ids):
+    def _fake_records_for_session_ids(bundle, thread_ids, **_kwargs):
         captured["content_mode"] = bundle.content_mode
         captured["anonymizer"] = bundle.anonymizer
         return []
@@ -954,7 +954,7 @@ def test_locate_chat_record_scrubs_through_the_instance_anonymizer_when_pseudony
 
     captured = {}
 
-    def _fake_records_for_session_ids(bundle, thread_ids):
+    def _fake_records_for_session_ids(bundle, thread_ids, **_kwargs):
         captured["content_mode"] = bundle.content_mode
         captured["anonymizer"] = bundle.anonymizer
         return []

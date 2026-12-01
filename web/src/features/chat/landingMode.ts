@@ -20,12 +20,14 @@ export const threadHeaderTitle = ({
   embeddedAgent,
   title,
   agentLabel,
+  topic = false,
 }: {
   workflow: string | undefined
   chatId: string | null
   embeddedAgent: string | null
   title: string
   agentLabel: string
-}): string => (workflow === undefined && !(chatId && !embeddedAgent) ? agentLabel : title)
+  topic?: boolean
+}): string => (workflow === undefined && !topic && !(chatId && !embeddedAgent) ? agentLabel : title)
 
 export const bypassesOnboarding = (workflow: string | undefined): boolean => workflow !== undefined

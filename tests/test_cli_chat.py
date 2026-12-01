@@ -3081,3 +3081,56 @@ class TestAgentConversations:
         assert result.exit_code == 1
         body = json.loads(result.stdout)
         assert body["error"] == "thread_not_found" and "agnes chat conversations" in body["message"]
+
+    def test_topic_new_without_title_posts_an_empty_body(self):
+        opened = {"session_id": "chat_topic", "kind": "topic", "title": None}
+        with patch("cli.commands.chat.api_post_json", return_value=opened) as mock_post:
+            result = runner.invoke(app, ["chat", "topic", "new", "research-bot", "--json"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.args == ("/api/v1/agents/research-bot/topics", {})
+
+    def test_untitled_topic_reads_new_topic(self):
+        rows = {"data": [{"session_id": "chat_topic", "kind": "topic", "title": None}]}
+        with patch("cli.commands.chat.api_get_json", return_value=rows):
+            result = runner.invoke(app, ["chat", "topics", "research-bot"])
+        assert result.exit_code == 0, result.output
+        assert "New topic" in result.output and "Untitled" not in result.output
+
+    def test_topic_continue_posts_the_turn(self):
+        opened = {"session_id": "chat_new", "kind": "topic", "title": None, "copied": 4}
+        with patch("cli.commands.chat.api_post_json", return_value=opened) as mock_post:
+            result = runner.invoke(app, ["chat", "topic", "continue", "chat_main", "--through-turn", "turn_1"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.args == ("/api/v1/agent-threads/chat_main/continue", {"through_turn_id": "turn_1"})
+        assert "chat_new" in result.output
+
+    def test_transcript_turns_lists_finished_answers_for_continue(self):
+        page = {
+            "messages": [
+                {"role": "user", "content": "How did revenue do?", "turn_id": "turn_1"},
+                {"role": "assistant", "content": "Up 3%.", "turn_id": "turn_1"},
+                {"role": "system", "content": "", "turn_id": None},
+                {"role": "user", "content": "Why did churn rise?\nDetails please", "turn_id": "turn_2"},
+                {"role": "assistant", "content": "SMB.", "turn_id": "turn_2"},
+                {"role": "user", "content": "And now?", "turn_id": "turn_3"},
+            ],
+            "next_cursor": None,
+        }
+        with patch("cli.commands.chat.api_get_json", return_value=page):
+            result = runner.invoke(app, ["chat", "transcript", "chat_main", "--turns"])
+        assert result.exit_code == 0, result.output
+        lines = result.output.strip().splitlines()
+        assert lines == ["turn_1  How did revenue do?", "turn_2  Why did churn rise?"]
+
+    def test_topic_continue_help_says_where_turn_ids_come_from(self):
+        result = runner.invoke(app, ["chat", "topic", "continue", "--help"])
+        text = " ".join(_clean(result.output).replace("│", " ").split())
+        assert "agnes chat transcript" in text and "--turns" in text
+
+    def test_topic_delete_asks_first_and_deletes_with_yes(self):
+        with patch("cli.commands.chat.api_delete", return_value=None) as mock_delete:
+            refused = runner.invoke(app, ["chat", "topic", "delete", "chat_topic"], input="n\n")
+            done = runner.invoke(app, ["chat", "topic", "delete", "chat_topic", "--yes"])
+        assert mock_delete.call_count == 1, refused.output + done.output
+        assert mock_delete.call_args.args == ("/api/v1/agent-threads/chat_topic",)
+        assert done.exit_code == 0 and "Deleted" in done.output
