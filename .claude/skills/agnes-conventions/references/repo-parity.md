@@ -61,12 +61,14 @@ test database hides both failures release QA found in that backfill
 the table (a scan, a filter evaluated per row, a walk to the next unfinished
 row) shows in the PR its analyzed plan from a production-size local or staging
 copy: `EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN ANALYZE` on the
-DuckDB side of a repository pair. The plan fails when it visits or discards
-rows the result does not need (a walk past finished rows, a filter applied
-after a scan an index could have avoided), whatever its timing. Rows the
-result inherently needs (an exact count over every matching entry) are
-allowed when the plan reads only those and the measured time fits the
-statement's budget. A lookup by key on an index needs no evidence. On a live
+DuckDB side of a repository pair. The plan fails when its work grows with
+rows the result does not need: a walk past finished rows, a scan where an
+index could narrow the rows, a filter that discards most of what it reads.
+An index recheck that drops a few candidates is fine. Rows the result
+inherently needs (an exact count over every matching entry) are allowed when
+the plan reads essentially only those and the measured time fits the
+statement's budget. A point lookup on a unique key needs no evidence; an
+equality lookup on a non-unique key can match millions of rows and does. On a live
 instance run only plain `EXPLAIN` and follow the stop rules of
 [`docs/runbooks/querying-production-db.md`](../../../../docs/runbooks/querying-production-db.md):
 `EXPLAIN ANALYZE` executes the query.

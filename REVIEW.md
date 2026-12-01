@@ -262,7 +262,8 @@ large for Devin to review. Full text:
   `EXCLUDED_FROM_SWEEP` entry needs only its reason.
 
 **Do not flag:** missing scenario evidence on a change with no behavior to
-observe (documentation, a refactor, CI or tooling, tests); a permanent
+observe (documentation, a refactor, CI or tooling, tests), except that a new
+or changed `SWEEP` entry still needs its local passing case; a permanent
 configuration switch for a durable per-instance setting, which section 4
 covers; a PR that flips an existing switch to `default=True` or deletes a
 switch past its window, which is the lifecycle working as designed.
@@ -465,9 +466,10 @@ passed. Full text in each linked playbook.
   scan, a filter that inspects a wide value per row, a backlog walk past
   finished rows — when the PR shows no analyzed plan from a production-size
   local or staging copy (`EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN
-  ANALYZE` on DuckDB), or shows one that visits or discards rows the result
-  does not need, or rows it does need beyond the statement's time budget; an
-  index lookup by key needs none
+  ANALYZE` on DuckDB), or shows one whose work grows with rows the result does
+  not need (an index recheck that drops a few candidates is fine), or reads the
+  rows it does need beyond the statement's time budget; a point lookup on a
+  unique key needs none
   ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
 - a cancel, stop, retry, revoke or similar action that, when there is nothing
   to act on (no running turn, an already revoked token), changes state or
