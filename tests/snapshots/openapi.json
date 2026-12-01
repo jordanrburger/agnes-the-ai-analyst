@@ -48724,9 +48724,17 @@
       "ConnectorCommentCreate": {
         "additionalProperties": false,
         "properties": {
+          "attachment_count": {
+            "default": 0,
+            "description": "Files that follow on `POST /comments/{comment_id}/uploads`; the comment waits for them before it goes on to the support tracker.",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Attachment Count",
+            "type": "integer"
+          },
           "body": {
+            "description": "May be empty when `attachment_count` announces files.",
             "maxLength": 8000,
-            "minLength": 1,
             "title": "Body",
             "type": "string"
           },
@@ -49324,6 +49332,12 @@
             ],
             "title": "Context"
           },
+          "expect_screenshot": {
+            "default": false,
+            "description": "A screenshot follows on `PUT /reports/{report_id}/screenshot`; the report waits for it before it goes on to the support tracker.",
+            "title": "Expect Screenshot",
+            "type": "boolean"
+          },
           "message_id": {
             "maxLength": 512,
             "minLength": 1,
@@ -49504,6 +49518,39 @@
           "data"
         ],
         "title": "ConnectorThreadRequest",
+        "type": "object"
+      },
+      "ConnectorUploadAdded": {
+        "properties": {
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "comment_id",
+          "filename",
+          "media_type",
+          "size_bytes"
+        ],
+        "title": "ConnectorUploadAdded",
         "type": "object"
       },
       "ConnectorsManifestResponse": {
@@ -279622,6 +279669,109 @@
         ]
       }
     },
+    "/api/issue-connector/v1/comments/{comment_id}/uploads": {
+      "post": {
+        "description": "Attach one file to a comment this connector added, on a report it filed or carries. The body is the file's\nbytes, sent as `application/octet-stream`; its name and type go in `filename` and `media_type`. The same caps as a\ncomment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and the instance's upload size\n(`413 upload_too_large`). `404 comment_not_found` for any other comment, `415 unsupported_content_type`,\n`409 replies_closed`, `409 marked_duplicate`.",
+        "operationId": "upload_connector_comment_file_api_issue_connector_v1_comments__comment_id__uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "maxLength": 1024,
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "media_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Media Type"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorUploadAdded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Connector Comment File",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
     "/api/issue-connector/v1/feed": {
       "get": {
         "description": "The events of the connector's linked reports after `cursor`, oldest first. No cursor, or `from=now`, answers\nan empty page with the head cursor. `400 invalid_cursor`; `410 cursor_expired` after an admin resync or once the\nevents past the cursor were purged (7 days): catch up from `GET /links` and read on from a new head cursor.",
@@ -280020,6 +280170,75 @@
           }
         },
         "summary": "File Connector Report",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/reports/{report_id}/screenshot": {
+      "put": {
+        "description": "Attach the screenshot of a report this connector filed; a later one replaces it. The body is a PNG, JPEG, WebP\nor GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG. `404 unknown_report` for a\nreport it did not file, `415 unsupported_content_type`, `413 screenshot_too_large`, `400 screenshot_not_image`.",
+        "operationId": "put_connector_screenshot_api_issue_connector_v1_reports__report_id__screenshot_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Connector Screenshot",
         "tags": [
           "issue-connector"
         ]

@@ -279,6 +279,16 @@ class IssueConnectorsPgRepository:
             )
         return dict(row) if row else None
 
+    def inbound_comment_issue(self, connector_id: str, comment_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT issue_id FROM issue_connector_messages "
+                    "WHERE connector_id = :c AND comment_id = :k AND direction = 'in'"
+                ),
+                {"c": connector_id, "k": comment_id},
+            ).scalar()
+
     def via_many(self, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
         if not issue_ids:
             return {}

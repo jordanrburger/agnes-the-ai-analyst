@@ -25,6 +25,7 @@ from app.auth.issue_connector import connector_error, require_issue_connector
 from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from src.models.issue_reports import MAX_UPLOADS_PER_COMMENT
 from src.issue_answer_hold import MAX_TIMEOUT_MINUTES, MIN_TIMEOUT_MINUTES, VERDICT_SOLVED
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connector_feed import (
@@ -106,9 +107,12 @@ def _refusal(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": {"error": code, "message": message}})
 
 
+def _content_type(request: Request) -> str:
+    return request.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
 async def _read_json_body(request: Request) -> JSONResponse | None:
-    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if media_type != "application/json":
+    if _content_type(request) != "application/json":
         return _refusal(415, "unsupported_media_type", "Send the request body as application/json.")
     too_large = _refusal(413, "payload_too_large", "The request body is over 1 MiB.")
     declared = request.headers.get("content-length")
@@ -126,11 +130,13 @@ async def _read_json_body(request: Request) -> JSONResponse | None:
 
 
 class _ConnectorRoute(APIRoute):
+    reads_json = True
+
     def get_route_handler(self) -> Any:
         handler = super().get_route_handler()
 
         async def answer(request: Request) -> Response:
-            if request.method in ("POST", "PUT", "PATCH"):
+            if self.reads_json and request.method in ("POST", "PUT", "PATCH"):
                 refused = await _read_json_body(request)
                 if refused is not None:
                     return refused
@@ -148,12 +154,39 @@ class _ConnectorRoute(APIRoute):
         return answer
 
 
+class _ConnectorFileRoute(_ConnectorRoute):
+    reads_json = False
+
+
 connector_router = APIRouter(
     prefix="/api/issue-connector/v1",
     tags=["issue-connector"],
     dependencies=[Depends(require_issue_connector)],
     route_class=_ConnectorRoute,
 )
+
+_RAW_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+
+def _file_route(method: str, path: str, **options: Any) -> Any:
+    def register(endpoint: Any) -> Any:
+        connector_router.add_api_route(
+            path,
+            endpoint,
+            methods=[method],
+            route_class_override=_ConnectorFileRoute,
+            openapi_extra=_RAW_BODY,
+            **options,
+        )
+        return endpoint
+
+    return register
+
 
 _CAP = Field(default=None, ge=1, le=MAX_CAP_PER_MIN)
 _TTL = Field(
@@ -529,6 +562,11 @@ class ConnectorReportCreate(BaseModel):
     body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
     context: dict[str, Any] | None = None
     thread_url: ThreadUrl = _THREAD_URL
+    expect_screenshot: bool = Field(
+        default=False,
+        description="A screenshot follows on `PUT /reports/{report_id}/screenshot`; the report waits for it before "
+        "it goes on to the support tracker.",
+    )
 
 
 class ConnectorReportRef(BaseModel):
@@ -555,7 +593,14 @@ class ConnectorCommentCreate(BaseModel):
         min_length=1, max_length=MESSAGE_ID_MAX_LENGTH, description="The comment's idempotency key."
     )
     poster: ConnectorPoster
-    body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
+    body: str = Field(max_length=BODY_MAX_LENGTH, description="May be empty when `attachment_count` announces files.")
+    attachment_count: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_UPLOADS_PER_COMMENT,
+        description="Files that follow on `POST /comments/{comment_id}/uploads`; the comment waits for them before "
+        "it goes on to the support tracker.",
+    )
     verdict: Literal["resolved", "escalate", "none"] | None = Field(
         default=None,
         description="What a reporter's or participant's reply to an automated answer means, on a report waiting "
@@ -753,6 +798,7 @@ async def file_connector_report(
             source_surface=SOURCE_SURFACE,
             page_url=None,
             context=_connector_context(connector, payload.context, request),
+            expect_screenshot=payload.expect_screenshot,
         )
 
     try:
@@ -868,8 +914,8 @@ async def add_connector_comment(
         return replay
     if await run_in_threadpool(_over_cap, connector, "comment", connector["comment_cap_per_min"]) is not None:
         raise await run_in_threadpool(_refuse_comment, connector)
-    body = _clean(payload.body)
-    if body is None:
+    body = _clean(payload.body) or ""
+    if not body and not payload.attachment_count:
         raise _invalid("body is required.")
     matched, kind = await run_in_threadpool(_comment_author, connector, link, row, payload)
     if payload.verdict is not None and kind not in ("reporter", "participant"):
@@ -905,6 +951,7 @@ async def add_connector_comment(
             body=body,
             in_transaction=write,
             verdict=payload.verdict,
+            attachments_expected=payload.attachment_count,
         )
 
     try:
@@ -955,6 +1002,94 @@ async def add_connector_comment(
         background.add_task(send_pending_participants, issue_id=row["id"])
     await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"], hold_effect=effect)
     return ConnectorCommentAdded(comment_id=comment["id"], verdict_applied=applied)
+
+
+class ConnectorUploadAdded(BaseModel):
+    id: str
+    comment_id: str
+    filename: str
+    media_type: str
+    size_bytes: int
+
+
+def _own_comment(connector: dict[str, Any], comment_id: str, repo: Any) -> dict[str, Any] | None:
+    issue_id = issue_connectors_repo().inbound_comment_issue(connector["id"], comment_id)
+    if issue_id is None or issue_connectors_repo().link_by_issue(connector["id"], issue_id) is None:
+        return None
+    return repo.get(issue_id)
+
+
+@_file_route("POST", "/comments/{comment_id}/uploads", status_code=201, response_model=ConnectorUploadAdded)
+async def upload_connector_comment_file(
+    comment_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    filename: str = Query(max_length=1024),
+    media_type: str | None = Query(default=None, max_length=255),
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorUploadAdded:
+    """Attach one file to a comment this connector added, on a report it filed or carries. The body is the file's
+    bytes, sent as `application/octet-stream`; its name and type go in `filename` and `media_type`. The same caps as a
+    comment upload in the web app: at most 5 files a comment (`400 too_many_uploads`) and the instance's upload size
+    (`413 upload_too_large`). `404 comment_not_found` for any other comment, `415 unsupported_content_type`,
+    `409 replies_closed`, `409 marked_duplicate`."""
+    from app.api.issues import refuse_closed_thread, store_comment_upload, upload_filename
+
+    name = upload_filename(request, filename)
+    row = await run_in_threadpool(_own_comment, connector, comment_id, repo)
+    if row is None:
+        raise connector_error(404, "comment_not_found", "No comment this connector added has that id.")
+    await run_in_threadpool(refuse_closed_thread, repo, row)
+    upload = await store_comment_upload(
+        repo,
+        request,
+        background,
+        row,
+        comment_id,
+        name,
+        media_type,
+        user_id=connector["service_account_id"],
+        connector_id=connector["id"],
+    )
+    return ConnectorUploadAdded(**upload)
+
+
+@_file_route("PUT", "/reports/{report_id}/screenshot", status_code=204, response_class=Response)
+async def put_connector_screenshot(
+    report_id: str,
+    request: Request,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> Response:
+    """Attach the screenshot of a report this connector filed; a later one replaces it. The body is a PNG, JPEG, WebP
+    or GIF image of at most 3 MiB, sent as `application/octet-stream` and stored as a PNG. `404 unknown_report` for a
+    report it did not file, `415 unsupported_content_type`, `413 screenshot_too_large`, `400 screenshot_not_image`."""
+    from app.api.issues import _MAX_SCREENSHOT_BYTES, _attach_screenshot, _screenshot_too_large, screenshot_png
+
+    if _content_type(request) != "application/octet-stream":
+        raise connector_error(
+            415, "unsupported_content_type", "Send the screenshot's bytes as application/octet-stream."
+        )
+    link = await run_in_threadpool(issue_connectors_repo().link_by_issue, connector["id"], report_id)
+    if link is None or link["role"] != "origin":
+        raise connector_error(404, "unknown_report", "This connector filed no report with that id.")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_SCREENSHOT_BYTES:
+            raise _screenshot_too_large()
+        chunks.append(chunk)
+    png = await screenshot_png(b"".join(chunks))
+    await run_in_threadpool(_attach_screenshot, repo, link["issue_id"], png)
+    log_safe(
+        user_id=connector["service_account_id"],
+        action="issue.screenshot",
+        resource=link["issue_id"],
+        params={"bytes": len(png), "connector_id": connector["id"]},
+    )
+    return Response(status_code=204)
 
 
 class ConnectorResolve(BaseModel):

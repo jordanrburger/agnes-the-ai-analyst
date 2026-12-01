@@ -89,7 +89,13 @@ from src.issue_triage import (
     REFUSED_WITHDRAWN,
     resolve_responder,
 )
-from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, ISSUE_STATUSES, WIRE_UPLOAD_MAX_BYTES
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    ISSUE_STATUS_ACTIVE,
+    ISSUE_STATUSES,
+    MAX_UPLOADS_PER_COMMENT,
+    WIRE_UPLOAD_MAX_BYTES,
+)
 from src.session_analysis.failure_issues import SIGNALS_SURFACE as SESSION_ANALYSIS_SIGNALS_SURFACE
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
@@ -134,7 +140,7 @@ def _upload_cap() -> int:
 #: enumerating — which is why it is nothing like the inbound ``_MAX_ATTACHMENTS``
 #: (25) in ``app/api/support.py``: that one bounds what a tracker may NAME in
 #: one push, a different question with a different adversary.
-_MAX_UPLOADS_PER_COMMENT = 5
+_MAX_UPLOADS_PER_COMMENT = MAX_UPLOADS_PER_COMMENT
 
 #: The only ``Content-Type`` the upload route accepts, and the whole reason it
 #: needs no CSRF token. See :func:`post_comment_upload`.
@@ -1108,19 +1114,27 @@ async def _chat_file_bytes(
     return data
 
 
+def _screenshot_too_large() -> HTTPException:
+    return _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
+
+
 async def _chat_screenshot(request: Request, user: Any, rel_path: str) -> bytes:
+    data = await _chat_file_bytes(request, user, rel_path, _MAX_SCREENSHOT_BYTES, _screenshot_too_large())
+    return await screenshot_png(data)
+
+
+async def screenshot_png(data: bytes) -> bytes:
+    """A screenshot as the report stores it: a PNG, WebP, JPEG or GIF image re-encoded as a PNG of at most 3 MiB."""
     import anyio
 
     from src.images.png import NotAnImage, as_png
 
-    too_large = _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
-    data = await _chat_file_bytes(request, user, rel_path, _MAX_SCREENSHOT_BYTES, too_large)
     try:
         png = await anyio.to_thread.run_sync(lambda: as_png(data))
     except NotAnImage:
         raise _err(400, "screenshot_not_image", "screenshot must be a PNG, JPEG, WebP or GIF image") from None
     if len(png) > _MAX_SCREENSHOT_BYTES:
-        raise too_large
+        raise _screenshot_too_large()
     return png
 
 
@@ -1725,6 +1739,34 @@ async def get_comment_attachment(
     )
 
 
+def upload_filename(request: Request, filename: str) -> str:
+    """The request-only checks of a file upload, before any database round trip: the body's content type and the
+    filename, normalized as every reader of the file will see it."""
+    declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if declared != _UPLOAD_CONTENT_TYPE:
+        raise _err(
+            415,
+            "unsupported_content_type",
+            f"the upload body must be sent as {_UPLOAD_CONTENT_TYPE}",
+            "the file's own type goes in the media_type query parameter",
+        )
+    name = _clean(filename)
+    if not name:
+        raise _err(400, "missing_filename", "filename is required")
+    name = normalize_upload_filename(name)
+    if len(name) > 255:
+        raise _err(400, "filename_too_long", "filename must be under 256 characters")
+    return name
+
+
+def refuse_closed_thread(repo: Any, row: dict) -> None:
+    original = repo.duplicate_of(row["id"])
+    if original is not None:
+        raise _marked_duplicate(int(original["number"]))
+    if not _replies_open(row):
+        raise _replies_closed()
+
+
 @router.post("/api/issues/{issue_id}/comments/{comment_id}/uploads", status_code=201)
 async def post_comment_upload(
     issue_id: str,
@@ -1777,43 +1819,34 @@ async def post_comment_upload(
     ``409 replies_closed`` when the support tracker closed replies without naming a ticket,
     the same refusal ``add_comment`` gives.
     """
-    # **The free guards first, before a single database round trip.** The
-    # content type and the filename are a string compare each, and they are
-    # the two refusals a misconfigured client repeats; paying three queries to
-    # reach them made the cheapest answer the slowest. `get_current_user` has
-    # already run as a dependency, so nothing here is reachable unsigned and
-    # nothing leaks about a report the caller cannot see: every branch below
-    # is about the REQUEST, not about what it names.
-    declared = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-    if declared != _UPLOAD_CONTENT_TYPE:
-        raise _err(
-            415,
-            "unsupported_content_type",
-            f"the upload body must be sent as {_UPLOAD_CONTENT_TYPE}",
-            "the file's own type goes in the media_type query parameter",
-        )
-
-    name = _clean(filename)
-    if not name:
-        raise _err(400, "missing_filename", "filename is required")
-    # Normalized BEFORE anything is written, so the row, the strip, the
-    # download and the tracker all carry this one string. See the helper for
-    # the rule and why it replaces rather than refuses.
-    name = normalize_upload_filename(name)
-    if len(name) > 255:
-        raise _err(400, "filename_too_long", "filename must be under 256 characters")
-
+    name = upload_filename(request, filename)
     row = _owned_or_admin(repo, issue_id, user)
-    original = repo.duplicate_of(row["id"])
-    if original is not None:
-        raise _marked_duplicate(int(original["number"]))
-    if not _replies_open(row):
-        raise _replies_closed()
+    refuse_closed_thread(repo, row)
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
         raise _err(404, "comment_not_found", "No comment you can attach to.")
+    return await store_comment_upload(repo, request, background, row, comment_id, name, media_type, user_id=author_id)
 
+
+async def store_comment_upload(
+    repo: Any,
+    request: Request,
+    background: BackgroundTasks,
+    row: dict,
+    comment_id: str,
+    name: str,
+    media_type: str | None,
+    *,
+    user_id: str | None,
+    **audit: Any,
+) -> dict:
+    """Stream one request body onto a comment as a file and schedule the comment's send.
+
+    The half of :func:`post_comment_upload` after its authorization, shared with the Issue Connector upload route:
+    whoever calls it has already decided the caller may attach to ``comment_id`` on ``row``. ``audit`` adds to the
+    ``issue.comment_upload`` params.
+    """
     # Minted here, never taken from the caller: it names the file on disk, and
     # it is written into a path below. A hex uuid is inside `ATTACHMENT_ID_RE`
     # by construction, which is what lets the serve route re-validate the
@@ -1842,7 +1875,8 @@ async def post_comment_upload(
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    upload = _create_upload(
+    upload = await run_in_threadpool(
+        _create_upload,
         repo,
         upload_id=upload_id,
         comment_id=comment_id,
@@ -1864,10 +1898,10 @@ async def post_comment_upload(
     from src.audit_helpers import log_safe
 
     log_safe(
-        user_id=author_id,
+        user_id=user_id,
         action="issue.comment_upload",
         resource=row["id"],
-        params={"comment_id": comment_id, "bytes": size},
+        params={"comment_id": comment_id, "bytes": size, **audit},
     )
 
     # **An upload is what sends its comment.** The comment's own 201 scheduled
