@@ -29432,6 +29432,7 @@ export interface components {
             name: string;
             prefix: string;
             revoked_at: string | null;
+            scopes: string | null;
             surface: string | null;
             user_email?: string | null;
             user_id: string;
