@@ -36,6 +36,18 @@ def _row(r: Any) -> dict[str, Any]:
     return m
 
 
+def _code_openings(app_sql: str, deployment_sql: str) -> str:
+    return (
+        "(SELECT COALESCE(sum(o.attempts), 0) FROM data_app_screenshots o "
+        "JOIN data_app_deployments od ON od.id = o.deployment_id "
+        f"WHERE o.app_id = {app_sql} AND o.status NOT IN ('done', 'deleted') "
+        f"AND od.sha = (SELECT cd.sha FROM data_app_deployments cd WHERE cd.id = {deployment_sql}))"
+    )
+
+
+_SPENT = f"(r.attempts >= :m OR {_code_openings('r.app_id', 'r.deployment_id')} >= :m)"
+
+
 def _closed(rows: Any) -> list[dict[str, str]]:
     return [{"app_id": str(r.app_id), "deployment_id": str(r.deployment_id), "outcome": str(r.outcome)} for r in rows]
 
@@ -69,6 +81,11 @@ class DataAppScreenshotsPgRepository:
             ),
             {"a": app_id, "d": deployment_id},
         ).fetchall()
+        spent = conn.execute(
+            sa.text(f"SELECT {_code_openings(':a', ':d')}"), {"a": app_id, "d": deployment_id}
+        ).scalar_one()
+        if int(spent) >= CAPTURE_BUDGET:
+            return False, _closed(superseded)
         inserted = conn.execute(
             sa.text(
                 "INSERT INTO data_app_screenshots AS s (app_id, deployment_id, status, reason, deadline_at) "
@@ -111,10 +128,12 @@ class DataAppScreenshotsPgRepository:
                     "UPDATE data_app_screenshots SET status = 'running', lease_token = :t, attempts = attempts + 1, "
                     "lease_until = now() + make_interval(secs => :l), run_after = NULL, updated_at = now() "
                     "WHERE (app_id, deployment_id) = ("
-                    "SELECT app_id, deployment_id FROM data_app_screenshots "
-                    "WHERE ((status = 'queued' AND (run_after IS NULL OR run_after <= now())) "
-                    "OR (status = 'running' AND lease_until <= now())) AND attempts < :m AND deadline_at > now() "
-                    "ORDER BY (reason = :p) DESC, created_at FOR UPDATE SKIP LOCKED LIMIT 1) "
+                    "SELECT c.app_id, c.deployment_id FROM data_app_screenshots c "
+                    "WHERE ((c.status = 'queued' AND (c.run_after IS NULL OR c.run_after <= now())) "
+                    "OR (c.status = 'running' AND c.lease_until <= now())) AND c.attempts < :m "
+                    "AND c.deadline_at > now() "
+                    f"AND {_code_openings('c.app_id', 'c.deployment_id')} < :m "
+                    "ORDER BY (c.reason = :p) DESC, c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1) "
                     f"RETURNING {_COLUMNS}"
                 ),
                 {"t": token, "l": int(lease_s), "m": int(max_attempts), "p": PRIORITY_REASON},
@@ -191,12 +210,12 @@ class DataAppScreenshotsPgRepository:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
-                    "UPDATE data_app_screenshots SET "
-                    "status = CASE WHEN attempts >= :m THEN 'failed' ELSE 'queued' END, outcome = :o, "
+                    "UPDATE data_app_screenshots AS r SET "
+                    f"status = CASE WHEN {_SPENT} THEN 'failed' ELSE 'queued' END, outcome = :o, "
                     "lease_token = NULL, lease_until = NULL, "
-                    "run_after = CASE WHEN attempts >= :m THEN NULL ELSE now() + make_interval(secs => :s) END, "
-                    "finished_at = CASE WHEN attempts >= :m THEN now() ELSE NULL END, updated_at = now() "
-                    "WHERE app_id = :a AND deployment_id = :d AND status = 'running' AND lease_token = :t "
+                    f"run_after = CASE WHEN {_SPENT} THEN NULL ELSE now() + make_interval(secs => :s) END, "
+                    f"finished_at = CASE WHEN {_SPENT} THEN now() ELSE NULL END, updated_at = now() "
+                    "WHERE r.app_id = :a AND r.deployment_id = :d AND r.status = 'running' AND r.lease_token = :t "
                     "RETURNING status"
                 ),
                 {"a": app_id, "d": deployment_id, "t": token, "o": outcome, "s": int(delay_s), "m": int(max_attempts)},
@@ -370,7 +389,8 @@ class DataAppScreenshotsPgRepository:
                         "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
                         "AND (SELECT COALESCE(sum(s2.attempts), 0) FROM data_app_screenshots s2 "
                         "JOIN data_app_deployments d2 ON d2.id = s2.deployment_id "
-                        "WHERE s2.app_id = a.id AND d2.sha = a.deployed_sha) < :m "
+                        "WHERE s2.app_id = a.id AND s2.status NOT IN ('done', 'deleted') "
+                        "AND d2.sha = a.deployed_sha) < :m "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
                     {"l": int(limit), "m": CAPTURE_BUDGET},

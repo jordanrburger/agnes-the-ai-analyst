@@ -214,3 +214,31 @@ def test_a_store_and_an_owner_change_never_overlap(pg_engine_at_head):
             assert other.execute(owner_sql).scalar() == "owner2"
     thread.join(10)
     assert transferred.is_set()
+
+
+def test_one_deployed_code_is_opened_at_most_three_times_across_its_deployments(pg_engine_at_head):
+    repo = DataAppScreenshotsPgRepository(pg_engine_at_head)
+    _app(pg_engine_at_head, "app_one", deployment_id="depA")
+    with pg_engine_at_head.begin() as conn:
+        for deployment_id in ("depB", "depC"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO data_app_deployments (id, app_id, sha, mode, state, finished_at) "
+                    "VALUES (:d, 'app_one', 'abc', 'prod', 'succeeded', now())"
+                ),
+                {"d": deployment_id},
+            )
+    repo.enqueue("app_one", "depA", "deployed", deadline_s=900)
+    for _ in range(2):
+        row = repo.claim(lease_s=120, max_attempts=3)
+        assert repo.retry("app_one", "depA", row["lease_token"], outcome="blank", delay_s=0, max_attempts=3) == "queued"
+
+    assert repo.enqueue("app_one", "depB", "backfill", deadline_s=900)
+    row = repo.claim(lease_s=120, max_attempts=3)
+    assert row["deployment_id"] == "depB"
+    assert repo.retry("app_one", "depB", row["lease_token"], outcome="blank", delay_s=0, max_attempts=3) == "failed"
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("UPDATE data_app_screenshots SET status = 'queued' WHERE deployment_id = 'depB'"))
+    assert repo.claim(lease_s=120, max_attempts=3) is None
+    assert not repo.enqueue("app_one", "depC", "deployed", deadline_s=900)
