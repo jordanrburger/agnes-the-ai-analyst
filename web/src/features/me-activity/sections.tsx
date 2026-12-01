@@ -533,7 +533,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       <div>
         <strong>{team.display_name}</strong>
         <div className="tw:text-sm tw:text-muted-foreground">
-          {`${team.members} ${pluralize(team.members, 'member', 'members')}`}
+          {pluralize(team.members, 'member', 'members')}
         </div>
       </div>
     ),
