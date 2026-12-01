@@ -115,18 +115,12 @@ def _item(row: Mapping[str, Any], key: str, fields: Mapping[str, Any]) -> dict[s
 
 def send(row: Mapping[str, Any], key: str, fields: Mapping[str, Any]) -> int:
     from app.notifications import publish_notification
-    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
     users = recipients(row, fields["to"])
     item = _item(row, key, fields)
-    try:
-        lock = notifications_inbox_repo().target_lock(target_id(row["id"], key))
-    except RequiresPostgresBackend:
-        return len(users)
-    with lock:
-        for user_id in users:
-            publish_notification(user_id, item, reopen=True, quiet_repeat=True)
-        _close_for_others(row, key, users)
+    for user_id in users:
+        publish_notification(user_id, item, reopen=True, quiet_repeat=True)
+    _close_for_others(row, key, users)
     return len(users)
 
 
