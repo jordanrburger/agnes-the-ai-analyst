@@ -43,8 +43,9 @@ function BrainScoreSetRoute() {
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const now = new Date()
-  const open = (next: Partial<SetSearch>) =>
+  const open = (next: Partial<SetSearch>, replace = false) =>
     void navigate({
+      replace,
       search: (prev) => ({
         ...(prev.run ? { run: prev.run } : {}),
         ...(prev.show ? { show: prev.show } : {}),
@@ -146,7 +147,7 @@ function BrainScoreSetRoute() {
               set={set}
               questionId={search.question}
               onClose={() => open({})}
-              onSaved={(question) => open({ question })}
+              onSaved={(question) => open({ question }, true)}
             />
           )}
           {search.runs && (

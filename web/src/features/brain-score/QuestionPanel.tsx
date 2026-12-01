@@ -66,8 +66,11 @@ const PATH_KIND_WORD: Record<TrustedPath['kind'], string> = {
   certified_query: 'certified query',
   metric: 'metric',
 }
-const STALE_MESSAGE =
-  'Someone changed this question while you edited. Reload it to see their version.'
+function staleMessage(set: SetDetail, personaId: string | undefined): string {
+  const persona = set.personas.find((p) => p.id === personaId)
+  const what = persona ? `${personaName(persona)}'s expected answer` : 'this question'
+  return `Someone changed ${what} while you edited. Reload it to see their version.`
+}
 
 function loadedFrom(set: SetDetail, question: SetQuestion | null): Loaded {
   const known = new Set(set.personas.map((p) => p.id))
@@ -130,14 +133,16 @@ function missingReason(draft: Draft, hidden: ReadonlySet<string>): string | unde
   return undefined
 }
 
-function isStale(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 409) return false
+function staleOf(error: unknown): { personaId: string | undefined } | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null
   const detail = error.detail
-  return (
-    typeof detail === 'object' &&
-    detail !== null &&
-    (detail as { error?: unknown }).error === 'expectation_changed'
-  )
+  if (typeof detail !== 'object' || detail === null) return null
+  const { error: code, persona_id: personaId } = detail as {
+    error?: unknown
+    persona_id?: unknown
+  }
+  if (code !== 'expectation_changed') return null
+  return { personaId: typeof personaId === 'string' ? personaId : undefined }
 }
 
 function Summary({ text }: { text: string | undefined }) {
@@ -199,11 +204,13 @@ function PathPicker({
   path,
   error,
   onChange,
+  onListed,
 }: {
   api: ApiClient
   path: TrustedPath | null
   error: string | undefined
   onChange: (next: TrustedPath | null) => void
+  onListed: (listed: boolean) => void
 }) {
   const listId = useId()
   const labelId = useId()
@@ -214,7 +221,10 @@ function PathPicker({
   const found = useDefinitions(api, term)
   const options: DefinitionOption[] = found.data ?? []
   const searching = term.trim().length >= 2 && dismissed !== term
-  const listed = searching && options.length > 0
+  const listed = !path && searching && options.length > 0
+  useEffect(() => {
+    onListed(listed)
+  }, [listed, onListed])
   const at = listed && active < options.length ? active : -1
   const pick = (option: DefinitionOption) => {
     onChange({ kind: option.kind, id: option.id, name: option.name })
@@ -345,8 +355,17 @@ function AskedAs({
   onToggle: (personaId: string) => void
 }) {
   const labelId = useId()
+  const noteId = useId()
+  const lockedNames = personas
+    .filter((persona) => !persona.may_view || hidden.has(persona.id))
+    .map(personaName)
   return (
-    <FormGroup state={error ? 'error' : 'default'} role="group" aria-labelledby={labelId}>
+    <FormGroup
+      state={error ? 'error' : 'default'}
+      role="group"
+      aria-labelledby={labelId}
+      aria-describedby={lockedNames.length > 0 ? noteId : undefined}
+    >
       <Label id={labelId}>Asked as</Label>
       {personas.length === 0 ? (
         <p className="tw:text-sm tw:text-muted-foreground">Add a person to the set first.</p>
@@ -376,6 +395,12 @@ function AskedAs({
             )
           })}
         </div>
+      )}
+      {lockedNames.length > 0 && (
+        <p id={noteId} className="tw:text-sm tw:text-muted-foreground">
+          You may not view {brand} as {lockedNames.join(', ')}, so you can&apos;t change whether
+          they ask it.
+        </p>
       )}
       {error && <FormGroup.Error role="alert">{error}</FormGroup.Error>}
     </FormGroup>
@@ -435,18 +460,31 @@ function ExpectedAnswers({
       </div>
     )
   }
+  const groupError = server.at('expected_text')
+  const headingId = `${baseId}-per-heading`
+  const helpId = `${baseId}-per-help`
+  const errorId = `${baseId}-per-error`
   return (
-    <div className="tw:flex tw:flex-col tw:gap-3">
+    <div
+      className="tw:flex tw:flex-col tw:gap-3"
+      role="group"
+      aria-labelledby={headingId}
+      aria-describedby={groupError ? `${errorId} ${helpId}` : helpId}
+    >
       <div>
-        <p className="tw:text-sm tw:font-medium">Expected answer, per person</p>
-        <p className="tw:text-sm tw:text-muted-foreground">
+        <p id={headingId} className="tw:text-sm tw:font-medium">
+          Expected answer, per person
+        </p>
+        <p id={helpId} className="tw:text-sm tw:text-muted-foreground">
           Write each in plain words. Say &quot;Should refuse&quot; where someone must not get an
           answer.
         </p>
       </div>
-      {server.at('expected_text') && (
+      {groupError && (
         <FormGroup state="error">
-          <FormGroup.Error role="alert">{server.at('expected_text')}</FormGroup.Error>
+          <FormGroup.Error id={errorId} role="alert">
+            {groupError}
+          </FormGroup.Error>
         </FormGroup>
       )}
       {asked.map((persona) => {
@@ -523,6 +561,7 @@ function QuestionForm({
   const [savedId, setSavedId] = useState(initial?.id ?? null)
   const [removing, setRemoving] = useState(false)
   const [reloading, setReloading] = useState(false)
+  const [listing, setListing] = useState(false)
   const passing = useRef(false)
   useEffect(() => {
     passing.current = false
@@ -531,7 +570,7 @@ function QuestionForm({
   const missing = missingReason(draft, loaded.hidden)
 
   const save = useMutation({
-    mutationFn: (): Promise<SetQuestion> => {
+    mutationFn: (draft: Draft): Promise<SetQuestion> => {
       const open = draft.asked.filter((id) => !loaded.hidden.has(id))
       const answers: Pick<CreateBody, 'expected_text' | 'per_persona'> = draft.perPerson
         ? { per_persona: Object.fromEntries(open.map((id) => [id, answerOf(draft, id)])) }
@@ -567,12 +606,15 @@ function QuestionForm({
       )
     },
     meta: { success: { inPlace: true }, errorShownInline: true },
-    onSuccess: (question) => {
+    onSuccess: (question, sent) => {
       const next = loadedFrom(set, question)
-      const perPerson = draft.perPerson || next.draft.perPerson
+      const perPerson = sent.perPerson || next.draft.perPerson
       const settled = { ...next, draft: { ...next.draft, perPerson } }
+      const sentPrint = fingerprint(sent, loaded.hidden)
       setLoaded(settled)
-      setDraftState(settled.draft)
+      setDraftState((current) =>
+        fingerprint(current, loaded.hidden) === sentPrint ? settled.draft : current,
+      )
       setSavedId(question.id)
       refresh()
       if (question.id !== questionId) passing.current = true
@@ -619,13 +661,13 @@ function QuestionForm({
     trusted_path: [],
     ...Object.fromEntries(personaIds.map((id) => [id, [] as string[]])),
   })
-  const stale = isStale(save.error)
+  const stale = staleOf(save.error)
   const leave = () => {
     passing.current = true
     onClose()
   }
   const submit = () => {
-    if (!missing && !save.isPending) save.mutate()
+    if (!missing && !save.isPending) save.mutate(draft)
   }
   const reload = async () => {
     setReloading(true)
@@ -646,7 +688,7 @@ function QuestionForm({
       onOpenChange={(next) => !next && leave()}
       title={savedId ? 'Question' : 'New question'}
       dirty={dirty}
-      lockEscape={removing}
+      lockEscape={removing || listing}
       bar={menu.length > 0 ? { menu } : undefined}
       footer={
         <div className="tw:flex tw:justify-end tw:gap-2">
@@ -672,7 +714,7 @@ function QuestionForm({
             role="alert"
             action={{ label: reloading ? 'Reloading…' : 'Reload', onClick: () => void reload() }}
           >
-            {STALE_MESSAGE}
+            {staleMessage(set, stale.personaId)}
           </Note>
         ) : (
           server.rest && (
@@ -720,6 +762,7 @@ function QuestionForm({
           path={draft.path}
           error={server.at('trusted_path')}
           onChange={(path) => setDraft((prev) => ({ ...prev, path }))}
+          onListed={setListing}
         />
       </div>
       <ConfirmAction
