@@ -12947,7 +12947,7 @@ def register_foundation_tools(
                 ``awaiting_customer`` is set by the support tracker or staff and means the
                 reporter is the one being waited on; ``active`` covers it and ``open``
                 both, which is why it is the default rather than ``open``.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title or message holds every word, ignoring case and accents; ``#N`` also
                 matches report N.
 
@@ -13039,7 +13039,7 @@ def register_foundation_tools(
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title, message or reporter holds every word, ignoring case and accents;
                 ``#N`` also matches report N.
 
@@ -13281,7 +13281,7 @@ def register_foundation_tools(
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title, message or reporter holds every word, ignoring case and accents;
                 ``#N`` also matches report N.
 
@@ -13416,7 +13416,7 @@ def register_foundation_tools(
 
         Args:
             status: active (not resolved) | open | awaiting_customer | resolved | all.
-            limit: Max rows to return.
+            limit: Max rows to return. Must be at least 1. The server caps it at 500.
             q: Only reports whose title, message or reporter email holds every word, ignoring case and
                 accents; ``#N`` also matches report N.
 

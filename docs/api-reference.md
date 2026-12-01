@@ -6564,6 +6564,10 @@ The file is read before the report is created, so a refused file files
 nothing, and the screenshot is on the row before the operator and support
 mirrors run.
 
+All four issue report lists (`/api/issues/mine`, `/api/issues/shared`,
+`/api/issues/assigned`, and `/api/admin/issues`) return HTTP 422 for a
+`limit` below 1. The server caps larger limits at 500.
+
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is

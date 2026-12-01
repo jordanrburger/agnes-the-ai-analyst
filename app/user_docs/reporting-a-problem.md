@@ -90,3 +90,6 @@ agnes issue comment 42 "It happens in Firefox too."
 
 `--attach-doctor` on `agnes issue report` adds a summary of your CLI setup,
 never your token. `agnes issue --help` lists every command.
+
+`agnes issue list`, `agnes issue shared`, and `agnes issue assigned` require
+`--limit` to be at least 1. The server caps each list at 500 reports.
