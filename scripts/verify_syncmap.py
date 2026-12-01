@@ -1299,31 +1299,53 @@ def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple
 
 
 _LIKE_PREFIXES = ("src/", "app/", "services/", "connectors/", "cli/")
-_SQL_LIKE_RE = re.compile(r"\bI?LIKE(?!\s+(?i:ANY|ALL)\b)\s+(?P<operand>.*)")
-_SQL_LOWER_LIKE_RE = re.compile(
-    r"\bi?like\s+(?!(?:any|all)\b)(?:\w+\()*\s*(?P<operand>(?::(?!func|meth|class|attr|mod|data|obj|exc)\w|\?).*)",
-    re.IGNORECASE,
-)
-_SQL_BIND_RE = re.compile(r"(?<!:):[A-Za-z_]\w*|\?|%s|%\(\w+\)s")
-_ORM_LIKE_RE = re.compile(r"\.i?like\(\s*(?!(?:[\"'][^\"'{}]*[\"'])\s*[,)])(?P<operand>.*)")
-_LIKE_ESCAPE_RE = re.compile(r"\bESCAPE\b|\bescape\s*=", re.IGNORECASE)
+_SQL_LIKE_RE = re.compile(r"\bi?like\b(?!\s+(?:any|all)\b)", re.IGNORECASE)
+_SQL_OPERAND_END_RE = re.compile(r"\b(?:i?like|and|or|then|when|else|end|where|order|group|limit)\b", re.IGNORECASE)
+_SPHINX_ROLE_RE = re.compile(r":\w+:`[^`]*`")
+_SQL_NAMED_BIND_RE = re.compile(r"(?<![\w:]):(?:[A-Za-z_]\w*|\{)|%s|%\(\w+\)s")
+_SQL_QUOTED_RE = re.compile(r"'(?:[^']|'')*'")
+_SQL_BIND_RE = re.compile(r"(?<![\w:]):(?:[A-Za-z_]\w*|\{)|\?|%s|%\(\w+\)s")
+_SQL_ESCAPE_RE = re.compile(r"\bESCAPE\s+'", re.IGNORECASE)
+_NEXT_LINE_ESCAPE_RE = re.compile(r"""^\s*[rbfu]*["']?\s*ESCAPE\s+'""", re.IGNORECASE)
+_ORM_LIKE_RE = re.compile(r"\.i?like\(\s*(?P<argument>.*)")
+_ORM_LITERAL_RE = re.compile(r"""^(?:[rbu]|br|rb)?["']""", re.IGNORECASE)
+_ORM_ESCAPE_RE = re.compile(r"\bescape\s*=")
 LIKE_RULE_DOC = (
     ".claude/skills/agnes-conventions/references/security.md#17-a-like-pattern-from-a-value-escapes-its-wildcards"
 )
 
 
-def _like_without_escape(text: str, following: str) -> bool:
-    for pattern, needs_bind in ((_SQL_LIKE_RE, True), (_SQL_LOWER_LIKE_RE, True), (_ORM_LIKE_RE, False)):
-        match = pattern.search(text)
-        if match is None:
+def _sql_like_without_escape(text: str, following: str) -> bool:
+    for match in _SQL_LIKE_RE.finditer(text):
+        rest = _SPHINX_ROLE_RE.sub("", text[match.end() :])
+        stop = _SQL_OPERAND_END_RE.search(rest)
+        operand = rest[: stop.start()] if stop else rest
+        binds = _SQL_BIND_RE if match.group().isupper() else _SQL_NAMED_BIND_RE
+        if not binds.search(_SQL_QUOTED_RE.sub("", operand)):
             continue
-        operand = match.group("operand")
-        if needs_bind and not _SQL_BIND_RE.search(operand):
+        if _SQL_ESCAPE_RE.search(operand):
             continue
-        if _LIKE_ESCAPE_RE.search(operand) or _LIKE_ESCAPE_RE.search(following):
+        if stop is None and _NEXT_LINE_ESCAPE_RE.match(following):
             continue
         return True
     return False
+
+
+def _orm_like_without_escape(text: str, following: str) -> bool:
+    for match in _ORM_LIKE_RE.finditer(text):
+        argument = match.group("argument")
+        if _ORM_LITERAL_RE.match(argument) or not argument:
+            continue
+        if _ORM_ESCAPE_RE.search(argument) or _ORM_ESCAPE_RE.search(following):
+            continue
+        return True
+    return False
+
+
+def _like_without_escape(text: str, following: str) -> bool:
+    if text.lstrip().startswith("#"):
+        return False
+    return _sql_like_without_escape(text, following) or _orm_like_without_escape(text, following)
 
 
 def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
@@ -1345,8 +1367,8 @@ def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str
                     message=(
                         "A LIKE or ILIKE whose pattern comes from a bound value has no ESCAPE, so a `%` or `_` "
                         "in the value may match anything (an admin filter for `query_local` also matched "
-                        "`query.local`). For a prefix use `starts_with(column, :prefix)`; for a substring escape "
-                        "`\\`, `%` and `_` in the value and add `ESCAPE '\\'` (`escape=\"\\\\\"` in SQLAlchemy). "
+                        "`query.local`). For a case-sensitive prefix use `starts_with(column, :prefix)`; otherwise escape "
+                        "`\\`, `%` and `_` in the literal value and add `ESCAPE '\\'` (`escape=\"\\\\\"` in SQLAlchemy). "
                         "A pattern a person types on purpose keeps its wildcards and still gets the ESCAPE clause."
                     ),
                     mirror=LIKE_RULE_DOC,

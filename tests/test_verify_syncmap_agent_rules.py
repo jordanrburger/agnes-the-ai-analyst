@@ -496,26 +496,30 @@ def test_latest_models_are_read_from_the_factory_without_importing_it():
 
 
 @pytest.mark.parametrize(
-    ("path", "text", "flagged"),
+    ("text", "flagged"),
     [
-        ("src/repositories/audit_pg.py", "    clauses.append(\"action LIKE :prefix || '%'\")", True),
-        ("app/api/foo.py", '    query += " AND title ILIKE :search"', True),
-        ("src/repositories/foo_pg.py", "    stmt = stmt.where(t.c.title.ilike(pattern))", True),
-        ("src/repositories/foo_pg.py", "    clauses.append(\"title ILIKE :q ESCAPE '\\\\'\")", False),
-        ("src/repositories/foo_pg.py", "    stmt = stmt.where(t.c.title.ilike(pattern, escape='\\\\'))", False),
-        ("src/repositories/foo_pg.py", "    clauses.append(\"source LIKE 'sync:%'\")", False),
-        ("src/repositories/foo_pg.py", '    clauses.append("starts_with(action, :prefix)")', False),
-        ("src/repositories/foo_pg.py", '    clauses.append("NOT path ILIKE ANY(:likes)")', False),
-        ("src/repositories/foo_pg.py", '    clauses.append("path LIKE  ANY(:likes)")', False),
-        ("src/repositories/foo_pg.py", '    sql = "where e.content ilike :pattern"', True),
-        ("src/repositories/foo_pg.py", '    """Best effort, like :func:`_cap_memory`."""', False),
-        ("src/foo.py", '    raise ValueError("A range must be text like A1:C10.")', False),
-        ("src/repositories/foo_pg.py", '    clauses.append("path ILIKE all(:likes)")', False),
-        ("tests/test_foo.py", '    query += " AND title ILIKE :search"', False),
+        ("    clauses.append(\"action LIKE :prefix || '%'\")", True),
+        ('    query += " AND title ILIKE :search"', True),
+        ('    query += " AND title ilike %(query)s"', True),
+        ("    sql = \"text like '%' || :q || '%'\"", True),
+        ('    clause = f"text ILIKE :{key}"', True),
+        ("    sql = \"title ILIKE :q OR owner ILIKE :q ESCAPE '!'\"", True),
+        ('    sql = "title ILIKE :escape"', True),
+        ("    stmt = stmt.where(t.c.title.ilike(pattern))", True),
+        ("    clauses.append(\"title ILIKE :q ESCAPE '\\\\'\")", False),
+        ("    stmt = stmt.where(t.c.title.ilike(pattern, escape='\\\\'))", False),
+        ('    stmt = stmt.where(t.c.title.like( "fixed%"))', False),
+        ("    clauses.append(\"source LIKE 'sync:%' AND owner = :owner\")", False),
+        ("    clauses.append(\"path LIKE 'what?%'\")", False),
+        ('    clauses.append("starts_with(action, :prefix)")', False),
+        ('    clauses.append("NOT path ILIKE  ANY(:likes)")', False),
+        ('    clauses.append("path ILIKE all(:likes)")', False),
+        ('    """Best effort, like :func:`_cap_memory` or :ref:`guide`."""', False),
+        ('    raise ValueError("A range must be text like A1:C10, or look like?")', False),
     ],
 )
-def test_bound_like_pattern_without_escape_warns_in_shipped_code(path, text, flagged):
-    findings = check_like_escape(_lines(path, text), {})
+def test_bound_like_pattern_without_escape_warns_in_shipped_code(text, flagged):
+    findings = check_like_escape(_lines("src/repositories/foo_pg.py", text), {})
     assert [f.severity for f in findings] == ([WARN] if flagged else [])
 
 
@@ -531,3 +535,7 @@ def test_escape_clause_on_the_next_source_line_counts():
         added=[2],
     )
     assert check_like_escape(added, sources) == []
+
+
+def test_tests_are_outside_the_like_check():
+    assert check_like_escape(_lines("tests/test_foo.py", '    query += " AND title ILIKE :search"'), {}) == []
