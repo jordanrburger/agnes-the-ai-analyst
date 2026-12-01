@@ -1933,8 +1933,12 @@ def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db
     repo = jobs_repo()
     long_ids = [repo.enqueue("long_light_job", {"n": str(n)})["id"] for n in range(2)]
     seen: dict = {}
+    give_up = time.monotonic() + 8
 
     def reached() -> bool:
+        if time.monotonic() > give_up:
+            release.set()
+            return False
         if len(started) == 2 and "run" not in seen:
             seen["run"] = repo.enqueue("artifacts-filtered-run", {}, priority=PERSON_WAITING)["id"]
         run_id = seen.get("run")
@@ -1949,5 +1953,6 @@ def test_a_filtered_run_finishes_while_long_jobs_hold_both_light_slots(worker_db
     finally:
         release.set()
 
+    assert "long" in seen, "the filtered run did not finish while both light slots were busy"
     assert repo.get(seen["run"])["status"] == "done"
     assert seen["long"] == ["running", "running"]
