@@ -79,6 +79,7 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             "tests/remote/../../test_mix.py::test_x",
             ".//tests/remote/../../test_mix.py::test_x",
             ".//tests/remote/test_mix.py::test_other",
+            "C:/tests/remote/test_mix.py::test_other",
             "tests/remote/test_new.py::test_x",
         )
     }
@@ -106,6 +107,7 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         "tests/remote/../../test_mix.py::test_x": ("domain:shared", False),
         ".//tests/remote/../../test_mix.py::test_x": ("domain:shared", False),
         ".//tests/remote/test_mix.py::test_other": ("domain:shared", True),
+        "C:/tests/remote/test_mix.py::test_other": ("domain:shared", True),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
     }
 
