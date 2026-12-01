@@ -4591,6 +4591,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_prepared_numbers",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-12-02",
+        config_keys=("features", "artifact_prepared_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Prepared numbers for per-reader reports: a reader of a report in viewer data mode may switch on "
+            "Keep my numbers ready in their own signed-in browser. The server then keeps that reader's last numbers "
+            "encrypted for at most 72 hours, shows them first when the report opens, and computes them again "
+            "each working-day morning with the reader's own sign-in (`artifacts.prepared_numbers.*`). Only that "
+            "reader's browser session reads them. Needs a stable vault key (`AGNES_VAULT_KEY`). Off: no route "
+            "answers (`404 prepared_numbers_disabled`), no preparation runs, and the next sweep deletes every "
+            "consent and every kept result. Postgres only. Live, read per request."
+        ),
+    ),
+    Switch(
         name="artifact_live_cursors",
         purpose="rollout",
         issue=7230,

@@ -3044,7 +3044,9 @@ class LiveDataService:
             return "your access to this data could not be verified"
         return None
 
-    def _entitled(self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
+    def _entitled(
+        self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any], *, prepared: bool = False
+    ) -> dict[str, Any]:
         """``results`` with every query the viewer may no longer be served emptied.
 
         Cached viewer rows were produced while the viewer could read the
@@ -3081,9 +3083,9 @@ class LiveDataService:
             if not result.get("rows") and not result.get("result_id") and result.get("refreshed_at") is None:
                 checked[name] = result_records.public_entry(result)
                 continue
-            if self.outlived(artifact, result):
+            if not prepared and self.outlived(artifact, result):
                 continue
-            if _earlier_day(result) and not self.keeps_last_good():
+            if not prepared and _earlier_day(result) and not self.keeps_last_good():
                 if result.get("error") and _attempted_today(result):
                     checked[name] = _viewer_carry_forward(None, None, result["error"], result.get("last_attempt_at"))
                 continue
@@ -3414,9 +3416,11 @@ class LiveDataService:
         return filled
 
     def _served_results(
-        self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any]
+        self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any], *, prepared: bool = False
     ) -> dict[str, Any]:
-        filled = self._with_rows(artifact, viewer, self._entitled(artifact, manifest, viewer, results))
+        filled = self._with_rows(
+            artifact, viewer, self._entitled(artifact, manifest, viewer, results, prepared=prepared)
+        )
         now = datetime.now(UTC)
         served: dict[str, Any] = {}
         interval = timedelta(seconds=self._interval(artifact))
