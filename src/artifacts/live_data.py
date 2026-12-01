@@ -2272,16 +2272,13 @@ class LiveDataService:
         return run_unnarrowed(lambda: self._tables_unreadable_by(identity_user_id, manifest))
 
     def _tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
-        from app.api.query import UnresolvedTableDependency, UnverifiableTableDependency
+        from app.api.query import UnresolvedTableDependency
 
         identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
         missing: list[str] = []
         for query in manifest.queries if manifest is not None else ():
             try:
                 tables = self._query_table_ids(query, registered=True)
-            except UnverifiableTableDependency:
-                missing.append(f"{query.name} (its tables could not be resolved)")
-                continue
             except UnresolvedTableDependency as exc:
                 missing.append(f"{exc.reference} (not in the table catalog)")
                 continue

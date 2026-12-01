@@ -4910,10 +4910,6 @@ class UnresolvedTableDependency(Exception):
         super().__init__(f"could not resolve table reference {reference!r}")
 
 
-class UnverifiableTableDependency(UnresolvedTableDependency):
-    pass
-
-
 #: Remote-extension pseudo-catalogs; each has a path pass of its own below.
 _PATH_PREFIXES = frozenset({"bq", "sf", "kbc", "dbx"})
 
@@ -5068,7 +5064,12 @@ def resolve_table_dependencies(
                 continue  # resolved by its path pass above
             if cat or schema not in _PLAIN_SCHEMAS:
                 raise UnresolvedTableDependency(".".join(p for p in (cat, schema, table) if p))
-            if (require_resolved or require_registered) and schema not in ("information_schema", "pg_catalog"):
+            if require_resolved and schema != "information_schema" and schema != "pg_catalog":
+                known = {i.lower() for i in ids}
+                known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
+                if table.lower() not in known:
+                    raise UnresolvedTableDependency(table)
+            elif require_registered and schema not in ("information_schema", "pg_catalog"):
                 if table.lower() not in _registered_names(ids, rows) | skipped:
                     raise UnresolvedTableDependency(table)
     else:
@@ -5091,17 +5092,19 @@ def _registered_names(ids: list[str], rows: list[dict]) -> set[str]:
 def _require_bare_names_registered(text: str, known: set[str]) -> None:
     import sqlglot
     from sqlglot import exp
+    from sqlglot.optimizer.scope import traverse_scope
 
     try:
         statements = [t for t in sqlglot.parse(text, read="bigquery") if t is not None]
+        scopes = [scope for statement in statements for scope in traverse_scope(statement)]
     except sqlglot.errors.SqlglotError:
-        raise UnverifiableTableDependency("statement") from None
-    for statement in statements:
-        ctes = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
-        for table in statement.find_all(exp.Table):
+        return
+    for scope in scopes:
+        visible = {name.lower() for name in scope.cte_sources}
+        for table in scope.tables:
             if not isinstance(table.this, exp.Identifier) or not table.name or table.db or table.catalog:
                 continue
-            if table.name.lower() not in ctes and table.name.lower() not in known:
+            if table.name.lower() not in visible and table.name.lower() not in known:
                 raise UnresolvedTableDependency(table.name)
 
 
