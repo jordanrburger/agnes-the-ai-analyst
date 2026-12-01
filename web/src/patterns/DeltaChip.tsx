@@ -11,6 +11,7 @@ export interface DeltaChipProps {
   text: ReactNode
   short?: string
   against?: 'previous' | 'target'
+  iconOnly?: boolean
 }
 
 function MovementIcon({ movement }: { movement: DeltaMovement }) {
@@ -30,10 +31,21 @@ export function DeltaChip({
   text,
   short,
   against = 'previous',
+  iconOnly = false,
 }: DeltaChipProps) {
   const full = typeof text === 'string' ? text : undefined
   const brief = short && short !== full ? short : undefined
   const verdict = VERDICT[against][tone]
+  if (iconOnly)
+    return (
+      <span className="delta-chip" data-tone={tone} data-icon-only="" title={full}>
+        <MovementIcon movement={movement} />
+        <span className="tw:sr-only">
+          {text}
+          {verdict && `, ${verdict}`}
+        </span>
+      </span>
+    )
   return (
     <span className="delta-chip" data-tone={tone} title={full}>
       <MovementIcon movement={movement} />

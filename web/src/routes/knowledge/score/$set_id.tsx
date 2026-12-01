@@ -2,6 +2,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useRun, useSet, type SetDetail } from '../../../features/brain-score/api'
+import { AttemptPanel } from '../../../features/brain-score/AttemptPanel'
+import { runSection } from '../../../features/brain-score/RunGrid'
 import { validateSetSearch, type SetSearch } from '../../../features/brain-score/search'
 import {
   AddPersonDialog,
@@ -11,7 +13,6 @@ import {
 } from '../../../features/brain-score/SetDialogs'
 import {
   SET_NOT_FOUND,
-  runSection,
   setAside,
   setFacts,
   setHeader,
@@ -72,7 +73,21 @@ function BrainScoreSetRoute() {
         const items = byUrgency(setNoteItems(s, run.data, open))
         return items.length > 0 ? <Note items={items} /> : null
       }}
-      sections={(s) => [runSection(s, selectedRunId, now, addQuestion)]}
+      sections={(s) => [
+        runSection(s, {
+          selectedRunId,
+          now,
+          cells: run.data?.grid,
+          search,
+          onShow: (show) =>
+            void navigate({
+              search: (prev) => ({ ...prev, show: show === 'all' ? undefined : show }),
+              resetScroll: false,
+            }),
+          open,
+          addQuestion,
+        }),
+      ]}
       aside={(s) =>
         setAside(
           s,
@@ -111,6 +126,9 @@ function BrainScoreSetRoute() {
             open={dialog === 'add-person'}
             onClose={() => setDialog(null)}
           />
+          {search.attempt && (
+            <AttemptPanel api={api} set={set} attemptId={search.attempt} onClose={() => open({})} />
+          )}
           <RemovePersonConfirm
             api={api}
             setId={setId}

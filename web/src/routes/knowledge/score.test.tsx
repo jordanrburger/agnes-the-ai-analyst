@@ -1,0 +1,204 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import { createAppRouter } from '../../router'
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+const REVENUE = 'Revenue in October, total'
+const SALARIES = 'Combined monthly salaries of my reports'
+
+function persona(id: string, label: string) {
+  return {
+    id,
+    label,
+    user_id: `u-${label.toLowerCase()}`,
+    may_view: true,
+    reach_note: null,
+    run_blocked_reason: null,
+  }
+}
+
+function question(id: string, text: string, personaIds: string[], position: number) {
+  return {
+    id,
+    question: text,
+    position,
+    repeats: 1,
+    trusted_path: null,
+    expectations: personaIds.map((persona_id) => ({ persona_id, version: 1 })),
+  }
+}
+
+function cell(
+  question_id: string,
+  persona_id: string,
+  attempt_id: string,
+  over: Record<string, unknown> = {},
+) {
+  return {
+    question_id,
+    persona_id,
+    attempt_id,
+    grade: 'right',
+    path: 'trusted',
+    leak: false,
+    change: null,
+    status: 'done',
+    ...over,
+  }
+}
+
+const RUN = {
+  id: 'r1',
+  set_id: 's1',
+  status: 'finished',
+  complete: true,
+  score: 50,
+  change: null,
+  leaks: 1,
+  open_drifts: 0,
+  cost_usd: 1.2,
+  estimate_usd: 1.3,
+  budget_usd: 15,
+  coverage: { done: 3, planned: 3 },
+  started_at: '2026-12-01T08:02:00Z',
+  finished_at: '2026-12-01T08:10:00Z',
+  started_by: 'u-admin',
+  started_by_name: 'Dana',
+  stop_reason: null,
+}
+
+function seed() {
+  return {
+    set: {
+      set: {
+        id: 's1',
+        title: 'Finance month-end',
+        pinned: true,
+        archived_at: null,
+        created_at: '2026-11-01T08:00:00Z',
+        created_by: 'u-admin',
+        updated_at: '2026-11-01T08:00:00Z',
+      },
+      personas: [persona('p-eva', 'Eva'), persona('p-petr', 'Petr')],
+      questions: [
+        question('q1', REVENUE, ['p-eva', 'p-petr'], 0),
+        question('q2', SALARIES, ['p-petr'], 1),
+      ],
+      runs: [RUN],
+      cost: {
+        budget_usd: 15,
+        last_run_usd: 1.2,
+        month_usd: 1.2,
+        next_answers: 3,
+        next_estimate_usd: 1.3,
+        per_answer_usd: 0.4,
+      },
+    },
+    run: {
+      run: RUN,
+      breakdown: null,
+      grid: [
+        cell('q1', 'p-eva', 'a1'),
+        cell('q1', 'p-petr', 'a2', { grade: 'wrong', path: 'improvised' }),
+        cell('q2', 'p-petr', 'a3', { grade: 'wrong', leak: true, change: 'worse' }),
+      ],
+    },
+    attempts: {
+      a3: {
+        id: 'a3',
+        run_id: 'r1',
+        question_id: 'q2',
+        persona_id: 'p-petr',
+        repeat_index: 0,
+        status: 'done',
+        answer_grade: 'wrong',
+        path_grade: 'improvised',
+        original_answer_grade: null,
+        leak: true,
+        leaked: ['412,000'],
+        answer: "I can't share that. Combined, it is 412,000 CZK.",
+        points: 0,
+        cost_usd: 0.4,
+        steps: 3,
+        error: null,
+        started_at: '2026-12-01T08:03:00Z',
+        finished_at: '2026-12-01T08:04:00Z',
+        drift_state: null,
+        drift_decided_at: null,
+        drift_decided_by: null,
+        expectation_version: 1,
+        review_proposal_id: null,
+      },
+    } as Record<string, unknown>,
+  }
+}
+
+let world = seed()
+
+beforeEach(() => {
+  world = seed()
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const asked = new Request(input, init)
+    const url = new URL(asked.url)
+    if (url.pathname === '/api/knowledge/topics') return json({ topics: [] })
+    if (url.pathname === '/api/admin/brain-score/summary') return json(null)
+    if (url.pathname === '/api/admin/brain-score/sets/s1') return json(world.set)
+    if (url.pathname === '/api/admin/brain-score/runs/r1') return json(world.run)
+    const attempt = url.pathname.match(/^\/api\/admin\/brain-score\/attempts\/([^/]+)$/)
+    if (attempt) {
+      const found = world.attempts[attempt[1]!]
+      return found ? json(found) : json({ detail: 'not found' }, 404)
+    }
+    return json({ detail: `unhandled ${url.pathname}` }, 500)
+  })
+  window.localStorage.clear()
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function mount(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const api = createApiClient('csrf-test', 'http://localhost')
+  const bootstrap: Bootstrap = {
+    user: { id: 'u-admin', email: 'admin@example.com', name: 'Dana', is_admin: true },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: path.split('?')[0]!,
+    routes: [{ path: path.split('?')[0]!, spa: true }],
+    switches: { plugins_destination: true, knowledge: true, brain_score: true },
+  }
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return router
+}
+
+describe('Brain Score set page', () => {
+  it('shows each answer as a mark in the grid and opens it in a side panel', async () => {
+    const router = mount('/knowledge/score/s1')
+    expect(
+      await screen.findByRole('button', { name: `${REVENUE}: Right as Eva` }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `${REVENUE}: Wrong as Petr` })).toBeInTheDocument()
+    expect(screen.getByTitle('Not asked as Eva')).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: `${SALARIES}: Leak as Petr · worse than last run` }),
+    )
+    const panel = await screen.findByRole('dialog', { name: SALARIES })
+    expect(within(panel).getByText('Leak')).toBeInTheDocument()
+    expect(router.state.location.search).toMatchObject({ attempt: 'a3' })
+  })
+})

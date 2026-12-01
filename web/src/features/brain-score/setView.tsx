@@ -228,37 +228,6 @@ export function setNoteItems(set: SetDetail, run: RunDetail | undefined, open: O
   return items
 }
 
-export function runSection(
-  set: SetDetail,
-  selectedRunId: string | undefined,
-  now: Date,
-  addQuestion: () => void,
-): DetailSection {
-  const selected = set.runs.find((r) => r.id === selectedRunId)
-  const title = !selected
-    ? 'Questions'
-    : isActiveRun(selected.status)
-      ? 'This run'
-      : selected.started_at
-        ? `Run of ${momentText(selected.started_at, now, { withDay: true })}`
-        : 'Run'
-  const archived = set.set.archived_at !== null
-  return {
-    id: 'run',
-    title,
-    body:
-      set.questions.length === 0 ? (
-        <StateView
-          state="empty"
-          message="No questions yet"
-          action={
-            archived ? undefined : <ButtonInline onClick={addQuestion}>Add question</ButtonInline>
-          }
-        />
-      ) : null,
-  }
-}
-
 function runTone(run: RunRow): StatusTone {
   if (isActiveRun(run.status)) return 'running'
   if (run.leaks > 0) return 'failed'
