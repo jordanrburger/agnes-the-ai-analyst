@@ -111,6 +111,7 @@ class OntologyTypeDrop(BaseModel):
 class OntologyDraftUpdate(BaseModel):
     drop_type: Optional[OntologyTypeDrop] = None
     undo_drop: Optional[UUID] = None
+    expected_updated_at: Optional[datetime] = None
     name: Optional[str] = None
     node_types: Optional[Dict[str, Any]] = None
     edge_types: Optional[Dict[str, Any]] = None
@@ -430,25 +431,27 @@ def update_draft(
             for entry in current.get("document_sample") or []
             if not _file_readable(entry, scope, reserved) and entry not in sample
         ]
+    nodes = _with_hidden_examples(body.node_types, current.get("node_types"), body.node_type_renames, scope, reserved)
+    edges = _with_hidden_examples(body.edge_types, current.get("edge_types"), body.edge_type_renames, scope, reserved)
+    fields = {k: v for k, v in {"name": body.name, "node_types": nodes, "edge_types": edges}.items() if v is not None}
+    keep_saved = bool(fields and current.get("saved_model_slug")) and _draft_to_ontology_dict(
+        current | fields
+    ) == _draft_to_ontology_dict(current)
     row = ontology_drafts_repo().update(
         draft_id,
         name=body.name,
-        node_types=_with_hidden_examples(
-            body.node_types, current.get("node_types"), body.node_type_renames, scope, reserved
-        ),
-        edge_types=_with_hidden_examples(
-            body.edge_types, current.get("edge_types"), body.edge_type_renames, scope, reserved
-        ),
+        node_types=nodes,
+        edge_types=edges,
+        expected_updated_at=body.expected_updated_at,
+        keep_saved_slug=keep_saved,
         document_sample=sample,
         questions=body.questions,
         dry_run_results=body.dry_run_results,
     )
     if row is None:
+        if body.expected_updated_at is not None:
+            raise HTTPException(status_code=409, detail="The draft changed. Review the latest draft and try again.")
         raise HTTPException(status_code=404, detail="draft_not_found")
-    slug = current.get("saved_model_slug")
-    if slug and not row.get("saved_model_slug") and _draft_to_ontology_dict(row) == _draft_to_ontology_dict(current):
-        _mark_saved(draft_id, slug)
-        row = {**row, "saved_model_slug": slug}
     return _visible_draft(row, scope)
 
 

@@ -114137,6 +114137,18 @@
             ],
             "title": "Edge Types"
           },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
           "name": {
             "anyOf": [
               {

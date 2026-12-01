@@ -384,7 +384,13 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
         assert result.json()["dropped_relationships"] == 2
         assert result.json()["edge_types"] == {}
         assert "protected text" not in result.text
-    client.put(endpoint, json={"node_types": {"team": {"description": "Edited meanwhile"}}}, headers=headers)
+    edit = {
+        "node_types": {"team": {"description": "Edited meanwhile"}},
+        "expected_updated_at": result.json()["updated_at"],
+    }
+    viewed = client.put(endpoint, json=edit, headers=headers)
+    viewed.raise_for_status()
+    stale_edit = {"node_types": viewed.json()["node_types"], "expected_updated_at": viewed.json()["updated_at"]}
     undo = {"undo_drop": operation}
     for _ in range(2):
         result = client.put(endpoint, json=undo, headers=headers)
@@ -392,6 +398,10 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
         assert result.json()["node_types"]["team"] == {"description": "Edited meanwhile"}
         assert result.json()["skipped_relationships"] == {}
         assert "protected text" not in result.text
+    assert client.put(endpoint, json=stale_edit, headers=headers).status_code == 409
+    latest = client.get(endpoint, headers=headers).json()
+    fresh_edit = {"node_types": {**latest["node_types"], "team": {}}, "expected_updated_at": latest["updated_at"]}
+    client.put(endpoint, json=fresh_edit, headers=headers).raise_for_status()
     kept = repos.ontology_drafts_repo().get(draft)
     assert kept["node_types"]["platform"] == quoted["service"]
     assert kept["edge_types"] == {"owned_by": edge, "any": wildcard}
@@ -403,6 +413,9 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     assert restored.json()["skipped_relationships"] == {"owned_by": ["team"]}
     assert restored.json()["edge_types"] == {"any": wildcard}
     assert client.put(endpoint, json=undo, headers=headers).status_code == 409
+    replayed_drop = {"drop_type": {"operation_id": operation, "kind": "entity", "name": "platform"}}
+    assert client.put(endpoint, json=replayed_drop, headers=headers).status_code == 409
+    assert repos.ontology_drafts_repo().get(draft)["node_types"]["platform"] == quoted["service"]
     from_sample = client.post(
         f"{base}/drafts/{draft}/propose", json={"use_draft_sample": True, "replace": True}, headers=headers
     )

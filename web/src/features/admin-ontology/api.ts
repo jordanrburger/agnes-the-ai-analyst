@@ -97,11 +97,14 @@ export function storedDryRun(draft: Draft): StoredDryRun | null {
 export function ontologyApi(api: ApiClient) {
   const draftPath = (draftId: string) => ({ params: { path: { draft_id: draftId } } })
 
+  const getDraft = (id: string) =>
+    unwrap(api.GET('/api/admin/ontology/drafts/{draft_id}', draftPath(id)))
+
   const loadDraft = async (): Promise<Draft> => {
     const stored = storedDraftId()
     if (stored) {
       try {
-        return await unwrap(api.GET('/api/admin/ontology/drafts/{draft_id}', draftPath(stored)))
+        return await getDraft(stored)
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error
       }
@@ -114,6 +117,7 @@ export function ontologyApi(api: ApiClient) {
   }
 
   return {
+    getDraft,
     load: async (): Promise<OntologyData> => {
       const draft = await loadDraft()
       const [collections, typeMap] = await Promise.all([

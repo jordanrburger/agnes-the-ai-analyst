@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import secrets
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
@@ -137,6 +138,8 @@ class OntologyDraftsPgRepository:
         dry_run_results: Optional[dict] = None,
         questions: Optional[List[str]] = None,
         expected_types: Optional[Tuple[dict, dict]] = None,
+        expected_updated_at: datetime | None = None,
+        keep_saved_slug: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Patch the provided (non-``None``) fields. A pure draft mutation —
         never touches ``semantic_models``. Returns the updated row, or
@@ -166,10 +169,13 @@ class OntologyDraftsPgRepository:
             params["questions"] = json.dumps(questions)
         if not sets:
             return self.get(draft_id)
-        if name is not None or node_types is not None or edge_types is not None:
+        if not keep_saved_slug and (name is not None or node_types is not None or edge_types is not None):
             sets.append("saved_model_slug = NULL")
         sets.append("updated_at = now()")
         where = "id = :id"
+        if expected_updated_at is not None:
+            where += " AND updated_at = :expected_updated_at"
+            params["expected_updated_at"] = expected_updated_at
         if expected_types is not None:
             where += " AND node_types = CAST(:expected_nodes AS jsonb) AND edge_types = CAST(:expected_edges AS jsonb)"
             params["expected_nodes"], params["expected_edges"] = (json.dumps(types) for types in expected_types)
@@ -204,12 +210,13 @@ class OntologyDraftsPgRepository:
                     if (previous["kind"], previous["name"]) != (kind, name) or "removed" not in previous:
                         raise DraftTypeConflict("This drop action has already been used.")
                     return {**_decode_row(dict(row)), "dropped_relationships": len(previous["removed"]["edges"])}
-                removed = _drop_type(nodes, edges, kind, name)
-                history = {
-                    key: value for key, value in history.items() if (value["kind"], value["name"]) != (kind, name)
-                }
                 if len(history) >= _MAX_UNDO_RECORDS:
-                    del history[min(history, key=lambda key: history[key]["expires_at"])]
+                    raise DraftTypeConflict("Too many recent drops in this draft. Try again in a few minutes.")
+                removed = _drop_type(nodes, edges, kind, name)
+                for record in history.values():
+                    if (record["kind"], record["name"]) == (kind, name):
+                        record.pop("removed", None)
+                        record.pop("skipped", None)
                 history[operation_id] = {
                     "kind": kind,
                     "name": name,
@@ -219,7 +226,7 @@ class OntologyDraftsPgRepository:
                 }
                 result: dict[str, Any] = {"dropped_relationships": len(removed["edges"])}
             else:
-                if previous is None:
+                if previous is None or ("removed" not in previous and "skipped" not in previous):
                     raise DraftTypeConflict("This undo action is unavailable.")
                 if "removed" not in previous:
                     return {**_decode_row(dict(row)), "skipped_relationships": previous["skipped"]}

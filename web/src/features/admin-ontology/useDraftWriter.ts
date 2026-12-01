@@ -1,5 +1,6 @@
 import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useCallback, useRef } from 'react'
+import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import type { Draft, DraftUpdate, OntologyClient, OntologyData } from './api'
@@ -24,9 +25,20 @@ export function useDraftWriter(client: OntologyClient, queryKey: QueryKey) {
       const run = queue.current.then(async () => {
         const data = queryClient.getQueryData<OntologyData>(queryKey)
         if (!data) throw new Error('The draft is not loaded.')
-        const draft = await client.update(data.draft.id, change(data.draft))
-        await adopt(draft)
-        return draft
+        const update = change(data.draft)
+        if ((update.node_types || update.edge_types) && data.draft.updated_at) {
+          update.expected_updated_at = data.draft.updated_at
+        }
+        try {
+          const draft = await client.update(data.draft.id, update)
+          await adopt(draft)
+          return draft
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 409) {
+            await adopt(await client.getDraft(data.draft.id))
+          }
+          throw error
+        }
       })
       queue.current = run.catch(() => undefined)
       return run

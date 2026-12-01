@@ -45288,6 +45288,7 @@ export interface components {
             edge_types?: {
                 [key: string]: unknown;
             } | null;
+            expected_updated_at?: string | null;
             name?: string | null;
             node_type_renames?: {
                 [key: string]: string;
