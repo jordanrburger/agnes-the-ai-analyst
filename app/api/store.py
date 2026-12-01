@@ -5956,7 +5956,7 @@ def _resolve_owner_emails(owner_ids: list[str]) -> dict:
 
 
 def _walk_entity_files(entity_id: str) -> Iterator[tuple[str, Path]]:
-    """Return [(arcname, abs_path)] for every file under
+    """Yield (arcname, abs_path) for every file under
     ``${DATA_DIR}/store/<entity_id>/`` that should land in the bundle.
 
     Both ``plugin/`` and ``assets/`` subtrees are included.
@@ -6440,6 +6440,13 @@ def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
     if not isinstance(entries, list):
         raise HTTPException(status_code=422, detail="manifest_entries_invalid")
     _check_zip_entry_count(len(entries), MAX_BUNDLE_ZIP_ENTRIES)
+    entity_ids = [
+        entity_id
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entity_id := entry.get("entity_id"), str) and entity_id
+    ]
+    if len(entity_ids) != len(set(entity_ids)):
+        raise HTTPException(status_code=422, detail="manifest_duplicate_entity_id")
     return entries
 
 
