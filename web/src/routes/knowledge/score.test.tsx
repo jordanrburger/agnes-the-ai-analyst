@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -141,6 +141,7 @@ function seed() {
         review_proposal_id: null,
       },
     } as Record<string, unknown>,
+    hold: null as Promise<void> | null,
   }
 }
 
@@ -157,6 +158,7 @@ beforeEach(() => {
     if (url.pathname === '/api/admin/brain-score/runs/r1') return json(world.run)
     const attempt = url.pathname.match(/^\/api\/admin\/brain-score\/attempts\/([^/]+)$/)
     if (attempt) {
+      if (world.hold) await world.hold
       const found = world.attempts[attempt[1]!]
       return found ? json(found) : json({ detail: 'not found' }, 404)
     }
@@ -203,12 +205,25 @@ describe('Brain Score set page', () => {
   })
 
   it('shows the hidden line instead of an answer the viewer may not see', async () => {
+    const router = mount('/knowledge/score/s1?attempt=a3')
+    expect(await screen.findByText(/412,000/)).toBeInTheDocument()
+    act(() => router.history.push('/knowledge/score/s1'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
     const content = new Set(['answer', 'leaked', 'expected_text', 'transcript', 'diagnosis'])
     const graded = Object.entries(world.attempts.a3 as Record<string, unknown>).filter(
       ([key]) => !content.has(key),
     )
     world.attempts.a3 = { ...Object.fromEntries(graded), content_hidden: true }
-    mount('/knowledge/score/s1?attempt=a3')
+    let release = () => {}
+    world.hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    act(() => router.history.push('/knowledge/score/s1?attempt=a3'))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByText(/412,000/)).toBeNull()
+
+    release()
     const panel = await screen.findByRole('dialog', { name: SALARIES })
     expect(
       await within(panel).findByText(

@@ -36,7 +36,7 @@ export interface AttemptDrift {
   new_value?: string
   new_value_text: string
   unit?: string | null
-  period: string
+  period?: string | null
   kind: 'certified_query' | 'metric'
   definition_name: string
   returned_text: string

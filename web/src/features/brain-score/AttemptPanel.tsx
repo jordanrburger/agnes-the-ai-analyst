@@ -72,6 +72,8 @@ const TOOL_KIND: Record<string, ResourceKind> = {
   glossary_search: 'memory',
 }
 
+const ANSWERED: ReadonlySet<string> = new Set(['done', 'error'])
+
 const muted = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
 const proposalHref = (id: string): string => `/admin/improvement/proposals/${id}`
@@ -162,7 +164,16 @@ function AnswerSection({ attempt, brand }: { attempt: AttemptDetail; brand: stri
   )
 }
 
-function DriftSections({ drift, persona }: { drift: AttemptDrift; persona: string }) {
+function DriftSections({
+  drift,
+  persona,
+  open,
+}: {
+  drift: AttemptDrift
+  persona: string
+  open: boolean
+}) {
+  const period = drift.period?.trim()
   return (
     <>
       <SidePanelSection title="Why this looks like moved data, not a mistake">
@@ -171,15 +182,21 @@ function DriftSections({ drift, persona }: { drift: AttemptDrift; persona: strin
             Same {DEFINITION_KIND[drift.kind]}, {drift.definition_name}, as the last right answer
           </li>
           <li>Its definition hasn&apos;t changed since then</li>
-          <li>Same period, {drift.period}, and the same people&apos;s access</li>
+          <li>
+            {period
+              ? `Same period, ${period}, and the same people's access`
+              : "The same people's access"}
+          </li>
         </ul>
       </SidePanelSection>
       <SidePanelSection title="What the query returned">
         <Text>{drift.returned_text}</Text>
-        <p className={muted}>
-          Confirming updates the expected answer for {persona} only. This run keeps its original
-          grade in the history.
-        </p>
+        {open && (
+          <p className={muted}>
+            Confirming updates the expected answer for {persona} only. This run keeps its original
+            grade in the history.
+          </p>
+        )}
       </SidePanelSection>
     </>
   )
@@ -189,7 +206,8 @@ function ToolsSection({ tools, brand }: { tools: AttemptTool[]; brand: string })
   const seen = new Map<string, AttemptTool>()
   for (const tool of tools) {
     const name = toolName(tool)
-    if (!seen.has(name) || !tool.ok) seen.set(name, tool)
+    const earlier = seen.get(name)
+    if (!earlier || (!earlier.ok && tool.ok)) seen.set(name, tool)
   }
   return (
     <SidePanelSection title={`How ${brand} got there`}>
@@ -217,6 +235,7 @@ function ToolsSection({ tools, brand }: { tools: AttemptTool[]; brand: string })
 function ConversationSection({ attempt }: { attempt: AttemptDetail }) {
   if (attempt.transcript === undefined) return null
   const events = attemptTranscript(attempt)
+  if (events === null && !ANSWERED.has(attempt.status)) return null
   if (events === null)
     return (
       <SidePanelSection title="Conversation">
@@ -266,7 +285,9 @@ function Content({
       ) : (
         <>
           <AnswerSection attempt={attempt} brand={brand} />
-          {drift && <DriftSections drift={drift} persona={name} />}
+          {drift && (
+            <DriftSections drift={drift} persona={name} open={attempt.drift_state === 'open'} />
+          )}
           {tools && <ToolsSection tools={tools} brand={brand} />}
           {diagnosis && (
             <SidePanelSection title={attempt.leak ? 'Why it happened' : 'Why it missed'}>

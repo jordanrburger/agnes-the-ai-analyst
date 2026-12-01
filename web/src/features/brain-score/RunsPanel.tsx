@@ -2,6 +2,8 @@ import { ActivityList, SidePanel, StateView } from '../../patterns'
 import type { SetDetail } from './api'
 import { runActivityItems } from './setView'
 
+const LISTED_RUNS = 20
+
 export interface RunsPanelProps {
   set: SetDetail
   selectedRunId?: string
@@ -15,11 +17,18 @@ export function RunsPanel({ set, selectedRunId, onPick, onClose }: RunsPanelProp
       {set.runs.length === 0 ? (
         <StateView state="empty" message="No runs yet" />
       ) : (
-        <ActivityList
-          label="Runs"
-          layout="compact"
-          items={runActivityItems(set.runs, new Date(), selectedRunId, onPick)}
-        />
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          <ActivityList
+            label="Runs"
+            layout="compact"
+            items={runActivityItems(set.runs, new Date(), selectedRunId, onPick)}
+          />
+          {set.runs.length >= LISTED_RUNS && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+              Older runs are listed with <code>agnes brain-score runs list</code>.
+            </p>
+          )}
+        </div>
       )}
     </SidePanel>
   )
