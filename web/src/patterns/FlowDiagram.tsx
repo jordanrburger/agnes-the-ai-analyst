@@ -665,6 +665,7 @@ interface LinkData extends Record<string, unknown> {
   points: PlacedEdge['points']
   labelAt: PlacedEdge['labelAt']
   title: string | undefined
+  name?: string
   reference?: boolean
   insert?: boolean
   picked?: boolean
@@ -740,6 +741,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
         <EdgeLabelRenderer>
           <div
             className="flow-diagram__edge-label"
+            aria-label={data?.name ?? (typeof label === 'string' ? label : undefined)}
             title={data?.title}
             style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}
           >
@@ -1054,6 +1056,7 @@ function toFlow(
       points: edge.points,
       labelAt: edge.labelAt,
       title: props.titles.get(edge.id) ?? edge.title,
+      name: edgeSpecs[index]?.label,
       insert: inserts.has(edge.id),
       picked: props.highlightedEdges?.has(index) === true,
       drop:
@@ -1438,7 +1441,11 @@ function Canvas({
   const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
   const pinned = compact && !narrow
   const floating = pinned && fitsPinned(layout, width)
+  const heightRef = useRef(height)
+  heightRef.current = height
+  const settledHeight = compact ? 0 : height
   useEffect(() => {
+    const height = heightRef.current
     const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
     if (pinned) {
       void setViewport(pinnedViewport(layout, width), { duration: 0 }).then(() =>
@@ -1459,7 +1466,7 @@ function Canvas({
       void fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 }).then(() =>
         revealRef.current(),
       )
-  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent, pinned])
+  }, [fitView, setViewport, layout, settledHeight, narrow, width, focusId, focusCurrent, pinned])
   useEffect(() => {
     revealRef.current()
   }, [coveredRight, selectedId, layout, width])
@@ -1578,6 +1585,7 @@ function editable(target: EventTarget | null): boolean {
 }
 
 const REVEAL_GAP = 24
+const CONTROLS_ROOM = 40
 const CARD_OFFSET = 10
 const CARD_WIDTH = 440
 const CARD_EDGE = 16
@@ -1739,8 +1747,10 @@ function SelectedCardView({
       const area = host.getBoundingClientRect()
       if (box.width === 0 && box.height === 0) return
       done = true
-      const side = Math.max(0, Math.min(REVEAL_GAP, (area.width - coveredRight - box.width) / 2))
-      const right = area.right - coveredRight - side
+      const spare = area.width - coveredRight - box.width
+      const reserve = Math.max(0, Math.min(CONTROLS_ROOM, spare - 2 * REVEAL_GAP))
+      const side = Math.max(0, Math.min(REVEAL_GAP, (spare - reserve) / 2))
+      const right = area.right - coveredRight - reserve - side
       let dx = box.right > right ? right - box.right : 0
       if (box.left + dx < area.left + side) dx = area.left + side - box.left
       const bottom = area.bottom - REVEAL_GAP

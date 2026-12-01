@@ -13,7 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, SidePanel, StateView } from '../../patterns'
 import { MAX_FLOW_NODES, type FlowNodeSpec, type FlowStatus } from '../../patterns/flowLayout'
-import { STATUS_WORDS } from '../../patterns/statusWords'
+import { DONE_WORD, STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import {
   diagramModel,
@@ -55,6 +55,9 @@ const POLL_MS = 4000
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 export const NO_RUN = '__no_run__'
 
+export const isJoin = (node: Pick<FlowNodeSpec, 'id' | 'shape' | 'unit' | 'openable'>): boolean =>
+  node.shape === 'pill' && node.unit !== undefined && node.unit !== node.id && !node.openable
+
 export function overlayStatuses(
   model: DiagramModel,
   steps: readonly RunStep[],
@@ -86,8 +89,27 @@ export function overlayStatuses(
       ? { tone: 'stopped', label: "Didn't run", skipped: true }
       : { tone: 'scheduled', label: STATUS_WORDS.scheduled, skipped: true }
   }
+  const ran = (id: string) => {
+    const status = statuses[id]
+    return status !== undefined && !status.skipped
+  }
+  const shapes = new Map(model.nodes.map((node) => [node.id, node.shape]))
+  for (const node of model.nodes) {
+    if (!isJoin(node) || statuses[node.id]) continue
+    const flow = model.edges.filter((edge) => !edge.reference)
+    const passed = flow
+      .filter((edge) => edge.from === node.id)
+      .some(
+        (edge) =>
+          ran(edge.to) ||
+          (shapes.get(edge.to) === 'end' &&
+            flow.some((into) => into.to === node.id && statuses[into.from]?.finished === true)),
+      )
+    if (passed) statuses[node.id] = { tone: 'ready', label: DONE_WORD, finished: true }
+  }
   return statuses
 }
+
 
 export function takenWords(
   info: Pick<DiagramInfo, 'outcomeWords'> | undefined,
@@ -199,6 +221,8 @@ export function RunOverlayDiagram({
     () => (detail.isError ? [] : ((detail.data?.invocations ?? []) as unknown as RunInvocation[])),
     [detail.isError, detail.data?.invocations],
   )
+  const starter =
+    detail.data?.run.trigger_kind === 'schedule' ? null : (pinned?.initiator_name ?? null)
   const [laneMode, pickLaneMode] = useLaneMode()
   const shownMode = show.instance === true ? 'none' : laneMode
   const laned = useMemo(
@@ -210,16 +234,19 @@ export function RunOverlayDiagram({
             definition,
             steps: rootSteps,
             agentRuns: pinned?.agent_runs,
-            starter: pinned?.initiator_name,
+            starter,
             viewer: viewerOf(),
             loops: 'unroll',
           })
         : null,
-    [shownMode, model, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name],
+    [shownMode, model, definition, rootSteps, pinned?.agent_runs, starter],
   )
   const unrolled = useMemo(
-    () => (model && laned?.rows ? unrollRun({ model, graph: laned, steps: rootSteps }) : null),
-    [model, laned, rootSteps],
+    () =>
+      model && laned && (laned.rows || shownMode === 'none')
+        ? unrollRun({ model, graph: laned, steps: rootSteps })
+        : null,
+    [model, laned, rootSteps, shownMode],
   )
   const tooManyRounds = unrolled !== null && tooManyToDraw(unrolled.nodes)
   const folded = useMemo(
@@ -231,7 +258,7 @@ export function RunOverlayDiagram({
             definition,
             steps: rootSteps,
             agentRuns: pinned?.agent_runs,
-            starter: pinned?.initiator_name,
+            starter,
             viewer: viewerOf(),
             loops: 'back',
           })
@@ -243,7 +270,7 @@ export function RunOverlayDiagram({
       definition,
       rootSteps,
       pinned?.agent_runs,
-      pinned?.initiator_name,
+      starter,
     ],
   )
   const drawing = tooManyRounds ? null : unrolled
@@ -332,12 +359,12 @@ export function RunOverlayDiagram({
             definition,
             steps: rootSteps,
             agentRuns: pinned?.agent_runs,
-            starter: pinned?.initiator_name,
+            starter,
             viewer: viewerOf(),
           })
     const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
     return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
-  }, [shownMode, laned, model, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name])
+  }, [shownMode, laned, model, definition, rootSteps, pinned?.agent_runs, starter])
   const laneOf = useCallback(
     (nodeId: string) => whoLanes?.get(drawing?.baseOf.get(nodeId) ?? nodeId),
     [whoLanes, drawing],
@@ -366,13 +393,23 @@ export function RunOverlayDiagram({
     const other = side === 'from' ? 'to' : 'from'
     const seen = new Set<string>()
     const out: StepParty[] = []
-    for (const edge of shownEdges) {
-      if (edge.reference || edge[other] !== nodeId) continue
-      const near = nodes.find((n) => n.id === edge[side])
-      if (!near?.title || seen.has(near.title)) continue
-      seen.add(near.title)
-      out.push({ title: near.title, lane: laneOf(near.id) })
+    const visited = new Set<string>([nodeId])
+    const walk = (at: string) => {
+      for (const edge of shownEdges) {
+        if (edge.reference || edge[other] !== at) continue
+        const near = nodes.find((n) => n.id === edge[side])
+        if (!near || visited.has(near.id)) continue
+        visited.add(near.id)
+        if (isJoin(near)) {
+          walk(near.id)
+          continue
+        }
+        if (!near.title || seen.has(near.title)) continue
+        seen.add(near.title)
+        out.push({ title: near.title, lane: laneOf(near.id) })
+      }
     }
+    walk(nodeId)
     return out
   }
   const last = mine[mine.length - 1]
