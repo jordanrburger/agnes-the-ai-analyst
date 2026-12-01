@@ -717,9 +717,9 @@ A pre-pilot binary refuses to start against an unknown Alembic revision. The
 each revision separately. Its dry run lists the revisions. Rehearse the real
 downgrade on a disposable copy to exercise the guards before changing the
 instance. For an image at `0656_fast_path_decisions` and a candidate at
-`0707_sharepoint_reader_binding`, use the candidate's helper with
+`0708_sharepoint_reader_binding`, use the candidate's helper with
 `--target-rev 0656_fast_path_decisions`. With managed content still present,
-the downgrade can stop at `0705_document_reader_access` after removing workbook
+the downgrade can stop at `0706_document_reader_access` after removing workbook
 evidence. Upgrading again creates an empty workbook evidence table. Restore
 the matching backup if this happens and pilot data must be retained.
 

@@ -374,7 +374,7 @@ def test_the_daily_spend_cap_pauses_the_run_before_any_call(tmp_path, monkeypatc
         assert markdown == ""
         assert client.calls == []
         assert scan_ocr.run_disabled()["disabled_reason"] == reason
-        with pytest.raises(ScanOcrUnavailable):
+        with pytest.raises(scan_ocr.ScanOcrCapped):
             ScanTranscriber(settings, client=client, run_scoped=False).transcribe(_scan_pdf(tmp_path, name="up.pdf"))
 
 

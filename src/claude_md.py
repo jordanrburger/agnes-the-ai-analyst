@@ -296,6 +296,12 @@ def _answer_card_enabled() -> bool:
     return bool(switch_value("answer_card"))
 
 
+def _artifacts_enabled() -> bool:
+    from app.artifacts.access import artifacts_enabled
+
+    return artifacts_enabled()
+
+
 def _data_app_agent_access_enabled() -> bool:
     from app.instance_config import get_agent_data_app_access_enabled
 
@@ -594,6 +600,7 @@ def build_claude_md_context(
         "texting_style": {"enabled": False},
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
+        "artifacts": {"enabled": _artifacts_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {
             "enabled": _agent_chat_setup_enabled(),

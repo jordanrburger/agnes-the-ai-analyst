@@ -18,7 +18,8 @@ Open **Settings → Access** and find **Agent approvals**. There are three choic
   the agent does it without a card. What an agent does on its own, in a scheduled run, from a
   trigger or for another agent still asks or waits for you.
 - **Everything.** No cards, including for runs nobody is
-  watching.
+  watching. Saving a schedule that needs tools approved for its unattended runs, or a data app
+  write permission the agent does not hold yet, still waits for the button on its card.
 
 Your admin sets the highest of these that people may choose on your instance. By default it is
 **Everything except critical**, so **Everything** is offered only where the admin allows it. Settings

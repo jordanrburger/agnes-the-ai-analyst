@@ -312,6 +312,37 @@ review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodi
 
 Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
 
+## 17. A LIKE pattern from a value escapes its wildcards
+
+A bound parameter keeps a value out of the SQL text, but inside a `LIKE` or
+`ILIKE` pattern its `%` and `_` are still wildcards: an admin activity filter
+for the prefix `query_local` also matched `query.local`. A case-sensitive
+prefix or exact match uses `starts_with(column, prefix)` (Postgres and DuckDB,
+with each driver's own parameter marker) or `=`; a case-insensitive prefix keeps `ILIKE` with the escaped prefix and an
+appended `%`. A pattern
+built around a value (`'%' || value || '%'`) escapes `\`, `%` and `_` in the
+literal part it inserts and adds `ESCAPE '\'` to the clause (`escape="\\"`
+in SQLAlchemy); the clause alone fixes nothing. A filter documented as a
+pattern a person types keeps their wildcards and still gets the `ESCAPE`
+clause.
+
+Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns once, at the
+first added line, for each offending predicate or call; findings on one line
+are merged. It reads SQL only from Python string expressions (single-line
+literals decoded, multiline and f-string bodies read as written, with
+adjacent literals joined as Python joins them), masks quoted SQL text, quoted
+identifiers and SQL comments, and checks each `LIKE`/`ILIKE` predicate up to
+the next `AND`/`OR`/`LIKE`/clause keyword, top-level comma or closing
+parenthesis: a bound value (`:name`, an f-string `:{key}`, `%s`, `%(name)s`,
+or `?`) without a non-empty `ESCAPE` clause of its own warns. An SQLAlchemy
+`.like()`/`.ilike()` call whose pattern is not a string or bytes constant and
+that passes no escape character (as `escape=` or second argument; `None` or
+`""` count as none) warns too.
+It is a heuristic, so it is a warning, not a block: it does not follow a
+pattern built in another variable, inside a `CASE` expression, or from strings
+joined with `+`; review checks those, and that literal input is escaped while
+a documented user pattern keeps its wildcards.
+
 ---
 
 **Reviewer quick-scan** (grep the diff): new `f'"{`-quoted identifier;

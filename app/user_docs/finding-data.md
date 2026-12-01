@@ -217,6 +217,10 @@ concurrently. Different spellings may still need a reviewed merge.
 
 ### Exact numbers from the knowledge graph
 
+A new instance created from the instance module starts with the settings this
+section and **The knowledge map** below name already turned on, except the one for
+reading permissions per document.
+
 If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:
 
 ```bash

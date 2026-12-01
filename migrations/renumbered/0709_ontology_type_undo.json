@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0704_schedule_tool_grants"
+    "0704_schedule_tool_grants",
+    "0705_agent_app_append"
   ],
-  "stamp": "0710_ontology_type_undo"
+  "stamp": "0711_ontology_type_undo"
 }

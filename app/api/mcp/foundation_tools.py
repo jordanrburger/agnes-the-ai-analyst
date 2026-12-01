@@ -7016,6 +7016,7 @@ def register_foundation_tools(
         action: str = "create",
         schedule_id: str = "",
         tools: list[str] | None = None,
+        apps: list[str] | None = None,
     ) -> dict:
         """Create, change, pause, resume or delete a recurring run (a routine) of THIS agent for the person you are working for: `action` is `create` (a new schedule), `update` (change the name, cadence, time zone or prompt of one), `pause`, `resume` or `delete`. Use it only when that person asked, in this conversation, for it ("warn me every working day at 9:00", "move the morning report to 8:16", "pause the weekly digest"). This is the only way to change the routines of the agent of this chat; never send them through `agent_settings_update`. In the person's own turn the change is usually applied at once and the chat shows it with Undo. Runs without a prompt. Only for the agent of this chat: for another of the person's agents, including one you just created, set its schedules with `agent_settings_update` and that agent's `agent_id`.
 
@@ -7025,7 +7026,9 @@ def register_foundation_tools(
 
         Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to keep the schedule's own time zone (update) or use the person's own (create); pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
 
-        A schedule runs when nobody is watching, so every tool it needs must be allowed for such runs before it is saved. On `create` (and on an `update` that changes what the schedule does) pass `tools`: every connected-service and built-in tool the prompt will make the run call, by the exact name in your tool list (for example `search_threads`, `slack_search_public_and_private`, `list_events`, `linear_list_issues`; an empty list when it calls none). The server checks each one now; the ones that would ask a person are approved for this agent's unattended runs when the schedule is saved, and the result's `tools` lists them. Mention in one line that its runs may use them without asking. If it answers `schedule_tools_blocked`, nothing was saved: tell the person which tool cannot run unattended and why (`tools[].message`, `tools[].remedy`), resolve it with them (connect a service, sign in, ask an admin) or drop that step from the prompt, then propose again. Never save a schedule you know will fail. When an existing schedule's run was refused a tool, fix it with an `update` that gives its `schedule_id` and only `tools`. Name a tool exactly as your tool list shows it; when two connections share a name, use the one qualified by its connection (`Connection.tool`).
+        A schedule runs when nobody is watching, so every tool it needs must be allowed for such runs before it is saved. On `create` (and on an `update` that changes what the schedule does) pass `tools`: every connected-service and built-in tool the prompt will make the run call, by the exact name in your tool list (for example `search_threads`, `slack_search_public_and_private`, `list_events`, `linear_list_issues`; an empty list when it calls none). The server checks each one now; the ones that would ask a person are approved for this agent's unattended runs when the schedule is saved, and the result's `tools` lists them. Mention in one line that its runs may use them without asking. A schedule that needs an approval or a data app write permission the agent does not hold yet is never applied at once: the result is `proposed`: when `confirm_in_chat` is true tell the person to press the button on the card under your reply, which lists those tools and apps, otherwise give them the returned `confirm_url`. If it answers `schedule_tools_blocked`, nothing was saved: tell the person which tool cannot run unattended and why (`tools[].message`, `tools[].remedy`), resolve it with them (connect a service, sign in, ask an admin) or drop that step from the prompt, then propose again. Never save a schedule you know will fail. When an existing schedule's run was refused a tool, fix it with an `update` that gives its `schedule_id` and only `tools`. Name a tool exactly as your tool list shows it; when two connections share a name, use the one qualified by its connection (`Connection.tool`).
+
+        A schedule whose runs append rows to a hosted data app's tables lists `data_app_table_append` in `tools` and passes `apps`: the slug of every such app. Without `apps` it is refused as `apps_required`. The server checks each app now (a published hosted app, agent access to data apps on, the person can edit it); an app that fails is returned in `tools` like any blocked tool. The agent is allowed to write to those apps' tables when the schedule is saved, separately from reading them, and the result's `tools` lists each as a data app. Tell the person in one line that its runs may add rows to those apps.
 
         Args:
             name: Short name of the schedule, up to 64 characters (create: required; update: only to rename).
@@ -7035,6 +7038,7 @@ def register_foundation_tools(
             action: `create`, `update`, `pause`, `resume` or `delete`.
             schedule_id: The schedule's id from `agent_schedule_list`; required for every action but `create`.
             tools: Every tool the schedule's runs will call (create: required, an empty list when none; update: when what the schedule does changes).
+            apps: Slugs of the hosted data apps whose tables the schedule's runs append to; required when `tools` has `data_app_table_append`, otherwise omit.
 
         Returns `{"status": "applied" | "proposed", "proposal_id", "action", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "schedule_id", "next_runs", "changed_fields", "tools", "tools_granted"}`. When refused (`{"status": "denied", "reason", "message"}`, plus `existing` for `schedule_name_exists` and `tools` for `schedule_tools_blocked`) tell the person the message, or fix the call: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
         """
@@ -7046,6 +7050,8 @@ def register_foundation_tools(
             payload["schedule_id"] = schedule_id.strip()
         if tools is not None:
             payload["tools"] = [str(name) for name in tools]
+        if apps is not None:
+            payload["apps"] = [str(slug) for slug in apps]
         status, data = await _wallet_call("POST", "/api/v1/agent-schedule-proposals", json_body=payload)
         if status in (200, 201):
             from app.agent_autonomy import autonomous_agent_enabled
@@ -16305,9 +16311,13 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def data_app_agent_access_set(
-        slug: str, enabled: bool | None = None, allowed_agents: list[str] | None = None, all_agents: bool = False
+        slug: str,
+        enabled: bool | None = None,
+        allowed_agents: list[str] | None = None,
+        all_agents: bool = False,
+        append_agents: list[str] | None = None,
     ) -> dict:
-        """Turn agent access to a hosted data app on or off, or choose which agents may use it.
+        """Turn agent access to a hosted data app on or off, or choose which agents may use it and which may write to its tables.
 
         App owner or Admin only, from their own chat or token; an agent running with its own
         narrowed scope is refused. Only a deployed hosted app qualifies, never a draft or a
@@ -16319,6 +16329,8 @@ def register_foundation_tools(
             enabled:        True turns agent access on, False off; omit to leave it as it is.
             allowed_agents: Agents that may use the app: ids, or slugs of agents you own; omit to leave the list as it is.
             all_agents:     True lets every agent use the app again (clears the list).
+            append_agents:  Agents that may append rows to the app's own tables: ids, or slugs of agents you own; an empty
+                            list lets none; omit to leave it as it is. Separate from allowed_agents: reading never grants writing.
 
         Returns the app's agent access state, as ``data_app_agent_info``. Mirrors
         ``PUT /api/data-apps/{slug}/agent-access`` and ``agnes app agent-access``.
@@ -16330,6 +16342,8 @@ def register_foundation_tools(
             payload["allowed_agents"] = None
         elif allowed_agents is not None:
             payload["allowed_agents"] = allowed_agents
+        if append_agents is not None:
+            payload["append_agents"] = append_agents
         async with _self_call_client() as c:
             r = await c.put(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/agent-access",
@@ -16987,8 +17001,16 @@ def register_foundation_tools(
         """Append a batch of rows to a declared app-owned table.
 
         Every value must be a scalar (string, number, boolean, or null) —
-        never a nested object/array. Owner/Admin, or the app's own
-        ``data-app:<slug>`` service token.
+        never a nested object/array. An app editor (owner, collaborator, Admin), or
+        the app's own ``data-app:<slug>`` service token. An agent running with its own scope
+        may append when agent access to data apps is on, the app is deployed and
+        names it on its write list (``append_agents`` of ``data_app_agent_access_set``;
+        being allowed to read the app does not count), and both the agent's owner
+        and the person it runs for can edit the app; otherwise it gets
+        ``403 forbidden``. Such an agent cannot declare or delete tables. A schedule
+        whose runs call this tool passes the app's slug in ``apps`` to
+        ``agent_schedule_propose``, which puts the agent on the write list when the
+        schedule is saved.
 
         Args:
             slug:  The app's slug.
@@ -16997,7 +17019,7 @@ def register_foundation_tools(
             idempotency_key: Optional client-chosen key (per table) that makes
                 the call safe to retry — the same key replays the earlier
                 write (``"replayed": true``) instead of appending again.
-            At most 1000 rows per call; split larger batches. A declared ``primary_key``
+            At most 1000 rows per call by default; split larger batches. A declared ``primary_key``
             is metadata only: it is not enforced, so duplicate keys are accepted.
 
         Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors

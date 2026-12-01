@@ -269,6 +269,8 @@ def test_stdio_server_exposes_data_app_family():
 STDIO_TOOL_NAMES = frozenset(
     {
         # Catalog / data reads
+        "artifact_create_from_file",
+        "artifact_update_from_file",
         "catalog",
         "schema",
         "describe",

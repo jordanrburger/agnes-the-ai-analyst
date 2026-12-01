@@ -453,7 +453,7 @@ chat** at the bottom of the panel continues the same conversation on the chat pa
 On the chat page, a conversation that began in an app's Ask bar shows **Asked in** and
 the app's name next to its title; selecting it reopens the app. When the
 conversation runs as a named agent, selecting the agent's badge opens that agent's page.
-Each answer has the usual actions, including **Save as artifact**.
+Each answer can be copied and rated.
 
 An app can also send you here itself. When the app has an **Ask {{ brand }}**
 control of its own, for example one that appears over text you select, using it
@@ -622,6 +622,36 @@ A new table, or a column added to one, takes a short while to become
 queryable: the app can save rows into it right away, and the rows show up in
 queries once {{ brand }} has refreshed its catalog. `agnes app tables show
 <slug> <table>` says when that refresh is still pending.
+
+An agent can save rows into the app's tables too, for example a scheduled agent
+that keeps a daily snapshot. Writing is its own choice, apart from reading: under
+**Agents that may add rows to this app's tables** (on the app's Agent access, while an
+admin has agent access to data apps on) you pick the agents that may add rows. An
+agent on the read list, or one that may read every app, still cannot write until
+you pick it there, and an app that lets agents read today lets none of them write
+until you do. Writing does not need **Allow agents to read this app** to be on.
+The app must be published (deployed), not a draft or a linked app, and both the
+agent's owner and the person the agent runs for need edit rights to the app
+(owner, collaborator or admin). The agent then adds rows with `agnes app tables
+append` or the `data_app_table_append` tool; anything else answers `403
+forbidden`. It can only add rows: you declare and extend tables in
+`agnes-config/tables.json` or with `agnes app tables declare`, and delete them with
+`agnes app tables delete`. From a terminal, `agnes app agent-access <slug>
+--append-agent <slug>` (repeat for several) or `--no-append-agents` changes the
+list; the `data_app_agent_access_set` tool takes `append_agents`. When a person
+asks an agent in chat to save a schedule that adds rows to an app, saving the
+schedule also puts the agent on that app's list (the card says so), as long as the
+person can edit the app; see [Creating agents from
+chat](/documentation/creating-agents-from-chat). Each row the agent adds is
+stamped `agent:<agent id>` as its submitter, and the audit log records the append
+under the agent's owner with the agent's id. This applies to agents that run with
+their own scope. An agent whose every mode is `all`, run by its owner outside
+action mode, uses its owner's own sign-in instead, so it writes, declares and
+deletes as its owner would; its appends are recorded under the owner and its rows
+carry no submitter unless the app passes a viewer assertion. Run for another
+person, such as from a team channel, the same agent is held to the list like any
+other. A run that may not write at all, such as an action-mode run or one
+restricted after reading outside text, cannot append either.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
@@ -922,7 +952,7 @@ Turning it on saves nothing until you pick the first agent, and the last agent o
 the list cannot be removed while the limit is on: turn the limit off instead. With it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
-agent whose every mode is `all` runs with its owner's own sign-in and is not limited. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
+agent whose every mode is `all` is not limited while its owner runs it outside action mode, because it then uses its owner's own sign-in, and is limited when it runs for anyone else. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
 A status line says who can read the app (every agent, how many agents from the
 list, or Off when agent access is off), or that it has no description for agents
 yet or a changed description to sync. **Sync description** reads the
@@ -941,7 +971,7 @@ From a terminal, `agnes app views list <slug>` shows an app's views,
 `agnes app views read <slug> <view> --param region=EMEA` reads one,
 `agnes app agent-info <slug>` shows the description an agent learns from, and
 `agnes app agent-access <slug> --on`, `--off`, `--sync`, `--agent <slug>` (repeat for several) or
-`--all-agents` changes it. An agent
+`--all-agents` changes it (`--append-agent` and `--no-append-agents` change who may write, below). An agent
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
 

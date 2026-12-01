@@ -291,11 +291,32 @@ class ScanOcrFailed(Exception):
     pass
 
 
+class ScanOcrPaused(ScanOcrFailed):
+    pass
+
+
+def _keep_indexed_text(cf_repo, started_row: dict, reason: str) -> str | None:
+    file_id = started_row["id"]
+    kept = len(corpus_chunks_repo().list_for_file(file_id))
+    if not kept:
+        return None
+    superseded = _superseded_status(cf_repo, started_row)
+    if superseded is not None:
+        return superseded
+    note = f"{reason}; the text indexed before is kept, reingest the file to read it again"
+    cf_repo.set_status(
+        file_id, status="indexed", detail={"tier": 1, "kind": "document", "chunk_count": kept, "note": note}
+    )
+    return "indexed"
+
+
 def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
     from src.ingest import scan_ocr
 
     try:
         text = scan_ocr.transcribe_upload_scan(storage_path, source_path=filename)
+    except scan_ocr.ScanOcrCapped as exc:
+        raise ScanOcrPaused(f"scan OCR failed: {exc}") from exc
     except scan_ocr.ScanOcrUnavailable as exc:
         raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
     if not text.strip():
@@ -549,6 +570,10 @@ def ingest_file(
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
     except ScanOcrFailed as exc:
+        if isinstance(exc, ScanOcrPaused):
+            kept = _keep_indexed_text(cf_repo, row, str(exc))
+            if kept is not None:
+                return kept
         return _set_unsearchable_status(
             cf_repo,
             row,

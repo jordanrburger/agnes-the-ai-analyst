@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0704_schedule_tool_grants"
+    "0704_schedule_tool_grants",
+    "0705_agent_app_append"
   ],
-  "stamp": "0707_sharepoint_reader_binding"
+  "stamp": "0708_sharepoint_reader_binding"
 }

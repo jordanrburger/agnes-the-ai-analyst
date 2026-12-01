@@ -51,6 +51,7 @@ import { useMonitoringHome } from './MonitoringHome'
 import { FactBadge } from './FactBadge'
 import { IssueStage } from './IssueStage'
 import { PRIORITY_WORD, STAGE_WORD, stageWord, taskSections, type Task } from './tasks'
+import { inboxKind, needsYouTrack } from './homeEvents'
 
 const AVATAR_STATE: Record<string, 'error' | 'attention' | 'working'> = {
   failed: 'error',
@@ -127,9 +128,17 @@ function Calm({ children }: { children: ReactNode }) {
   return <p className="tw:m-0 tw:py-1 tw:text-sm tw:text-muted-foreground">{children}</p>
 }
 
-function ActionButton({ action, name }: { action: DayAction; name: string }) {
+function ActionButton({
+  action,
+  name,
+  track,
+}: {
+  action: DayAction
+  name: string
+  track?: ReturnType<typeof needsYouTrack> | Record<string, never>
+}) {
   return (
-    <span className="landing-day__action">
+    <span className="landing-day__action" {...track}>
       <Button asChild variant="secondary" size="small">
         <AppLink
           href={action.href}
@@ -192,6 +201,7 @@ export function NeedItemRow({
   kind,
   reveal = false,
   ask,
+  needsYou = false,
 }: {
   item: DayItem
   now: Date
@@ -202,6 +212,7 @@ export function NeedItemRow({
   kind?: string
   reveal?: boolean
   ask?: { byline: ReactNode; title?: string; note?: ReactNode }
+  needsYou?: boolean
 }) {
   const revealed = reveal && !ask ? ('hover' as const) : undefined
   const asked = ask
@@ -226,6 +237,9 @@ export function NeedItemRow({
   const markSize = dense ? 28 : 40
   const rowSize = dense ? undefined : ('large' as const)
   const openDay = useOpenDayItem()
+  const track = needsYou
+    ? needsYouTrack(item.kind === 'inbox' ? inboxKind(item.item.kind) : item.kind)
+    : {}
   const target =
     openDay && (item.kind === 'meeting' || item.kind === 'task')
       ? { onClick: () => openDay(item), 'aria-haspopup': 'dialog' as const }
@@ -236,6 +250,7 @@ export function NeedItemRow({
     const fact = meetingFact(item, now)
     return (
       <ListRow
+        {...track}
         size={rowSize}
         {...target}
         mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
@@ -268,6 +283,7 @@ export function NeedItemRow({
     ]
     return (
       <ListRow
+        {...track}
         size={rowSize}
         mark={
           dense || lines === 2 ? (
@@ -297,9 +313,10 @@ export function NeedItemRow({
       ) : (
         <InboxMark kind="admin_queue" targetType={item.signal.key} size={markSize} />
       )
-    const action = <ActionButton action={item.action} name={item.title} />
+    const action = <ActionButton action={item.action} name={item.title} track={track} />
     return opensRow ? (
       <ListRow
+        {...track}
         size={rowSize}
         href={item.action.href}
         mark={mark}
@@ -312,6 +329,7 @@ export function NeedItemRow({
       />
     ) : (
       <ListRow
+        {...track}
         size={rowSize}
         mark={mark}
         title={item.title}
@@ -335,6 +353,7 @@ export function NeedItemRow({
   if (opensOnly(item.action))
     return (
       <ListRow
+        {...track}
         size={rowSize}
         href={item.action.href}
         mark={mark}
@@ -345,9 +364,10 @@ export function NeedItemRow({
         {...asked}
       />
     )
-  const action = <ActionButton action={item.action} name={item.title} />
+  const action = <ActionButton action={item.action} name={item.title} track={track} />
   return opensRow ? (
     <ListRow
+      {...track}
       size={rowSize}
       href={item.action.href}
       mark={mark}
@@ -360,6 +380,7 @@ export function NeedItemRow({
     />
   ) : (
     <ListRow
+      {...track}
       size={rowSize}
       mark={mark}
       title={item.title}
@@ -507,7 +528,7 @@ export function NeedsYouCard({
           {shown.length > 0 && (
             <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
               {shown.map((item) => (
-                <NeedItemRow key={item.id} item={item} now={now} opensRow />
+                <NeedItemRow key={item.id} item={item} now={now} opensRow needsYou />
               ))}
             </LandingList>
           )}

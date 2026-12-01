@@ -545,6 +545,18 @@ shown as locked blocks and kept exactly as written. Where focused artifact
 settings are enabled, a **Final** artifact remains editable and updates retain
 its Final status. Otherwise, reopen it as Draft before editing.
 
+## Publishing from a scheduled agent
+
+An agent whose run nobody watches, such as a schedule, cannot publish with `agnes artifact
+create` or `agnes artifact update` in a shell command: a shell command always waits for an
+approval card nobody answers. It publishes with the `artifact_create_from_file` and
+`artifact_update_from_file` tools instead. The agent writes the page to a file in its
+sandbox and passes the path, so a large report never has to fit in a tool argument; the file is
+read inside the sandbox. The tools call the same routes as the command line, so the same rules hold: an
+agent can only add versions to artifacts it can edit, an artifact starts private unless the agent
+asks for wider reach, and making it visible to everyone still waits for a person. List the tools
+when you ask for the schedule and they are approved for its unattended runs when it is saved.
+
 ## Let an agent edit content
 
 As an artifact's owner, you can explicitly let an agent edit its content.
@@ -1778,6 +1790,24 @@ offer *All*. The report opens on the published default, and each choice runs
 the query again with the same access, cache and hourly limit as a period.
 From the command line repeat the name for a list, `--param accounts=A
 --param accounts=B`, or send an empty list with `--param accounts=list:`.
+
+**Click a bar or a row to filter.** A bar chart or a table can set a
+parameter itself: `<agnes-chart type="bar" drill="accounts">` or
+`<agnes-table drill="accounts">` filters every other number whose query
+declares `accounts` when a reader clicks a bar or a row (`drill-for="id,id"`
+limits it to those components, `drill-column` names the column the value
+comes from). The chart or table itself keeps all its bars and rows and
+marks the picked ones; a line above it says what is selected and offers
+*Reset*, which returns to the published default. A second click on the
+picked value also clears it, and Ctrl or Cmd-click adds or removes one
+value of a list. On a chart, *Choose values* lists every bar as a button
+for keyboard and phone readers (200 at a time, then *Show more*). For a path such as account, campaign, ad
+group, add `drill-clears="campaigns"` to the account chart so picking
+another account also clears the campaign choice. Each click runs the
+affected queries again with the same access, cache and hourly limit as any
+other filter. A signed-out reader of a public snapshot sees the published
+numbers with every filter, period picker and clickable chart or table
+turned off and a note to sign in to filter them.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the

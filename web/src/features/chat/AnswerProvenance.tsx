@@ -107,10 +107,6 @@ export const AnswerProvenance = ({
           card.data_as_of ? `data as of ${asOf(card.data_as_of)}` : '',
         ].filter(Boolean)
       : []
-    const judgedNote = judged > 0 ? `${judged} on own judgment` : ''
-    const after = [sourcesLabel && assumptionsLabel ? assumptionsLabel : '', judgedNote]
-      .filter(Boolean)
-      .join(' · ')
     const unchecked = entries.filter(({ verdict }) => verdict === 'unverified')
     const used = entries.filter(({ verdict }) => verdict === 'verified')
     const named = entries.filter(({ verdict }) => verdict === 'neutral')
@@ -137,7 +133,6 @@ export const AnswerProvenance = ({
                 label={sourcesLabel || assumptionsLabel || 'Based on'}
                 note={unchecked.length > 0 ? `${unchecked.length} not checked` : undefined}
                 noteTitle={UNVERIFIED_TITLE}
-                after={after || undefined}
                 title="Sources"
               >
                 {(close) => (

@@ -427,13 +427,35 @@ the `/agents` builder as clients, and run one-shot with
   scope, so the agent never sees more than the app shows that principal. The app's owner or an
   Admin who reaches the app decides, per app, whether agents may read it and which agents
   (`allowed_agents`; no list means every agent that can open the app, an empty list means none); an agent outside
-  the list is refused with `403 agent_not_allowed`; an agent whose every mode is `all` runs with its owner's own sign-in, so the list cannot tell it apart and does not limit it. Reads run declared SQL views through the
+  the list is refused with `403 agent_not_allowed`; an agent whose every mode is `all` and that its owner runs outside action mode uses its owner's own sign-in, so the list does not limit it, while the same agent run for anyone else (a Slack channel mention) is an agent-session principal and is held to the list. Reads run declared SQL views through the
   query path. A write is a declared action: Agnes calls the app itself with a signed
   `X-Agnes-Viewer` assertion for the person plus the identity headers the app declares, filled
   from the verified identity (also carried in the assertion's `hdr` claim), and the agent can
   set none of them. Every read and call is audited with the agent, the person, the identity it
   ran as and the surface (`web`, `cli`, `mcp`, or `cron` for a scheduled run; `data_app.agent_view_read`, `data_app.agent_action_call`), never
   with rows, parameters or answers.
+  An agent may also append rows to the app's own tables (`POST
+  /api/data-apps/{slug}/tables/{table}/rows`, `agnes app tables append`, MCP
+  `data_app_table_append`), on a consent separate from reading: the agent is named in the app's
+  `append_agent_ids` (`append_agents` on `PUT /api/data-apps/{slug}/agent-access`, `agnes app
+  agent-access --append-agent`, the Agent access section of the app), the app is deployed and
+  hosted, the switch is on, and both the agent's owner and the person driving the run can edit
+  the app (`views_service.agent_may_append_tables`). The read list and the read `enabled` flag
+  neither grant nor are needed for it; an empty list means no agent may append. A schedule that
+  appends to an app settles that consent when it is saved: `agent_schedule_propose` takes
+  `apps` (slugs) with `data_app_table_append` in `tools`, the check refuses an app the owner
+  cannot edit, and applying the proposal adds the agent to the app's `append_agent_ids` in the
+  same transaction as the schedule (audited as `data_app.agent_access_set` with `via:
+  schedule_proposal`; Undo keeps it). Declaring, listing and deleting
+  tables stay refused to every agent. Each row's `_submitted_by` is `agent:<agent_id>`, and
+  the `data_app.table_rows_append` audit row is written under the agent's owner with
+  `agent_id` and `via: agent`. This covers sessions that carry an agent-session token; an
+  all-`all` agent run by its owner outside action mode gets the owner's own token
+  (`app/api/broker.py`) and is authorized as the owner. Over MCP the agent reaches the tool on
+  stdio (`agnes mcp`) and on Streamable HTTP through the broker's registered native ticket
+  (`app/api/sandbox_foundation.py`); a bare agent-session JWT is refused on Streamable HTTP and
+  SSE. The broker's own write limits still apply first: an action-mode run and a run restricted
+  after reading outside text cannot append.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
