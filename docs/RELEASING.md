@@ -1454,11 +1454,13 @@ candidate and "Daily regression" for the daily build.
   Next it reads the build the promotion put on `:daily` from the
   `daily-promotion` artifact (`daily-promotion.json`: build tag, digest,
   commit): `promote-daily.yml` resolves the source tag to a digest once, writes
-  the record from that digest's image config (`AGNES_BUILD_TAG`,
-  `AGNES_COMMIT_SHA`) and uploads it before it moves `:daily` and `:standard`
+  the record from that digest's image config (`AGNES_BUILD_TAG`, or
+  `AGNES_TAG` for older images, and `AGNES_COMMIT_SHA`) and uploads it before it moves `:daily` and `:standard`
   to exactly that digest, and keeps it for `DAILY_PROMOTION_RETENTION_DAYS`. A
   promotion that fails after the upload leaves a record, but its run is not
-  successful, so nothing reads it. The promotion trigger reads the artifact of
+  successful, so nothing reads it. An image that names no valid build tag and
+  commit (a rollback to an old build) is still promoted, with a warning and
+  no record, and the daily regression of that promotion fails closed. The promotion trigger reads the artifact of
   the promotion run that triggered it; a manual dispatch reads the record of
   the newest successful `promote-daily.yml` run on the default branch started
   by its schedule or a manual dispatch, never an artifact of the same name from
@@ -1481,8 +1483,11 @@ candidate and "Daily regression" for the daily build.
   `target=daily`.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
   - **S0 readiness.** For `target=daily`, refuses to start while
-    `RC_DAILY_HOLD` holds a time in the future (a direct dispatch or re-run
-    of a daily run then cannot touch qa-baseline during a release). Validates the inputs, requires the target instance's `/api/version` to
+    `RC_DAILY_HOLD` holds a time in the future, so a direct dispatch of a
+    daily run cannot touch qa-baseline during a release. Two gaps remain, so
+    never start a daily run by hand during a hold: a direct dispatch still
+    enters the shared concurrency group before S0 refuses it and can replace
+    a queued release run, and "Re-run failed jobs" reuses a passed S0. Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
     previous release `<prev>` (refusing a qa-baseline that runs the candidate),

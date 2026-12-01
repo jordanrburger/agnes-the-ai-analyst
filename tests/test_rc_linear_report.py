@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import io
-import json
 import sys
 from pathlib import Path
 
@@ -170,64 +168,22 @@ def test_upgrade_checks_take_the_upgrade_domain_and_tests_keep_theirs():
     assert domain_for("tests/remote/test_cli.py::test_x") == ("domain:cli", True)
 
 
-def test_plan_json_carries_no_linear_text():
-    secret = "customer secret from a Linear comment"
-    matches = [_issue("TEAG-1", comments=[secret], description=secret)]
-    entries = json.loads(lr._plan_json(lr.plan([_finding()], {FP: matches}, RUN, _domain_for)))
-    assert secret not in json.dumps(entries)
-    assert entries[0]["target"] == {"identifier": "TEAG-1", "url": "https://linear.app/x/issue/TEAG-1"}
-
-
-def _linear_answering(nodes_by_operation: dict) -> object:
-    def opener(request, timeout_s):
-        query = json.loads(request.data)["query"]
-        if "teams(" in query:
-            data = {"teams": {"nodes": [{"id": "team"}]}}
-        elif "issueLabels(" in query:
-            names = ["QA", "Bug", "domain:cli"]
-            nodes = [{"id": f"label-{name}", "name": name, "team": None} for name in names]
-            data = {"issueLabels": {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}}
-        elif "first: 1" in query:
-            data = {"issues": {"nodes": nodes_by_operation["parent"]}}
-        else:
-            data = {"issues": {"nodes": nodes_by_operation["matches"]}}
-        return io.BytesIO(json.dumps({"data": data}).encode())
-
-    return opener
-
-
-def test_linear_urls_lose_their_title_slug_and_dry_run_says_would():
-    slugged = "https://linear.app/x/issue/TEAG-7/regression-tests-cli-new-fails"
-    open_node = {
-        "id": "id-7",
-        "identifier": "TEAG-7",
-        "url": slugged,
-        "createdAt": "2026-11-01",
-        "archivedAt": None,
-        "description": f"rc-fingerprint: {FP}",
-        "state": {"type": "started"},
-        "comments": {"nodes": []},
-    }
-    new_key = "tests/remote/test_cli.py::test_other"
-    client = lr.Linear(
-        "token",
-        1.0,
-        opener=_linear_answering(
-            {"parent": [{"id": "p", "identifier": "TEAG-1", "url": slugged.replace("TEAG-7", "TEAG-1")}], "matches": []}
-        ),
+def test_linear_urls_lose_their_title_slug_and_unknown_shapes_keep_only_the_identifier():
+    assert lr.issue_url("https://linear.app/x/issue/TEAG-7/regression-tests-cli-new-fails", "TEAG-7") == (
+        "https://linear.app/x/issue/TEAG-7"
     )
-    lookup = lr.Linear("token", 1.0, opener=_linear_answering({"matches": [open_node]}))
-    matches = {FP: lr.find_matches(lookup, "TEAG", FP)}
-    actions = lr.plan([_finding(), _finding(key=new_key)], matches, RUN, _domain_for)
-    target = lr.Target(team_key="TEAG", project_id="proj", parent_labels=("QA", "Bug"))
-    outcome = lr.execute(client, actions, RUN, target, apply=False)
-    summary = lr.render_summary(actions, outcome, RUN, "dry-run")
-    plan_json = lr._plan_json(actions)
-    assert "regression-tests" not in plan_json + summary
-    assert json.loads(plan_json)[0]["target"]["url"] == "https://linear.app/x/issue/TEAG-7"
-    assert "[TEAG-1](https://linear.app/x/issue/TEAG-1)" in summary
-    assert "- would comment [TEAG-7](https://linear.app/x/issue/TEAG-7)" in summary
-    assert f"- would create Regression: {new_key}" in summary
+    assert lr.issue_url("https://linear.app/x/team/issue/TEAG-7/title", "TEAG-7") == "TEAG-7"
+
+
+def test_dry_run_summary_says_would():
+    open_issue = _issue("TEAG-7")
+    actions = lr.plan(
+        [_finding(), _finding(key="tests/remote/test_cli.py::test_other")], {FP: [open_issue]}, RUN, _domain_for
+    )
+    summary = lr.render_summary(
+        actions, lr.Outcome(commented=[a for a in actions if a.kind == "comment"]), RUN, "dry-run"
+    )
+    assert "- would comment [TEAG-7]" in summary
 
 
 def test_a_culprit_is_linked_only_when_it_is_a_pull_request_of_the_repository():

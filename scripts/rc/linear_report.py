@@ -49,7 +49,7 @@ ALREADY_REPORTED = "already_reported"
 SKIPPED_CLASS = "skipped_class"
 UPGRADE_KEY = "upgrade"
 SEVERITY = ("upgrade", "regression", "pre_existing", "new_coverage", "known_now_passing", "flaky")
-LINEAR_ISSUE_URL_RE = re.compile(r"https://linear\.app/[^/?#]+/issue/[^/?#]+")
+LINEAR_ISSUE_URL_RE = re.compile(r"(https://linear\.app/[A-Za-z0-9_-]+/issue/)([A-Z][A-Z0-9]*-[0-9]+)(?:/[^?#]*)?")
 UPGRADE_KEY_PREFIX = "upgrade:"
 
 
@@ -101,13 +101,13 @@ class Action:
 DomainFor = Callable[[str], tuple[str, bool]]
 
 
-def issue_url(url: str) -> str:
-    match = LINEAR_ISSUE_URL_RE.match(url)
-    return match.group(0) if match else url
+def issue_url(url: str, identifier: str) -> str:
+    match = LINEAR_ISSUE_URL_RE.fullmatch(url)
+    return f"{match.group(1)}{identifier}" if match and match.group(2) == identifier else identifier
 
 
 def _issue(node: Mapping[str, Any]) -> Issue:
-    return Issue(id=node["id"], identifier=node["identifier"], url=issue_url(node["url"]))
+    return Issue(id=node["id"], identifier=node["identifier"], url=issue_url(node["url"], node["identifier"]))
 
 
 def _most_severe(classes: Sequence[str]) -> str:
@@ -453,7 +453,7 @@ def find_matches(client: Linear, team_key: str, fp: str) -> list[Issue]:
         Issue(
             id=node["id"],
             identifier=node["identifier"],
-            url=issue_url(node["url"]),
+            url=issue_url(node["url"], node["identifier"]),
             created_at=node.get("createdAt") or "",
             closed=bool(node.get("archivedAt")) or (node.get("state") or {}).get("type") in CLOSED_STATE_TYPES,
             description=node.get("description") or "",
