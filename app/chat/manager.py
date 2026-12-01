@@ -6499,8 +6499,6 @@ class ChatManager:
         except Exception as exc:
             self._note_chat_start_failure(live.chat_id, exc)
             raise
-        if live.state == SessionState.ACTIVE and live.current_pump is not None and not live.current_pump.done():
-            live.last_activity = datetime.now(UTC)
 
     async def _resume_live_unnoted(self, live: LiveSession) -> None:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
@@ -6623,6 +6621,7 @@ class ChatManager:
             # tickets _push_ticket_frame just pushed.
             self._revoke_native_tickets(live.chat_id)
             await self._push_ticket_frame(live)
+            live.last_activity = datetime.now(UTC)
             pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
             wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, live.session_dir or Path("/tmp")))
             live.tasks = [pump_task, wait_task]
@@ -7112,6 +7111,7 @@ class ChatManager:
         live.state = SessionState.ACTIVE
         live.active_since = _t.monotonic()
         if await self._push_respawned_runner_tickets(live):
+            live.last_activity = datetime.now(UTC)
             await self._broadcast(live, {"type": "ready"})
         # Conversation continuity for the fresh runner now travels as a
         # restored-context transcript uploaded in _spawn_runner (see
