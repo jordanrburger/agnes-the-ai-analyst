@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.overlay_merge import deep_merge
+
 CHOICE = "keboola-gpu"
 KEY = "keboola_gpu"
 APPLIED = "keboola_gpu_applied"
@@ -89,14 +91,16 @@ def selection(search: Any) -> dict[str, dict[str, Any]]:
     return filled
 
 
-def removal(search: Any) -> dict[str, Any]:
+def removal(search: Any, sent: dict[str, Any]) -> dict[str, Any]:
     applied = _node(search, APPLIED)
     if not applied:
         return {}
-    patch: dict[str, Any] = {APPLIED: None}
+    patch: dict[str, Any] = {}
     for part in still_applied(search):
         active, record = _node(search, part), _node(applied, part)
         patch[part] = {
             field: value for field, value in _values(part, {}).items() if active.get(field) == record.get(field)
         }
+    if not still_applied(deep_merge(deep_merge(search, patch), sent)):
+        patch[APPLIED] = None
     return patch

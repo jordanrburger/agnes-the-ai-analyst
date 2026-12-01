@@ -2310,7 +2310,7 @@ def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any
         if reason:
             raise HTTPException(status_code=422, detail={"error": "search_model_unavailable", "message": reason})
         del search["embeddings"]["builtin_model"]
-    filled: dict[str, Any] = search_preset.selection(current) if chosen else search_preset.removal(current)
+    filled: dict[str, Any] = search_preset.selection(current) if chosen else search_preset.removal(current, search)
     if chosen:
         filled[search_preset.APPLIED] = copy.deepcopy(filled)
     for part, values in filled.items():
