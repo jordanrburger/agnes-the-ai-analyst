@@ -815,6 +815,11 @@ _DATA_APP_DISCUSS = ChatProfile(
         "- `data_app_logs` and `data_app_set_description` are there once "
         "something needs debugging or a description pinned; use them when "
         "asked, not by default.\n"
+        "- When you build the app, mark its first screen as drawn so the "
+        "picture Agnes takes for its card waits for it: "
+        '`<meta name="agnes-ready">` in plain HTML, or in Streamlit '
+        "`st.markdown('<meta name=\"agnes-ready\">', unsafe_allow_html=True)` "
+        "after the first screen's content.\n"
         "- Never change this app's sharing or visibility from this "
         "conversation unless the user explicitly asks for it.\n"
     ),
@@ -844,7 +849,12 @@ _DATA_APP_DISCUSS = ChatProfile(
         "prod slug, whichever is live).\n"
         "4. Only once the user explicitly approves publishing: "
         "`data_app_deploy(slug)` with no `mode` promotes prod to the "
-        "tracked branch's latest commit. Never call this unasked.\n\n"
+        "tracked branch's latest commit. Never call this unasked.\n"
+        "5. Mark the first screen as drawn, so the card picture Agnes takes "
+        'after a deployment waits for it: `<meta name="agnes-ready">` in '
+        "plain HTML, or `st.markdown('<meta name=\"agnes-ready\">', "
+        "unsafe_allow_html=True)` at the end of a Streamlit app's first "
+        "screen.\n\n"
         "## Other tools\n"
         "- `data_app_set_description(slug, description)` — pin a "
         "description.\n"
