@@ -97,6 +97,22 @@ def test_page_row_allowlist_is_exact(seeded):
         }
 
 
+def test_stored_file_search_uses_the_same_date_free_name_as_the_page(seeded):
+    token = seeded["analyst_token"]
+    title = "8bc844fd-679b-4259-8a60-e783c216b3d4-20261022-005932-1.md"
+    filename = "0123456789abcdef0123456789abcdef.md"
+    collection = _collection(seeded, title, token)
+    _upload(seeded, collection["id"], filename, token)
+    row = next(row for row in _rows(_page(seeded)) if row["id"] == collection["id"])
+    assert "Document uploaded" in row["page"]["match_terms"]
+
+    for query, found in (("Document uploaded", True), (filename, True), ("Document uploaded Jan 1", False)):
+        response = seeded["client"].get("/api/library", params={"query": query}, headers=_auth(token))
+        assert response.status_code == 200, response.text
+        rows = [r for t in response.json()["tabs"] for s in t["sections"] for r in s["rows"]]
+        assert any(r["id"] == collection["id"] for r in rows) is found
+
+
 def test_envelope_keys(seeded):
     body = _page(seeded)
     assert set(body) == {

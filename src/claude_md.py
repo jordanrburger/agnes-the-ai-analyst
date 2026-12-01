@@ -257,6 +257,16 @@ def _user_memory_enabled() -> bool:
         return False
 
 
+def _brain_autopilot_on() -> bool:
+    try:
+        from src.corporate_memory.autopilot import autopilot_on
+
+        return autopilot_on()
+    except Exception:
+        logger.exception("CLAUDE.md render: brain autopilot could not be resolved; treating it as off")
+        return False
+
+
 def _company_decisions_enabled() -> bool:
     try:
         from src.company_decisions.delivery import delivery_active
@@ -283,6 +293,12 @@ def _answer_card_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("answer_card"))
+
+
+def _artifacts_enabled() -> bool:
+    from app.artifacts.access import artifacts_enabled
+
+    return artifacts_enabled()
 
 
 def _data_app_agent_access_enabled() -> bool:
@@ -552,6 +568,7 @@ def build_claude_md_context(
         "texting_style": {"enabled": False},
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
+        "artifacts": {"enabled": _artifacts_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {
             "enabled": _agent_chat_setup_enabled(),
@@ -573,7 +590,7 @@ def build_claude_md_context(
         "is_sandbox": is_sandbox,
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
-        "user_memory": {"enabled": _user_memory_enabled()},
+        "user_memory": {"enabled": _user_memory_enabled(), "autopilot": _brain_autopilot_on()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
         "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the

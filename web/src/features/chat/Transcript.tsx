@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { ChatThinking, chatReading } from '../../patterns'
+import { ChatThinking, ChatTimeMark, chatReading } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
@@ -41,6 +41,7 @@ import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
 import type { PackageAccessClient } from '../package-access/api'
+import { timeMarks } from './timeMarks'
 import { UserMessage, type Viewer } from './UserMessage'
 import { AnswerBubblesContext } from './TextBubble'
 import { PICKED_PREFIX } from '../chat-connections/pickedCards'
@@ -207,6 +208,7 @@ export const Transcript = ({
     [state.items, state.liveStanding],
   )
   const exchanges = useMemo(() => exchangePlan(state.items), [state.items])
+  const marks = useMemo(() => timeMarks(state.items), [state.items])
   const placedRuns = useMemo(
     () =>
       placeRuns(
@@ -377,9 +379,6 @@ export const Transcript = ({
           }
           identity={identity}
           onFeedback={onFeedback}
-          onAskAgain={
-            !message.producerRunId && index === lastAnswer && onAskAgain ? onAskAgain : undefined
-          }
           latest={index === lastAnswer}
           failed={
             message.status === 'failed' ||
@@ -479,6 +478,7 @@ export const Transcript = ({
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
               {cardsAt(offset + from)}
+              {marks.has(offset + from) && <ChatTimeMark value={marks.get(offset + from) ?? ''} />}
               {renderItem(item, offset + from)}
             </Fragment>
           ))}

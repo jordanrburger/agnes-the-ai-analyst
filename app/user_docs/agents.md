@@ -337,8 +337,8 @@ again. Automatic result delivery stays inside Agnes.
 
 You see one saved result if delivery has to retry. Earlier progress updates
 remain separate. The saved message replaces its temporary result card once it
-loads; **Show in chat** finds that message, and **Copy answer** and **Save as
-artifact** act on the result itself. Reloading keeps the saved result and its
+loads; **Show in chat** finds that message, and **Copy** and **Run details**
+in its **⋯** menu act on the result itself. Reloading keeps the saved result and its
 link to the run. If posting is delayed, the completed run
 still keeps its answer in **Run details**. A posting problem does not repeat
 the check.
@@ -681,19 +681,6 @@ unread** (**Mark as read** while it is unread) and, on your own agents,
 and opens its chat; with no name it gets one. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
-
-In this list, agents other people shared with you show only once you add
-them or write to them directly (in chat or a Slack or Teams DM), so it holds your own agents and the shared ones you
-use. **Shared
-with you** at the bottom of the list says how many agents are shared with you
-and how many of them are in your list; it opens all of them, each with
-**Add** or **Remove**. Click an agent's name there to open it without adding
-it. A shared agent in your list has **Remove from your list** in its **⋯**
-menu, and a shared agent you opened from a link has **Add to your list** in
-the menu at the top of its page. Removing an agent from your list changes
-only your list: the agent stays shared with you, its link still works and you
-can still reach it in chat, Slack or the CLI; writing to it again does not
-bring it back, only **Add** does.
 
 ## The agent panel
 

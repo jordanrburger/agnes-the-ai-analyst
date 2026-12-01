@@ -81,7 +81,10 @@ public_snapshot_allowed=True)` they receive the stored shared snapshot
 (read-only, no refresh) — only while the link is public, has no password,
 the instance allows public links, and the service account's audience still
 covers the artifact. Turn it on only when the user means to publish those
-rows to anyone with the link.
+rows to anyone with the link. Filters, period pickers and click-to-filter
+need a signed-in reader: on a public snapshot they show "Sign in to filter
+these numbers" and the published numbers stay, so a report meant for public
+readers must say what it shows without them.
 
 **BigQuery read as each person.** On an instance where BigQuery tables are
 read under each person's own Google account, `shared` cannot read them yet:
@@ -156,17 +159,31 @@ With shared data, a publish runs each new or changed query once before it
 writes anything: one over its cap refuses the publish with `422
 row_cap_exceeded` naming the query, and nothing is published. A query the
 check could not run (timeout, data source down, no backing account) is
-published anyway and listed in the answer's `warnings`
-(`row_check_unavailable`, the query and the reason); tell the person and
-check it with `artifact_data` after a refresh. In viewer mode nothing runs at
-publish.
+published anyway and listed in the answer's `warnings`; tell the person
+and check it with `artifact_data` after a refresh. Each warning is
+`{"code": "row_check_unavailable", "query", "reason_code", "reason"}` with
+`reason_code` one of `deadline`, `engine_error`, `no_account`,
+`not_started`, `byte_limit`, or `not_checked_viewer_mode` (viewer mode: one
+warning with `query: null`, nothing runs at publish). A shared-data publish
+by an agent, a chat, a restricted or agent token, or anyone who is not a
+plain signed-in person publishing as themselves always gets `not_started`
+for every new or changed query: run `artifact_refresh(id)` and read
+`artifact_data(id)` before you hand out the link. A query counts as changed
+when anything but its `description` differs (SQL, parameters, `max_rows`,
+metric or certified definition, time range, pin); a publish that changes
+only the page runs nothing, and restoring an earlier version is not
+checked. When a refresh later finds a query over its cap, the owner gets
+one Inbox notice `artifact_row_cap` per artifact, query and version (no
+SQL, rows or filter values).
 
 How to send them differs by surface:
 
 - **MCP and REST:** `queries` is the ARRAY:
   `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC LIMIT 20", "max_rows": 20}])`.
 - **CLI:** a file, `--queries queries.json`, containing either the array or
-  `{"schema": 1, "queries": [...]}`.
+  `{"schema": 1, "queries": [...]}`. `agnes artifact update` always needs the
+  page as well (`--html`, `--markdown` or `--parts`), even to change only
+  `--queries`; without it the CLI exits 2.
 
 Checked when you publish and again at every refresh:
 
@@ -207,11 +224,19 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
   a negative N looks forward (`{"months_ago": -1}` is next month's first day).
 - A query declares at most 20 parameters by default; an admin can raise
-  `artifacts.limits.max_parameters_per_query` up to 100. The cap applies
+  `artifacts.limits.max_parameters_per_query` up to 100. Over the cap the
+  publish is refused with `422 invalid_queries` and the finding "at most N
+  parameters are allowed on this instance; an admin can raise
+  artifacts.limits.max_parameters_per_query up to 100": merge parameters
+  (one list parameter instead of several scalars) or ask an admin; never
+  split one filter across several queries to dodge it. The cap applies
   when you publish, so an artifact already published keeps working if it is
-  lowered later.
+  lowered later. It applies to your own SQL; a certified query keeps its
+  own cap of 20.
 - Every parameter needs a `default`: the published snapshot binds the
-  defaults, so `Agnes.data(name)` keeps working without a reader. Every date
+  defaults, so `Agnes.data(name)` keeps working without a reader. The result
+  at the defaults (an empty list means All) must stay under the row cap,
+  because that is what the publish check runs. Every date
   parameter needs a `min`, which bounds how far back a reader can go.
 - `from` and `to` go together, both dates, and are the period the time filter
   drives; `to` is the last day included, so write `day BETWEEN $from AND $to`.
@@ -249,6 +274,9 @@ list of values:
    {"name": "accounts", "type": "string[]", "default": []}]}
 ```
 
+- **Never a comma-separated string.** Do not pass several values as one
+  string and split it in SQL (`SPLIT`, `string_split`): declare a
+  `string[]` parameter and use `col IN ($p)`.
 - **Two positions only.** `col IN ($p)` / `col NOT IN ($p)`, with `$p` the
   whole list, and `$p IS NULL` / `$p IS NOT NULL` written out (`ISNULL` and
   `NOTNULL` are refused). Anywhere else (`=`, `BETWEEN`, a function argument,
@@ -556,9 +584,12 @@ document.addEventListener("DOMContentLoaded", () => {
   `Agnes.data(name)` with `error.code === "row_cap_exceeded"` and the
   reason in `error.message` ("query 'orders' returns more than 5000 rows;
   live data is never shown in part"). Nothing of it is shown, its earlier
-  rows are dropped, and the other queries keep working; `Agnes.run` rejects
-  with the same code for a filtered or parameter run. `result_too_large` is
-  the same failure when the byte limit cut the rows first. Show the message
+  rows are dropped, and the other queries keep working. `result_too_large`
+  (413) is the same failure when the byte limit (5 MiB per result by
+  default) cut the rows first. A filtered or parameter run reports either
+  code differently: its run answers HTTP 200 with `"status": "failed"` and
+  `"error_code": "row_cap_exceeded"` or `"result_too_large"`, and
+  `Agnes.run` rejects with that code. Show the message
   in that panel. To fix the query: aggregate in SQL (`GROUP BY`, `SUM`),
   add a reader filter (a date parameter), write a top-N list as
   `ORDER BY … LIMIT N` (exactly N rows is fine), or build a hosted data App
@@ -592,7 +623,9 @@ document.addEventListener("DOMContentLoaded", () => {
   rerun=True)` (subject to a cooldown). `author.approved: false` means
   the version's publisher is not an approved live-data author — ask an
   admin to add them (membership is checked live; no new version needed).
-  Then open the link as a signed-in reader and confirm the panels load.
+  Nothing ran at publish, so nobody checked the row cap: open the link as a
+  signed-in reader at the published defaults and confirm the panels load, or
+  count the rows with `agnes query` first.
 - Both: open the page and check the console for CSP errors.
 
 ### Check that the numbers agree

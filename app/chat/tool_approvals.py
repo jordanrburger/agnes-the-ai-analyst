@@ -47,8 +47,6 @@ GRANT_KINDS = ("tool", "source", "agnes")
 
 AUTO_ALLOWED_TOOL_NAMES = frozenset({"agent_schedule_propose", "agent_schedule_list"})
 
-READ_ONLY_AUTOALLOW_SWITCH = "chat_passthrough_read_only_autoallow"
-
 #: One grant key: ``<kind>:<ref>`` with a printable, whitespace-free ref.
 _KEY_RE = re.compile(r"\A(tool|source|agnes):([A-Za-z0-9_.:@/-]{1,200})\Z")
 
@@ -162,12 +160,6 @@ def _passthrough_index() -> list[dict[str, Any]]:
     return out
 
 
-def read_only_autoallow_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(READ_ONLY_AUTOALLOW_SWITCH))
-
-
 def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
     if not isinstance(tool_name, str):
         return None
@@ -192,14 +184,10 @@ def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
 
 
 def read_only_tool_for_frame(tool_name: Any) -> str | None:
-    if not read_only_autoallow_enabled():
-        return None
     return _read_only_match(tool_name, _passthrough_index())
 
 
 def read_only_frame_resolver() -> Callable[[Any], str | None]:
-    if not read_only_autoallow_enabled():
-        return lambda _name: None
     index = _passthrough_index()
     return lambda name: _read_only_match(name, index)
 

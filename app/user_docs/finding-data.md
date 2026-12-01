@@ -167,6 +167,8 @@ From a terminal, `agnes collections reindex-folder <collection> <folder or link>
 
 In **Library → Files**, choose **New folder** to create an empty folder. Drag a file into the folder or choose **Move to folder…** in the file’s menu. A folder you create this way keeps its name and opens as a folder even if it contains only one file or you move its last file elsewhere.
 
+For a file listed directly in **Library → Files** with a label such as **Image uploaded** followed by a date, search for `Image uploaded` or the original stored name. The Library page, `agnes library list`, and the Library API and MCP tool all search these names. The date in the label is for display.
+
 An older folder holding one file may still open as that file. Choose **⋯ → Open containing folder** on the file page to see the folder and its actions.
 
 To remove a folder you own, open its page and choose **⋯ → Delete folder**. The confirmation shows how many files it holds. Deleting the folder also deletes those files. Move any you want to keep before you confirm.
@@ -203,6 +205,10 @@ identifier reuse one Entity. Opposite-direction Relationships can be ingested
 concurrently. Different spellings may still need a reviewed merge.
 
 ### Exact numbers from the knowledge graph
+
+A new instance created from the instance module starts with the settings this
+section and **The knowledge map** below name already turned on, except the one for
+reading permissions per document.
 
 If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:
 

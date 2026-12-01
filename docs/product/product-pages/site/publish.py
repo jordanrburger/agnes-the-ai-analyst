@@ -58,7 +58,8 @@ def agnes(cmd: list[str], args: list[str]) -> dict:
     res = subprocess.run(full, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         raise RuntimeError(
-            f"`{shlex.join(full)}` failed (exit {res.returncode}): {res.stderr.strip() or res.stdout.strip()}"
+            f"`{shlex.join(full)}` failed (exit {res.returncode}): "
+            f"{' '.join(part for part in (res.stderr.strip(), res.stdout.strip()) if part)}"
         )
     try:
         return json.loads(res.stdout)

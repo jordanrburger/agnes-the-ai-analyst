@@ -3494,6 +3494,7 @@ button.sidenav__item {
 .settings__results a > span:first-child {
   display: flex;
   flex-direction: column;
+  overflow-wrap: anywhere;
 }
 .settings__results small,
 .settings__result-value {
@@ -3662,6 +3663,7 @@ button.sidenav__item {
 }
 .settings__label {
   margin: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-14, 14px);
   line-height: var(--lhr-14);
   font-weight: var(--fw-600, 600);

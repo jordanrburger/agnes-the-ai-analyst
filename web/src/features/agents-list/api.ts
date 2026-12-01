@@ -104,13 +104,6 @@ export function agentsListApi(api: ApiClient) {
           body: { name },
         }),
       ),
-    setListed: (agentId: string, listed: boolean) =>
-      unwrap(
-        api.PUT('/api/v1/agents/{agent_id}/listing', {
-          params: { path: { agent_id: agentId } },
-          body: { listed },
-        }),
-      ),
     markReady: (agentId: string) =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {

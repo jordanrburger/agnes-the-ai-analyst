@@ -11,6 +11,7 @@ from scripts.verify_syncmap import (
     check_async_route_blocking_repo,
     check_cloud_provider_dependencies,
     check_code_comments,
+    check_like_escape,
     check_markitdown_imports,
     check_new_env_reads,
     check_raw_page_headings,
@@ -492,3 +493,79 @@ def test_stale_claude_model_id_is_blocking_only_in_shipped_code(path, text, flag
 def test_latest_models_are_read_from_the_factory_without_importing_it():
     source = 'CURRENT_CLAUDE_MODELS: tuple[str, ...] = (\n    "claude-opus-5-5",\n    "claude-haiku-5-5",\n)\n'
     assert latest_models(source) == ("claude-opus-5-5", "claude-haiku-5-5")
+
+
+def _like_findings(source: str, added: list[int] | None = None):
+    lines = source.splitlines()
+    numbers = added if added is not None else list(range(1, len(lines) + 1))
+    path = "src/repositories/foo_pg.py"
+    return check_like_escape({path: [(n, lines[n - 1]) for n in numbers]}, {path: source})
+
+
+@pytest.mark.parametrize(
+    ("source", "flagged"),
+    [
+        ("q = \"action LIKE :prefix || '%'\"\n", True),
+        ('q = " AND title ilike %(query)s"\n', True),
+        ('q = "name ILIKE :like"\n', True),
+        ("q = \"name LIKE 'end' || :suffix\"\n", True),
+        ('q = "select id from t where name like ?"\n', True),
+        ('q = f"text ILIKE :{key}"\n', True),
+        ("q = \"title ILIKE :q OR owner ILIKE :q ESCAPE '!'\"\n", True),
+        ('q = "title ILIKE :escape"\n', True),
+        ("q = \"WHERE name LIKE :q\"  # ESCAPE '!'\n", True),
+        ('x = or_(a.ilike(p), b.ilike(q, escape="!"))\n', True),
+        ('x = column.ilike("%" + query + "%")\n', True),
+        ("x = column.ilike(\n    pattern\n)\n", True),
+        ('parts = ["name LIKE :p", "ESCAPE \'!\'"]\n', True),
+        ('q = ("name LIKE " ":p")\n', True),
+        ('where.append("name ilike ?")\n', True),
+        ("q = \"WHERE name LIKE :q -- ESCAPE '!'\"\n", True),
+        ("x = column.ilike(other=pattern)\n", True),
+        ("q = \"name LIKE :q ESCAPE ''\"\n", True),
+        ('x = column.ilike(pattern, escape="")\n', True),
+        ('q = "SELECT name LIKE \\"order\\" || :q FROM t"\n', True),
+        ('q = "select name like coalesce(null, ?) from t"\n', True),
+        ('q = "-- header\\nSELECT * FROM t WHERE name LIKE :q"\n', True),
+        ('q = ("SELECT name ILI" "KE :q")\n', True),
+        ("q = \"SELECT name LIKE 'fixed%' FROM t JOIN u ON u.id = :id\"\n", False),
+        ("x = column.like(pattern, escape=None)\n", True),
+        ('x = column.like(pattern, "!")\n', False),
+        ('x = column.like(b"fixed%")\n', False),
+        ("q = \"SELECT name LIKE 'fixed%', :label FROM t\"\n", False),
+        ('q = "-- old: name LIKE :q\\nSELECT 1"\n', False),
+        ("q = \"title ILIKE :q ESCAPE '\\\\'\"\n", False),
+        ('q = ("path LIKE :pattern "\n     "ESCAPE \'\\\\\'")\n', False),
+        ("q = \"WHERE name LIKE 'fixed%' OFFSET :offset\"\n", False),
+        ("q = \"source LIKE 'sync:%' AND owner = :owner\"\n", False),
+        ("q = \"path LIKE 'what?%'\"\n", False),
+        ('q = "path ILIKE  ANY(:likes)"\n', False),
+        ('q = "starts_with(action, :prefix)"\n', False),
+        ('x = column.like("O\'Reilly%")\n', False),
+        ('x = column.ilike(pattern, escape="\\\\")\n', False),
+        ('"""Best effort, like :func:`_cap` or :py:func:`run`."""\n', False),
+        ('raise ValueError("A range must be text like A1:C10, or look like?")\n', False),
+    ],
+)
+def test_bound_like_pattern_without_escape_warns_in_shipped_code(source, flagged):
+    assert [f.severity for f in _like_findings(source)] == ([WARN] if flagged else [])
+
+
+@pytest.mark.parametrize(
+    ("source", "added", "reported"),
+    [
+        ('sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ESCAPE \'\\\\\'"\n)\n', [2], []),
+        ('sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ORDER BY id"\n)\n', [2], [2]),
+        ('q = (\n    "WHERE email ILIKE :like"\n    " ORDER BY email"\n)\n', [3], []),
+        ('q = (\n    "WHERE name LIKE :p || "\n    "\'%\'"\n)\n', [3], [3]),
+        ('q = """\n    SELECT id\n    FROM t\n    WHERE name ILIKE :q\n"""\n', [4], [4]),
+        ('q = """-- header\\n\nWHERE name LIKE :q\n"""\n', [2], [2]),
+    ],
+)
+def test_a_like_finding_lands_on_the_added_line_of_its_own_predicate(source, added, reported):
+    assert [f.line for f in _like_findings(source, added=added)] == reported
+
+
+@pytest.mark.parametrize("path", ["tests/test_foo.py", "connectors/jira/tests/test_foo.py"])
+def test_tests_are_outside_the_like_check(path):
+    assert check_like_escape({path: [(1, 'q = " AND title ILIKE :search"')]}, {}) == []

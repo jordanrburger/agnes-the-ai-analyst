@@ -988,6 +988,42 @@ def test_search_candidates_multi_term_still_scoped_to_given_corpora(repo):
     assert repo.search_candidates(collection_scope(["col_other"]), "riveron scope pods", limit=10) == []
 
 
+def test_search_candidates_include_individually_shared_file_only(repo_and_files):
+    from src.sharepoint_access.scope import ReadScope
+
+    repo, add_file = repo_and_files
+    shared_id, sibling_id = "cf_shared", "cf_sibling"
+    for file_id in (shared_id, sibling_id):
+        add_file(file_id, f"brief-{file_id}.md", f"uploads/{file_id}.md", "md")
+    repo.add_many(
+        [
+            {
+                "corpus_id": CORPUS_ID,
+                "file_id": file_id,
+                "ordinal": 0,
+                "text": "garnet invoice",
+                "embedding": [0.1] * 384,
+            }
+            for file_id in (shared_id, sibling_id)
+        ]
+    )
+    scope = ReadScope(
+        principal=None,
+        reader=None,
+        sp_enforced=False,
+        bypass=False,
+        known_readable=frozenset(),
+        direct_search_files=((shared_id, CORPUS_ID),),
+    )
+
+    body_rows = repo.search_candidates(scope, "garnet", limit=10)
+    assert [row["file_id"] for row in body_rows] == [shared_id]
+    filename_rows = repo.search_by_filename(scope, ["brief"], limit=10, path_prefix="uploads/", formats=["md"])
+    assert [row["file_id"] for row in filename_rows] == [shared_id]
+    all_chunk_ids = [row["id"] for row in repo.list_for_corpora(collection_scope([CORPUS_ID]))]
+    assert set(repo.list_embeddings_for_ids(scope, all_chunk_ids)) == {body_rows[0]["id"]}
+
+
 def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
     """Corpus scoping: one collection routinely holds every client's files,
     so a caller who knows the folder must be able to search inside it."""

@@ -177,6 +177,9 @@ Admins work any report with `agnes admin issue list`, `show`, `reply`,
 and `triage-history` show what [Issue triage](/admin/issues/triage) shows. A team's commands are under
 `agnes issue --help`.
 
+`agnes admin issue list --limit` requires a value of at least 1. The server
+caps the list at 500 reports.
+
 The text output shows **Deleted user** for a removed reporter or commenter.
 Use `agnes admin issue list --json` for recorded reporter addresses and other
 values shortened with an ellipsis in the table. JSON also includes an
