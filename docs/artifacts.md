@@ -1053,13 +1053,21 @@ row_cap_exceeded` naming the query, and nothing is written: no artifact row
 on create, no version on update. The check is advisory: it runs after every
 authorization, lifecycle and data-settings check of the publish and before
 any lock, transaction or upload, under a total deadline of
-`artifacts.limits.publish_row_check_s` (20 seconds by default, below the
-CLI's 30 second request timeout); each query gets the lower of
-`query_timeout_s` and the time left. A query the check cannot run (the
-deadline ran out, a timeout, the engine is down, no usable backing account,
-a lapsed entry) does not stop the publish: the response lists it in
-`warnings` as `{code: "row_check_unavailable", query, reason}`, and readers
-are still protected by the runtime rule. In `viewer` mode nothing is run,
+`artifacts.limits.publish_row_check_s` (1 to 20 seconds, 20 by default, so
+the publish still answers within the CLI's 30 second and MCP's 60 second
+request timeouts; a malformed or out-of-range value uses 20); each query
+gets the lower of `query_timeout_s` and the time left. A query the check
+cannot run does not stop the publish: the response lists it in `warnings`
+as `{code: "row_check_unavailable", query, reason_code, reason}`, where
+`reason_code` is `deadline`, `engine_error` (a timeout, the engine is down,
+a lapsed entry), `no_account`, `not_started`, `not_checked_viewer_mode` or
+`byte_limit` and `reason` is a fixed sentence for it. A warning never
+carries engine or exception text, which could hold values of rows the
+backing account reads; the error is logged on the server. Readers are
+still protected by the runtime rule. The check applies the same audience
+rule as a shared refresh: a report the backing account may no longer serve
+is not checked and gets the generic `not_started` warning, so the publish
+response never tells whether its result is over the cap. In `viewer` mode nothing is run,
 because each reader's rows differ; a publish that changed queries carries one
 warning with `query: null` saying so. The bundle compared is the one the
 version will carry, so a publish that sends no `queries` on an older base
@@ -1069,8 +1077,11 @@ web editor working copy, which holds its publish locks, never runs it. A
 check that cannot start on the server publishes with a warning. The deadline bounds the whole check, which runs on a worker thread:
 when it runs out the publish proceeds with a warning for every query not yet
 checked, and a query that finished after it counts as not checked. Before
-any query runs, the daily version quota and the live version cap are
-checked, so a publish they would refuse runs nothing; `set_head` (restoring a version) and transfer import are not
+any query runs, the built document's size (`max_html_bytes`, the same
+`413`), the daily version quota and the live version cap are checked, so a
+publish they would refuse runs nothing; a composed publish stages its parts
+before these checks, like before every other refusal of the publish, and
+discards them when it is refused; `set_head` (restoring a version) and transfer import are not
 checked. When a committed shared refresh — one that won the refresh fence —
 turns a query from servable into over its cap, the artifact's owner gets one
 inbox notification (`artifact_row_cap`, event key

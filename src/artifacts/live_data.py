@@ -2200,7 +2200,11 @@ class LiveDataService:
     def _executable_sql(self, query: Any) -> str:
         return self._resolve_executable(query)[0]
 
-    def row_check_identity(self, identity_user_id: str | None) -> dict:
+    def row_check_identity(self, identity_user_id: str | None, artifact: dict | None = None) -> dict:
+        from app.auth.elevation import run_unnarrowed
+
+        if artifact is not None:
+            run_unnarrowed(lambda: self._require_audience(artifact, reader=COMPUTE))
         return self._identity({"data_identity_user_id": identity_user_id})
 
     @read_fresh
@@ -2212,10 +2216,6 @@ class LiveDataService:
                 self._run(query, identity, shared_identity=True, sql=self._executable_sql(query), timeout_s=timeout_s)
 
         run_unnarrowed(run)
-
-    @classmethod
-    def row_check_reason(cls, exc: BaseException) -> str:
-        return cls._error_text(exc)
 
     def _resolve_executable(self, query: Any) -> tuple[str, Any]:
         if getattr(query, "over_fetches", False):

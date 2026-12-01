@@ -17,9 +17,11 @@
   queries against the row cap first.** Each one runs once, as the backing
   account; one over its cap refuses the publish with `422 row_cap_exceeded`
   naming the query, and nothing is published (no empty artifact on create).
-  Text-only edits run nothing. When the check cannot run in time (20 seconds
-  by default, `artifacts.limits.publish_row_check_s`) or the data source does
+  Text-only edits run nothing. When the check cannot run in time (at most 20
+  seconds, `artifacts.limits.publish_row_check_s`) or the data source does
   not answer, the report is published and the answer, `agnes artifact
-  create`/`update` and the MCP tools carry a `row_check_unavailable` warning;
-  per-reader reports are not checked at publish. When a later shared refresh
+  create`/`update` and the MCP tools carry a `row_check_unavailable` warning
+  with a fixed reason, never the engine's error text; per-reader reports, and
+  reports their backing account may no longer serve, are not checked at
+  publish. When a later shared refresh
   turns a query into this error, the owner gets one inbox notification.

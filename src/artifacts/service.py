@@ -1760,7 +1760,11 @@ class ArtifactsService:
                 grants=lambda: ([], []),
             )
         row_check = self._publish_row_check(
-            data_patch.get("data_mode"), data_patch.get("data_identity_user_id"), manifest, None
+            data_patch.get("data_mode"),
+            data_patch.get("data_identity_user_id"),
+            manifest,
+            None,
+            before_run=lambda: self.check_built_sizes(built[0], built[1]),
         )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
@@ -1831,6 +1835,7 @@ class ArtifactsService:
         head: Callable[[], Manifest | None] | None,
         before_run: Callable[[], None] | None = None,
         check: bool = True,
+        artifact: dict | None = None,
     ) -> list[dict[str, Any]]:
         if not check or candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
             return []
@@ -1848,7 +1853,12 @@ class ArtifactsService:
             candidate=candidate,
             head=current,
             before_run=before_run,
+            artifact=artifact,
         )
+
+    def _before_row_check(self, artifact_id: str, actor: Any, built: Any) -> None:
+        self.check_built_sizes(built[0], built[1])
+        self._precheck_version_room(artifact_id, actor)
 
     def _precheck_version_room(self, artifact_id: str, actor: Any) -> None:
         self._check_retention(artifact_id, "live")
@@ -2110,8 +2120,9 @@ class ArtifactsService:
             artifact.get("data_identity_user_id"),
             None if unchanged else manifest,
             lambda: self._head_manifest(artifact),
-            before_run=lambda: self._precheck_version_room(artifact_id, actor),
+            before_run=lambda: self._before_row_check(artifact_id, actor, built),
             check=check_row_cap,
+            artifact=artifact,
         )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the

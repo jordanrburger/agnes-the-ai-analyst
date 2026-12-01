@@ -1977,7 +1977,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long publishing a report with shared data may spend running its new or changed queries "
-        "once, 1 to 120 seconds. A query over its row cap stops the publish; one the check cannot finish in "
+        "once, 1 to 20 seconds, so the publish answers within the CLI and MCP timeouts. A query over its row cap stops the publish; one the check cannot finish in "
         "time is published with a warning.",
     },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {

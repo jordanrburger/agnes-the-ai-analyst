@@ -2944,29 +2944,32 @@ def test_a_publish_that_inherits_an_older_over_cap_bundle_is_refused(svc, repos,
 
 def test_a_check_slower_than_its_deadline_lets_the_publish_through_on_time(svc, repos, runner, limits, monkeypatch):
     import threading
-    import time
 
     pub = _artifact(svc, repos, mode="shared")
     limits["publish_row_check_s"] = 1
     release = threading.Event()
+    finished: list[str] = []
     real = runner.run
 
     def slow(sql, **kwargs):
-        release.wait(10)
+        release.wait(60)
+        finished.append(sql)
         return real(sql, **kwargs)
 
     monkeypatch.setattr(runner, "run", slow)
-    started = time.monotonic()
     try:
         written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+        assert finished == []
+        assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
+        [warning] = written["warnings"]
+        assert (warning["code"], warning["query"], warning["reason_code"]) == (
+            "row_check_unavailable",
+            "revenue",
+            "deadline",
+        )
     finally:
         release.set()
-
-    assert time.monotonic() - started < 5
-    assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
-    [warning] = written["warnings"]
-    assert (warning["code"], warning["query"]) == ("row_check_unavailable", "revenue")
-    assert "deadline" in warning["reason"]
 
 
 def test_a_spent_daily_version_quota_refuses_before_any_query_runs(svc, repos, runner, limits):
@@ -3007,7 +3010,7 @@ def test_a_working_copy_publish_never_runs_the_row_check(svc, repos, runner, lim
 def test_a_row_check_that_cannot_start_lets_the_publish_through(svc, repos, live, runner, monkeypatch):
     pub = _artifact(svc, repos, mode="shared")
 
-    def broken(identity_user_id):
+    def broken(*args, **kwargs):
         raise RuntimeError("no live data service on this server")
 
     monkeypatch.setattr(live, "row_check_identity", broken)
@@ -3094,3 +3097,48 @@ def test_a_row_check_that_starts_after_its_deadline_still_reports_every_query(mo
     assert {w["query"] for w in out} == {"revenue", "regions"}
     assert all("deadline" in w["reason"] for w in out)
     assert built == []
+
+
+def test_an_engine_error_never_reaches_the_publish_warning(svc, repos, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    runner.results["SELECT 3 AS n FROM orders"] = RuntimeError("Conversion Error: could not convert 'ACME-SECRET-42'")
+
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+    [warning] = written["warnings"]
+    assert (warning["query"], warning["reason_code"]) == ("revenue", "engine_error")
+    assert "ACME-SECRET-42" not in json.dumps(written["warnings"])
+
+
+def test_a_report_outside_its_accounts_audience_is_not_checked(svc, repos, runner, limits, audience):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    audience.ok = False
+
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert runner.calls == []
+    assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
+    [warning] = written["warnings"]
+    assert (warning["code"], warning["query"], warning["reason_code"]) == (
+        "row_check_unavailable",
+        "revenue",
+        "not_started",
+    )
+
+
+def test_an_oversized_document_is_refused_for_its_size_before_any_query_runs(svc, repos, runner, limits):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    limits["max_html_bytes"] = 64
+    runner.calls.clear()
+
+    with pytest.raises(ArtifactError) as exc:
+        _publish(
+            svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}], content="<p>" + "x" * 200 + "</p>"
+        )
+
+    assert exc.value.status == 413
+    assert runner.calls == []

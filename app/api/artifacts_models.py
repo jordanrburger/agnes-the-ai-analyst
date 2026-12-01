@@ -792,7 +792,10 @@ class ArtifactPublishWarning(_Out):
     query: str | None = Field(
         default=None, description="The query the row cap could not be checked for; null when none was checked."
     )
-    reason: str
+    reason_code: Literal[
+        "deadline", "engine_error", "no_account", "not_started", "not_checked_viewer_mode", "byte_limit"
+    ] = Field(description="Why the check did not run; never carries engine or query text.")
+    reason: str = Field(description="A fixed sentence for reason_code.")
 
 
 _COMPOSED_DESCRIPTION = (

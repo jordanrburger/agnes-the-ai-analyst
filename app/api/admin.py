@@ -2961,7 +2961,7 @@ _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
     "viewer_result_retention_s": (0, 2592000),
-    "publish_row_check_s": (1, 120),
+    "publish_row_check_s": (1, 20),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -9679,7 +9679,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 20,
                     "hint": (
                         "Seconds a publish of a shared-data artifact may spend running its new or changed queries "
-                        "once to check their row cap (1 to 120). Keep it under the 30 second CLI request timeout. "
+                        "once to check their row cap (1 to 20), so a publish still answers within the CLI's 30 "
+                        "second and MCP's 60 second request timeouts. "
                         "A query the check cannot finish in time is published with a row_check_unavailable "
                         "warning. Read per call."
                     ),

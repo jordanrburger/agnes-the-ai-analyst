@@ -213,6 +213,8 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
         pytest.param({"limits": {"max_rows_per_query": 50001}}, id="limits-6"),
         pytest.param({"limits": {"max_rows_per_query": 0}}, id="limits-7"),
         pytest.param({"limits": {"max_result_bytes": 33554433}}, id="limits-8"),
+        pytest.param({"limits": {"publish_row_check_s": 90}}, id="row-check-0"),
+        pytest.param({"limits": {"publish_row_check_s": 0}}, id="row-check-1"),
         pytest.param({"limits": {"max_html_bytes": 1048575}}, id="html-0"),
         pytest.param({"limits": {"max_html_bytes": 104857601}}, id="html-1"),
         pytest.param({"limits": {"max_html_bytes": True}}, id="html-2"),
@@ -566,6 +568,16 @@ def test_saved_viewer_query_concurrency_is_read_by_the_next_refresh(seeded_app, 
     )
     assert _viewer_query_concurrency() == (4, 8)
     assert instance_config.artifacts_limits()["max_rows_per_query"] == 5000
+
+
+@pytest.mark.parametrize("value", ["20s", 90, 0, True, [5]])
+def test_a_malformed_publish_row_check_deadline_falls_back_to_the_default(monkeypatch, value):
+    from app import instance_config
+
+    monkeypatch.setattr(instance_config, "_instance_config", {"artifacts": {"limits": {"publish_row_check_s": value}}})
+    limits = instance_config.artifacts_limits()
+    assert limits["publish_row_check_s"] == 20
+    assert limits["max_rows_per_query"] == 5000
 
 
 def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(seeded_app):

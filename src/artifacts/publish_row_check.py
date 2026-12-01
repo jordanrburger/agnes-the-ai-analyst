@@ -20,11 +20,23 @@ logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "row_check_unavailable"
 DEADLINE_DEFAULT_S = 20
-NOT_STARTED = "the check could not start on this server"
-VIEWER_REASON = (
-    "the row cap was not checked at publish because each reader sees their own rows; "
-    "a reader whose result is over the cap sees an error"
-)
+DEADLINE = "deadline"
+ENGINE_ERROR = "engine_error"
+NO_ACCOUNT = "no_account"
+NOT_STARTED = "not_started"
+VIEWER_MODE = "not_checked_viewer_mode"
+BYTE_LIMIT = "byte_limit"
+REASONS: dict[str, str] = {
+    DEADLINE: "the check did not finish within the publish deadline",
+    ENGINE_ERROR: "the query could not be run for the check",
+    NO_ACCOUNT: "the backing account is not available",
+    NOT_STARTED: "the check could not start",
+    VIEWER_MODE: (
+        "the row cap was not checked at publish because each reader sees their own rows; "
+        "a reader whose result is over the cap sees an error"
+    ),
+    BYTE_LIMIT: "the result reached the byte limit before the row cap could be checked",
+}
 
 
 def fingerprint(query: Query) -> str:
@@ -40,8 +52,8 @@ def changed(candidate: Manifest | None, head: Manifest | None) -> list[Query]:
     return [query for query in candidate.queries if before.get(query.name) != fingerprint(query)]
 
 
-def warning(query: str | None, reason: str) -> dict[str, Any]:
-    return {"code": UNAVAILABLE, "query": query, "reason": reason}
+def warning(query: str | None, reason_code: str) -> dict[str, Any]:
+    return {"code": UNAVAILABLE, "query": query, "reason_code": reason_code, "reason": REASONS[reason_code]}
 
 
 def deadline_s(limits: dict) -> int:
@@ -49,7 +61,7 @@ def deadline_s(limits: dict) -> int:
         value = int(limits.get("publish_row_check_s") or DEADLINE_DEFAULT_S)
     except (TypeError, ValueError):
         value = DEADLINE_DEFAULT_S
-    return max(1, value)
+    return min(DEADLINE_DEFAULT_S, max(1, value))
 
 
 def check(
@@ -61,6 +73,7 @@ def check(
     candidate: Manifest | None,
     head: Manifest | None,
     before_run: Callable[[], None] | None = None,
+    artifact: dict | None = None,
 ) -> list[dict[str, Any]]:
     if data_mode not in ("shared", "viewer"):
         return []
@@ -68,7 +81,7 @@ def check(
     if not queries:
         return []
     if data_mode == "viewer":
-        return [warning(None, VIEWER_REASON)]
+        return [warning(None, VIEWER_MODE)]
     if before_run is not None:
         before_run()
     budget = deadline_s(limits)
@@ -77,18 +90,18 @@ def check(
     future: Future | None = None
     try:
         future = _EXECUTOR.submit(
-            contextvars.copy_context().run, _run_all, live, identity_user_id, queries, budget, ends, progress
+            contextvars.copy_context().run, _run_all, live, identity_user_id, artifact, queries, ends, progress
         )
         future.result(timeout=budget)
-        return _unsettled(progress, queries, _late(budget))
+        return _unsettled(progress, queries, DEADLINE)
     except FutureTimeout:
         if future is not None:
             future.cancel()
-        return _unsettled(progress, queries, _late(budget))
+        return _unsettled(progress, queries, DEADLINE)
     except row_cap.PartialResult as exc:
         if exc.code == row_cap.CODE:
             raise
-        return _unsettled(progress, queries, exc.message)
+        return _unsettled(progress, queries, BYTE_LIMIT)
     except Exception:
         logger.warning("artifacts: the row check at publish could not run", exc_info=True)
         return _unsettled(progress, queries, NOT_STARTED)
@@ -120,15 +133,11 @@ class _Progress:
             return set(self._settled)
 
 
-def _late(budget: float) -> str:
-    return f"the {int(budget)} second deadline for checking at publish ran out"
-
-
 def _run_all(
     live_of: Callable[[], Any],
     identity_user_id: str | None,
+    artifact: dict | None,
     queries: list[Query],
-    budget: int,
     ends: float,
     progress: _Progress,
 ) -> list[dict[str, Any]]:
@@ -136,15 +145,16 @@ def _run_all(
         return progress.snapshot()
     live = live_of()
     try:
-        identity = live.row_check_identity(identity_user_id)
+        identity = live.row_check_identity(identity_user_id, artifact)
     except ArtifactError as exc:
+        reason = NO_ACCOUNT if exc.code == "data_identity_unavailable" else NOT_STARTED
         for query in queries:
-            progress.settle(query.name, warning(query.name, exc.message))
+            progress.settle(query.name, warning(query.name, reason))
         return progress.snapshot()
     for query in queries:
         remaining = ends - monotonic()
         if remaining <= 0:
-            progress.settle(query.name, warning(query.name, _late(budget)))
+            progress.settle(query.name, warning(query.name, DEADLINE))
             continue
         found: dict[str, Any] | None = None
         over: row_cap.PartialResult | None = None
@@ -154,11 +164,12 @@ def _run_all(
             if exc.code == row_cap.CODE:
                 over = exc
             else:
-                found = warning(query.name, exc.message)
-        except Exception as exc:
-            found = warning(query.name, live.row_check_reason(exc))
+                found = warning(query.name, BYTE_LIMIT)
+        except Exception:
+            logger.warning("artifacts: the row check of query %s could not run", query.name, exc_info=True)
+            found = warning(query.name, ENGINE_ERROR)
         if monotonic() > ends:
-            progress.settle(query.name, warning(query.name, _late(budget)))
+            progress.settle(query.name, warning(query.name, DEADLINE))
             continue
         if over is not None:
             raise over
@@ -169,4 +180,4 @@ def _run_all(
 _EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="artifact-row-check")
 
 
-__all__ = ["DEADLINE_DEFAULT_S", "UNAVAILABLE", "changed", "check", "deadline_s", "fingerprint", "warning"]
+__all__ = ["DEADLINE_DEFAULT_S", "REASONS", "UNAVAILABLE", "changed", "check", "deadline_s", "fingerprint", "warning"]

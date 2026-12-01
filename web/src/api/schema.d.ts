@@ -31865,6 +31865,7 @@ export interface components {
             code: "row_check_unavailable";
             query?: string | null;
             reason: string;
+            reason_code: "deadline" | "engine_error" | "no_account" | "not_started" | "not_checked_viewer_mode" | "byte_limit";
         };
         ArtifactQueriesChange: {
             added: string[];
