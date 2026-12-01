@@ -185,9 +185,12 @@ def split_meta(ops: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[st
 def meta_changes(meta: dict[str, Any] | None, row: dict) -> list[str]:
     if meta is None:
         return []
+    from src.artifacts.summaries import SUMMARY_CLEARED
+
+    cleared = row.get("summary_source") == SUMMARY_CLEARED
     current = {
         "title": row.get("title"),
-        "summary": row.get("summary") or "",
+        "summary": row.get("summary") or ("" if cleared else None),
         "keywords": list(row.get("keywords") or []),
     }
     return [name for name in META_FIELDS if name in meta and meta[name] != current[name]]

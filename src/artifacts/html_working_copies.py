@@ -741,7 +741,10 @@ class HtmlWorkingCopies:
             current["html_sha256"] if copy["kind"] == "html" else None,
         )
         base_row = self.artifacts.repo.get_version(artifact_id, head) or {}
+        from src.artifacts.summaries import SUMMARY_CLEARED
+
         kept = base_row.get("summary") if base_row.get("summary_source") == "author" else None
+        kept_source = SUMMARY_CLEARED if base_row.get("summary_source") == SUMMARY_CLEARED else None
         keywords = list(base_row.get("keywords") or [])
         try:
             if copy["kind"] == "composed":
@@ -755,6 +758,7 @@ class HtmlWorkingCopies:
                     title=None,
                     note=text,
                     summary=kept,
+                    summary_source=kept_source,
                     keywords=keywords,
                     publish_token=token,
                     in_version_txn=guard,
@@ -775,6 +779,7 @@ class HtmlWorkingCopies:
                     title=None,
                     design_system_ref=None,
                     summary=kept,
+                    summary_source=kept_source,
                     keywords=keywords,
                     publish_token=token,
                     in_version_txn=guard,

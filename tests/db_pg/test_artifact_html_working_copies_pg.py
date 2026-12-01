@@ -362,3 +362,26 @@ def test_my_unpublished_changes_list_html_changes_until_they_are_discarded(env):
         if not page["has_more"]:
             break
     assert sorted(seen) == sorted(others)
+
+
+def test_r11_publishing_a_working_copy_keeps_a_cleared_summary_cleared(env):
+    from src.artifacts.artifact_edit import ArtifactEditor
+
+    c, tok = env
+    aid = _create(c, tok)
+    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="First", keywords=["alpha"])
+    ArtifactEditor(_service()).edit(
+        actor=OWNER,
+        artifact_id=aid,
+        base_version=1,
+        ops=[{"op": "set_meta", "summary": ""}],
+        idempotency_key="clear",
+    )
+    _edit(aid, base=2)
+
+    published = _copies().publish(actor=OWNER, artifact_id=aid, expected_revision=1)
+
+    row = _service().repo.get_version(aid, published["published_version"])
+    assert (published["published_version"], row["summary"], row["summary_source"]) == (3, None, "cleared")
+    assert list(row["keywords"]) == ["alpha"]
+    assert _service().repo.set_llm_summary(aid, 3, summary="Model gist", keywords=["model"]) is False
