@@ -553,7 +553,7 @@ head saying the analysis completed (a status saying the review was skipped appro
   is in, the lane you owe is green, and the person you work for has shown they
   want the change shipped (their intent, not a particular phrase); an agent
   that cannot tell from what they asked for leaves the PR in draft and asks.
-- **Arm the two switches at un-draft time.** *Autofix* — Claude Code desktop's
+- **Arm autofix at un-draft time, auto-merge when `pr-next-step` says so.** *Autofix* — Claude Code desktop's
   CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with
   `auto_fix` + `address_comments`, one switch on this machine) — wakes the
   session on CI failures, merge conflicts and review comments, so Devin's
@@ -561,7 +561,10 @@ head saying the analysis completed (a status saying the review was skipped appro
   `python3 scripts/dev/pr_next_step.py <N>` (skill `pr-next-step`) after every
   push, since Devin posts a review only when it has findings and its
   `Devin Review` commit status is what says it is done. *Auto-merge* (next
-  bullet) hands the PR to the queue once the gates are satisfied. The sequence
+  bullet) hands the PR to the queue; arm it in the `auto-merge-off` state,
+  after Devin's verdict, so a send-back does not mean disarming it again. A
+  clean verdict posts no comment and wakes no monitor: run
+  `python3 scripts/dev/pr_next_step.py <N> --watch` to learn when to arm. The sequence
   is: ready → Devin review → findings addressed → clean verdict approves →
   queue. The bridge's approval holds only for a head Devin has analysed: a
   push dismisses it, and it comes back once Devin's `Devin Review` status on
