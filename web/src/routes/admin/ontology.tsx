@@ -29,6 +29,7 @@ import { FactStrip, PanelStepsIndicator, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { FormPage, type FormPageSection } from '../../patterns/FormPage'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const SUBTITLE =
   'Build the list of things and connections the Knowledge Graph looks for, from your own documents, in six steps. Your work is saved to the draft as you go; nothing is live until you publish.'
@@ -63,7 +64,7 @@ function retryUnlessUnavailable(failureCount: number, error: Error): boolean {
 
 function AdminOntologyRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const step = stepId(Route.useSearch().step)
+  const step = stepId(useValidatedSearch(Route).step)
   const navigate = Route.useNavigate()
   const graphEnabled = bootstrap.graph === true
   const client = useMemo(() => ontologyApi(api), [api])
