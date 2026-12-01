@@ -21993,10 +21993,26 @@ export interface paths {
         get: operations["get_agent_thread_api_v1_agent_threads__session_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["delete_agent_thread_api_v1_agent_threads__session_id__delete"];
         options?: never;
         head?: never;
         patch: operations["update_agent_thread_api_v1_agent_threads__session_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/agent-threads/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["continue_agent_thread_api_v1_agent_threads__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/agent-threads/{session_id}/read": {
@@ -34278,7 +34294,7 @@ export interface components {
             created_at?: string | null;
             files?: components["schemas"]["MessageFile"][] | null;
             id: string;
-            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"] | components["schemas"]["MessageContextClearedPart"])[] | null;
+            parts?: (components["schemas"]["MessageTextPart"] | components["schemas"]["MessageToolPart"] | components["schemas"]["MessageContextClearedPart"] | components["schemas"]["MessageContinuedFromPart"])[] | null;
             role: string;
             sender_agent?: components["schemas"]["SenderAgent"] | null;
             sender_email?: string | null;
@@ -35680,6 +35696,25 @@ export interface components {
             updated_at?: string | null;
             updated_by_user_id?: string | null;
         };
+        ContinueBody: {
+            through_turn_id: string;
+            title?: string | null;
+        };
+        ContinueOut: {
+            agent_id: string;
+            agent_post_seq: number;
+            agent_slug?: string | null;
+            closed_at?: string | null;
+            copied: number;
+            created_by?: string | null;
+            kind: string;
+            last_message_at?: string | null;
+            message_count: number;
+            read_seq: number;
+            session_id: string;
+            title?: string | null;
+            unread: boolean;
+        };
         ContinueTaskBody: {
             label: string;
             subject_id: string;
@@ -36271,7 +36306,7 @@ export interface components {
             tool_id?: string | null;
         };
         CreateTopicBody: {
-            title: string;
+            title?: string | null;
         };
         CreateTriggerRequest: {
             enabled: boolean;
@@ -44106,6 +44141,15 @@ export interface components {
             reason?: "length_limit" | null;
             sender_email?: string | null;
             type: "context_cleared";
+        } & {
+            [key: string]: unknown;
+        };
+        MessageContinuedFromPart: {
+            at: string;
+            source_message_id: string;
+            source_session_id: string;
+            source_title: string;
+            type: "continued_from";
         } & {
             [key: string]: unknown;
         };
@@ -129648,6 +129692,47 @@ export interface operations {
             };
         };
     };
+    delete_agent_thread_api_v1_agent_threads__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_agent_thread_api_v1_agent_threads__session_id__patch: {
         parameters: {
             query?: never;
@@ -129671,6 +129756,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_agent_thread_api_v1_agent_threads__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueOut"];
                 };
             };
             401: {

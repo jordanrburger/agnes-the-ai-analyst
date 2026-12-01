@@ -1029,7 +1029,7 @@ def _chat_records(thread_ids: list[str]) -> list[dict]:
     from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
-    return records_for_session_ids(bundle, thread_ids)
+    return records_for_session_ids(bundle, thread_ids, typed_only=True)
 
 
 def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]:
@@ -1430,6 +1430,7 @@ def _iter_chat_conversations(
         until=datetime.now(UTC) - quiet,
         limit=limit,
         cursor=cursor,
+        typed_only=True,
     )
     return list(zip(records, keys))
 
