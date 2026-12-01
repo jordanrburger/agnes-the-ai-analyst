@@ -96,7 +96,7 @@ class DataAppScreenshotsPgRepository:
                 "lease_token = NULL, lease_until = NULL, cover_key = NULL, cover_sha256 = NULL, authority = NULL, "
                 "created_at = now(), updated_at = now(), finished_at = NULL "
                 "WHERE (s.status IN ('superseded', 'cancelled') "
-                "OR (s.status = 'failed' AND s.finished_at < now() - make_interval(secs => :cool))) "
+                "OR (s.status = 'failed' AND COALESCE(s.finished_at, s.updated_at) < now() - make_interval(secs => :cool))) "
                 "AND s.attempts < :m "
                 "RETURNING 1"
             ),
@@ -409,7 +409,7 @@ class DataAppScreenshotsPgRepository:
                         "AND (s.status IN ('queued', 'running') "
                         "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha) "
                         "OR (s.status = 'failed' AND s.deployment_id = cur.id "
-                        "AND s.finished_at >= now() - make_interval(secs => :cool)))) "
+                        "AND COALESCE(s.finished_at, s.updated_at) >= now() - make_interval(secs => :cool)))) "
                         f"AND {_code_openings('a.id', 'a.deployed_sha')} < :m "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
