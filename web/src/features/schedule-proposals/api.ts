@@ -26,7 +26,8 @@ export type ScheduleProposalsClient = ReturnType<typeof scheduleProposalsApi>
 type BlockedTool = { name?: unknown; source?: unknown; message?: unknown; remedy?: unknown }
 
 function blockedToolsText(detail: object): string {
-  const tools = 'tools' in detail && Array.isArray(detail.tools) ? (detail.tools as BlockedTool[]) : []
+  const tools =
+    'tools' in detail && Array.isArray(detail.tools) ? (detail.tools as BlockedTool[]) : []
   return tools
     .map((tool) => {
       const label = tool.source ? `${String(tool.source)}: ${String(tool.name)}` : String(tool.name)
