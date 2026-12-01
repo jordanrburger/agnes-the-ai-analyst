@@ -23,8 +23,7 @@ funds, and the [wallet page](/wallet), for those who can open it, shows the
 same next to the wallet's status. It needs a Postgres-backed {{ brand }}
 instance, and an admin has to switch it on in
 [Instance settings](/admin/server-config) (the `wallet` switch). Nothing is
-spent until a person gives an agent a budget. If the switch is off and no
-wallet has been set up, the wallet page says the Agent Wallet isn’t turned on here.
+spent until a person gives an agent a budget.
 
 Three limits apply to every purchase, and the strictest wins: the Spending
 Mandate you gave the agent, your own Spending Allowance (a daily and a monthly
@@ -118,10 +117,13 @@ Wallet grant (managers) and to members of a group that holds the Agent Wallet
 investigator grant (read, export and notices) and to members of a group that
 holds the Finance Reader grant (read-only), while the `wallet` switch is on or once a wallet has
 ever been set up on this instance, so finance can still follow and freeze an
-old wallet after the switch goes off. Anyone else does not see the item and
-the page answers 403. A header on every page says whether the wallet holds
-real or test funds, on which network, whether it is active or frozen and how
-recently reconciliation ran; banners under it list what needs action.
+old wallet after the switch goes off. If the switch is off and no wallet has
+been set up, a direct link explains that the Agent Wallet is off. When the
+wallet is available, a direct link requires the same access as the rail item.
+
+A header on every page says whether the wallet holds real or test funds, on
+which network, whether it is active or frozen and how recently reconciliation
+ran. Banners under it list what needs action.
 
 Each page has its own address, so a filtered view can be bookmarked or shared.
 A search on these pages looks through every record, not only the rows already
