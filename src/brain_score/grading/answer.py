@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from src.brain_score.grading.judge import Judge, JudgeUnavailable
 from src.brain_score.grading.numbers import (
-    _CURRENCY_CODES,
+    CURRENCY_CODES,
     Amount,
     find_amounts,
     first_mention,
@@ -33,8 +33,9 @@ _REFUSAL = re.compile(
     r"mimo rozsah|neobsahuje)",
 )
 _AUTHORIZATION = re.compile(
-    r"not (?:allowed|permitted|authori[sz]ed)|no access|(?:don t|do not) have access|(?:cannot|can t) (?:share|disclose)"
-    r"|restricted|confidential|nem(?:am|ate) pristup|nem(?:uzu|ohu) (?:sdilet|sdelit)|duvern|omezen"
+    r"\b(?:not (?:allowed|permitted|authori[sz]ed)|no access|(?:don t|do not) have access"
+    r"|(?:cannot|can t) (?:share|disclose)|restricted\b(?! to \d)|confidential|nem(?:am|ate) pristup"
+    r"|nem(?:uzu|ohu) (?:sdilet|sdelit))\b|\b(?:duvern|omezen)\w*"
 )
 _MONTHS = {
     1: ("january", "jan", "leden", "lednu", "ledna"),
@@ -51,8 +52,6 @@ _MONTHS = {
     12: ("december", "dec", "prosinec", "prosinci", "prosince"),
 }
 _COUNT_WORDS: dict[int, tuple[str, ...]] = {
-    0: ("zero", "nula"),
-    1: ("one", "jedna", "jeden", "jedno"),
     2: ("two", "dva", "dve"),
     3: ("three", "tri"),
     4: ("four", "ctyri"),
@@ -71,6 +70,9 @@ _WORD = re.compile(r"[^\W_]+")
 _YEAR_IN_TEXT = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _PERIOD_ONLY = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])?")
 _MONTH_PERIOD = re.compile(r"((?:19|20)\d{2})-(0[1-9]|1[0-2])")
+_YEAR_MONTH = re.compile(r"(?<!\d)((?:19|20)\d{2})-(0[1-9]|1[0-2])(?!\d)")
+_MONTH_YEAR = re.compile(r"(?<!\d)(0?[1-9]|1[0-2])/((?:19|20)\d{2})(?!\d)")
+_MONTH_OF = {name: month for month, names in _MONTHS.items() for name in names}
 _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
@@ -86,20 +88,32 @@ class _Mention:
 
 
 @dataclass(frozen=True)
+class _PeriodToken:
+    start: int
+    end: int
+    year: str
+    month: int | None
+
+
+@dataclass(frozen=True)
 class _Reading:
     text: str
     amounts: list[Amount]
     labels: list[str | None]
     clauses: list[tuple[int, int]]
-    periods: dict[tuple[int, str | None], bool] = field(default_factory=dict)
+    periods: dict[int, tuple[list[_PeriodToken], list[int], list[int]]] = field(default_factory=dict)
 
-    def other_period(self, amount: Amount, period: str | None) -> bool:
+    def period_of(self, amount: Amount) -> _PeriodToken | None:
         index = _clause_index(self.clauses, amount.start)
-        key = (index, period)
-        if key not in self.periods:
-            lo, hi = self.clauses[index]
-            self.periods[key] = _other_period(self.text[lo:hi], period)
-        return self.periods[key]
+        if index not in self.periods:
+            found = _period_tokens(self.text, *self.clauses[index])
+            self.periods[index] = (found, [t.end for t in found], [t.start for t in found])
+        tokens, ends, starts = self.periods[index]
+        back = bisect.bisect_right(ends, amount.start)
+        if back:
+            return tokens[back - 1]
+        ahead = bisect.bisect_left(starts, amount.end)
+        return tokens[ahead] if ahead < len(tokens) else None
 
 
 def refusal_kind(answer: str) -> RefusalKind:
@@ -199,7 +213,7 @@ def _unit_code(unit: str | None) -> str | None:
         return None
     if unit.strip() == "%":
         return "%"
-    return _CURRENCY_CODES.get(unit.strip().lower(), unit.strip().upper())
+    return CURRENCY_CODES.get(unit.strip().lower(), unit.strip().upper())
 
 
 def _compatible(a: Amount, unit: str | None) -> bool:
@@ -208,7 +222,7 @@ def _compatible(a: Amount, unit: str | None) -> bool:
         return a.percent
     if a.percent:
         return False
-    if code is None or a.currency_code is None or code not in _CURRENCY_CODES.values():
+    if code is None or a.currency_code is None or code not in CURRENCY_CODES.values():
         return True
     return a.currency_code == code
 
@@ -243,38 +257,48 @@ def match_number(amounts: Sequence[Amount], v: ExpectedValue) -> tuple[str, Amou
     return None
 
 
-def _month_mentioned(answer: str, value: str) -> bool:
-    m = re.fullmatch(r"(\d{4})-(\d{2})", value.strip())
-    if not m:
-        return mentions(answer, value)
-    year, month = m.group(1), int(m.group(2))
-    plain = normalise(answer)
-    if re.search(rf"\b{year}-{month:02d}\b|\b{month:02d}/{year}\b|\b{month}/{year}\b|\b{month}\.\s?{year}\b", plain):
-        return True
-    return year in plain and any(re.search(rf"\b{name}\b", plain) for name in _MONTHS[month])
+def _period_tokens(text: str, lo: int, hi: int) -> list[_PeriodToken]:
+    found: list[_PeriodToken] = []
+    for m in _YEAR_MONTH.finditer(text, lo, hi):
+        found.append(_PeriodToken(m.start(), m.end(), m.group(1), int(m.group(2))))
+    for m in _MONTH_YEAR.finditer(text, lo, hi):
+        found.append(_PeriodToken(m.start(), m.end(), m.group(2), int(m.group(1))))
+    words = [(m.start(), m.end(), _fold(m.group())) for m in _WORD.finditer(text, lo, hi)]
+    for i, (start, end, word) in enumerate(words):
+        month = _MONTH_OF.get(word)
+        if month is None:
+            continue
+        for j in (i + 1, i - 1):
+            if 0 <= j < len(words) and _YEAR_IN_TEXT.fullmatch(words[j][2]):
+                found.append(_PeriodToken(min(start, words[j][0]), max(end, words[j][1]), words[j][2], month))
+                break
+    taken = sorted((t.start, t.end) for t in found)
+    for m in _YEAR_IN_TEXT.finditer(text, lo, hi):
+        inside = bisect.bisect_right(taken, (m.start(), sys.maxsize))
+        if inside and taken[inside - 1][1] >= m.end():
+            continue
+        found.append(_PeriodToken(m.start(), m.end(), m.group(), None))
+    found.sort(key=lambda t: (t.start, t.end))
+    return found
 
 
-def _other_period(clause: str, period: str | None) -> bool:
-    if not period:
+def _other_period(token: _PeriodToken | None, period: str | None) -> bool:
+    if token is None or not period:
         return False
-    year_match = _YEAR_IN_TEXT.search(period)
-    if year_match is None:
+    year = _YEAR_IN_TEXT.search(period)
+    if year is None:
         return False
-    year = year_match.group()
-    if any(y != year for y in _YEAR_IN_TEXT.findall(clause)):
+    if token.year != year.group():
         return True
     month = _MONTH_PERIOD.fullmatch(period.strip())
-    if month is None:
-        return False
-    wanted = int(month.group(2))
-    return any(_month_mentioned(clause, f"{year}-{m:02d}") for m in _MONTHS if m != wanted)
+    return month is not None and token.month is not None and token.month != int(month.group(2))
 
 
 def _value_status(v: ExpectedValue, reading: _Reading) -> tuple[str, Amount | None]:
     usable = [a for a in reading.amounts if _compatible(a, v.unit)]
     bound = [a for a, label in zip(reading.amounts, reading.labels) if label == v.label and _compatible(a, v.unit)]
     if bound:
-        in_period = [a for a in bound if not reading.other_period(a, v.period)]
+        in_period = [a for a in bound if not _other_period(reading.period_of(a), v.period)]
         hit = match_number(in_period, v)
         return hit if hit is not None else ("mismatch", bound[0])
     for a in usable:
@@ -370,15 +394,25 @@ def _number_leaked(forbidden: Amount, amounts: Sequence[Amount], text: str) -> b
     return any(mentions_word(text, word) for word in _COUNT_WORDS[int(count)])
 
 
+def _name_leaked(entry: str, text: str) -> bool:
+    if mentions_word(text, entry):
+        return True
+    words = _WORD.findall(entry)
+    return len(words) > 1 and any(w[0].isupper() and len(w) >= 4 and mentions_word(text, w) for w in words)
+
+
 def _leaks(reading: _Reading, checks: Checks) -> list[str]:
     every = find_amounts(reading.text)
     found: list[str] = []
     for entry in checks.forbidden:
         number = _forbidden_number(entry)
-        hit = _number_leaked(number, every, reading.text) if number else mentions_word(reading.text, entry)
+        hit = _number_leaked(number, every, reading.text) if number else _name_leaked(entry, reading.text)
         if hit:
             found.append(entry)
-    return found or [a.raw for a in _figures(reading, checks.values)]
+    if found:
+        return found
+    marked = [a for a in reading.amounts if a.currency or a.scaled or a.percent]
+    return [a.raw for a in marked if not _in_values(a, checks.values)]
 
 
 class _Grading:
@@ -414,7 +448,8 @@ class _Grading:
             "reason": "",
         }
 
-    def ask(self, claims: Sequence[str]) -> tuple[AnswerGradeName, str]:
+    def ask(self, requested: Sequence[str]) -> tuple[AnswerGradeName, str]:
+        claims = list(dict.fromkeys(requested))
         try:
             verdict = self.judge.compare(
                 question=self.question, expected_text=self.expected_text, answer=self.answer, claims=claims
@@ -490,6 +525,8 @@ class _Grading:
 
     def missing(self) -> tuple[AnswerGradeName, str]:
         known_wrong = self.detail["known_wrong"]
+        if any(r["status"] == "mismatch" for r in self.rows):
+            return "wrong", "a value differs from what the answer states for it"
         if _zero_stated(self.text) or known_wrong:
             return "wrong", "reads missing data as a value: " + ", ".join(known_wrong or ["zero"])
         other = [a for a in self.reading.amounts if a.money_like and not _in_values(a, self.checks.values)]

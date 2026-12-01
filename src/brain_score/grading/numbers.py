@@ -14,7 +14,7 @@ _SCALES = (
 )
 _PERCENT_WORDS = re.compile(r"(?:per[" + _SPACES + r"]?cent|procent\w*)(?!\w)", re.IGNORECASE)
 _AMBIGUOUS_SCALED = re.compile(r"\d{1,3}[.,]\d{3}")
-_CURRENCY_CODES = {"kč": "CZK", "czk": "CZK", "€": "EUR", "eur": "EUR", "$": "USD", "usd": "USD"}
+CURRENCY_CODES = {"kč": "CZK", "czk": "CZK", "€": "EUR", "eur": "EUR", "$": "USD", "usd": "USD"}
 _CURRENCY_AFTER = re.compile(r"[" + _SPACES + r"]?(?:kč|czk|eur|€|usd)(?!\w)", re.IGNORECASE)
 _CURRENCY_BEFORE = re.compile(r"(?:€|\$|czk|eur|usd)[" + _SPACES + r"]?$", re.IGNORECASE)
 _NUMBER = re.compile(
@@ -151,7 +151,7 @@ def find_amounts(text: str) -> list[Amount]:
         currency = currency_match is not None
         currency_code = None
         if currency_match:
-            currency_code = _CURRENCY_CODES.get(currency_match.group().strip(_SPACES + " ").lower())
+            currency_code = CURRENCY_CODES.get(currency_match.group().strip(_SPACES + " ").lower())
         paren = m.group("paren") is not None and bool(m.group("close"))
         negative = m.group("neg") is not None or paren
         out.append(
