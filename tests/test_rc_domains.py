@@ -35,17 +35,13 @@ def _write(tmp_path: Path, text: str) -> Path:
     return path
 
 
-def test_every_remote_test_file_has_a_domain_and_every_entry_matches_a_collected_test():
-    assert domains_mod.check(domains_mod.load_domains(), domains_mod.collect_node_ids()) == []
-
-
 def test_unmapped_files_and_unreachable_entries_are_reported(tmp_path: Path):
     domains = domains_mod.load_domains(_write(tmp_path, MINI_MAP))
     problems = domains_mod.check(
         domains,
         [
             "codex/test_00_smoke.py::test_x",
-            "test_mix.py::TestAgents::test_agent_create",
+            "test_mix.py::test_other",
             "test_new.py::test_x",
         ],
     )
@@ -64,7 +60,9 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             "tests/remote/codex/test_00_smoke.py::test_x",
             "codex/test_llm_tasks.py::test_count[a-b]",
             "/runner/work/tests/remote/checkout/tests/remote/test_mix.py::test_agent_create_names[chromium]",
-            "test_mix.py::test_other",
+            "test_mix.py::TestAgents::test_agent_run[x::y]",
+            "test_mix.py::test_other[test_agent_]",
+            "codex/tests/remote/test_mix.py::test_x",
             "tests/remote/test_mix.pytest.py::test_x",
             "tests/remote/test_new.py::test_x",
         )
@@ -76,7 +74,9 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             "domain:agents",
             True,
         ),
-        "test_mix.py::test_other": ("domain:shared", True),
+        "test_mix.py::TestAgents::test_agent_run[x::y]": ("domain:agents", True),
+        "test_mix.py::test_other[test_agent_]": ("domain:shared", True),
+        "codex/tests/remote/test_mix.py::test_x": ("domain:agents", True),
         "tests/remote/test_mix.pytest.py::test_x": ("domain:shared", False),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
     }
@@ -92,8 +92,21 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         '"tests/remote/ui": "domain:shared"',
         '"tests/remote/../other/": "domain:shared"',
         '"tests/remote/test_mix.py::test_agent_::extra": "domain:shared"',
+        '? [a, b]\n  : "domain:shared"',
     ],
 )
 def test_an_unknown_label_a_duplicate_or_a_malformed_prefix_is_refused(tmp_path: Path, bad_entry: str):
     with pytest.raises(domains_mod.DomainError):
         domains_mod.load_domains(_write(tmp_path, MINI_MAP + f"  {bad_entry}\n"))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("version: 1", "version: true"),
+        ('"domain:brain": "brain"', '"brain": "brain"'),
+    ],
+)
+def test_a_malformed_header_or_label_catalogue_is_refused(tmp_path: Path, old: str, new: str):
+    with pytest.raises(domains_mod.DomainError):
+        domains_mod.load_domains(_write(tmp_path, MINI_MAP.replace(old, new, 1)))

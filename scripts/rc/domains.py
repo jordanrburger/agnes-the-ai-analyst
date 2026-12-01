@@ -24,6 +24,8 @@ SUPPORTED_VERSION = 1
 TOP_KEYS = frozenset({"version", "fallback", "labels", "prefixes"})
 PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*$")
+LABEL_PATTERN = re.compile(r"^domain:[a-z0-9]+(?:-[a-z0-9]+)*$")
+PARAMETER_OPEN = "["
 
 EXIT_OK = 0
 EXIT_BAD = 1
@@ -41,9 +43,14 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 def _construct_unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
     seen: set[Any] = set()
     for key_node, _ in node.value:
+        line = key_node.start_mark.line + 1
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            raise DomainError(f"merge keys are not supported (line {line})")
         key = loader.construct_object(key_node, deep=deep)
+        if not isinstance(key, (str, int)) or isinstance(key, bool):
+            raise DomainError(f"key {key!r} must be a string (line {line})")
         if key in seen:
-            raise DomainError(f"key {key!r} is declared twice (line {key_node.start_mark.line + 1})")
+            raise DomainError(f"key {key!r} is declared twice (line {line})")
         seen.add(key)
     return loader.construct_mapping(node, deep=deep)
 
@@ -63,11 +70,16 @@ def _split(node: str) -> tuple[str, str | None]:
     return path, rest if separator else None
 
 
+def test_name(rest: str) -> str:
+    qualified = rest.split(PARAMETER_OPEN, 1)[0]
+    return qualified.rsplit(NODE_SEPARATOR, 1)[-1]
+
+
 def prefix_matches(prefix: str, node: str) -> bool:
     path, rest = _split(node)
     prefix_path, prefix_name = _split(prefix)
     if prefix_name is not None:
-        return path == prefix_path and rest is not None and rest.startswith(prefix_name)
+        return path == prefix_path and rest is not None and test_name(rest).startswith(prefix_name)
     if prefix_path.endswith("/"):
         return path.startswith(prefix_path)
     return path == prefix_path
@@ -90,14 +102,17 @@ class DomainMap:
 
 def normalize(test_id: str) -> str:
     path, rest = _split(test_id.strip())
-    path = path.replace("\\", "/")
+    path = path.replace("\\", "/").removeprefix("./")
     marker = "/" + SUITE_PREFIX
-    if not path.startswith(SUITE_PREFIX) and marker in path:
+    if _is_absolute(path) and marker in path:
         path = SUITE_PREFIX + path.rsplit(marker, 1)[1]
-    path = path.removeprefix("./")
     if not path.startswith(SUITE_PREFIX):
         path = SUITE_PREFIX + path
     return path if rest is None else path + NODE_SEPARATOR + rest
+
+
+def _is_absolute(path: str) -> bool:
+    return path.startswith("/") or (len(path) > 2 and path[1] == ":" and path[2] == "/")
 
 
 def _prefix_problem(prefix: str) -> str | None:
@@ -128,17 +143,18 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
         raise DomainError(f"{path.name}: {exc}") from exc
     if not isinstance(raw, dict) or set(raw) != TOP_KEYS:
         raise DomainError(f"{path.name}: needs exactly the keys {sorted(TOP_KEYS)}")
-    if raw["version"] != SUPPORTED_VERSION:
+    if type(raw["version"]) is not int or raw["version"] != SUPPORTED_VERSION:
         raise DomainError(f"{path.name}: version {raw['version']!r} is not {SUPPORTED_VERSION}")
     labels, fallback, prefixes = raw["labels"], raw["fallback"], raw["prefixes"]
     if (
         not isinstance(labels, dict)
         or not labels
         or not all(
-            isinstance(label, str) and isinstance(meaning, str) and meaning.strip() for label, meaning in labels.items()
+            isinstance(label, str) and LABEL_PATTERN.match(label) and isinstance(meaning, str) and meaning.strip()
+            for label, meaning in labels.items()
         )
     ):
-        raise DomainError(f"{path.name}: 'labels' must map each label to a non-empty meaning")
+        raise DomainError(f"{path.name}: 'labels' must map each domain:<name> label to a non-empty meaning")
     if not isinstance(fallback, str) or fallback not in labels:
         raise DomainError(f"{path.name}: fallback {fallback!r} is not one of the labels")
     if not isinstance(prefixes, dict) or not prefixes:
