@@ -8,6 +8,7 @@ behaves as ``require_admin`` until super admin mode is on.
 """
 
 import contextlib
+import copy
 import glob
 import json
 import logging
@@ -17,7 +18,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -35,7 +36,11 @@ from app.api.server_config_overview import (
     ServerConfigHistoryResponse,
     ServerConfigOverviewResponse,
 )
-from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
+from app.api.server_config_settings import (
+    ServerConfigSettingsResponse,
+    ServerConfigUpdateResponse,
+    StoredConfigIssue,
+)
 from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import (
     require_admin,
@@ -64,7 +69,6 @@ from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
 from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
-from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -94,6 +98,7 @@ from src.identifier_validation import (
 from src.identifier_validation import (
     is_safe_quoted_identifier as _is_safe_quoted_identifier,
 )
+from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from src.orchestrator_security import (
     get_allowed_config_overlay_env_refs,
     is_anonymization_llm_key_env_allowed,
@@ -2415,7 +2420,6 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
-_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync", "mcp", "voice", "access_policies", "features")
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
 
@@ -2640,23 +2644,203 @@ def _validate_memory_auto_audience_hints_in_patch(sections: dict[str, dict[str, 
         )
 
 
+_OVERLAY_SETTING_LEAVES = {
+    "ai": ("provider", "model", "api_key", "anthropic_api_key", "verify_ssl"),
+    "auth": ("providers",),
+    "chat": (
+        "idle_ttl_seconds",
+        "per_tool_call_seconds",
+        "per_session_bq_scan_bytes",
+        "max_session_seconds",
+        "tool_calls_per_turn_budget",
+        "approval_timeout_seconds",
+        "question_timeout_seconds",
+        "marketplace_sha_debounce_seconds",
+        "docker_image",
+        "docker_network",
+        "docker_mem_limit",
+        "docker_cpus",
+        "docker_pids_limit",
+        "docker_egress_mode",
+        "docker_egress_allow_hosts",
+        "docker_egress_proxy_url",
+        "docker_max_total_sandboxes",
+        "on_detach",
+        "detach_linger_seconds",
+        "idle_grace_seconds",
+        "paused_ttl_seconds",
+        "agent_api_utility_models",
+        "agent_api_budget_cache_ttl_s",
+        "agent_api_artifact_max_bytes",
+        "agent_api_artifact_max_files",
+        "agent_api_webhook_max_failures",
+        "agent_memory_max_chars",
+        "agent_memory_writes_per_hour",
+        "agent_memory_max_pending",
+        "llm.auth",
+        "llm.model",
+        "slack.transport",
+    ),
+    "collections": ("search_max_chunks",),
+    "data_source": (
+        "bigquery.materialize_fetch_timeout_seconds",
+        "bigquery.session_pool_size",
+        "databricks.token_env",
+        "keboola.token_env",
+    ),
+    "email": ("from_address",),
+    "extraction": (
+        "model",
+        "anonymization.hmac_key_env",
+        "anonymization.detector",
+        "anonymization.custom_terms",
+        "anonymization.detect.phones",
+        "anonymization.detect.ibans",
+        "anonymization.detect.national_ids",
+        "anonymization.llm.base_url",
+        "anonymization.llm.model",
+        "anonymization.llm.api_key_env",
+        "anonymization.llm.max_output_tokens",
+        "crawler.shard_target_docs",
+        "crawler.convert_recycle_after_docs",
+        "crawler.convert_recycle_rss_mb",
+        "crawler.max_converted_mb",
+        "crawler.unsupported_extensions",
+        "facts.max_doc_chars",
+        "facts.max_prompt_tokens",
+        "facts.llm_cache",
+        "facts.batch_size",
+        "facts.batch_poll_s",
+        "facts.retry_transport",
+        "scan_ocr.model",
+        "scan_ocr.provider",
+        "scan_ocr.max_pages",
+        "scan_ocr.concurrency",
+        "scan_ocr.triage.enabled",
+        "scan_ocr.triage.preview_pages",
+        "scan_ocr.triage.skip_path_patterns",
+        "scan_ocr.triage.full_path_patterns",
+        "scan_ocr.triage.max_size_mb",
+        "scan_ocr.triage.min_pages",
+        "scan_ocr.triage.max_pages_for_preview",
+    ),
+    "graph": ("single_valued_edges",),
+    "guardrails": ("lint_audit_min_interval_hours", "lint_duplicate_top_n", "lint_max_body_chars"),
+    "instance": (
+        "logo_mark_svg",
+        "overview",
+        "privacy_policy_url",
+        "workspace_dir",
+        "custom_preamble",
+        "brand_file",
+        "environment",
+        "experience",
+        "home_route",
+        "home.show_automode",
+        "home.show_status_frame",
+        "gws.client_id",
+        "gws.client_secret",
+        "gws.project_id",
+        "id",
+        "infra_repo_url",
+        "sync_interval",
+        "ui_layout",
+        "workload_type",
+    ),
+    "knowledge": ("retrieval.max_candidate_chunks",),
+    "retention": (
+        "agent_scope_snapshots_days",
+        "chat_feedback_days",
+        "llm_calls_days",
+        "llm_usage_days",
+        "sync_history_days",
+        "usage_events_days",
+    ),
+    "server": ("hostname",),
+    "session_analysis": (
+        "clustering.refit_drift_threshold",
+        "sensitivity.actions.*",
+        "sensitivity.categories.*.action",
+        "sensitivity.builtin.categories.*.question",
+        "sensitivity.builtin.categories.*.threshold",
+        "sensitivity.builtin.categories.*.aggregate",
+        "sensitivity.not_saved_hold_days",
+    ),
+    "telegram": ("domain_suffix",),
+    "theme": ("font_url",),
+}
+_OVERLAY_SETTING_MAPS = {
+    "chat": ("docker_images",),
+}
+_CUSTOM_CONFIG_VALIDATORS = frozenset({"group_sources", "jira", "ops_export", "product_events", "support", "teams"})
+
+
 def _closed_section_keys(section: str) -> set[str]:
-    from app.switches import SWITCHES
-
-    return set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+    return set(_config_schema(section))
 
 
-def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
-    hidden: list[str] = []
-    for section in _CLOSED_SCHEMA_SECTIONS:
-        patch = sections.get(section)
-        if not isinstance(patch, dict):
+@cache
+def _config_schema(section: str) -> dict[str, Any]:
+    def fields_tree(fields: dict[str, Any]) -> dict[str, Any]:
+        return {key: fields_tree(spec["fields"]) if "fields" in spec else spec["kind"] for key, spec in fields.items()}
+
+    from app.instance_config import THEME_CSS_VAR_MAP
+
+    tree = fields_tree(_KNOWN_FIELDS.get(section, {}))
+
+    def declare(path: tuple[str, ...], kind: str) -> None:
+        *parents, leaf = path
+        node = tree
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node.setdefault(leaf, kind)
+
+    for path in _OVERLAY_SETTING_LEAVES.get(section, ()):
+        declare(tuple(path.split(".")), "leaf")
+    for path in _OVERLAY_SETTING_MAPS.get(section, ()):
+        declare(tuple(path.split(".")), "map")
+    if section == "theme":
+        tree.update(dict.fromkeys(THEME_CSS_VAR_MAP, "string"))
+    for switch in SWITCHES:
+        if len(switch.config_keys) > 1 and switch.config_keys[0] == section:
+            declare(tuple(switch.config_keys[1:]), switch.kind)
+    return tree
+
+
+def _config_shape_issues(
+    path: tuple[str, ...], patch: dict[str, Any], schema: dict[str, Any]
+) -> Iterator[tuple[tuple[str, ...], Literal["unknown", "invalid"], dict[str, Any]]]:
+    for key, value in patch.items():
+        if not isinstance(key, str):
             continue
-        allowed = _closed_section_keys(section)
-        for key in [key for key in patch if key not in allowed]:
-            patch.pop(key)
-            hidden.append(f"{section}.{key}")
-    return sorted(hidden)
+        here = (*path, key)
+        if key not in schema and "*" not in schema:
+            yield here, "unknown", schema
+            continue
+        spec = schema.get(key, schema.get("*"))
+        if value is None:
+            continue
+        if isinstance(spec, dict):
+            if isinstance(value, dict):
+                yield from _config_shape_issues(here, value, spec)
+            else:
+                yield here, "invalid", schema
+        elif spec in ("map", "object") and not isinstance(value, dict):
+            yield here, "invalid", schema
+
+
+def _section_shape_issues(
+    section: str, patch: dict[str, Any]
+) -> Iterator[tuple[tuple[str, ...], Literal["unknown", "invalid"], dict[str, Any]]]:
+    if section not in _FREE_FORM_EXPORT_SECTIONS and section not in _PARTIAL_SECTION_LEAVES:
+        yield from _config_shape_issues((section,), patch, _config_schema(section))
+
+
+def _config_path_parent(sections: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any] | None:
+    node: Any = sections
+    for key in path[:-1]:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node if isinstance(node, dict) else None
 
 
 def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2678,37 +2862,70 @@ def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
-def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
-    hidden: list[str] = []
+def _invalid_stored_values(sections: dict[str, Any]) -> list[tuple[str, ...]]:
+    hidden: list[tuple[str, ...]] = []
     patch = sections.get("corporate_memory_v2")
     if isinstance(patch, dict):
         try:
             _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
         except HTTPException:
-            patch.pop("auto_audience_hints")
-            hidden.append("corporate_memory_v2.auto_audience_hints")
+            hidden.append(("corporate_memory_v2", "auto_audience_hints"))
     email = sections.get("email")
     if isinstance(email, dict):
         try:
             _validate_email_section({"email": email})
         except HTTPException:
-            email.pop("from_address")
-            hidden.append("email.from_address")
+            hidden.append(("email", "from_address"))
     return hidden
 
 
-def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
-    for section in _CLOSED_SCHEMA_SECTIONS:
-        patch = sections.get(section)
-        if not isinstance(patch, dict):
-            continue
-        allowed = _closed_section_keys(section)
-        unknown = sorted(key for key, value in patch.items() if key not in allowed and value is not None)
+def _stored_config_issues(sections: dict[str, Any]) -> list[StoredConfigIssue]:
+    issues = [
+        StoredConfigIssue(path=list(path), problem=problem)
+        for section in _EDITABLE_SECTIONS
+        if isinstance(patch := sections.get(section), dict)
+        for path, problem, _ in _section_shape_issues(section, patch)
+        if path not in _RETIRED_CONFIG_KEYS
+    ]
+    issues.extend(StoredConfigIssue(path=list(path), problem="invalid") for path in _invalid_stored_values(sections))
+    return sorted(issues, key=lambda issue: issue.path)
+
+
+def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], list[tuple[str, ...]]]:
+    removals: list[tuple[str, ...]] = []
+    for section, patch in sections.items():
+        issues = sorted(_section_shape_issues(section, patch), key=lambda issue: issue[0])
+        unknown: dict[tuple[str, ...], tuple[list[str], dict[str, Any]]] = {}
+        for path, problem, schema in issues:
+            if problem == "invalid":
+                raise HTTPException(status_code=422, detail=f"{'.'.join(path)} must be an object")
+            parent = _config_path_parent(sections, path)
+            if parent is not None and parent[path[-1]] is None:
+                removals.append(path)
+            elif section not in _CUSTOM_CONFIG_VALIDATORS:
+                names, _ = unknown.setdefault(path[:-1], ([], schema))
+                names.append(path[-1] if len(path) == 2 else ".".join(path))
         if unknown:
+            parent_path, (names, schema) = next(iter(unknown.items()))
+            known = ", ".join(sorted(schema))
             raise HTTPException(
                 status_code=422,
-                detail=f"unknown setting(s) in {section}: {', '.join(unknown)}. Known: {', '.join(sorted(allowed))}",
+                detail=f"unknown setting(s) in {'.'.join(parent_path)}: {', '.join(names)}. Known: {known}",
             )
+    if not removals:
+        return sections, removals
+    validated = copy.deepcopy(sections)
+    for path in removals:
+        _pop_config_path(validated, path)
+    return validated, removals
+
+
+def _pop_config_path(sections: dict[str, Any], path: tuple[str, ...]) -> None:
+    parent = _config_path_parent(sections, path)
+    if parent is not None:
+        parent.pop(path[-1], None)
+        if not parent and len(path) > 1:
+            _pop_config_path(sections, path[:-1])
 
 
 def _validate_setting_value_sizes_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -4640,7 +4857,7 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
     if not isinstance(chat, dict):
         return
     message_cap = chat.get("max_message_chars")
-    if "max_message_chars" in chat and (
+    if message_cap is not None and (
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
@@ -15689,8 +15906,9 @@ async def get_server_config_overlay(
         if isinstance(raw.get(section), dict)
     }
     hidden_retired_keys = _hide_retired_keys(projected)
-    hidden_unknown_keys = _hide_unknown_closed_keys(projected)
-    hidden_invalid_keys = _hide_invalid_stored_values(projected)
+    stored_issues = _stored_config_issues(projected)
+    for issue in stored_issues:
+        _pop_config_path(projected, tuple(issue.path))
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
@@ -15715,8 +15933,9 @@ async def get_server_config_overlay(
         "omitted_keys": sorted(omitted),
         "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
         "hidden_retired_keys": hidden_retired_keys,
-        "hidden_unknown_keys": hidden_unknown_keys,
-        "hidden_invalid_keys": hidden_invalid_keys,
+        "hidden_unknown_keys": [".".join(issue.path) for issue in stored_issues if issue.problem == "unknown"],
+        "hidden_invalid_keys": [".".join(issue.path) for issue in stored_issues if issue.problem == "invalid"],
+        "stored_issues": [issue.model_dump() for issue in stored_issues],
     }
 
 
@@ -16282,13 +16501,13 @@ def update_server_config(
 
     _validate_setting_value_sizes_in_patch(request.sections)
     _validate_retired_keys_in_patch(request.sections)
-    _validate_closed_sections_in_patch(request.sections)
-    _validate_select_switches_in_patch(request.sections)
-    _validate_memory_auto_audience_hints_in_patch(request.sections)
+    sections, unknown_removals = _split_config_patch(request.sections)
+    _validate_select_switches_in_patch(sections)
+    _validate_memory_auto_audience_hints_in_patch(sections)
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
-    _validate_env_refs_in_patch(request.sections)
+    _validate_env_refs_in_patch(sections)
 
     # Credential-endpoint egress (#2515) — where an admin-editable URL may
     # send a server-held credential, which is a different question from
@@ -16297,48 +16516,48 @@ def update_server_config(
     # this field", not a complaint about the value the admin typed into it —
     # and `_validate_url_not_private` resolves the hostname, work worth
     # skipping for a field this request cannot write anyway.
-    _validate_endpoint_locks_in_patch(request.sections)
-    _validate_ai_section(request.sections)
-    _validate_ai_routing(request.sections)
-    _validate_ai_vertex_model_regions(request.sections)
+    _validate_endpoint_locks_in_patch(sections)
+    _validate_ai_section(sections)
+    _validate_ai_routing(sections)
+    _validate_ai_vertex_model_regions(sections)
 
-    _validate_server_section(request.sections)
+    _validate_server_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
     # the per-section patch (e.g. data_source.keboola.stack_url).
-    _validate_urls_in_patch(request.sections)
+    _validate_urls_in_patch(sections)
 
     # Field-level constraints for sections whose values have documented ranges.
-    _validate_materialize_section(request.sections)
-    _validate_disk_guard_section(request.sections)
+    _validate_materialize_section(sections)
+    _validate_disk_guard_section(sections)
 
     # extraction.*: field-level constraints AND the env-lock refusal (409
     # field_locked_by_deployment) for a leaf a deploy-time env var pins.
-    _validate_extraction_section(request.sections)
+    _validate_extraction_section(sections)
 
     # chat.concurrency_per_user: floor of 1 — the runtime ignores anything
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
-    _validate_chat_section(request.sections)
-    _validate_upload_section(request.sections)
+    _validate_chat_section(sections)
+    _validate_upload_section(sections)
 
-    _validate_retention_section(request.sections)
-    _validate_backup_section(request.sections)
-    _validate_mcp_edge_identity_section(request.sections)
-    _validate_graph_section(request.sections)
-    _validate_search_section(request.sections)
-    _validate_certified_queries_section(request.sections)
-    _validate_access_requests_section(request.sections)
-    _validate_email_section(request.sections)
+    _validate_retention_section(sections)
+    _validate_backup_section(sections)
+    _validate_mcp_edge_identity_section(sections)
+    _validate_graph_section(sections)
+    _validate_search_section(sections)
+    _validate_certified_queries_section(sections)
+    _validate_access_requests_section(sections)
+    _validate_email_section(sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
     # typo surfaces to the operator who made it.
-    _validate_session_analysis_section(request.sections)
-    _validate_bounded_numbers_in_patch(request.sections)
-    _validate_agent_review_section(request.sections)
-    _validate_personal_agent_section(request.sections)
+    _validate_session_analysis_section(sections)
+    _validate_bounded_numbers_in_patch(sections)
+    _validate_agent_review_section(sections)
+    _validate_personal_agent_section(sections)
     facts_model_before = _facts_model_or_none()
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
@@ -16347,7 +16566,7 @@ def update_server_config(
     # the GET payload could otherwise overwrite real overlay secrets with
     # the placeholder shown in the form.
     scrubbed_sections: dict[str, dict[str, Any]] = {
-        section: _strip_redacted_sentinels(patch, section) for section, patch in request.sections.items()
+        section: _strip_redacted_sentinels(patch, section) for section, patch in sections.items()
     }
 
     # Runs on the SCRUBBED sections: the auth.providers availability check reads
@@ -16479,9 +16698,20 @@ def update_server_config(
         # static-evolution and the env-var-placeholder properties intact.
         reset_cache()
         _validate_group_sources_section(scrubbed_sections)
+        write_sections = copy.deepcopy(scrubbed_sections) if unknown_removals else scrubbed_sections
+        removed_unknown = []
+        for path in unknown_removals:
+            parent = _config_path_parent(overlay_before, path)
+            if parent is None or path[-1] not in parent:
+                continue
+            node = write_sections
+            for key in path[:-1]:
+                node = node.setdefault(key, {})
+            node[path[-1]] = None
+            removed_unknown.append(path)
         _write_overlay_sections(
             config_path,
-            {section: patch for section, patch in scrubbed_sections.items() if section in _EDITABLE_SECTIONS},
+            write_sections,
         )
         logger.info("server-config: wrote %d section(s) to %s", len(request.sections), config_path)
 
@@ -16530,6 +16760,18 @@ def update_server_config(
     # fields changed so the operator's intent (touched the page, hit
     # save) is auditable.
     diff = _diff_dicts(before, after)
+    ignored = {".".join(path) for path in removed_unknown}
+    invalid_before = {
+        ".".join(issue.path) for issue in _stored_config_issues(overlay_before) if issue.problem == "invalid"
+    }
+    for change in diff:
+        path = change["path"]
+        if any(path == key or path.startswith(f"{key}.") for key in ignored):
+            change["before"] = _mask(change["before"])
+            change["after"] = _mask(change["after"])
+            change["ignored_setting"] = True
+        elif any(path == key or path.startswith(f"{key}.") for key in invalid_before):
+            change["before"] = _mask(change["before"])
     audit_repo().log(
         user_id=user.get("id"),
         action="instance_config.update",
@@ -16552,9 +16794,13 @@ def update_server_config(
         section: _effect_for_section(
             section,
             patch,
-            _section_changes(
-                before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
-            ),
+            [
+                leaf
+                for leaf in _section_changes(
+                    before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
+                )
+                if not any((section, *leaf)[: len(path)] == path for path in removed_unknown)
+            ],
         )
         for section, patch in request.sections.items()
     }

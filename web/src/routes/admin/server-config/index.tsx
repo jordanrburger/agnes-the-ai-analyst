@@ -11,6 +11,7 @@ import {
   navFor,
   searchIndex,
   setupSteps,
+  storedIssueAttention,
 } from '../../../features/admin-server-config/model'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { LoadFailed } from '../../../patterns'
@@ -44,8 +45,12 @@ function ServerConfigOverviewRoute() {
         subtitle: 'How this Agnes instance is set up. Start with anything that needs attention.',
       })}
       nav={(data) => navFor(data, overview.data, 'overview')}
-      attention={() => attentionItems(overview.data)}
-      setup={() => setupSteps(overview.data)}
+      attention={(data) => {
+        const issues = attentionItems(overview.isSuccess ? overview.data : undefined)
+        const stored = storedIssueAttention(data)
+        return stored ? [stored, ...issues] : issues
+      }}
+      setup={() => setupSteps(overview.isSuccess ? overview.data : undefined)}
       restart={restart}
       history={(data) => historyEntries(data, history.data)}
       loadState={{

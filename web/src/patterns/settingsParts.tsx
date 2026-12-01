@@ -128,6 +128,7 @@ export interface SettingItem {
   example?: string
   warning?: string
   emptyLabel?: string
+  removeOnly?: boolean
 }
 
 export interface SettingsChange {
@@ -910,20 +911,24 @@ export function ConfigRow({
   const id = useId()
   const helpId = `${id}-help`
   const editable = isEditable(item) && !readOnly
+  const removeOnly = item.kind === 'readonly' && item.removeOnly
   const unsaved =
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
   const overridden = item.overridden ?? item.source === 'changed'
   const resetTo = item.resetValue === undefined ? item.defaultValue : item.resetValue
   const canReset =
-    editable &&
-    item.kind !== 'secret' &&
-    item.control !== 'secret' &&
-    overridden &&
     !entry?.reset &&
-    !sameValue(value, resetTo) &&
-    !item.options?.find((o) => sameValue(o.value, resetTo))?.unavailable
-  const resetLabel =
-    item.resetFrom === 'config_file'
+    (removeOnly
+      ? !readOnly && !item.lockedReason
+      : editable &&
+        item.kind !== 'secret' &&
+        item.control !== 'secret' &&
+        overridden &&
+        !sameValue(value, resetTo) &&
+        !item.options?.find((o) => sameValue(o.value, resetTo))?.unavailable)
+  const resetLabel = removeOnly
+    ? 'Remove'
+    : item.resetFrom === 'config_file'
       ? `Use the server's value (${shownValue(item, resetTo)})`
       : `Use the default (${shownValue(item, resetTo) || 'none'})`
   const placeholder = inUse
@@ -946,7 +951,11 @@ export function ConfigRow({
     >
       <div className="settings__row-head">
         {stated ? (
-          <span className="settings__label" id={`${id}-label`} title={item.key}>
+          <span
+            className="settings__label"
+            id={`${id}-label`}
+            title={removeOnly ? item.label : item.key}
+          >
             {item.label}
           </span>
         ) : (
@@ -975,7 +984,9 @@ export function ConfigRow({
         {stated ? (
           <p className="settings__readonly" aria-labelledby={`${id}-label`}>
             {item.kind === 'readonly'
-              ? formatValue(item, value)
+              ? removeOnly && entry?.reset
+                ? 'Removed on save'
+                : formatValue(item, value)
               : item.kind === 'select'
                 ? shownValue(item, value ?? item.defaultValue)
                 : (value ?? item.defaultValue) === true
@@ -1020,7 +1031,8 @@ export function ConfigRow({
               <Button
                 variant="inline"
                 size="small"
-                onClick={() => onEdit({ value: resetTo, reset: true })}
+                aria-label={removeOnly ? `Remove ${item.label}` : undefined}
+                onClick={() => onEdit({ value: removeOnly ? null : resetTo, reset: true })}
               >
                 {resetLabel}
               </Button>
@@ -1089,6 +1101,7 @@ export function Review({
   const risky = changes.filter((c) => c.item.needsConfirmation)
   const restart = changes.filter((c) => c.item.effect !== 'live')
   const describe = (c: SettingsChange, side: 'before' | 'after') => {
+    if (c.item.removeOnly && side === 'after' && c.reset) return 'Removed'
     const value = side === 'before' ? c.before : c.after
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {
       const meaning = emptyMeaning?.(c, side)

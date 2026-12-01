@@ -50124,6 +50124,7 @@ export interface components {
             areas: components["schemas"]["SettingsArea"][];
             cards: components["schemas"]["SettingsCard"][];
             settings: components["schemas"]["SettingEntry"][];
+            stored_issues?: components["schemas"]["StoredConfigIssue"][];
         };
         ServerConfigUpdateRequest: {
             acknowledge_subprocessor: boolean;
@@ -52521,6 +52522,10 @@ export interface components {
         StoreSubmitterItem: {
             submitter_email?: string | null;
             submitter_id: string;
+        };
+        StoredConfigIssue: {
+            path: string[];
+            problem: "unknown" | "invalid";
         };
         StoredExecutionProfile: {
             egress_allow?: string[];

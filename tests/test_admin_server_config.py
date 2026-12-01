@@ -816,10 +816,8 @@ class TestPostServerConfigAuditLog:
             "/api/admin/server-config",
             json={
                 "sections": {
-                    "email": {
-                        "smtp_host": "smtp.example.com",
-                        "smtp_password": "fresh-secret-value-1234",
-                    }
+                    "email": {"from_address": "mail@example.com"},
+                    "ai": {"api_key": "fresh-secret-value-1234"},
                 }
             },
             headers=_auth(token),
@@ -845,17 +843,17 @@ class TestPostServerConfigAuditLog:
         assert resource == "instance.yaml"
         assert user_id == "admin1"  # seeded admin
         params = json.loads(params_raw) if isinstance(params_raw, str) else params_raw
-        assert params["sections"] == ["email"]
+        assert params["sections"] == ["ai", "email"]
         assert isinstance(params["diff"], list)
         # Diff includes the non-secret change verbatim.
-        smtp_diff = next((d for d in params["diff"] if d["path"] == "email.smtp_host"), None)
-        assert smtp_diff is not None
-        assert smtp_diff["after"] == "smtp.example.com"
+        sender_diff = next((d for d in params["diff"] if d["path"] == "email.from_address"), None)
+        assert sender_diff is not None
+        assert sender_diff["after"] == "mail@example.com"
         # Secret diff path is present but value is MASKED — cleartext must
         # never land in audit_log.
         all_text = json.dumps(params)
         assert "fresh-secret-value-1234" not in all_text, f"secret leaked into audit log params: {all_text}"
-        pwd_diff = next((d for d in params["diff"] if d["path"] == "email.smtp_password"), None)
+        pwd_diff = next((d for d in params["diff"] if d["path"] == "ai.api_key"), None)
         assert pwd_diff is not None
         assert pwd_diff["after"] == "***"
 
@@ -1106,7 +1104,7 @@ class TestPostServerConfigAuditLog:
         # First save: set initial secret.
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"email": {"smtp_password": "OLD_secret_value"}}},
+            json={"sections": {"ai": {"api_key": "OLD_secret_value"}}},
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.text
@@ -1114,7 +1112,7 @@ class TestPostServerConfigAuditLog:
         # Second save: rotate to a different secret.
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"email": {"smtp_password": "NEW_rotated_secret"}}},
+            json={"sections": {"ai": {"api_key": "NEW_rotated_secret"}}},
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.text
@@ -1132,7 +1130,7 @@ class TestPostServerConfigAuditLog:
         params = json.loads(row[0]) if isinstance(row[0], str) else row[0]
         # The rotation MUST appear as a diff row even though both sides
         # are secrets — pre-fix would have produced an empty diff.
-        pwd_diffs = [d for d in params["diff"] if d["path"] == "email.smtp_password"]
+        pwd_diffs = [d for d in params["diff"] if d["path"] == "ai.api_key"]
         assert len(pwd_diffs) == 1, f"rotation lost from audit diff: {params['diff']}"
         assert pwd_diffs[0]["before"] == "***"
         assert pwd_diffs[0]["after"] == "***"

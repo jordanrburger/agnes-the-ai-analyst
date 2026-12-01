@@ -819,7 +819,7 @@ Platform-wide settings live here, including the data source connection configura
 | `GET` | `/api/admin/server-config/history` | Plain-language list of recent configuration changes (`area`, `limit` query params), newest first, read from the audit log; secrets only as "updated"; a refused request (any 4xx or 5xx) is not a change and is left out |
 | `GET` | `/api/admin/server-config/connection-tests` | Latest recorded test result of each connection card on the redesigned page (`ok`, plain result, when, by whom), read from the audit log |
 | `POST` | `/api/admin/server-config/connection-tests` | Record a connection test the page just ran (`connection`, `ok`, plain `text`); audited as `connection.test`, never a key |
-| `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag (secrets never returned) |
+| `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag, and the paths of unknown or invalid overlay settings in `stored_issues` (secrets never returned) |
 | `POST` | `/api/admin/configure` | Full wizard-style setup; missing fields get nulled. Prefer the partial-patch above. |
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
@@ -829,7 +829,13 @@ Platform-wide settings live here, including the data source connection configura
 `access_policies`, `acl_sync`, `chat`, `facts`, `features`, `guardrails`,
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
-rejected with 400.
+rejected with 400. Unknown keys in editable sections and declared objects
+return 422. Dynamic maps such as the named AI providers and connector
+parameters continue to use their own schemas. The overlay and settings
+responses return `stored_issues` entries with a `path` array (section first)
+and a `problem` of `unknown` or `invalid`. These entries identify paths
+without returning their stored values. Send a nested patch with `null` at
+the listed path to remove a leftover setting.
 A section that belongs to a locked switch (`agent_profiles`, `access`), and
 the key of a locked switch in any other section (`data_apps.enabled`,
 `data_apps.allow_same_origin`, `artifacts.enabled`, `agents.inbound_triggers.enabled`),
