@@ -200,7 +200,7 @@ def test_the_filing_screenshot_rides_the_filing_and_the_filing_goes_on_without_i
     not_image = _screenshot(env, issue_id, data=b"not an image")
     assert not_image.status_code == 400, not_image.text
     assert _screenshot(env, issue_id, data=jpeg.getvalue()).status_code == 204
-    again = _screenshot(env, issue_id)
+    again = _screenshot(env, issue_id, data=b"")
     assert again.status_code == 409 and again.json()["detail"]["error"] == "screenshot_taken", again.text
     unannounced = _screenshot(env, _file(env, thread="T3"))
     assert unannounced.status_code == 409 and unannounced.json()["detail"]["error"] == "screenshot_not_expected"

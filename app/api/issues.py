@@ -1159,6 +1159,12 @@ async def streamed_screenshot(request: Request) -> bytes:
     return await screenshot_png(b"".join(chunks))
 
 
+def expected_screenshot_refusal(repo: Any, issue_id: str) -> str | None:
+    from app.services.support_sender import SCREENSHOT_ACCEPT_SECONDS
+
+    return repo.expected_screenshot_refusal(issue_id, within_seconds=SCREENSHOT_ACCEPT_SECONDS)
+
+
 def store_expected_screenshot(repo: Any, issue_id: str, png: bytes) -> str | None:
     from app.services.support_sender import SCREENSHOT_ACCEPT_SECONDS
 
@@ -1926,7 +1932,8 @@ async def store_comment_upload(
     # `Content-Length` guard is skipped entirely by a chunked body, so a
     # client that does not declare a length walked past it.
     size = 0
-    async with publishing_off_loop(upload_dir(row["id"]), upload_id) as tmp:
+    directory = await run_in_threadpool(upload_dir, row["id"])
+    async with publishing_off_loop(directory, upload_id) as tmp:
         async with await anyio.open_file(tmp, "wb") as fh:
             async for chunk in request.stream():
                 size += len(chunk)
@@ -1952,15 +1959,16 @@ async def store_comment_upload(
             stored_path=upload_rel_path(row["id"], upload_id),
             max_uploads=_MAX_UPLOADS_PER_COMMENT,
         )
-    except HTTPException:
-        await run_in_threadpool(lambda: (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True))
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(lambda: (directory / upload_id).unlink(missing_ok=True))
         raise
     if upload is None:
         # The cap, decided under the comment's own row lock rather than by a
         # count this route took a moment earlier: two concurrent uploads both
         # read four and both inserted a fifth and sixth. The bytes are already
         # on disk, so they come back off.
-        await run_in_threadpool(lambda: (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True))
+        await run_in_threadpool(lambda: (directory / upload_id).unlink(missing_ok=True))
         raise _too_many_uploads()
 
     from src.audit_helpers import log_safe

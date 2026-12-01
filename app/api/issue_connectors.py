@@ -1100,10 +1100,13 @@ async def put_connector_screenshot(
     `expect_screenshot`, `409 screenshot_taken` once it has one, `409 already_sent` once it has gone on to the
     support tracker, `409 screenshot_too_late` past 14 minutes after filing, `415 unsupported_media_type`,
     `413 screenshot_too_large`, `400 screenshot_not_image`."""
-    from app.api.issues import store_expected_screenshot, streamed_screenshot
+    from app.api.issues import expected_screenshot_refusal, store_expected_screenshot, streamed_screenshot
 
     _octet_stream(request)
     issue_id = await run_in_threadpool(_filed_report_id, connector, report_id)
+    early = await run_in_threadpool(expected_screenshot_refusal, repo, issue_id)
+    if early is not None:
+        raise connector_error(*_SCREENSHOT_REFUSALS[early])
     png = await streamed_screenshot(request)
     refused = await run_in_threadpool(store_expected_screenshot, repo, issue_id, png)
     if refused is not None:

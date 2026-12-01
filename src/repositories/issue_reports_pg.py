@@ -562,6 +562,32 @@ def _followup_replay(
     raise FollowupIdTaken(message_id)
 
 
+def _screenshot_refusal(conn: Connection, issue_id: str, within_seconds: float, *, lock: bool) -> str | None:
+    row = (
+        conn.execute(
+            sa.text(
+                "SELECT screenshot_expected, screenshot_path, external_key, "
+                "created_at > current_timestamp - make_interval(secs => :within) AS in_time "
+                f"FROM issue_reports WHERE id = :id{' FOR UPDATE' if lock else ''}"
+            ),
+            {"id": issue_id, "within": within_seconds},
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return "missing"
+    if not row["screenshot_expected"]:
+        return "not_expected"
+    if row["screenshot_path"]:
+        return "taken"
+    if row["external_key"]:
+        return "sent"
+    if not row["in_time"]:
+        return "late"
+    return None
+
+
 class IssueReportsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -4239,32 +4265,17 @@ class IssueReportsPgRepository:
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})
 
+    def expected_screenshot_refusal(self, issue_id: str, *, within_seconds: float) -> str | None:
+        with self._engine.connect() as conn:
+            return _screenshot_refusal(conn, issue_id, within_seconds, lock=False)
+
     def set_expected_screenshot(
         self, issue_id: str, relative_path: str, place: Callable[[], None], *, within_seconds: float
     ) -> str | None:
         with self._engine.begin() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "SELECT screenshot_expected, screenshot_path, external_key, "
-                        "created_at > current_timestamp - make_interval(secs => :within) AS in_time "
-                        "FROM issue_reports WHERE id = :id FOR UPDATE"
-                    ),
-                    {"id": issue_id, "within": within_seconds},
-                )
-                .mappings()
-                .first()
-            )
-            if row is None:
-                return "missing"
-            if not row["screenshot_expected"]:
-                return "not_expected"
-            if row["screenshot_path"]:
-                return "taken"
-            if row["external_key"]:
-                return "sent"
-            if not row["in_time"]:
-                return "late"
+            refusal = _screenshot_refusal(conn, issue_id, within_seconds, lock=True)
+            if refusal is not None:
+                return refusal
             place()
             conn.execute(
                 sa.text("UPDATE issue_reports SET screenshot_path = :v, updated_at = current_timestamp WHERE id = :id"),
