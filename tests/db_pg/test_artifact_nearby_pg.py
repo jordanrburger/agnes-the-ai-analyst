@@ -1415,6 +1415,10 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
                 )
             assert exceeded_statement_bound(cut.value)
 
+        with engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM search_documents WHERE owner_ref = :id"), {"id": shared})
+        assert shared in {i for i, _ in _found(c, other, "zebra")}
+
     assert sections.ensure_vector_index(config.dimensions)
     theirs, found, _ = answers()[1]
     assert [item["artifact_id"] for item in theirs["data"]] == [shared]
