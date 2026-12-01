@@ -399,7 +399,7 @@ async def delete_agent_thread(
 ) -> Response:
     """Delete a topic and its messages for good: `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (mark it done instead)."""
     from app.api.chat import _kill_quietly, _teardown_failed, fence_runs_before_teardown, turn_status
-    from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
+    from src.session_purge import PERMANENT_DELETE_KILL_REASON
     from src.session_purge import PurgeReport, purge_chat_sessions
 
     user, thread, _agent = resolved
