@@ -478,7 +478,9 @@ def test_files_hidden_id_is_not_found_never_403(client):
     assert r.json()["detail"]["error"] == "not_found"
 
 
-def _agent_session_token(owner_user_id: str, owner_email: str) -> str:
+def _agent_session_token(
+    owner_user_id: str, owner_email: str, *, knowledge: list[tuple[str, str]] | None = None
+) -> str:
     """A live `agent_session` JWT — the credential an in-sandbox agent turn
     actually holds (`app/auth/access.py::mint_agent_session_jwt`), which
     resolves to an `AgentPrincipal`, not a dict. Unlike a durable
@@ -490,18 +492,47 @@ def _agent_session_token(owner_user_id: str, owner_email: str) -> str:
     from src.repositories import agents_repo, chat_session_repo
 
     agent_id = str(uuid.uuid4())
-    agents_repo().create(
+    repo = agents_repo()
+    knowledge_mode = "all" if knowledge is None else "selected"
+    repo.create(
         id=agent_id,
         owner_user_id=owner_user_id,
         name="Library Show Agent",
         slug=f"library-show-agent-{uuid.uuid4().hex[:8]}",
         plugins_mode="all",
         connections_mode="all",
-        tables_mode="all",
-        memory_mode="all",
+        tables_mode=knowledge_mode,
+        memory_mode=knowledge_mode,
     )
+    if knowledge:
+        repo.set_scope(agent_id, knowledge, granted_by=owner_user_id)
     session = chat_session_repo().create_session(user_email=owner_email, surface=Surface.WEB, agent_id=agent_id)
     return mint_agent_session_jwt(session.id)
+
+
+def test_agent_session_lists_only_scoped_packages_and_memory_domains(client):
+    ids = _seed_full_library("analyst1")
+    knowledge = [(kind, ids[kind]) for kind in ("data_package", "memory_domain")]
+    http = client["client"]
+    credentials = (
+        (client["analyst_token"], knowledge),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=knowledge), knowledge),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=[]), []),
+    )
+    for token, expected in credentials:
+        headers = {"Authorization": f"Bearer {token}"}
+        listing = http.get("/api/library", headers=headers)
+        assert listing.status_code == 200, listing.text
+        visible = {(row["kind"], row["id"]) for row in _rows(listing.json())}
+        assert visible.intersection(knowledge) == set(expected)
+        for kind, item_id in knowledge:
+            detail = http.get(f"/api/library/{kind}/{item_id}", headers=headers)
+            if (kind, item_id) in expected:
+                assert detail.status_code == 200, detail.text
+                assert detail.json()["row"]["id"] == item_id
+            else:
+                assert detail.status_code == 404, detail.text
+                assert detail.json()["detail"]["error"] == "not_found"
 
 
 def test_agent_session_show_never_500s_on_any_visible_kind(client):

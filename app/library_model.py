@@ -2328,7 +2328,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         pkg_slugs = {}
     from app.auth.session_principal import PRINCIPAL_TYPES
 
-    index_package_tables = not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES)
+    principal = auth.user if isinstance(auth.user, PRINCIPAL_TYPES) else None
+    index_package_tables = not query.only_key and principal is None
     pkg_table_terms: dict[str, str] = {}
     try:
         dom_slugs = (
@@ -2365,7 +2366,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         if not _sweep_needed(type_key):
             continue
         try:
-            entries = list(resolver.browse(uid, rt))
+            entries = resolver.stack(principal, rt) if principal is not None else resolver.browse(uid, rt)
             if type_key == "data_package" and index_package_tables:
                 try:
                     pkg_table_terms = _package_table_terms({e.id for e in entries})

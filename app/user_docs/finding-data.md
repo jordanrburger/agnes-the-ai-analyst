@@ -36,6 +36,8 @@ Each row says whether your agents use it:
 
 Each agent uses only what you attach to it in the agent's settings; the details of an item list the agents that use it under **Used by**.
 
+When an agent lists the Library from a conversation with a restricted scope, it sees the data packages and memory domains that conversation can access.
+
 The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, open **Filter** and choose **Agents use it**.
 
 Your admin decides which data you can reach. You decide what your agents do with it.
