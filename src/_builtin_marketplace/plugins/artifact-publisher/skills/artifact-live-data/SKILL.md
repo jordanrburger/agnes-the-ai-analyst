@@ -194,6 +194,10 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   back, `0` this month), `{"month_end_ago": N}` (last day of that month) or
   `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
   a negative N looks forward (`{"months_ago": -1}` is next month's first day).
+- A query declares at most 20 parameters by default; an admin can raise
+  `artifacts.limits.max_parameters_per_query` up to 100. The cap applies
+  when you publish, so an artifact already published keeps working if it is
+  lowered later.
 - Every parameter needs a `default`: the published snapshot binds the
   defaults, so `Agnes.data(name)` keeps working without a reader. Every date
   parameter needs a `min`, which bounds how far back a reader can go.

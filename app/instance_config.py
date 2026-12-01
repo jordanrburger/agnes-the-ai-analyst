@@ -3750,6 +3750,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.
     "max_rows_per_query": 5000,
+    "max_parameters_per_query": 20,
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,
