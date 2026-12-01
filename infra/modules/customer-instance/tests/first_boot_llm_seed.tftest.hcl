@@ -160,6 +160,17 @@ run "search_models_seed_the_endpoint_without_a_key" {
         embeddings_model = "BAAI/bge-m3"
       }
     }
+    dev_instances = [{
+      name = "agnes-dev"
+      search_models = {
+        embeddings_url           = "https://models.example.com/v1/embeddings"
+        embeddings_model         = "BAAI/bge-m3"
+        reranker_url             = "https://models.example.com/v1/rerank"
+        reranker_model           = "Qwen/Qwen3-Reranker-4B"
+        reranker_prompt_template = "qwen3"
+        timeout_ms               = 3000
+      }
+    }]
   }
 
   assert {
@@ -167,6 +178,14 @@ run "search_models_seed_the_endpoint_without_a_key" {
       embeddings = { url = "https://models.example.com/v1/embeddings", model = "BAAI/bge-m3" }
     }
     error_message = "search_models without a reranker_url must seed search.embeddings only, with no key and no value the caller left unset"
+  }
+
+  assert {
+    condition = yamldecode(base64decode(local.instance_branding_b64["agnes-dev"])).search == {
+      embeddings = { url = "https://models.example.com/v1/embeddings", model = "BAAI/bge-m3", timeout_ms = 3000 }
+      reranker   = { url = "https://models.example.com/v1/rerank", model = "Qwen/Qwen3-Reranker-4B", prompt_template = "qwen3", timeout_ms = 3000 }
+    }
+    error_message = "search_models with a reranker_url must seed search.reranker with the given model, prompt template and timeout, also on a dev instance"
   }
 }
 
