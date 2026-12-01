@@ -1182,6 +1182,62 @@ def test_a_files_own_hashed_usage_is_never_dropped(repo):
     assert [e["event_key"] for e in repo.events(result.session_id)] == [key]
 
 
+def _usage(key, at, tokens, **fields):
+    return make_event("claude_code", "s1", key, "usage", at, model="m", input_tokens=tokens, **fields)
+
+
+def _merge_then_retract(repo, *, private):
+    from src.repositories.client_sessions_pg import Owner
+
+    owner = Owner("u1", "token")
+    telemetry = [
+        make_event("claude_code", "s1", "p:1", "prompt", T0, content="typed"),
+        _usage("u:r1", T0, 5, output_tokens=40),
+        _usage("u:h:" + "a" * 32, T0 + timedelta(seconds=9), 7, cache_read_tokens=200),
+        _usage("u:h:" + "b" * 32, T0 + timedelta(hours=1), 7, cache_read_tokens=200),
+    ]
+    repo.append(telemetry, source="telemetry", owner=owner, received_at=T0)
+    sid = repo.find("claude_code", "s1")["id"]
+    before = {e["event_key"]: e for e in repo.events(sid)}
+    repo.append_adopting_key(
+        [
+            make_event("claude_code", "s1", "p:1", "prompt", T0, content="typed, from the file"),
+            _usage("u:r1", T0, 5, output_tokens=41),
+            _usage("u:r2", T0 + timedelta(seconds=2), 7, cache_read_tokens=200),
+            _usage("u:r3", T0, 11),
+            make_event("claude_code", "s1", "r:x", "tool_result", T0, ref="x", content="file only"),
+        ],
+        legacy_key="u1/s1.jsonl",
+        source="file",
+        owner=Owner("u1", "upload"),
+        received_at=T0,
+        drop_hashed_usage=True,
+    )
+    merged = {e["event_key"] for e in repo.events(sid)}
+    assert merged == {"p:1", "u:r1", "u:r2", "u:r3", "r:x", "u:h:" + "b" * 32}
+    late = _usage("u:r3", T0, 11)
+    repo.append([late], source="telemetry", owner=owner, received_at=T0)
+    if private:
+        repo.mark_private("s1", "u1")
+    assert repo.retract_files(["u1/s1.jsonl"]) == (1, [sid])
+    return before, {e["event_key"]: e for e in repo.events(sid)}
+
+
+def test_a_retraction_restores_the_telemetry_rows_the_file_took_over_and_drops_the_rest(repo):
+    before, after = _merge_then_retract(repo, private=False)
+    assert set(after) == {*before, "u:r3"}
+    assert {e["source"] for e in after.values()} == {"telemetry"}
+    for key, event in before.items():
+        assert {c: after[key][c] for c in event} == event
+
+
+def test_a_private_mark_scrubs_the_kept_telemetry_row_before_a_retraction_restores_it(repo):
+    before, after = _merge_then_retract(repo, private=True)
+    assert set(after) == {*before, "u:r3"}
+    assert after["p:1"]["content"] is None
+    assert [after[k]["input_tokens"] for k in sorted(before)] == [None, 7, 7, 5]
+
+
 def test_adopting_a_key_clears_the_old_projection_and_moves_its_annotation(repo, pg_engine_with_schema):
     repo.append(_turn("a1"), source="telemetry", received_at=T0)
     sid = repo.find("claude_code", "a1")["id"]
