@@ -1589,7 +1589,7 @@ def prepared_numbers_consent_page(
 ) -> str:
     from app.instance_config import get_instance_brand_short
 
-    brand = get_instance_brand_short() or "Agnes"
+    brand = get_instance_brand_short()
     on = bool(state.get("consent")) and state.get("state") != "needs_reconsent"
     explain = (
         f"{brand} will keep your numbers for this report encrypted and compute them again each working-day "

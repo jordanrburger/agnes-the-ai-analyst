@@ -1633,7 +1633,6 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/presence/visibility": "user.artifact_live_cursors.update",
     "POST /_pub/p/{share_id}/presence/choice": "user.artifact_live_cursors.update",
     "POST /_pub/p/{share_id}/prepared/consent": "artifact.prepared_numbers.consent_on",
-    "DELETE /_pub/p/{share_id}/prepared/consent": "artifact.prepared_numbers.consent_off",
     # Signing out of the reader host ends a session the handoff started, so
     # it carries the matching auth action (written by the handler, only when
     # there was a session to end).

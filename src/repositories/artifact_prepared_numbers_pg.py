@@ -132,6 +132,33 @@ class ArtifactPreparedNumbersPgRepository:
             conn.execute(sa.text("DELETE FROM artifact_prepared_results"))
             return int(conn.execute(sa.text("DELETE FROM artifact_prepared_consents")).rowcount or 0)
 
+    def withdraw_unservable(self) -> int:
+        with self._engine.begin() as conn:
+            gone = conn.execute(
+                sa.text(
+                    """
+                    DELETE FROM artifact_prepared_consents c
+                     USING artifacts a, users u
+                     WHERE a.id = c.artifact_id AND u.id = c.user_id
+                       AND (a.status = 'trashed' OR a.data_mode <> 'viewer'
+                            OR NOT u.active OR u.deactivated_at IS NOT NULL)
+                    """
+                )
+            ).rowcount
+        return int(gone or 0)
+
+    def consent_page(self, after: tuple[str, str] | None, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT {_CONSENT_COLUMNS} FROM artifact_prepared_consents "
+                    "WHERE (CAST(:a AS TEXT) IS NULL OR (artifact_id, user_id) > (CAST(:a AS TEXT), CAST(:u AS TEXT))) "
+                    "ORDER BY artifact_id, user_id LIMIT :limit"
+                ),
+                {"a": after[0] if after else None, "u": after[1] if after else None, "limit": limit},
+            ).all()
+        return [found for found in (_consent(row) for row in rows) if found is not None]
+
     def has_any(self) -> bool:
         with self._engine.connect() as conn:
             return conn.execute(sa.text("SELECT 1 FROM artifact_prepared_consents LIMIT 1")).first() is not None

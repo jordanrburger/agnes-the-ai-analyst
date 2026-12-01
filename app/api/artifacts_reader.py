@@ -4613,6 +4613,7 @@ def _embed_code_context(
         "cms": int(binding.get("issued_ms") or 0),
         "cadm": str(binding.get("admin") or ""),
         "org": dict(binding["origin"]),
+        "pur": mode,
     }
     if mode == "embed":
         return ReaderContext(
@@ -6517,21 +6518,6 @@ def prepared_numbers_state(request: Request, ctx: DataContext = _DATA, live=_LIV
         return _data_json({"available": False, "reason": "reader_only", "consent": False, "state": None})
     state = prepared_numbers.state_of(live, ctx.artifact, ctx.user_id)
     return _data_json({**state, "consent_url": f"/p/{quote(ctx.artifact['share_id'], safe='')}/prepared/consent"})
-
-
-@router.delete("/p/{share_id}/prepared/consent", dependencies=[Depends(_require_host_scope)])
-def prepared_numbers_switch_off(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
-    """Stop keeping this reader's numbers of this report and delete what Agnes kept.
-
-    Switching on is never done with a data token: only the trusted consent page
-    (``GET /p/{share_id}/prepared/consent``) or the artifact viewer on the main
-    origin may do that.
-    """
-    from src.artifacts import prepared_numbers
-
-    _prepared_gate(request, ctx, live)
-    prepared_numbers.withdraw(ctx.artifact, ctx.user_id, surface="reader_host")
-    return _data_json({"available": True, "consent": False, "state": None})
 
 
 def _prepared_consent_response(

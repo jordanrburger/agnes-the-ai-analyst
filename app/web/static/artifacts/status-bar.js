@@ -740,16 +740,9 @@ html.agnes-presenting .pubstatus-badge {
       preparedBar.appendChild(whenElement(line.when));
       preparedBar.appendChild(el("span", null, " · only you can see this "));
       var stop = el("a", null, "Stop keeping my numbers ready");
-      stop.href = "#";
-      stop.setAttribute("role", "button");
-      stop.addEventListener("click", function (event) {
-        event.preventDefault();
-        if (stop.getAttribute("aria-disabled") === "true") { return; }
-        if (window.Agnes && typeof window.Agnes.preparedOff === "function") {
-          stop.setAttribute("aria-disabled", "true");
-          window.Agnes.preparedOff().catch(function () { stop.removeAttribute("aria-disabled"); });
-        }
-      });
+      stop.href = freshness.consent_url;
+      stop.target = "_blank";
+      stop.rel = "noopener";
       preparedBar.appendChild(stop);
     } else {
       preparedBar.appendChild(el("span", null, line.text + " "));

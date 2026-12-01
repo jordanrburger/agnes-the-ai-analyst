@@ -1272,12 +1272,6 @@
       };
     },
 
-    preparedOff: function () {
-      return call("", { method: "DELETE", url: preparedUrl + "/consent" }).then(function () {
-        preparedShown = null;
-        return loadManifest().then(function () { announce(); });
-      });
-    },
 
     /* Called once the first manifest has loaded, and after every refresh. */
     onData: function (fn) {

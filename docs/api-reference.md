@@ -7956,7 +7956,7 @@ host, all of them for **signed-in readers only**:
   `{prepared_at, expires_at, snapshots, refused}`, each snapshot shaped like
   `GET /p/{share_id}/data/{name}`, or `{prepared_at: null}` when nothing valid
   is kept. Only a data token minted under the reader's own reader-host
-  session cookie answers (`403 prepared_numbers_reader_only` for a personal
+  session cookie (or the artifact viewer's own `purpose=view` frame code) answers (`403 prepared_numbers_reader_only` for a personal
   access token, an agent, a chat session or a view-as; a public link has no
   token); every check a kept result takes runs first (held version, access,
   certification, table and tool permissions, the binding to share generation,
@@ -7966,12 +7966,10 @@ host, all of them for **signed-in readers only**:
   prepared_at, expires_at, last_error_code, consent_url}` for the reader;
   never a number. `available: false, reason: "reader_only"` for anyone but
   the reader in their own browser session.
-- `DELETE /p/{share_id}/prepared/consent` — the reader switches prepared
-  numbers off for this report; the kept numbers and their key are deleted.
-  A data token cannot switch them on.
 - `GET|POST /p/{share_id}/prepared/consent` — the trusted page (HTML written
   by Agnes, outside the author's sandbox, reader-host session and CSRF token)
-  where the reader switches *Keep my numbers ready* on or off. `404` for a
+  where the reader switches *Keep my numbers ready* on or off. A data token
+  can neither switch it on nor off, since author code in the document holds it. `404` for a
   view-as, a chat session, a report not in `viewer` mode or the switch off.
   `POST choice=on` answers the refusal on the page when the server has no
   stable vault key (`vault_key_unstable`).

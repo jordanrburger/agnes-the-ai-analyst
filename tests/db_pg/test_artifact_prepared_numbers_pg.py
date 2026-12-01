@@ -166,6 +166,19 @@ def test_a_write_from_an_older_consent_generation_is_fenced_out(client, stack, p
     )
 
 
+def test_removing_every_mcp_input_asks_to_confirm_again_not_to_reconnect(client, stack, prepared, monkeypatch):
+    from src.artifacts import prepared_numbers
+
+    monkeypatch.setattr(prepared_numbers, "credential_identity", lambda *a: ("crm-account", ["src-crm"]))
+    _consent(stack)
+    monkeypatch.setattr(prepared_numbers, "credential_identity", lambda *a: (None, []))
+    monkeypatch.setattr(prepared_numbers, "computation_digest", lambda *a: "warehouse-only-now")
+    monkeypatch.setattr(prepared_numbers, "_signed_out", lambda *a: True)
+
+    state = prepared_numbers.state_of(stack["live"], stack["artifact"], READER)
+    assert state["state"] == "needs_reconsent"
+
+
 @pytest.mark.parametrize("change", ["account", "computation", "mode"])
 def test_a_changed_account_computation_or_mode_needs_the_reader_to_confirm_again(
     client, stack, prepared, monkeypatch, change
@@ -335,7 +348,7 @@ def test_a_failed_enqueue_releases_the_days_plan_so_the_next_tick_retries(stack,
 
     _consent(stack)
     monkeypatch.setattr(prepared_numbers, "window", lambda now: (True, "2026-12-02", UTC))
-    monkeypatch.setattr(prepared_numbers, "_call_cap", lambda artifact_id: 0)
+    monkeypatch.setattr(prepared_numbers, "_call_cap", lambda artifact_id: None)
     monkeypatch.setattr(prepared_numbers, "sweep", lambda now=None: {})
     calls: list[dict] = []
 
@@ -382,6 +395,7 @@ def test_numbers_prepared_yesterday_morning_are_served_today_after_their_cache_e
         generation=consent["generation"],
     )
     _restart(stack)
+    stack["live"].limits = {**stack["live"].limits, "viewer_result_retention_s": 0}
 
     share = stack["artifact"]["share_id"]
     kept = client.get(f"/p/{share}/prepared", headers=_person(stack)).json()
@@ -414,3 +428,47 @@ def test_a_preparation_that_returns_no_rows_is_kept_and_is_not_a_failure(stack, 
     row = prepared.get_consent(stack["artifact"]["id"], READER)
     assert row["state"] == "active" and row["failure_count"] == 0
     assert prepared.get_result(stack["artifact"]["id"], READER) is not None
+
+
+def test_switching_on_keeps_the_numbers_the_reader_just_waited_for(client, stack, prepared):
+    _open(client, stack)
+    assert prepared.get_result(stack["artifact"]["id"], READER) is None
+
+    _consent(stack)
+
+    assert prepared.get_result(stack["artifact"]["id"], READER) is not None
+
+
+def test_a_data_token_cannot_switch_prepared_numbers_off(client, stack, prepared):
+    _consent(stack)
+    share = stack["artifact"]["share_id"]
+    answer = client.delete(f"/p/{share}/prepared/consent", headers=_person(stack))
+    assert answer.status_code in (404, 405)
+    assert prepared.get_consent(stack["artifact"]["id"], READER) is not None
+
+
+def test_kept_rows_from_before_a_bigquery_passthrough_cutover_are_not_served(client, stack, prepared, monkeypatch):
+    _consent(stack)
+    _open(client, stack)
+    _restart(stack)
+    monkeypatch.setattr(stack["live"], "_enforcement_mode", lambda artifact: "passthrough")
+
+    share = stack["artifact"]["share_id"]
+    answer = client.get(f"/p/{share}/prepared", headers=_person(stack))
+    assert answer.status_code == 200
+    assert answer.json()["prepared_at"] is None
+    assert str(VALUE) not in answer.text
+
+
+def test_the_sweep_drops_consents_of_a_report_no_longer_per_reader_in_one_statement(stack, prepared):
+    from src.artifacts import prepared_numbers
+
+    _consent(stack)
+    _consent(stack, OTHER)
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="none", data_identity_user_id=None)
+
+    swept = prepared_numbers.sweep(datetime.now(UTC))
+
+    assert swept["withdrawn"] == 2
+    assert prepared.get_consent(stack["artifact"]["id"], READER) is None
+    assert prepared.get_consent(stack["artifact"]["id"], OTHER) is None

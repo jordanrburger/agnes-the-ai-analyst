@@ -89,6 +89,20 @@ def _readable(artifact_id: str, user: Any) -> dict:
     return reader_view(artifact)
 
 
+NO_LONGER_OPEN = "A report you can no longer open"
+
+
+def _shown_title(row: dict, user: Any) -> str:
+    from app.artifacts.access import at_least
+    from app.artifacts.reader_auth import reader_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(str(row["artifact_id"]))
+    if artifact is None or artifact.get("status") == "trashed" or not at_least(reader_level(user, artifact), "read"):
+        return NO_LONGER_OPEN
+    return str(row.get("title") or "Untitled")
+
+
 def _raise(exc: Any) -> None:
     raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
 
@@ -112,7 +126,7 @@ def list_prepared_numbers(request: Request, user: Any = Depends(get_current_user
         "items": [
             {
                 "artifact_id": row["artifact_id"],
-                "title": row.get("title") or "Untitled",
+                "title": _shown_title(row, user),
                 "state": row["state"],
                 "prepared_at": row.get("computed_at"),
                 "last_open_at": row.get("last_open_at"),

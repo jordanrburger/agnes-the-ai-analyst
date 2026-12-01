@@ -196,9 +196,12 @@ def reader_presence_refusal(claims: dict | None, user: Any, request: Any = None)
         return "a signed-in person"
     if claims.get("vas") or is_view_as(user):
         return "not while viewing as another person"
-    if not isinstance(binding, dict) or binding.get("sb") != "cookie":
+    if not isinstance(binding, dict) or binding.get("sb") not in ("cookie", "code"):
         return "a browser session"
-    if str(binding.get("sadm") or "") != str(user["id"]):
+    if binding.get("sb") == "code" and binding.get("pur") != "view":
+        return "a browser session"
+    admin = binding.get("sadm") if binding.get("sb") == "cookie" else binding.get("cadm")
+    if str(admin or "") != str(user["id"]):
         return "not while viewing as another person"
     if not person_origin(binding.get("org")):
         return "a browser session"
@@ -316,11 +319,12 @@ def _reconcile(live: Any, artifact: dict, consent: dict) -> dict | None:
         and credential == consent.get("credential_identity")
     ):
         return consent
-    if consent.get("credential_identity") and credential is None:
+    same_computation = digest == consent["computation_digest"] and mode == consent["data_mode"]
+    if same_computation and _signed_out(manifest, str(consent["user_id"])):
         if _repo().set_state(str(artifact["id"]), str(consent["user_id"]), int(consent["generation"]), "paused_signin"):
             return {**consent, "state": "paused_signin"}
         return consent
-    code = "computation_changed" if digest != consent["computation_digest"] else "binding_changed"
+    code = "computation_changed" if not same_computation else "binding_changed"
     _repo().set_state(
         str(artifact["id"]),
         str(consent["user_id"]),
@@ -363,6 +367,17 @@ def give_consent(live: Any, artifact: dict, user: dict, *, surface: str) -> dict
         artifact,
         {"generation": consent["generation"], "surface": surface},
     )
+    try:
+        keep(
+            live,
+            artifact,
+            user,
+            capture(live, artifact, user),
+            generation=int(consent["generation"]),
+            digest=consent["computation_digest"],
+        )
+    except Exception:
+        log.warning("prepared numbers: could not keep the numbers shown when consent was given", exc_info=True)
     return consent
 
 
@@ -417,7 +432,11 @@ def capture(live: Any, artifact: dict, viewer: dict) -> dict[str, Any] | None:
         results[name] = entry
     if not results:
         return None
-    return {"refreshed_at": cached.get("refreshed_at"), "results": results}
+    return {
+        "refreshed_at": cached.get("refreshed_at"),
+        "enforcement_mode": cached.get("enforcement_mode"),
+        "results": results,
+    }
 
 
 def _computed_at(captured: dict) -> datetime:
@@ -583,12 +602,14 @@ def take(live: Any, artifact: dict, user: dict) -> dict[str, Any] | None:
         repo.delete_result(str(artifact["id"]), user_id)
         return None
     live.refuse_view_as_passthrough(artifact, user)
+    if live._valid_viewer_catalog(artifact, captured) is None:
+        return None
     kept_until = _iso(result["expires_at"])
     results = {
         name: ({**entry, "expires_at": kept_until} if isinstance(entry, dict) and entry.get("expires_at") else entry)
         for name, entry in (captured.get("results") or {}).items()
     }
-    served = live._served_results(artifact, manifest, user, results)
+    served = live._served_results(artifact, manifest, user, results, prepared=True)
     _audit(user_id, "artifact.prepared_numbers.read", artifact, {"queries": len(served)})
     return {
         "prepared_at": _iso(result["computed_at"]),
@@ -651,12 +672,12 @@ class PreparationAuthority:
     generation: int
     digest: str
     refused: str | None = None
-    allowance: int = 0
+    allowance: int | None = None
     spent: Any = None
     over_capacity: bool = False
 
     def within_allowance(self) -> bool:
-        if self.allowance <= 0 or self.spent is None:
+        if self.allowance is None or self.spent is None:
             return True
         if int(self.spent()) >= self.allowance:
             self.over_capacity = True
@@ -694,14 +715,33 @@ class PreparationAuthority:
         return None
 
 
-def _calls_today(artifact_id: str) -> int:
+def budget_keys(artifact_id: str, manifest: Any) -> list[str]:
+    from src.artifacts import certified_entries
+    from src.semantic.certified_query_inputs import via
+
+    keys = [artifact_id]
+    for query in getattr(manifest, "queries", ()) or ():
+        if not certified_entries.reads_inputs(query):
+            continue
+        definition = certified_entries.current(query).definition or {}
+        if definition.get("id"):
+            keys.append(via(str(definition["id"])))
+    return list(dict.fromkeys(keys))
+
+
+def _calls_today(keys: list[str]) -> int:
     from src.artifacts.mcp_fetch import BUDGET_SCOPE, _budget_day
     from src.repositories import artifacts_repo
 
-    try:
-        return int(artifacts_repo().read_counter(BUDGET_SCOPE, artifact_id, _budget_day()) or 0)
-    except Exception:
-        return 0
+    repo = artifacts_repo()
+    day = _budget_day()
+    total = 0
+    for key in keys:
+        try:
+            total += int(repo.read_counter(BUDGET_SCOPE, key, day) or 0)
+        except Exception:
+            log.warning("prepared numbers: could not read a call counter", exc_info=True)
+    return total
 
 
 def _error_codes(results: dict[str, Any]) -> set[str]:
@@ -792,15 +832,16 @@ def prepare(artifact_id: str, user_id: str, generation: int, *, day: str) -> dic
     if _signed_out(manifest, user_id):
         repo.set_state(artifact_id, user_id, int(generation), "paused_signin", error_code="signed_out")
         return outcome("skipped", "signed_out")
-    before = _calls_today(artifact_id)
+    keys = budget_keys(artifact_id, manifest)
+    before = _calls_today(keys)
     already = prepared_calls_today(artifact_id, day)
     authority = PreparationAuthority(
         artifact_id,
         user_id,
         int(generation),
         consent["computation_digest"],
-        allowance=_call_cap(artifact_id),
-        spent=lambda: already + max(0, _calls_today(artifact_id) - before),
+        allowance=_call_cap(artifact_id) if source_names(manifest) else None,
+        spent=lambda: already + max(0, _calls_today(keys) - before),
     )
     if not authority.within_allowance():
         repo.set_state(artifact_id, user_id, int(generation), "paused_capacity", error_code="capacity")
@@ -819,7 +860,7 @@ def prepare(artifact_id: str, user_id: str, generation: int, *, day: str) -> dic
     except Exception:
         log.warning("prepared numbers: a preparation of %s failed", artifact_id, exc_info=True)
         error = "preparation_failed"
-    calls = max(0, _calls_today(artifact_id) - before)
+    calls = max(0, _calls_today(keys) - before)
     _charge_prepared_calls(artifact_id, day, calls)
     if authority.refused is not None or not authority.holds():
         return outcome("stopped", "consent_withdrawn", calls=calls)
@@ -924,9 +965,9 @@ def plan(
     skipped: list[Candidate] = []
     reserved: dict[str, int] = {}
     for candidate in eligible:
-        cap = int(cap_for(candidate.artifact_id))
+        cap = cap_for(candidate.artifact_id)
         used = reserved.setdefault(candidate.artifact_id, int(used_for(candidate.artifact_id)))
-        if cap > 0 and used + candidate.reserve > cap:
+        if cap is not None and used + candidate.reserve > int(cap):
             skipped.append(candidate)
             continue
         reserved[candidate.artifact_id] = used + candidate.reserve
@@ -962,7 +1003,7 @@ def unmeasured_reserve(artifact_id: str) -> int:
     for query in manifest.queries:
         if certified_entries.reads_inputs(query):
             calls += len((certified_entries.current(query).definition or {}).get("inputs") or [])
-    return pages * max(1, calls)
+    return pages * calls
 
 
 def window(now: datetime) -> tuple[bool, str, Any]:
@@ -995,11 +1036,12 @@ def inactive_working_days() -> int:
         return 3
 
 
-def _call_cap(artifact_id: str) -> int:
+def _call_cap(artifact_id: str) -> int | None:
     from app.instance_config import artifacts_limits
     from src.artifacts.mcp_fetch import fetch_limits
 
-    return int(fetch_limits(artifacts_limits()).max_calls_per_day) // 2
+    daily = int(fetch_limits(artifacts_limits()).max_calls_per_day)
+    return None if daily <= 0 else daily // 2
 
 
 def sweep(now: datetime | None = None) -> dict[str, int]:
@@ -1008,20 +1050,26 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
     if not enabled():
         return {"withdrawn": int(repo.withdraw_everything()) if repo.has_any() else 0}
     expired = int(repo.delete_expired(now))
-    dropped = 0
+    dropped = int(repo.withdraw_unservable())
     from src.repositories import artifacts_repo, users_repo
 
-    artifacts = artifacts_repo()
-    users = users_repo()
-    for consent in repo.list_consents():
-        artifact = artifacts.get(str(consent["artifact_id"]))
-        user = users.get_by_id(str(consent["user_id"]))
-        reason = _access_lost(artifact, user)
-        if reason is None and artifact is not None and not _per_reader(artifact):
-            reason = "data_mode_changed"
-        if reason is not None:
-            repo.withdraw(str(consent["artifact_id"]), str(consent["user_id"]))
-            dropped += 1
+    artifacts_by_id: dict[str, Any] = {}
+    users_by_id: dict[str, Any] = {}
+    after: tuple[str, str] | None = None
+    while True:
+        page = repo.consent_page(after, SWEEP_PAGE)
+        if not page:
+            break
+        for consent in page:
+            artifact_id, user_id = str(consent["artifact_id"]), str(consent["user_id"])
+            if artifact_id not in artifacts_by_id:
+                artifacts_by_id[artifact_id] = artifacts_repo().get(artifact_id)
+            if user_id not in users_by_id:
+                users_by_id[user_id] = users_repo().get_by_id(user_id)
+            if _access_lost(artifacts_by_id[artifact_id], users_by_id[user_id]) is not None:
+                repo.withdraw(artifact_id, user_id)
+                dropped += 1
+        after = (str(page[-1]["artifact_id"]), str(page[-1]["user_id"]))
     return {"expired": expired, "withdrawn": dropped}
 
 
@@ -1087,6 +1135,7 @@ def schedule(now: datetime | None = None) -> dict[str, Any]:
     }
 
 
+SWEEP_PAGE = 500
 PREPARE_KIND = "artifacts-prepare"
 _ONCE_A_DAY = "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :once_kind AND idempotency_key = :once_key)"
 PREPARE_PAIR_KIND = "artifacts-prepare-pair"

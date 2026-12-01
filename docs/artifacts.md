@@ -2889,8 +2889,8 @@ sign-in. Spec: the TEAG-3249 PRD (decisions D1 to D5, 2026-12-01).
 viewer through `PUT /api/me/prepared-numbers/{id}` (main origin, session cookie,
 CSRF origin check) or the reader host's trusted page `/p/{s}/prepared/consent`
 (rendered outside the author's sandbox, reader-host session and CSRF token). A
-data token cannot switch it on, because author code in the document holds the
-same token; it can only read the state and switch it off. A personal access token,
+data token can neither switch it on nor off, because author code in the document
+holds the same token; it can only read the state. A personal access token,
 an agent, a chat session and an admin's view-as are refused everywhere. A consent
 binds the reader, the report, a consent generation, a computation digest (the
 query manifest hash and, for each certified entry, the definition hash it follows
@@ -2922,8 +2922,10 @@ fenced in the write transaction (`SELECT ... FOR UPDATE` on the consent row). Th
 morning preparation stores only through the same function.
 
 **Read.** `GET /p/{s}/prepared` answers only a data token minted under the
-reader's own reader-host session cookie with a person's main-origin session
-behind it. Before any number leaves, every check a kept result takes runs: the
+reader's own reader-host session cookie, or under the artifact viewer's own
+`purpose=view` frame code minted for that reader, with a person's main-origin
+session behind it (never an ask or plain embed code, a view-as, a chat session
+or a personal access token). Before any number leaves, every check a kept result takes runs: the
 held version (author approval and security check), the reader's level and
 audience (in the token check), the binding, the consent state, the 72-hour cap,
 and `LiveDataService._served_results` (table access, access-policy revision,

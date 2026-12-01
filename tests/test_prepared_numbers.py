@@ -216,3 +216,103 @@ def test_a_running_preparation_stops_before_a_call_past_the_allowance(monkeypatc
 def test_a_successful_query_with_no_rows_is_a_usable_preparation():
     assert prepared_numbers._usable({"revenue": {"columns": ["n"], "rows": [], "error": None}}) is True
     assert prepared_numbers._usable({"revenue": {"rows": [], "error": "the warehouse refused"}}) is False
+
+
+def _code_binding(user: str, purpose: str) -> dict:
+    import time
+
+    origin = {"k": "session", "iat": int(time.time()) - 10, "exp": int(time.time()) + 3600, "person": True}
+    return {"sb": "code", "cms": 1, "cadm": user, "org": origin, "pur": purpose}
+
+
+def test_the_viewers_own_view_frame_counts_as_the_reader_and_nothing_else_does():
+    user = {"id": "reader", "email": "r@example.com"}
+    assert prepared_numbers.reader_presence_refusal({"bnd": _code_binding("reader", "view")}, user) is None
+    assert prepared_numbers.reader_presence_refusal({"bnd": _code_binding("reader", "ask")}, user) is not None
+    assert prepared_numbers.reader_presence_refusal({"bnd": _code_binding("reader", "embed")}, user) is not None
+    assert prepared_numbers.reader_presence_refusal({"bnd": _code_binding("admin", "view")}, user) is not None
+    assert prepared_numbers.reader_presence_refusal({"bnd": _code_binding("reader", "view"), "vas": True}, user)
+    unbound = {k: v for k, v in _code_binding("reader", "view").items() if k != "pur"}
+    assert prepared_numbers.reader_presence_refusal({"bnd": unbound}, user) is not None
+
+
+def test_the_sandboxed_document_may_read_prepared_numbers_across_origins_but_not_the_consent_page(monkeypatch):
+    from app.artifacts import data_cors
+
+    monkeypatch.setattr("app.artifacts.access.artifacts_enabled", lambda: True)
+
+    def scope(path: str) -> dict:
+        return {
+            "type": "http",
+            "agnes_artifacts_host": True,
+            "agnes_artifacts_original_path": path,
+            "headers": [(b"origin", b"null")],
+        }
+
+    assert data_cors.is_sandboxed_data_request(scope("/p/abc/prepared")) is True
+    assert data_cors.is_sandboxed_data_request(scope("/p/abc/prepared/state")) is True
+    assert data_cors.is_sandboxed_data_request(scope("/p/abc/prepared/consent")) is False
+
+
+def test_certified_input_calls_count_toward_the_preparation_budget(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.artifacts import certified_entries
+
+    with_inputs = SimpleNamespace(name="arr")
+    plain = SimpleNamespace(name="sql")
+    monkeypatch.setattr(certified_entries, "reads_inputs", lambda query: query is with_inputs)
+    monkeypatch.setattr(
+        certified_entries, "current", lambda query: SimpleNamespace(definition={"id": "cq_arr", "inputs": [{}]})
+    )
+    keys = prepared_numbers.budget_keys("art_1", SimpleNamespace(queries=(with_inputs, plain)))
+    assert keys[0] == "art_1" and len(keys) == 2 and keys[1].endswith("cq_arr")
+
+    counts = {keys[0]: 3, keys[1]: 40}
+
+    class Repo:
+        def read_counter(self, scope, key, bucket):
+            return counts[key]
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: Repo())
+    assert prepared_numbers._calls_today(keys) == 43
+
+
+def test_a_one_call_daily_limit_leaves_no_call_for_preparation(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"max_fetch_calls_per_day": 1})
+    assert prepared_numbers._call_cap("art_1") == 0
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: {"max_fetch_calls_per_day": 0})
+    assert prepared_numbers._call_cap("art_1") is None
+
+    zone = ZoneInfo("UTC")
+    now = datetime(2026, 12, 2, 5, 30, tzinfo=UTC)
+    chosen, skipped, _ = prepared_numbers.plan(
+        [
+            {**_consent("crm", now - timedelta(hours=1)), "last_call_count": 1},
+            {**_consent("sql_only", now - timedelta(hours=2)), "last_call_count": 0},
+        ],
+        now=now,
+        zone=zone,
+        inactive_days=3,
+        cap_for=lambda _a: 0,
+        used_for=lambda _a: 0,
+        unmeasured_for=lambda _a: 0,
+    )
+    assert [c.user_id for c in chosen] == ["sql_only"] and [c.user_id for c in skipped] == ["crm"]
+    nothing = prepared_numbers.PreparationAuthority("art_1", "crm", 1, "d", allowance=0, spent=lambda: 0)
+    assert nothing.within_allowance() is False
+
+
+def test_a_report_the_person_can_no_longer_open_shows_no_title(monkeypatch):
+    from app.api import me_prepared_numbers
+
+    class Repo:
+        def get(self, artifact_id):
+            return {"id": artifact_id, "status": "final", "title": "Board plan Q4"}
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: Repo())
+    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: None)
+    row = {"artifact_id": "art_1", "title": "Board plan Q4"}
+    assert me_prepared_numbers._shown_title(row, {"id": "u"}) == me_prepared_numbers.NO_LONGER_OPEN
+    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: "read")
+    assert me_prepared_numbers._shown_title(row, {"id": "u"}) == "Board plan Q4"
