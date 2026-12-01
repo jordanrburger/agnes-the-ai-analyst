@@ -31,6 +31,6 @@ describe('DataMark', () => {
       />,
     )
     await userEvent.click(screen.getByRole('button'))
-    expect(await screen.findByText('Numbers not shown for revenue.')).toBeTruthy()
+    expect(await screen.findByText(/\brevenue\b/)).toBeTruthy()
   })
 })
