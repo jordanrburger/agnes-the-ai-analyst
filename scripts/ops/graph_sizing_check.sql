@@ -6,8 +6,9 @@ WITH volume AS (
     SELECT
         (SELECT NULLIF(reltuples, -1) FROM pg_class WHERE oid = to_regclass('corpus_files')) AS files,
         (SELECT NULLIF(reltuples, -1) FROM pg_class WHERE oid = to_regclass('corpus_chunks')) AS chunks,
-        (SELECT COUNT(*) FROM claims) AS claims,
-        (SELECT COUNT(DISTINCT corpus_file_id) FROM claims) AS claim_files
+        COUNT(*) AS claims,
+        COUNT(DISTINCT corpus_file_id) AS claim_files
+    FROM claims
 ),
 size AS (
     SELECT
