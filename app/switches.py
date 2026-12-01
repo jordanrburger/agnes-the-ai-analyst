@@ -3727,12 +3727,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Chief of Staff: every person gets one personal agent, bound to them, that works with their own "
-            "context, connections and memory. It is made when they sign in or first ask for it "
-            "(`GET /api/v1/me/chief-of-staff`); a person whose personal agent is the artifact agent keeps that "
-            "agent, upgraded in place, so artifact updates still reach it. The `personal_agent` settings "
-            "`include_groups` and `exclude_groups` decide who gets one. It cannot be deleted, people land on it "
-            "after sign-in unless the operator set a home route, and it answers `agnes ask`, `agnes chat` and "
+            "Chief of Staff: each person's default agent becomes their Chief of Staff, bound to them, and works "
+            "with their own context, connections and memory. It is bound when they sign in or first ask for it "
+            "(`GET /api/v1/me/chief-of-staff`); a person who already had a separate Chief of Staff or artifact "
+            "agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
+            "credentials and settings move, its agent keys are revoked and its webhooks disabled. The "
+            "`personal_agent` settings `include_groups` and `exclude_groups` decide who gets one. People land on "
+            "its pinned home conversation after sign-in unless the operator set a home route, `agnes chat` "
+            "reaches that conversation even with `agent_conversations` off, and it answers `agnes ask`, `agnes chat` and "
             "`agnes agent ask` without an agent name and the MCP tool `agent_ask` without a slug. It offers to "
             "set itself up in its first conversation. It also turns on, for every agent in its owner's live "
             "chat: changing its own setup with undo (`my_settings_get`, `my_settings_update`, "
