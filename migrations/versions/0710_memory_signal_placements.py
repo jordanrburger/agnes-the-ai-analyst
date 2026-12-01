@@ -1,7 +1,7 @@
 """memory_signal_placements: where each conversation remark was placed
 
-Revision ID: 0709_memory_signal_placements
-Revises: 0708_drop_data_app_signals
+Revision ID: 0710_memory_signal_placements
+Revises: 0709_artifact_prepared_numbers
 Create Date: 2026-12-01
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0709_memory_signal_placements"
-down_revision: str | Sequence[str] | None = "0708_drop_data_app_signals"
+revision: str = "0710_memory_signal_placements"
+down_revision: str | Sequence[str] | None = "0709_artifact_prepared_numbers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

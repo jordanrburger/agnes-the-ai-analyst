@@ -504,6 +504,10 @@ _Avoid_: freeze, final (a final artifact refuses every change)
 An admin's decision that one named person may see the live data of one Artifact although its Service account may not serve them. It covers the tables and views the Artifact read when it was decided, counts only in that person's own browser, lasts as long as the share (or until its end date) and ends when the Artifact reads another table or its account, data mode or owner changes. A person who needs one and has none is left out of the sharing that would add them, or reads the document without the numbers. A group, Everyone or a public link the account may not serve is refused instead.
 _Avoid_: Data access, data permission, exception
 
+**Prepared numbers**:
+A report's query results for one reader of a per-reader Artifact (data mode viewer), kept encrypted for at most 72 hours and computed again each working-day morning with that reader's own sign-in, only after the reader switched on *Keep my numbers ready* in their own browser. Only that reader's browser session receives them; no colleague, author, admin or agent does. One morning run for one reader and report is a *preparation*. Not a snapshot, which every reader of a shared report sees.
+_Avoid_: cache, warm-up, precomputed data, snapshot
+
 **Static dataset**:
 A named JSON table stored as a Part of a Composed artifact version and embedded in its page, which charts and the page script read with `Agnes.dataset(name)`. Every reader of the artifact can read it, like its text. Not live data: it changes only with a new version.
 _Avoid_: query, live data, snapshot

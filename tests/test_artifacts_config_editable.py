@@ -250,6 +250,7 @@ def test_declared_keys_are_accepted_by_the_save_validator() -> None:
         "live_cursors": admin._ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS,
         "handover": admin._ARTIFACTS_EDITABLE_HANDOVER_KEYS,
         "readable_link": admin._ARTIFACTS_EDITABLE_READABLE_LINK_KEYS,
+        "prepared_numbers": admin._ARTIFACTS_PREPARED_NUMBERS_KEYS,
     }
     missing = []
     for path in _declared_paths():
