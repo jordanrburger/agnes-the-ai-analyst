@@ -3,7 +3,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
+from app.auth.jwt import verify_token
 from app.auth.scoring_identity import ScoringAuthorityLost, ScoringBinding, revalidate
 
 pytestmark = pytest.mark.pg_only
@@ -41,16 +43,29 @@ def scoring_world(state_backend, seeded_app_both):
 
     users_repo().create(id=SECOND_PERSONA, email="viewer@test.com", name="Viewer")
     runner = ensure_brain_score_runner_user()
-    session = chat_session_repo().create_session(
-        user_email=BRAIN_SCORE_RUNNER_USER_EMAIL,
-        surface=Surface.API,
-        origin="brain_score",
-        acting_user_id=PERSONA,
-        brain_score_run_id="run1",
-        brain_score_attempt_id="att1",
-        initiator_user_id=INITIATOR,
+
+    def bind(persona: str = PERSONA, attempt: str = "att1", agent_id: str | None = None) -> str:
+        return (
+            chat_session_repo()
+            .create_session(
+                user_email=BRAIN_SCORE_RUNNER_USER_EMAIL,
+                surface=Surface.API,
+                origin="brain_score",
+                agent_id=agent_id,
+                acting_user_id=persona,
+                brain_score_run_id="run1",
+                brain_score_attempt_id=attempt,
+                initiator_user_id=INITIATOR,
+            )
+            .id
+        )
+
+    return SimpleNamespace(
+        client=seeded_app_both["client"],
+        runner=runner,
+        session_id=bind(),
+        bind_second_session=bind,
     )
-    return SimpleNamespace(client=seeded_app_both["client"], runner=runner, session_id=session.id)
 
 
 def test_demoted_initiator_or_deactivated_persona_fails_revalidate(scoring_world):
@@ -85,3 +100,38 @@ def test_initiator_as_themselves_passes_under_a_closed_gate_and_a_system_persona
     with pytest.raises(ScoringAuthorityLost) as lost:
         revalidate(ScoringBinding("run1", "att3", INITIATOR, scoring_world.runner["id"]))
     assert lost.value.reason == "persona_missing"
+
+
+def test_mint_is_persona_with_claim_and_closed_gate_and_mcp_cache_is_per_attempt(scoring_world):
+    from app.api import broker, sandbox_foundation
+    from src.repositories import chat_session_repo, oauth_clients_repo
+
+    payload = verify_token(broker._mint_identity_jwt(scoring_world.session_id, admin_gate_closed=False))
+    assert payload["sub"] == PERSONA and payload["scope"] == "chat"
+    assert payload["admin_gate_closed"] is True
+    assert payload["brain_score"] == {"run": "run1", "attempt": "att1", "initiator": INITIATOR}
+    first = sandbox_foundation._mint_mcp_access_token(scoring_world.session_id)
+    assert verify_token(first)["brain_score"]["attempt"] == "att1"
+    other = scoring_world.bind_second_session(persona=SECOND_PERSONA, attempt="att2")
+    assert verify_token(sandbox_foundation._mint_mcp_access_token(other))["sub"] == SECOND_PERSONA
+    assert sandbox_foundation._mint_mcp_access_token(scoring_world.session_id) == first
+    sandbox_foundation.drop_mcp_token(scoring_world.session_id)
+    assert oauth_clients_repo().get_access_token(first)["revoked_at"] is not None
+    chat_session_repo().archive_session(scoring_world.session_id)
+    with pytest.raises(HTTPException) as refused:
+        broker._mint_identity_jwt(scoring_world.session_id)
+    assert refused.value.status_code == 401 and refused.value.detail == "scoring_authority_lost"
+
+
+def test_mint_refuses_a_non_passthrough_or_foreign_agent(scoring_world):
+    from app.api import broker, sandbox_foundation
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="narrowed", owner_user_id=PERSONA, name="Narrowed", slug="narrowed", tables_mode="selected")
+    agents_repo().create(id="foreign", owner_user_id=INITIATOR, name="Foreign", slug="foreign")
+    for agent_id in ("narrowed", "foreign"):
+        session_id = scoring_world.bind_second_session(attempt=f"att-{agent_id}", agent_id=agent_id)
+        for mint in (broker._mint_identity_jwt, sandbox_foundation._mint_mcp_access_token):
+            with pytest.raises(HTTPException) as refused:
+                mint(session_id)
+            assert refused.value.status_code == 401 and refused.value.detail == "scoring_agent_not_passthrough"

@@ -62,6 +62,71 @@ def _prune_mcp_token_cache(now: int) -> None:
         _mcp_token_cache.pop(stale, None)
 
 
+def _cached_mcp_token(session_id: str, kind: str, user: dict, now: int) -> str | None:
+    from app.auth.pat_resolver import session_revoked
+
+    with _mcp_token_cache_lock:
+        cached = _mcp_token_cache.get(session_id)
+        if (
+            cached
+            and cached[2] == kind
+            and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now
+            and not session_revoked(user, cached[1] - _MCP_ACCESS_TOKEN_TTL_SECONDS)
+        ):
+            return cached[0]
+        _prune_mcp_token_cache(now)
+    return None
+
+
+def _store_mcp_token(session_id: str, token: str, subject: str, expires_at: int, kind: str) -> None:
+    from app.auth.public_url import mcp_issuer_url
+    from src.repositories import oauth_clients_repo
+
+    oauth_clients_repo().save_access_token(
+        token=token,
+        client_id=NATIVE_SANDBOX_BROKER_CLIENT_ID,
+        scopes=list(_MCP_SCOPES),
+        expires_at=expires_at,
+        subject=subject,
+        resource=mcp_issuer_url(),
+    )
+    with _mcp_token_cache_lock:
+        _mcp_token_cache[session_id] = (token, expires_at, kind)
+
+
+def _mint_scoring_mcp_token(session_id: str, persona: dict, claims: dict, now: int) -> str:
+    import uuid as _uuid
+    from datetime import timedelta
+
+    from app.auth.jwt import create_access_token
+    from app.auth.scoring_identity import SCORING_CLAIM
+
+    kind = f"native-scoring-{claims[SCORING_CLAIM]['attempt']}"
+    cached = _cached_mcp_token(session_id, kind, persona, now)
+    if cached is not None:
+        return cached
+    expires_at = now + _MCP_ACCESS_TOKEN_TTL_SECONDS
+    token = create_access_token(
+        user_id=persona["id"],
+        email=persona["email"],
+        expires_delta=timedelta(seconds=_MCP_ACCESS_TOKEN_TTL_SECONDS),
+        token_id=_uuid.uuid4().hex,
+        typ="session",
+        extra_claims=claims,
+    )
+    _store_mcp_token(session_id, token, persona["id"], expires_at, kind)
+    return token
+
+
+def drop_mcp_token(session_id: str) -> None:
+    from src.repositories import oauth_clients_repo
+
+    with _mcp_token_cache_lock:
+        cached = _mcp_token_cache.pop(session_id, None)
+    if cached is not None:
+        oauth_clients_repo().revoke_access_token(cached[0])
+
+
 def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> str:
     import time as _time
     import uuid as _uuid
@@ -69,13 +134,16 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
 
     from app.auth.access import mint_agent_session_jwt
     from app.auth.jwt import create_access_token
-    from app.auth.public_url import mcp_issuer_url
-    from src.repositories import oauth_clients_repo, users_repo
+    from app.auth.scoring_identity import scoring_mint_identity
+    from src.repositories import users_repo
 
     now = int(_time.time())
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    scoring = scoring_mint_identity(session)
+    if scoring is not None:
+        return _mint_scoring_mcp_token(session_id, scoring[0], scoring[1], now)
     agent = None
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
@@ -93,18 +161,9 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
     agent_scoped = shape.agent_session
     kind = "agent" if agent_scoped else "owner"
     kind = f"native-{kind}"
-    from app.auth.pat_resolver import session_revoked
-
-    with _mcp_token_cache_lock:
-        cached = _mcp_token_cache.get(session_id)
-        if (
-            cached
-            and cached[2] == kind
-            and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now
-            and not session_revoked(user, cached[1] - _MCP_ACCESS_TOKEN_TTL_SECONDS)
-        ):
-            return cached[0]
-        _prune_mcp_token_cache(now)
+    cached = _cached_mcp_token(session_id, kind, user, now)
+    if cached is not None:
+        return cached
     expires_at = now + _MCP_ACCESS_TOKEN_TTL_SECONDS
     if agent_scoped:
         token = mint_agent_session_jwt(session_id, ttl=_MCP_ACCESS_TOKEN_TTL_SECONDS)
@@ -125,16 +184,7 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
             extra_claims=extra_claims,
         )
         subject = user["id"]
-    oauth_clients_repo().save_access_token(
-        token=token,
-        client_id=NATIVE_SANDBOX_BROKER_CLIENT_ID,
-        scopes=list(_MCP_SCOPES),
-        expires_at=expires_at,
-        subject=subject,
-        resource=mcp_issuer_url(),
-    )
-    with _mcp_token_cache_lock:
-        _mcp_token_cache[session_id] = (token, expires_at, kind)
+    _store_mcp_token(session_id, token, subject, expires_at, kind)
     return token
 
 

@@ -139,6 +139,43 @@ def checked_binding(session: Any, claims_binding: ScoringBinding | None) -> Scor
     return binding
 
 
+def scoring_mint_identity(session: Any) -> tuple[dict, dict] | None:
+    if binding_of_session(session) is None:
+        return None
+    from fastapi import HTTPException
+
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+    from src.agent_action_policy import is_action_mode_session
+    from src.agent_scope_intersection import agent_is_passthrough
+    from src.repositories import agents_repo, users_repo
+
+    try:
+        binding = checked_binding(session, None)
+    except ScoringAuthorityLost:
+        raise HTTPException(status_code=401, detail="scoring_authority_lost") from None
+    agent_id = getattr(session, "agent_id", None)
+    if agent_id:
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
+        if (
+            agent is None
+            or agent.get("deleted_at") is not None
+            or is_action_mode_session(session)
+            or not agent_is_passthrough(agent)
+            or str(agent.get("owner_user_id")) != binding.acting_user_id
+        ):
+            raise HTTPException(status_code=401, detail="scoring_agent_not_passthrough")
+    persona = users_repo().get_by_id(binding.acting_user_id)
+    if persona is None:
+        raise HTTPException(status_code=401, detail="scoring_authority_lost")
+    claims = {
+        "scope": "chat",
+        "chat_session_id": session.id,
+        ADMIN_GATE_CLOSED_CLAIM: True,
+        **binding_claims(binding),
+    }
+    return persona, claims
+
+
 def scoring_persona(binding: ScoringBinding) -> dict:
     from src.repositories import users_repo
     from src.source_access.principal import with_read_actor

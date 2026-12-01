@@ -665,6 +665,12 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    from app.auth.scoring_identity import scoring_mint_identity
+
+    scoring = scoring_mint_identity(session)
+    if scoring is not None:
+        persona, scoring_claims = scoring
+        return create_access_token(user_id=persona["id"], email=persona["email"], extra_claims=scoring_claims)
     if getattr(session, "channel_thread_id", None):
         from app.chat import channel_turns
 
