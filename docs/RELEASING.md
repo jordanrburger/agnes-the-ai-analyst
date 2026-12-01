@@ -1432,7 +1432,7 @@ candidate and "Daily regression" for the daily build.
   another is queued replaces the queued one. The run name ends in
   `on <target>`.
 - **Daily dispatch.** `rc-regression-daily.yml` runs when a `Promote :daily`
-  run (`promote-daily.yml`) completes with success (a failed or cancelled
+  run (`promote-daily.yml` on the default branch of this repository, started by its schedule or a manual dispatch) completes with success (a failed or cancelled
   promotion dispatches nothing), and on `workflow_dispatch`. The promotion
   trigger runs on the default branch; a manual dispatch runs on the ref you
   select. Either dispatches `rc-regression.yml` on its own ref. It first
