@@ -61,7 +61,6 @@ const MESSAGES: Record<string, Message> = {
   views_file_too_large: () =>
     `agnes-config/views.json is larger than ${formatBytes(FILE_MAX_BYTES)}. Shorten it, then deploy and sync.`,
   views_file_too_many_views: tooMany('view', 50),
-  views_file_too_many_actions: tooMany('action', 40),
   views_file_too_many_tabs: tooMany('tab', 20),
   views_file_too_many_metrics: tooMany('metric', 50),
   views_file_too_many_charts: tooMany('chart', 50),

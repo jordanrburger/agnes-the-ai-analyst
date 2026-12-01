@@ -31,7 +31,6 @@ MAX_STRING_VALUE_CHARS = 1000
 DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
-MAX_ACTIONS = 40
 MAX_SIGNAL_KINDS = 20
 MAX_ONE_OF = 100
 MAX_UI_TARGETS = 30
@@ -778,8 +777,6 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     raw_actions = data.get("actions", [])
     if not isinstance(raw_actions, list):
         raise _invalid("views_file_invalid_shape", expected='"actions" is a list')
-    if len(raw_actions) > MAX_ACTIONS:
-        raise _invalid("views_file_too_many_actions", max=MAX_ACTIONS)
     actions = tuple(_parse_action(a) for a in raw_actions)
     if len({a.name for a in actions}) != len(actions):
         raise _invalid("action_name_duplicate")
