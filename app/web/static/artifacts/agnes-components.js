@@ -273,7 +273,7 @@
   function failure(error, filtered, explained, selection) {
     var code = (error && error.code) || null;
     var reason = "Data unavailable";
-    if (code === ROW_CAP) {
+    if (code === ROW_CAP || code === TOO_LARGE) {
       reason = (error && typeof error.message === "string" && error.message) || ROW_CAP_TEXT;
     } else if (filtered) {
       if (explained) {
@@ -304,6 +304,7 @@
   }
 
   var ROW_CAP = "row_cap_exceeded";
+  var TOO_LARGE = "result_too_large";
   var ROW_CAP_TEXT = "This query returns more rows than live data allows, so no numbers are shown.";
 
   function capped(error) {

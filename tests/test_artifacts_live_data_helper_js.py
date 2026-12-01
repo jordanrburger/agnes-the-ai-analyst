@@ -301,6 +301,9 @@ const scenarios = {
     const reads = count('GET /a');
     const seeded = await Agnes.data('a').then(() => null, e => e.code);
     const seedReads = count('GET /a') - reads;
+    const bytes = "query 'a' reached the 200 byte result limit before it was complete; live data is never shown in part";
+    routes['POST /a/runs'] = [[200, {status: 'failed', error_code: 'result_too_large', error: bytes}]];
+    const tooLarge = await Agnes.run('a', {}).then(() => null, e => ({code: e.code, message: e.message}));
     routes = {'GET /': [MANIFEST], 'GET /a': [capped]};
     const defined = loadComponents();
     await settle();
@@ -309,7 +312,7 @@ const scenarios = {
     kpi.setAttribute('value', 'n');
     kpi.connectedCallback();
     await settle();
-    return {failed, verification, sibling, seeded, seedReads, kpi: kpi._results && kpi._results[0].rowCap,
+    return {failed, verification, sibling, seeded, seedReads, tooLarge, kpi: kpi._results && kpi._results[0].rowCap,
       disconnected: Agnes.freshness().disconnected, renewals: count('POST /token')};
   },
 
@@ -709,12 +712,16 @@ def test_parallel_cold_panels_share_one_refresh():
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():
     message = "query 'a' returns more than 5 rows; live data is never shown in part"
+    bytes_message = (
+        "query 'a' reached the 200 byte result limit before it was complete; live data is never shown in part"
+    )
     expected = {
         "failed": {"code": "row_cap_exceeded", "message": message, "status": 422},
         "verification": "row_cap_exceeded",
         "sibling": [[2]],
         "seeded": "row_cap_exceeded",
         "seedReads": 0,
+        "tooLarge": {"code": "result_too_large", "message": bytes_message},
         "kpi": True,
         "disconnected": False,
         "renewals": 0,

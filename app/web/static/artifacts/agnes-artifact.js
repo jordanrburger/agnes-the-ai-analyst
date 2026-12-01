@@ -160,10 +160,11 @@
   }
 
   var ROW_CAP = "row_cap_exceeded";
+  var TOO_LARGE = "result_too_large";
 
   function errorText(body, fallback) {
     var code = (body && body.error) || null;
-    if (code === ROW_CAP && typeof body.message === "string" && body.message) { return body.message; }
+    if ((code === ROW_CAP || code === TOO_LARGE) && typeof body.message === "string" && body.message) { return body.message; }
     return code || fallback;
   }
 
@@ -518,8 +519,8 @@
   }
 
   function runFailure(body) {
-    var capped = body.error_code === ROW_CAP;
-    var failed = helperError(capped ? ROW_CAP : "run_failed", body.error || "the run failed");
+    var limited = body.error_code === ROW_CAP || body.error_code === TOO_LARGE;
+    var failed = helperError(limited ? body.error_code : "run_failed", body.error || "the run failed");
     failed.detail = body;
     return failed;
   }
