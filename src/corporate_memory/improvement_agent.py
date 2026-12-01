@@ -137,6 +137,7 @@ from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 logger = logging.getLogger(__name__)
 
 MAX_SIGNALS_PER_RUN = 200
+BACKLOG_ONLY_SECONDS = 240
 CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
@@ -1282,6 +1283,8 @@ def run_improvement(
         if not direct_only and not backlog_only and not run.stats["stopped_early"]:
             run.drain(repo, max_signals)
         if run.autopilot and not direct_only and not run.stats["stopped_early"]:
+            if backlog_only:
+                run.deadline = time.monotonic() + BACKLOG_ONLY_SECONDS
             backlog = regroup_backlog(run, budget_s=run.deadline - time.monotonic())
     except ACCOUNT_LEVEL_LLM_ERRORS:
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
