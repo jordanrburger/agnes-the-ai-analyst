@@ -1563,6 +1563,17 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def rewrite_payload(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> bool:
+        proposals = self._proposals
+        result = conn.execute(
+            sa.update(proposals)
+            .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
+            .values(payload=payload, directive_findings=directive_findings, updated_at=sa.func.now())
+        )
+        return (result.rowcount or 0) == 1
+
     def move_evidence(self, from_id: str, to_id: str, *, conn: Connection) -> int:
         evidence = self._evidence
         live = sa.select(evidence.c.evidence_key).where(

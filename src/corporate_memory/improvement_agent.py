@@ -141,6 +141,7 @@ PROPOSAL_NOT_OPEN = "proposal_not_open"
 MATCHES_REJECTED = "matches_rejected"
 REOPEN_MIN_NEW_USERS = 2
 ROUTED_AS_MEMORY_KEY = "routed_as_memory"
+ACCESS_SUBJECT = "access"
 
 
 class _Stop(Exception):
@@ -208,8 +209,10 @@ def _fix_gap(decision: Decision, signal: dict) -> Decision:
     return replace(filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False)
 
 
-def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
-    if decision.statement_kind != STATEMENT_FINDING:
+def _gap_route(statement_kind: str, entities: list[str], subject_kind: str | None = None) -> dict[str, Any]:
+    if subject_kind == ACCESS_SUBJECT:
+        return {"gap_kind": GAP_FIX, "metric_id": None}
+    if statement_kind != STATEMENT_FINDING:
         return {"gap_kind": GAP_KNOWLEDGE}
     return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
 
@@ -273,7 +276,9 @@ class _Run:
         self.deadline = deadline
         self.policy = policy
         self.proposals = improvement_proposals_repo()
+        self.embed = embed
         self.index = CandidateIndex(load_candidates(), embed=embed)
+        self.brief_index: CandidateIndex | None = None
         self.rejected = {
             kind: CandidateIndex(load_rejected_candidates(target_kind=kind), embed=embed)
             for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
@@ -581,7 +586,7 @@ class _Run:
             CONFLICT_AWARE_KEY: True,
         }
         if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
-            payload.update(_gap_route(decision, payload["entities"]))
+            payload.update(_gap_route(decision.statement_kind, payload["entities"]))
         hold = self._definition_hold(signal)
         if hold:
             payload[DEFINED_TERMS_KEY] = hold
