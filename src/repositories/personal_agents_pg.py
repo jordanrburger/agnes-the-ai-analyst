@@ -40,7 +40,7 @@ _MOVE_CONVERSATIONS = (
     "UPDATE chat_sessions AS s SET agent_id = CAST(:into AS VARCHAR), agent_thread = CASE "
     "WHEN s.agent_thread = 'topic' AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.topic_session_id = s.id "
     "AND t.agent_id = CAST(:into AS VARCHAR) "
-    f"AND t.state IN {_OPEN_TASK_STATES}) THEN s.agent_thread END WHERE s.agent_id = :from"
+    f"AND t.state IN {_OPEN_TASK_STATES}) THEN s.agent_thread END WHERE s.user_email = :email AND s.agent_id = :from"
 )
 
 
@@ -119,10 +119,10 @@ def _settle_home(conn: Connection, owner_email: str, moved: dict[str, str]) -> d
     return counts
 
 
-def _move_in_flight(conn: Connection, moved: dict[str, str]) -> dict[str, int]:
+def _move_in_flight(conn: Connection, owner_email: str, moved: dict[str, str]) -> dict[str, int]:
     return {
         "agent_tasks": conn.execute(sa.text(_MOVE_TASKS), moved).rowcount,
-        "conversations": conn.execute(sa.text(_MOVE_CONVERSATIONS), moved).rowcount,
+        "conversations": conn.execute(sa.text(_MOVE_CONVERSATIONS), {**moved, "email": owner_email}).rowcount,
         "agent_runs": conn.execute(
             sa.text("UPDATE agent_runs SET agent_id = :into WHERE agent_id = :from"), moved
         ).rowcount,
@@ -224,7 +224,8 @@ class PersonalAgentsPgRepository:
         counts: dict[str, int] = _settle_home(conn, owner_email, moved)
         counts["agent_tasks"] = conn.execute(sa.text(_MOVE_TASKS), moved).rowcount
         counts["conversations"] = (
-            conn.execute(sa.text(_MOVE_CONVERSATIONS), moved).rowcount + counts["home_conversation"]
+            conn.execute(sa.text(_MOVE_CONVERSATIONS), {**moved, "email": owner_email}).rowcount
+            + counts["home_conversation"]
         )
         home_id = conn.execute(
             sa.text(
@@ -321,7 +322,7 @@ class PersonalAgentsPgRepository:
             ),
             {**moved, "uid": user_id},
         )
-        for key, value in _move_in_flight(conn, moved).items():
+        for key, value in _move_in_flight(conn, owner_email, moved).items():
             counts[key] = counts.get(key, 0) + value
         counts["retired"] = int(soft_delete_on(conn, from_agent_id))
         return {key: value for key, value in counts.items() if value}
