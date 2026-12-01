@@ -159,11 +159,18 @@ class TestTimeline:
         assert data["filter"]["since_minutes"] == 60
 
     def test_timeline_action_prefix_filter(self, cli_admin):
+        from src.repositories import audit_repo
+
+        repo = audit_repo()
+        repo.log(action="query.local.run")
+        repo.log(action="%local.run")
+
         runner, app = cli_admin
-        r = runner.invoke(app, ["--action", "sync.", "--json"])
+        r = runner.invoke(app, ["--action", "%local", "--json"])
         assert r.exit_code == 0, _clean(r.output)
         data = json.loads(r.output)
-        assert data["filter"]["action_prefix"] == "sync."
+        assert data["filter"]["action_prefix"] == "%local"
+        assert [row["action"] for row in data["rows"]] == ["%local.run"]
 
     def test_timeline_result_class_and_source_filters(self, cli_admin):
         runner, app = cli_admin

@@ -113,7 +113,10 @@ and **Not sure**, **Ask someone** and **Not me**.
   in Agnes, before anything else Agnes would ask them, and in the chat app they
   use with Agnes when they linked one. You get a notice when they answer, are
   not sure, or pass. A question nobody answers closes after two weeks.
-- A card stays in its conversation until you answer it. You get at most one
+- A card starts small, with the question and an **Answer** button that opens it. It stays
+  in its conversation until you answer it, unless you close it with **×**,
+  which hides it in that conversation on this browser. A closed question stays
+  open: it can come back in another conversation about it. You get at most one
   card in a conversation and three a week. **Don't ask me about this** turns
   cards off for you.
 - With **Brain autopilot** on, cards are only about two versions of something,

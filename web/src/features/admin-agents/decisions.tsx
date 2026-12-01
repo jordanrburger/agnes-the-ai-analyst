@@ -7,7 +7,13 @@ import type { ToastKind } from '../../patterns/toast'
 import { ConfirmAction } from '../../patterns'
 import { ApprovalLines, ApprovalScope } from '../agent-sharing/ApprovalLines'
 import { confirmWord, summaryLines } from '../agent-sharing/reviewModel'
-import { firstName, groupLabel, ownerLabel, type PendingActions } from './PendingBlock'
+import {
+  groupLabel,
+  ownerShortName,
+  pendingRequesterName,
+  requesterDeleted,
+  type PendingActions,
+} from './PendingBlock'
 import type { adminAgentsApi } from './api'
 import type { AdminAgentPendingShare, AdminAgentRow, ShareDecision, SharePreview } from './types'
 
@@ -88,17 +94,19 @@ export function useShareDecisions({
     mutationFn: ({ request, decision, note }: Vars) =>
       client.decide(request.request_id, decision, note),
     onSuccess: (_result, { row, request, decision, note }) => {
-      const owner = firstName(row.owner_name)
+      const owner = ownerShortName(row)
       const who = row.owner_name ? owner : 'The owner'
+      const deleted = requesterDeleted(row, request)
       if (!quietSuccess?.()) {
         if (decision === 'approve') {
           const group = request.is_everyone ? 'Everyone' : request.group
-          toast(`${group} can now use “${row.name}”. ${who} gets a notification.`, 'success')
+          const result = `${group} can now use “${row.name}”.`
+          toast(deleted ? result : `${result} ${who} gets a notification.`, 'success')
         } else {
           toast(
-            note
-              ? `Declined. ${who} gets a notification with your reason.`
-              : `Declined. ${who} gets a notification.`,
+            deleted
+              ? 'Declined.'
+              : `Declined. ${who} gets a notification${note ? ' with your reason' : ''}.`,
             'success',
           )
         }
@@ -175,7 +183,7 @@ export function useShareDecisions({
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
           <ApprovalLines lines={copy.lines} flat />
-          <ApprovalScope owner={firstName(step.row.owner_name)} flat />
+          <ApprovalScope owner={ownerShortName(step.row)} flat />
           {copy.word !== null && (
             <div className="tw:flex tw:flex-col tw:gap-2">
               <Label htmlFor={confirmId}>
@@ -211,7 +219,9 @@ export function useShareDecisions({
         >
           <FormGroup state={placed.at('note') ? 'error' : 'default'} className="tw:gap-2">
             <Label htmlFor={reasonId}>
-              Reason (optional) — {ownerLabel(step.row)} sees it next to the group
+              Reason (optional)
+              {!requesterDeleted(step.row, step.request) &&
+                ` — ${pendingRequesterName(step.row, step.request)} sees it next to the group`}
             </Label>
             <Textarea
               id={reasonId}

@@ -117,9 +117,22 @@ class TestDeclaration:
     def test_duplicate_names_and_bad_tab_path(self):
         two = {"views": [{"name": "a", "sql": "SELECT 1"}, {"name": "a", "sql": "SELECT 2"}]}
         assert _code(json.dumps(two)) == "view_name_duplicate"
-        for path in ("//evil.example", "/%2e%2e/admin", "/a/%2E%2e%2fb", "/a/../b", "/a?x=1", "/a#top"):
+        for path in (
+            "//evil.example",
+            "/%2e%2e/admin",
+            "/a/%2E%2e%2fb",
+            "/a/../b",
+            "/a#top",
+            "/a?x=1#top",
+            "/a?x=%23",
+            "/a?x=1?y",
+            "/a?x=a b",
+            "?x=1",
+        ):
             tab = {"views": [], "tabs": [{"id": "t", "label": "T", "path": path}]}
             assert _code(json.dumps(tab)) == "tab_invalid", path
+        lens = {"views": [], "tabs": [{"id": "t", "label": "T", "path": "/app/financials?lens=income"}]}
+        assert views.parse_views_file(json.dumps(lens)).tabs[0].path == "/app/financials?lens=income"
 
 
 def _actions_file(**override) -> str:
@@ -150,6 +163,11 @@ class TestActionDeclaration:
         assert action is not None and action.method == "POST"
         assert declaration.identity_headers == (("x-user-code", "{email}"), ("x-user-role", "AGENT"))
         assert "path" not in action.public()
+
+    def test_an_app_can_declare_more_than_twenty_actions(self):
+        actions = [{"name": f"act-{i}", "description": "Do it.", "method": "POST", "path": f"/api/a{i}"} for i in range(60)]
+        declaration = parse_views_file(_actions_file(actions=actions))
+        assert len(declaration.actions) == 60
 
     @pytest.mark.parametrize(
         ("override", "code"),

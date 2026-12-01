@@ -17,7 +17,8 @@ agent) — token issuance requires all four scope modes to be `'selected'`.
 
 from __future__ import annotations
 
-import asyncio
+import functools
+
 import contextlib
 import hashlib
 import json
@@ -2932,14 +2933,29 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     refuse_undeletable(row)
     computer = await run_in_threadpool(_own_computer, row, user)
-    if computer is not None:
-        from app.api.computers import release_idle_conversations
-
-        await release_idle_conversations(computer["id"], str(row["id"]))
     await run_in_threadpool(delete_agent_profile, row, user)
+    from src.repositories import chat_session_repo
+
+    await end_runners(str(row["id"]), await run_in_threadpool(chat_session_repo))
     from src.computers import service as computers_service
 
     await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
+
+
+async def end_runners(agent_id: str, repo: Any) -> None:
+    from app.api.chat import forward_kill_to_owner
+    from app.chat.manager import AGENT_DELETED_KILL_REASON, end_agent_runners, get_current_chat_manager
+
+    unconfirmed = await end_agent_runners(
+        agent_id,
+        repo=repo,
+        forward_kill=functools.partial(forward_kill_to_owner, reason=AGENT_DELETED_KILL_REASON, confirm=True),
+        manager=get_current_chat_manager(),
+    )
+    if unconfirmed:
+        logger.warning(
+            "agent %s deleted; the gateways holding %s did not confirm stopping them in time", agent_id, unconfirmed
+        )
 
 
 @contextmanager
@@ -3081,6 +3097,9 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     """
     _unbind_agent_prompt(agent_id)
     withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
+    from src.agent_flags import close_for_agent
+
+    close_for_agent(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)
@@ -3847,7 +3866,7 @@ async def update_agent_memory(
         from app.api.agent_memory import current_memory_config
 
         try:
-            signal = await asyncio.to_thread(
+            signal = await run_in_threadpool(
                 suggest_memory_note,
                 note=target,
                 user_id=user["id"],

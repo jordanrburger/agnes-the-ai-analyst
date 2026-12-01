@@ -1393,6 +1393,7 @@ class WorkingCopies:
                 require_head=True,
                 publish_token=token,
                 snapshot_cover=snapshot,
+                check_row_cap=False,
             )
         except BaseNotHead:
             if self._reserved_ahead(artifact["id"]):

@@ -4,6 +4,7 @@ import './patterns.css'
 
 export interface ExpandableImageProps {
   src: string
+  fullSrc?: string
   alt: string
   title?: string
   className?: string
@@ -11,10 +12,12 @@ export interface ExpandableImageProps {
   width?: number
   height?: number
   loading?: 'lazy' | 'eager'
+  onError?: () => void
 }
 
 export function ExpandableImage({
   src,
+  fullSrc,
   alt,
   title,
   className,
@@ -22,6 +25,7 @@ export function ExpandableImage({
   width,
   height,
   loading,
+  onError,
 }: ExpandableImageProps) {
   const name = alt.trim() || 'image'
   return (
@@ -42,6 +46,7 @@ export function ExpandableImage({
             height={height}
             loading={loading}
             decoding={loading === 'lazy' ? 'async' : undefined}
+            onError={onError}
           />
         </button>
       </Modal.Trigger>
@@ -52,7 +57,7 @@ export function ExpandableImage({
           </span>
         </Modal.Header>
         <Modal.Body>
-          <img src={src} alt={alt} className="expandable-image__full" />
+          <img src={fullSrc ?? src} alt={alt} className="expandable-image__full" />
         </Modal.Body>
       </Modal.Content>
     </Modal>

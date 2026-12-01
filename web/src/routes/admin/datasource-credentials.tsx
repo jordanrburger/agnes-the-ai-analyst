@@ -14,6 +14,7 @@ import {
 } from '../../features/datasource-credentials/sections'
 import { LoadFailed, Note } from '../../patterns'
 import { FormPage } from '../../patterns/FormPage'
+import { brandNames } from '../../brand'
 
 const SUBTITLE =
   'Store instance-level secrets in the server vault. Environment variables always take precedence. Stored values are encrypted and never echoed back.'
@@ -47,7 +48,7 @@ function DatasourceCredentialsRoute() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   const deps = (s: SecretsStatus): SectionDeps => ({
     client,
-    brand: bootstrap.instance.brand || 'Agnes',
+    brand: brandNames(bootstrap.instance).full,
     writable: s.can_store_secrets,
     refresh,
     saved: async (message) => {

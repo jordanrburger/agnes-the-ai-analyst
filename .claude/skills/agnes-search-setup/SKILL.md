@@ -73,7 +73,8 @@ person asks what leaves the instance.
    names the cause, the `hint` names the step, and `paused after N failures` means
    searches skip that model for a while (a good check ends it). Fix it before going on.
 8. **Verify the effect.** `features.better_search` is a separate rollout switch,
-   off by default. This skill never turns it on or off: that belongs to a staged
+   off by default, except on an instance created from the instance module, which
+   starts with it on. This skill never turns it on or off: that belongs to a staged
    rollout the person runs, with approval. Before that person flips it on an
    instance, say that a section index still stored as arrays is converted once
    when the server offers the `vector` extension, and cannot be converted back

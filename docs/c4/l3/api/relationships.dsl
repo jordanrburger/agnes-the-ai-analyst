@@ -363,7 +363,7 @@ apiArtifactsReader -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsService -> apiArtifactsBlobStore "Writes and streams version blobs; presigns raw downloads" "in-process"
 apiArtifactsService -> apiContentSystems "Resolves and pins a version's content system" "in-process"
-apiArtifactsService -> apiArtifactsLiveData "Validates a version's queries.json at publish" "in-process"
+apiArtifactsService -> apiArtifactsLiveData "Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing" "in-process"
 apiArtifactsService -> apiArtifactsSharing "Watches, grants and mention fan-out" "in-process"
 apiArtifactsService -> wkArtifactsJobs "Queues summarize and the security review for each head version" "job queue"
 apiArtifactsService -> wkDeliveries "Owner change webhooks" "job queue"
@@ -391,6 +391,7 @@ apiArtifactsLiveData -> apiSourceAccess "Refuses passthrough BigQuery in shared 
 apiArtifactsLiveData -> apiGrants "Re-checks the viewer's table access on every serve" "in-process"
 apiArtifactsLiveData -> apiPolicies "Policy revision a cached viewer result is bound to" "in-process"
 apiArtifactsLiveData -> apiProductEvents "Records product events" "in-process"
+apiArtifactsLiveData -> apiNotify "Tells the owner when a committed shared refresh turns a query over its row cap" "in-process"
 
 apiArtifactsBlobStore -> wkMirror "ObjectStore interface and S3 client" "in-process"
 apiArtifactsBlobStore -> apiConfig "Backend settings and vault-held credentials" "in-process"

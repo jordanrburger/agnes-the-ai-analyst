@@ -473,3 +473,5 @@ read `references/signals.md` before writing any of it.
 - `references/signals.md` — telling people what needs them: kinds in
   `agnes-config/views.json`, reporting open signals from a scheduled job,
   the optional read-only source action, and how people choose what they see.
+- `references/app-roles.md` — roles inside the app: the server passes the signed `X-Agnes-Viewer` header, the app maps
+  the viewer to its own roles and checks them on the server.

@@ -45,7 +45,7 @@ the frozen DuckDB backend ignores the endpoint and always uses `bge-small`.
 |---|---|---|
 | Model server host on the allowlist | `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, written by the `llm_base_url_host_allowlist` input of the `customer-instance` module | `host:port`. Whoever runs the server sets it, never an admin in the UI. Checked on save and before every call |
 | Embeddings address, model, dimensions | `search.embeddings.*` | Editable in `/admin/server-config` (Integrations → Artifact search) or with `agnes admin config apply`. Both url and model: with only one, search uses words only |
-| Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only |
+| Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only. With it, artifact search re-ranks its best candidates (`top_n`), and so does Collections search once `features.collections_rerank` is on (off by default: the text of those passages goes to the re-ranker, so turn it on only after the ranking harness of ADR 0015 has run on both corpora). A failing model leaves the order as it was |
 | API key of the model server | Vault row `search/api_key` | `agnes admin search-key set --value-stdin`, never part of a config file |
 | The artifact switch | `features.better_search` | Gates artifact indexing and search only. Collections use the model as soon as it is set |
 
@@ -117,7 +117,7 @@ new model is set to get that model's chunks per second.
    hours the rest would take.
 6. For artifact search, turn on `better_search` in `/admin/server-config`, or with
    `features: {better_search: true}` in the same file. It is a rollout switch, off
-   by default and separate from the model settings: a model alone never makes
+   by default (an instance created from the instance module starts with it on) and separate from the model settings: a model alone never makes
    artifact search semantic. Turn it on as part of a staged rollout, not as a
    side effect of the model setup (see
    [`feature-flags.md`](../feature-flags.md)).

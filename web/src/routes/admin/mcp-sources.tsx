@@ -17,6 +17,7 @@ import type { MCPSource } from '../../features/mcp-sources/types'
 import { humanError } from '../../api/errorMessages'
 import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
 import { searchFlag } from '../../searchParams'
+import { brandNames } from '../../brand'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -91,7 +92,7 @@ function MCPSourcesRoute() {
     void navigate({ resetScroll: false, search: (prev) => ({ q: prev.q }), replace: true })
   }, [navigate, router])
   const duplicates = duplicateNames(sources.data)
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
 
   const toggle = useMutation({
     onMutate: (s: MCPSource) => beginWrite(toggleTarget(s.id)),

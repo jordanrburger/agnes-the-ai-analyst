@@ -119,8 +119,9 @@ class ComputersRunnerClient:
     def restore_snapshot(self, name: str, snapshot: str) -> dict:
         return self._json("POST", f"/computers/{name}/snapshots/{snapshot}/restore", RESET_TIMEOUT)
 
-    def list_sessions(self, name: str) -> list[str]:
-        return self._json("GET", f"/computers/{name}/sessions", STATUS_TIMEOUT)
+    def list_sessions(self, name: str, *, include_stopped: bool = False) -> list[str]:
+        path = f"/computers/{name}/sessions" + ("?include_stopped=true" if include_stopped else "")
+        return self._json("GET", path, STATUS_TIMEOUT)
 
     def session_up(
         self, name: str, session_id: str, cmd: list[str], env: dict[str, str] | None = None, cwd: str | None = None

@@ -67,7 +67,9 @@ move one at a time and the result is listed per artifact: `moved`,
 `failed` with the reason, or `new_owner_inactive`. The command exits with an
 error when anything failed or is still owned by the person; run it again and
 the artifacts that moved are reported as `already_owned`. Any admin can do
-this; an agent credential cannot.
+this; an agent credential cannot. Run from a chat, a batch can wait for you on
+a card: the command then stops, says so, and continues where it left off when
+you run it again after choosing **Run it**.
 
 ## What stays and what needs setting up again
 

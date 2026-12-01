@@ -8,7 +8,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from app.api.mcp.foundation_tools import _AdminChangeWaitTransport
+from app.api.mcp.foundation_tools import _AdminChangeHeldTransport
 from app.chat.admin_changes import HEADER
 from cli import admin_change_wait
 from cli.client import AgnesTransportError, api_post
@@ -33,19 +33,19 @@ def _fast_clock():
     return lambda: float(next(ticks))
 
 
-def test_the_cli_waits_and_returns_the_real_response(monkeypatch):
-    replies = iter([_json(202, HELD), _json(201, {"id": "d1"})])
-    _route_cli_to(monkeypatch, lambda request: next(replies))
-    assert api_post("/api/admin/memory-domains", json={}).status_code == 201
+def test_the_cli_returns_a_held_change_at_once_and_says_how_to_wait(monkeypatch):
+    calls: list[str] = []
 
+    def handler(request):
+        calls.append(request.method)
+        return _json(202, HELD)
 
-def test_the_cli_refuses_to_report_a_still_pending_change_as_done(monkeypatch):
-    _route_cli_to(monkeypatch, lambda request: _json(202, HELD))
-    monkeypatch.setattr(admin_change_wait, "_clock", _fast_clock())
+    _route_cli_to(monkeypatch, handler)
     with pytest.raises(AgnesTransportError) as raised:
         api_post("/api/admin/memory-domains", json={})
     assert "agnes chat admin-change wait r1" in raised.value.user_message
     assert raised.value.exit_code == 2
+    assert calls == ["POST"]
 
 
 def test_the_wait_command_prints_the_origin_when_it_times_out(monkeypatch):
@@ -75,36 +75,18 @@ async def _post(transport) -> httpx.Response:
         )
 
 
-def _held_then(final_status: int, pending_polls: int = 1):
-    polls = {"n": 0}
+def test_the_tool_transport_answers_a_held_change_at_once_and_never_as_a_success():
+    calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            return _json(202, HELD, {HEADER: "r1"})
-        assert request.headers["Authorization"] == "Bearer t"
-        polls["n"] += 1
-        if polls["n"] <= pending_polls:
-            return _json(202, HELD, {HEADER: "r1"})
-        return _json(final_status, {"id": "d1"}, {HEADER: "r1"})
+        calls.append(request.method)
+        return _json(202, HELD, {HEADER: "r1"})
 
-    return handler
-
-
-def test_the_tool_transport_waits_for_the_outcome():
-    transport = _AdminChangeWaitTransport(httpx.MockTransport(_held_then(201)))
-    response = asyncio.run(_post(transport))
-    assert response.status_code == 201
-    assert json.loads(response.content) == {"id": "d1"}
-
-
-def test_the_tool_transport_never_returns_a_success_when_time_runs_out(monkeypatch):
-    ticks = itertools.count(0, 100)
-    monkeypatch.setattr("app.api.mcp.foundation_tools._clock", lambda: float(next(ticks)))
-    transport = _AdminChangeWaitTransport(httpx.MockTransport(_held_then(201, pending_polls=99)))
-    response = asyncio.run(_post(transport))
+    response = asyncio.run(_post(_AdminChangeHeldTransport(httpx.MockTransport(handler))))
+    assert calls == ["POST"]
     assert response.status_code == 409
     detail = json.loads(response.content)["detail"]
-    assert detail["code"] == "admin_change_still_pending" and "admin_change_wait" in detail["message"]
+    assert detail["code"] == "admin_change_waiting_on_card" and "admin_change_wait" in detail["message"]
     assert "r1" in detail["message"]
 
 
@@ -148,4 +130,75 @@ def test_the_self_call_client_waits_through_an_environment_proxy(monkeypatch):
     client = foundation_tools._self_call_client()
     transports = [client._transport, *(t for t in client._mounts.values() if t is not None)]
     assert len(transports) > 1
-    assert all(isinstance(t, foundation_tools._AdminChangeWaitTransport) for t in transports)
+    assert all(isinstance(t, foundation_tools._AdminChangeHeldTransport) for t in transports)
+
+
+def test_app_cleanup_resumes_from_its_approved_preview_and_asks_again_for_the_delete(monkeypatch):
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp.foundation_tools import register_foundation_tools
+
+    sent: list[tuple[str, str, dict]] = []
+    approved = {
+        "dry_run": True,
+        "trash": True,
+        "idle_days": 30,
+        "candidates": [{"slug": "old-app"}],
+        "deleted": [],
+        "failed": [],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        sent.append((request.method, request.url.path, body))
+        if request.url.path.startswith("/api/chat/admin-changes/"):
+            return _json(200, approved, {HEADER: "p1"})
+        return _json(202, {**HELD, "request_id": "d1" if not body.get("dry_run") else "p1"}, {HEADER: "p1"})
+
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **kwargs: httpx.MockTransport(handler))
+    monkeypatch.setattr(
+        "app.api.mcp.foundation_tools._self_call_client",
+        lambda: httpx.AsyncClient(transport=_AdminChangeHeldTransport(httpx.MockTransport(handler))),
+    )
+    mcp = MCPServer("test")
+    register_foundation_tools(mcp, base_url="http://agnes", headers_fn=dict)
+
+    def call(args: dict) -> dict:
+        result = asyncio.run(mcp.call_tool("admin_data_apps_gc", args))
+        return json.loads(result.content[0].text)
+
+    first = call({"delete": True})
+    assert first["state"] == "waiting_on_card" and first["request_id"] == "p1"
+    assert [m for m, _, _ in sent] == ["POST"]
+    sent.clear()
+    second = call({"delete": True, "preview_request_id": "p1"})
+    assert second["state"] == "waiting_on_card" and second["step"] == "delete"
+    assert [(m, p) for m, p, _ in sent] == [("GET", "/api/chat/admin-changes/p1"), ("POST", "/api/admin/data-apps/gc")]
+    assert sent[1][2]["slugs"] == ["old-app"] and sent[1][2]["dry_run"] is False
+    assert sent[1][2]["trash"] is True and sent[1][2]["trash_days"] == 30 and "idle_days" not in sent[1][2]
+
+
+def test_cli_cleanup_and_handover_stop_on_a_card_and_say_how_to_continue(monkeypatch):
+    approved = {"dry_run": True, "trash": True, "idle_days": 30, "candidates": [{"slug": "old-app", "tables": 0}]}
+    deleted: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/chat/admin-changes/p1":
+            return _json(200, approved)
+        body = json.loads(request.content)
+        if request.url.path.endswith("/gc") and not body.get("dry_run"):
+            deleted.append(body)
+            return _json(200, {"deleted": ["old-app"], "failed": []})
+        return _json(202, {**HELD, "request_id": "p1"})
+
+    _route_cli_to(monkeypatch, handler)
+    held = CliRunner().invoke(app, ["admin", "apps", "gc", "--delete"])
+    assert held.exit_code == 2 and "--from-preview p1" in held.output
+    resumed = CliRunner().invoke(app, ["admin", "apps", "gc", "--delete", "--from-preview", "p1", "--yes"])
+    assert resumed.exit_code == 0, resumed.output
+    assert deleted and deleted[0]["slugs"] == ["old-app"] and deleted[0]["trash_days"] == 30
+
+    from cli.commands.admin_artifacts import reassign_artifacts, reassign_succeeded
+
+    summary = reassign_artifacts("from-user", "to-user", None)
+    assert summary["waiting_on_card"] == "p1" and not reassign_succeeded(summary, False)

@@ -214,13 +214,12 @@ def _fill_slots(text: str, slots: dict[str, str]) -> str:
 
 
 def _agent_creation_rails() -> str:
-    from app.api.agent_settings_outcomes import enabled as card_outcomes_enabled
     from src.agent_chat_setup.switch import available, opens_ready
 
     if not available():
         return ""
     rails = _fill_slots(_AGENT_CREATION_RAILS, OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS)
-    return rails + SETTINGS_CARD_RAILS if card_outcomes_enabled() else rails
+    return rails + SETTINGS_CARD_RAILS
 
 
 def _views_rails() -> str:
@@ -836,11 +835,13 @@ def with_workspace_rails(
     rendered: str, *, user_email: str | None = None, agent_id: str | None = None, session: Any = None
 ) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
+    from src.agent_admin_tools import session_admin_tools_safe
 
+    admin_tools = session_admin_tools_safe(session) if session is not None else "none"
     return (
         without_views_rails(
             ensure_provenance_rails(rendered)
-            + _tool_lookup_rails()
+            + _tool_lookup_rails(admin_visible=admin_tools in ("on", "read_only"))
             + agent_message_rails(user_email, agent_id, session)
         )
         + views_rails()
@@ -1168,11 +1169,11 @@ def _agent_roster(user_email: str | None, agent_id: str | None, session: Any = N
     return AGENT_ROSTER_HEADER + "\n".join(lines) + "\n"
 
 
-def _tool_lookup_rails() -> str:
+def _tool_lookup_rails(*, admin_visible: bool = False) -> str:
     try:
         from app.chat.tool_search import tool_lookup_rails
 
-        return tool_lookup_rails()
+        return tool_lookup_rails(admin_visible=admin_visible)
     except Exception:
         logger.warning("tool lookup rails unavailable", exc_info=True)
         return ""

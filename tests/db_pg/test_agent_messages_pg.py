@@ -86,6 +86,10 @@ def test_a_conversation_stops_taking_messages_from_agents_over_the_hourly_limit(
             sender_session_id="chat_other",
         )
     assert chat_message_repo().list_messages(session.id)[0].sender_agent_id == "a-cal"
+    from src.repositories import agent_conversation_repo
+
+    page, _ = agent_conversation_repo().list_messages_before(session.id)
+    assert [m.sender_agent_id for m in page] == ["a-cal", "a-cal"]
     with pytest.raises(MessageRefused) as refused:
         service.check_rate(session.id)
     assert refused.value.code == "agent_message_limit"

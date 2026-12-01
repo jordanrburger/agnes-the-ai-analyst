@@ -1,3 +1,55 @@
+diff --git a/dist/AIKit-DiF0LtVr.js b/dist/AIKit-DiF0LtVr.js
+index 183ac9572736d6e72305dbe998ddfa966f6a39da..d7ac7ca51c38b4a19f1f84b6bdf24e44c6a1b596 100644
+--- a/dist/AIKit-DiF0LtVr.js
++++ b/dist/AIKit-DiF0LtVr.js
+@@ -2847,7 +2847,7 @@ const clipBand = (node) => {
+ 		bottom
+ 	};
+ };
+-const PromptInputCommands = ({ items, open, onSelect, filterValue, tabPicks = false, emptyText = "No commands found", panel, groupAction, groupHeading, children }) => {
++const PromptInputCommands = ({ items, open, onSelect, onDismiss, filterValue, tabPicks = false, emptyText = "No commands found", panel, groupAction, groupHeading, children }) => {
+ 	const filtered = matchesFilter(items, filterValue);
+ 	const [highlighted, setHighlighted] = useState();
+ 	const [wasOpen, setWasOpen] = useState(open);
+@@ -2892,6 +2892,30 @@ const PromptInputCommands = ({ items, open, onSelect, filterValue, tabPicks = fa
+ 			window.removeEventListener("scroll", measure, true);
+ 		};
+ 	}, [open, measure]);
++	const dismissRef = useRef(onDismiss);
++	dismissRef.current = onDismiss;
++	useEffect(() => {
++		if (!open || panel) return;
++		const handlePointerDown = (event) => {
++			const node = rootRef.current;
++			if (!node || !(event.target instanceof Node) || node.contains(event.target)) return;
++			dismissRef.current?.();
++		};
++		const handleWindowBlur = () => {
++			setTimeout(() => {
++				const node = rootRef.current;
++				const active = document.activeElement;
++				if (!node || !(active instanceof HTMLIFrameElement) || node.contains(active)) return;
++				dismissRef.current?.();
++			}, 0);
++		};
++		document.addEventListener("pointerdown", handlePointerDown, true);
++		window.addEventListener("blur", handleWindowBlur);
++		return () => {
++			document.removeEventListener("pointerdown", handlePointerDown, true);
++			window.removeEventListener("blur", handleWindowBlur);
++		};
++	}, [open, panel]);
+ 	const highlightedValue = filtered.some((item) => item.value === highlighted) ? highlighted : filtered[0]?.value;
+ 	const groups = filtered.reduce((acc, item) => {
+ 		const group = acc[item.group] ?? [];
+@@ -3423,6 +3447,7 @@ const PromptInput = ({ onSend, onAbort, onContinue, prefix, variant, suffix, att
+ 		items: menuItems,
+ 		open: menuOpen,
+ 		onSelect: handleMenuSelect,
++		onDismiss: () => setDismissedValue(value),
+ 		filterValue: menuFilter,
+ 		tabPicks: commandsOpen,
+ 		emptyText: mentionsOpen ? mentionsEmptyText : commandsLoading ? "Loading commands…" : commandsEmptyText,
 diff --git a/dist/ZoomableSvg-CIOqAYpd.js b/dist/ZoomableSvg-CIOqAYpd.js
 index 7656d6baa46c788c3f0ddf2b9a7c24bdcefeee13..a091943d70ad3ea6a469de4d9ace81bd92b7ba99 100644
 --- a/dist/ZoomableSvg-CIOqAYpd.js

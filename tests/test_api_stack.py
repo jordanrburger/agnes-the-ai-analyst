@@ -180,15 +180,13 @@ class TestStackBrowse:
 
     def test_browse_denies_session_principal(self, seeded_app):
         """A co-session token (AgentPrincipal) cannot manage the stack."""
-        import asyncio
-
         from app.api.stack import browse_stack
         from app.auth.session_principal import AgentPrincipal
         from fastapi import HTTPException
 
         principal = AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={})
         with pytest.raises(HTTPException) as exc:
-            asyncio.run(browse_stack(type="data_package", user=principal))
+            browse_stack(type="data_package", user=principal)
         assert exc.value.status_code == 403
 
     def test_browse_flips_materialized_after_subscribe(self, seeded_app):

@@ -10,6 +10,10 @@ import {
   frameOrigin,
   frameTarget,
   isReadyFromFrame,
+  frameNavigates,
+  navigateMessage,
+  locationFromFrame,
+  locationLabel,
   pinnableTabs,
   tabsOf,
 } from './model'
@@ -106,12 +110,28 @@ describe('frame theme', () => {
     expect(currentScheme(root, true)).toBe('light')
     root.dataset.theme = 'dark'
     expect(currentScheme(root, false)).toBe('dark')
+    root.dataset.theme = 'paper'
+    expect(currentScheme(root, true)).toBe('light')
+    root.dataset.theme = 'blue'
+    expect(currentScheme(root, true)).toBe('light')
   })
 
   it('recognises the ready message', () => {
     expect(isReadyFromFrame({ type: 'agnes:ready' })).toBe(true)
     expect(isReadyFromFrame({ type: 'agnes:ask' })).toBe(false)
     expect(isReadyFromFrame(null)).toBe(false)
+  })
+
+  it('switches pages in place only for an app that says it can', () => {
+    expect(frameNavigates({ type: 'agnes:ready', navigate: true })).toBe(true)
+    expect(frameNavigates({ type: 'agnes:ready' })).toBe(false)
+    expect(frameNavigates({ type: 'agnes:ready', navigate: 'yes' })).toBe(false)
+    expect(frameNavigates({ type: 'agnes:location', navigate: true })).toBe(false)
+    expect(navigateMessage('cash-flow', '/app/cash-flow')).toEqual({
+      type: 'agnes:navigate',
+      tab: 'cash-flow',
+      path: '/app/cash-flow',
+    })
   })
 })
 
@@ -165,5 +185,36 @@ describe('ui commands', () => {
     expect(commandResultFromFrame(answer, 'c2')).toBeNull()
     expect(commandResultFromFrame({ ...answer, ok: 'yes' }, 'c1')).toBeNull()
     expect(commandResultFromFrame({ ...answer, type: 'agnes:ask' }, 'c1')).toBeNull()
+  })
+})
+
+describe('locationFromFrame', () => {
+  it('reads the page the app moved to and ignores other messages', () => {
+    expect(
+      locationFromFrame({
+        type: 'agnes:location',
+        tab: 'balance-sheet',
+        title: ' Balance  sheet ',
+        period: 'Oct 2026',
+        company: 7,
+      }),
+    ).toEqual({ tab: 'balance-sheet', title: 'Balance sheet', period: 'Oct 2026', company: null })
+    expect(locationFromFrame({ type: 'agnes:ready' })).toBeNull()
+    expect(locationFromFrame('agnes:location')).toBeNull()
+    expect(locationFromFrame({ type: 'agnes:location', tab: 'x'.repeat(129) })?.tab).toBeNull()
+  })
+})
+
+describe('locationLabel', () => {
+  it('names the page with its period and company when the app says them', () => {
+    expect(locationLabel('Cash flow', null)).toBe('Cash flow')
+    expect(
+      locationLabel('Cash flow', {
+        tab: 'cash-flow',
+        title: 'Cash management',
+        period: 'Oct 2026',
+        company: 'Group',
+      }),
+    ).toBe('Cash management · Oct 2026 · Group')
   })
 })

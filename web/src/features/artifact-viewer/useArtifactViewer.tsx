@@ -196,6 +196,7 @@ import {
   type Publisher,
 } from '../agnes-panel/workingCopy'
 import { backTarget, stepBackOut, visitAt } from './backTarget'
+import { brandNames } from '../../brand'
 
 const EmbeddedEditor = lazy(() =>
   import('../artifact-editor/EmbeddedEditor').then((m) => ({ default: m.EmbeddedEditor })),
@@ -691,7 +692,7 @@ export function useArtifactViewer(
       queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
     ])
 
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const router = useRouter()
   const historyIndex = router.history.location.state.__TSR_index
   const [entry, setEntry] = useState({ id, index: historyIndex })
@@ -2961,6 +2962,12 @@ export function useArtifactViewer(
                 title: data.title || 'Untitled artifact',
                 editPeople: true,
                 linkUrl: data.share_url ?? data.url ?? null,
+                linkPassword: Boolean(data.has_password),
+                publicLinks: bootstrap.artifacts?.public_links !== false,
+                linkOwner: {
+                  name: data.viewer?.owner_name ?? '',
+                  you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
+                },
                 linkTitle: data.title || 'Untitled artifact',
               }}
               extraDirty={shareExtraDirty}

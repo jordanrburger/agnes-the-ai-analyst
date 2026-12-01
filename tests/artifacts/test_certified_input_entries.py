@@ -13,6 +13,7 @@ from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
     OK,
+    UNAVAILABLE,
     UPSTREAM_ERROR,
     PassthroughOutcome,
 )
@@ -284,14 +285,275 @@ def test_the_numbers_page_names_missing_columns_as_text():
     assert "<b>amount" not in page
 
 
-def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
-    _refresh(live, pub)
+def _left_s(cache, key: str) -> float:
+    return cache._kv[key][1] - cache._now()
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        (BAD, True),
+        (PassthroughOutcome(UPSTREAM_ERROR, "tool_error", "denied", source_id="src-gh"), False),
+        (PassthroughOutcome(UNAVAILABLE, "upstream_auth_rejected", "rejected", source_id="src-gh"), False),
+        (PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh"), False),
+        (PassthroughOutcome(NEEDS_CONNECTION, "credential_missing", "connect", source_id="src-gh"), False),
+    ],
+)
+def test_only_a_transient_failure_keeps_the_earlier_rows_and_never_extends_their_life(
+    live, pub, upstream, cache, answer, kept
+):
+    first = _refresh(live, pub)
+    key = certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")
     _age(live, pub, cache, "big")
-    upstream.answer = BAD
+    stored = json.loads(cache.kv_get(key))
+    upstream.answer = answer
     live._interval = lambda _artifact: 60
     failed = _refresh(live, pub)
-    assert failed["rows"] == [] and failed["error"] and failed["refreshed_at"] is None
+    snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    if not kept:
+        assert failed["rows"] == [] and failed["refreshed_at"] is None
+        assert snapshot["rows"] == []
+        return
+    assert failed["rows"] == [[1]] and failed["error"] and failed["stale"] is True
+    assert snapshot["rows"] == [[1]] and snapshot["refreshed_at"] == first["refreshed_at"]
+    assert snapshot["complete"] is True and snapshot["stale"] is True and snapshot["attempt"]["state"] == "failed"
+    assert snapshot["as_of"] == snapshot["verification"]["data_as_of"]
+    assert live.verification_detail(pub, "big", VIEWER, None)["certification_id"]
+    carried = json.loads(cache.kv_get(key))
+    deadline = datetime.fromisoformat(stored["expires_at"])
+    assert carried["expires_at"] == stored["expires_at"]
+    assert _left_s(cache, key) <= (deadline - datetime.now(UTC)).total_seconds() + 1
+
+    carried["last_attempt_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    carried["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    cache.kv_set(key, json.dumps(carried), ttl_s=3600)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+    assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def test_a_run_over_its_row_cap_keeps_the_code_and_no_rows(live, pub, upstream, runner, cache, limits):
+    assert _refresh(live, pub)["rows"] == [[1]]
+    _age(live, pub, cache, "big")
+    live._interval = lambda _artifact: 60
+    limits["max_rows_per_query"] = 1
+    runner.default.truncated = True
+
+    failed = _refresh(live, pub)
+
+    assert failed["rows"] == [] and failed["refreshed_at"] is None
+    assert failed["error_code"] == "row_cap_exceeded" and "more than 1 rows" in failed["error"]
+    snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
+    assert snapshot["verification"]["reason"] == "row_cap_exceeded"
+    stored = json.loads(cache.kv_get(certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")))
+    assert stored["truncated"] is True and stored["evidence"]["failed"] is True
+
+
+def _rotate(repos, pub) -> dict:
+    with repos["pub"].engine.begin() as conn:
+        repos["pub"].bump_share_generation(conn, pub["id"])
+    return repos["pub"].get(pub["id"])
+
+
+def test_a_rotated_link_frees_the_cache_limit_its_old_numbers_held(live, pub, repos, runner, cache):
+    live.limits.update(max_result_bytes=6000, max_viewer_cache_bytes_per_reader=9000)
+    runner.default.rows = [["x" * 3500]]
+    assert _refresh(live, pub)["rows"] == [["x" * 3500]]
+    old = certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")
+    rotated = _rotate(repos, pub)
+    runner.default.rows = [["y" * 3500]]
+    assert live.refresh_viewer(rotated, viewer=VIEWER)["results"]["big"]["rows"] == [["y" * 3500]]
+    inline = json.loads(cache.kv_get(live._viewer_ledger_key(pub, VIEWER)))["inline"]
+    assert old not in inline and cache.kv_get(old) is None
+
+
+@pytest.mark.parametrize("rotated_during_commit", [False, True])
+def test_a_run_of_the_old_link_finishing_late_never_deletes_the_new_links_numbers(
+    live, pub, repos, runner, cache, monkeypatch, rotated_during_commit
+):
+    _refresh(live, pub)
+    if rotated_during_commit:
+        _age(live, pub, cache, "big")
+        live._interval = lambda _artifact: 60
+        reserve = live.reserve_inline_result
+        newer_run: dict = {}
+
+        def rotate_first(*args, **kwargs):
+            if not newer_run:
+                newer_run["artifact"] = _rotate(repos, pub)
+                runner.default.rows = [["new"]]
+                live.refresh_viewer(newer_run["artifact"], viewer=VIEWER)
+                runner.default.rows = [["late"]]
+            return reserve(*args, **kwargs)
+
+        monkeypatch.setattr(live, "reserve_inline_result", rotate_first)
+        runner.default.rows = [["late"]]
+        assert _refresh(live, pub)["rows"] == [["late"]]
+        rotated = newer_run["artifact"]
+    else:
+        rotated = _rotate(repos, pub)
+        runner.default.rows = [["new"]]
+        assert live.refresh_viewer(rotated, viewer=VIEWER)["results"]["big"]["rows"] == [["new"]]
+        runner.default.rows = [["late"]]
+        assert _refresh(live, pub)["rows"] == [["late"]]
+    newer = certified_input_live._key(rotated, live.manifest(rotated), VIEWER, "big")
+    stored = json.loads(cache.kv_get(newer))
+    assert cache.kv_get(certified_input_live._rows_key(newer, stored["run_id"])) is not None
+    assert newer in json.loads(cache.kv_get(live._viewer_ledger_key(pub, VIEWER)))["inline"]
+    assert live.snapshot(rotated, "big", viewer=VIEWER)["rows"] == [["new"]]
+
+
+def test_a_due_entry_commits_with_a_pool_of_one_connection(live, pub, repos, cache, monkeypatch):
+    import sqlalchemy as sa
+
+    _refresh(live, pub)
+    _age(live, pub, cache, "big")
+    live._interval = lambda _artifact: 60
+    one = sa.create_engine(
+        repos["data"].engine.url.render_as_string(hide_password=False), pool_size=1, max_overflow=0, pool_timeout=5
+    )
+    monkeypatch.setattr(repos["data"], "_engine", one)
+    monkeypatch.setattr(repos["pub"], "_engine", one)
+    try:
+        assert _refresh(live, pub)["rows"] == [[1]]
+    finally:
+        one.dispose()
+
+
+def test_a_failure_after_a_new_sign_in_keeps_no_old_rows_and_waits_its_retry_floor(live, pub, upstream, registry):
+    _refresh(live, pub)
+    registry.tokens.delete("src-gh", "u2")
+    registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    upstream.answer = BAD
+    assert _refresh(live, pub)["rows"] == []
+    calls = len(upstream.calls)
+    assert _refresh(live, pub)["rows"] == [] and len(upstream.calls) == calls
+    assert live.next_allowed_at(pub, VIEWER) is not None
+
+
+def test_no_retention_drops_failed_and_earlier_day_numbers_as_before(
+    svc, repos, live, joined, upstream, cache, monkeypatch
+):
+    live.limits["viewer_result_retention_s"] = 0
+    joined["check"](joined["recertify"](DATED_SQL, DATED_PARAMETERS, inputs=[_input()]))
+    _day(monkeypatch, "2026-11-24")
+    pub = _artifact(svc, repos, mode="viewer", queries=[{**ENTRY, "params": {"n": 3, "upto": "today"}}])
+    assert _refresh(live, pub)["rows"] == [[1]]
+    _day(monkeypatch, "2026-11-25")
+    shown = live.snapshot(pub, "big", viewer=VIEWER)
+    assert shown is None or shown["rows"] == []
+    assert _refresh(live, pub)["rows"] == [[1]]
+    _age(live, pub, cache, "big")
+    live._interval = lambda _artifact: 60
+    upstream.answer = BAD
+    assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def _outlive(live, pub, cache, retention_s: int) -> str:
+    assert _refresh(live, pub)["rows"] == [[1]]
+    key = certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")
+    entry = json.loads(cache.kv_get(key))
+    entry["refreshed_at"] = (datetime.now(UTC) - timedelta(seconds=7300)).isoformat()
+    entry["last_attempt_at"] = entry["refreshed_at"]
+    cache.kv_set(key, json.dumps(entry), ttl_s=259200)
+    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [[1]]
+    live.limits["viewer_result_retention_s"] = retention_s
+    return key
+
+
+@pytest.mark.parametrize("retention_s", [0, 1])
+def test_lowering_retention_turns_an_outlived_certified_result_into_a_miss(live, pub, upstream, cache, retention_s):
+    _outlive(live, pub, cache, retention_s)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+    query = next(q for q in live.manifest_for(pub, viewer=VIEWER)["queries"] if q["name"] == "big")
+    assert query["refreshed_at"] is None
+    calls = len(upstream.calls)
+    assert _refresh(live, pub)["rows"] == [[1]] and len(upstream.calls) == calls + 1
+
+
+@pytest.mark.parametrize("retention_s", [0, 1])
+def test_a_failed_refresh_never_brings_back_an_outlived_certified_result(live, pub, upstream, cache, retention_s):
+    key = _outlive(live, pub, cache, retention_s)
+    upstream.answer = BAD
+    failed = _refresh(live, pub)
+    assert failed["rows"] == [] and failed["error"]
+    stored = json.loads(cache.kv_get(key))
+    assert stored["error"] and not stored.get("rows") and stored["last_attempt_at"]
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+    calls = len(upstream.calls)
+    again = _refresh(live, pub)
+    assert again["rows"] == [] and len(upstream.calls) == calls
+
+
+def test_a_certified_entry_without_its_own_result_is_not_dated_by_the_catalog(svc, repos, live, joined):
+    raw = {"name": "raw", "sql": "SELECT 1 AS n FROM subs"}
+    pub = _artifact(svc, repos, mode="viewer", queries=[raw, dict(ENTRY)])
+    live.refresh_viewer(pub, viewer=VIEWER, include_fetches=False)
+    entries = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}
+    assert entries["raw"]["refreshed_at"] and entries["big"]["refreshed_at"] is None
+
+
+def test_a_refused_replacement_keeps_the_earlier_rows_and_their_share_of_the_cache_limit(
+    svc, repos, live, joined, upstream, runner, cache
+):
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    live.refresh_viewer(pub, viewer=VIEWER)
+    ledger = live._viewer_ledger_key(pub, VIEWER)
+    before = json.loads(cache.kv_get(ledger))["inline"]
+    for name in ("big", "other"):
+        _age(live, pub, cache, name)
+    live._interval = lambda _artifact: 60
+    live.limits.update(max_result_bytes=6000, max_viewer_cache_bytes_per_reader=6000)
+    runner.default.rows = [["x" * 3500]]
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    refused = next(name for name, entry in results.items() if entry.get("error"))
+    assert results[refused]["rows"] == [[1]] and "over the 6000 byte limit" in results[refused]["error"]
+    key = certified_input_live._key(pub, live.manifest(pub), VIEWER, refused)
+    assert json.loads(cache.kv_get(ledger))["inline"][key] == before[key]
+
+
+DATED_SQL = "SELECT s.amount, i.id FROM subs s JOIN issues i ON i.id > $n AND s.day <= $upto"
+DATED_PARAMETERS = [{"name": "n", "type": "int", "min": 0}, {"name": "upto", "type": "date"}]
+
+
+def _day(monkeypatch, day: str) -> None:
+    from datetime import date
+
+    monkeypatch.setattr("src.artifacts.reader_params.today", lambda: date.fromisoformat(day))
+    monkeypatch.setattr("src.artifacts.fetch_live.today", lambda: date.fromisoformat(day))
+
+
+@pytest.mark.parametrize("change", [None, "credential_replaced", "definition_changed", "recertified"])
+def test_yesterdays_numbers_open_for_their_own_day_and_anything_else_withholds_them(
+    svc, repos, live, joined, upstream, registry, runner, monkeypatch, change
+):
+    joined["check"](joined["recertify"](DATED_SQL, DATED_PARAMETERS, inputs=[_input()]))
+    _day(monkeypatch, "2026-11-24")
+    pub = _artifact(svc, repos, mode="viewer", queries=[{**ENTRY, "params": {"n": 3, "upto": "today"}}])
+    assert _refresh(live, pub)["rows"] == [[1]]
+    assert live.next_allowed_at(pub, VIEWER) is not None
+
+    _day(monkeypatch, "2026-11-25")
+    if change == "credential_replaced":
+        registry.tokens.delete("src-gh", "u2")
+        registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    elif change == "definition_changed":
+        joined["change"](DATED_SQL + " AND s.amount > 0", DATED_PARAMETERS, inputs=[_input()])
+    elif change == "recertified":
+        joined["recertify"](DATED_SQL + " AND s.amount > 0", DATED_PARAMETERS, inputs=[_input()])
+    shown = live.snapshot(pub, "big", viewer=VIEWER)
+    if change is not None:
+        assert shown is None or shown["rows"] == []
+        return
+    assert shown["rows"] == [[1]] and shown["run_date"] == "2026-11-24"
+    assert (shown["verification"]["status"], shown["verification"]["reason"]) == ("lapsed", "dates_moved")
+    assert shown["as_of"] == shown["verification"]["data_as_of"]
+    assert live.next_allowed_at(pub, VIEWER) is None
+    fresh = _refresh(live, pub)
+    assert fresh["rows"] == [[1]] and fresh["run_date"] == "2026-11-25"
+    assert "DATE '2026-11-25'" in runner.calls[-1]["sql"]
 
 
 def test_a_refresh_repeats_a_throttled_input_after_a_wait_that_ends_before_the_deadline(
@@ -934,7 +1196,7 @@ def test_the_longest_learned_entry_starts_first_and_replays_follow_their_leader(
         "a_replay": Plan(walk, True, f"{tag}-replay", 0.2),
     }
     names = list(plans)
-    order = _order(list(plans.values()))
+    order = _order(list(plans.values()), len(plans))
     assert [names[index] for index in order] == [
         "a_long",
         "cold_paged",
@@ -943,3 +1205,14 @@ def test_the_longest_learned_entry_starts_first_and_replays_follow_their_leader(
         "a_short",
         "a_replay",
     ]
+    mixed = _order(list(plans.values()), 3)
+    assert [names[index] for index in mixed] == [
+        "a_long",
+        "cold_paged",
+        "cold_one",
+        "a_plus_own",
+        "a_short",
+        "a_replay",
+    ]
+    pairs = _order(list(plans.values()), 2)
+    assert [names[index] for index in pairs][:4] == ["a_long", "cold_one", "cold_paged", "a_plus_own"]

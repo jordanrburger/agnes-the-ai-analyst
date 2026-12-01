@@ -434,12 +434,17 @@ def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> tuple[frozenset[
 
 
 def fetch(
-    query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
+    query: dict[str, Any],
+    specs: list[ParamSpec],
+    values: dict[str, Any],
+    owner: Any,
+    run_kind: str,
+    proceed: Callable[[], bool] | None = None,
 ) -> FetchedInputs:
     from app.instance_config import artifacts_limits
     from app.services.passthrough_call import RunAttribution, reader_context
     from src.artifacts import run_dispatch
-    from src.artifacts.mcp_fetch import run_fetches
+    from src.artifacts.mcp_fetch import run_fetches, while_proceeding
     from src.request_memo import without_request_memo
     from src.run_async import run_async
 
@@ -455,7 +460,7 @@ def fetch(
                 run_date=datetime.now(UTC).date(),
                 deadline=time.monotonic() + max(1, int(limits["query_timeout_s"])),
                 attribution=attribution,
-                admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
+                admit=while_proceeding(_run_admission({spec.name: spec for spec in declared}, specs, owner), proceed),
                 limits=limits,
                 context_factory=reader_context,
                 honour_retry_after=True,

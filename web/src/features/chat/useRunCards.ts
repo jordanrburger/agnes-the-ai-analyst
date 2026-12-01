@@ -66,6 +66,7 @@ const useMinuteClock = (): number => {
 export const useRunCards = ({
   client,
   agentRef,
+  scheduleAgent = null,
   sessionId,
   live,
   admin,
@@ -82,6 +83,7 @@ export const useRunCards = ({
 }: {
   client: ReturnType<typeof chatApi>
   agentRef: string | null
+  scheduleAgent?: string | null
   sessionId: string | null
   live: boolean
   admin: boolean
@@ -208,12 +210,16 @@ export const useRunCards = ({
   const runAgain = useCallback(
     async (item: RunCardItem) => {
       const scheduleId = item.schedule_id
-      if (!agentRef || !scheduleId) return
+      if (!scheduleId) return
+      if (!scheduleAgent) {
+        toast.error('Could not start the run. Try again in a moment.')
+        return
+      }
       setWorking((current) =>
         new Map(current).set(scheduleId, { since: Date.now(), after: momentMs(item) }),
       )
       try {
-        await client.runNow(agentRef, scheduleId)
+        await client.runNow(scheduleAgent, scheduleId)
       } catch (error: unknown) {
         if (errorStatus(error) !== 409) {
           setWorking((current) => {
@@ -227,7 +233,7 @@ export const useRunCards = ({
       }
       void refetch()
     },
-    [agentRef, client, refetch],
+    [scheduleAgent, client, refetch],
   )
 
   const stop = useCallback(

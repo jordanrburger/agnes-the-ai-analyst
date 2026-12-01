@@ -898,7 +898,7 @@ def _candidate_ids(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str,
     found: list[tuple[str, str]] = []
     owners = live_owners()
     for metric_id, owner in owners.items():
-        if any(term in metric_id.casefold() for term in item.terms) or metric_id.casefold() in item.terms:
+        if any(term in metric_id.casefold() for term in item.mentions) or metric_id.casefold() in item.mentions:
             found.append((owner, f"Owns the metric {metric_id}"))
     if item.domain_id:
         found += [(c, "Curates this area's knowledge") for c in curators_of(item.domain_id)]
@@ -909,7 +909,7 @@ def _candidate_ids(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str,
 
 
 def _responsible(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str, str]]:
-    topic = item.terms[0] if item.terms else item.subject
+    topic = item.mentions[0] if item.mentions else item.subject
     try:
         from src.people.route import route
 

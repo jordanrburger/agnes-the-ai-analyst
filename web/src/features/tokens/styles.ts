@@ -31,6 +31,8 @@ export const AVATAR: CSSProperties = {
   textTransform: 'uppercase',
 }
 
+export const AVATAR_DELETED: CSSProperties = { ...AVATAR, background: 'var(--ds-surface-sunken)' }
+
 export const OWNER_EMAIL: CSSProperties = { minWidth: 0, overflowWrap: 'break-word' }
 
 export const TOKEN_TEXT: CSSProperties = { minWidth: 0 }

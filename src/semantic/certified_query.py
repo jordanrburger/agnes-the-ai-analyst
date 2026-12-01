@@ -17,15 +17,19 @@ from src.semantic.metric_compiler import INT64_MAX, INT64_MIN, CompileError, lit
 CANON_VERSION = 1
 MAX_SQL_CHARS = 20_000
 MAX_PARAMETERS = 20
+HARD_MAX_PARAMETERS = 100
 MAX_ALLOWED_VALUES = 100
 MAX_STRING_VALUE_CHARS = 1000
 PARAM_TYPES = ("string", "int", "float", "bool", "date")
+LIST_TYPES = ("string[]", "int[]")
+MAX_LIST_ITEMS = 100
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _PLACEHOLDER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SPEC_KEYS = frozenset({"name", "type", "required", "default", "allowed", "min", "max"})
 _SENTINEL_PREFIX = "__cqp_"
+_IS_FOLLOWS = re.compile(r"\s*IS\b", re.IGNORECASE)
 
 _COMPARISONS = (
     exp.EQ,
@@ -74,10 +78,23 @@ class ParamSpec:
 
 
 def _json_value(value: Any) -> Any:
+    if isinstance(value, tuple):
+        return [_json_value(member) for member in value]
     return value.isoformat() if type(value) is date else value
 
 
+def is_list(param_type: str) -> bool:
+    return param_type in LIST_TYPES
+
+
 def coerce_value(param_type: str, value: Any, name: str) -> Any:
+    if is_list(param_type):
+        members = value if isinstance(value, (list, tuple)) else [value]
+        if len(members) > MAX_LIST_ITEMS:
+            raise CertifiedQueryError(
+                "invalid_parameter_value", f"parameter '{name}' takes at most {MAX_LIST_ITEMS} values"
+            )
+        return tuple(sorted({coerce_value(param_type[:-2], member, name) for member in members}))
     if param_type == "string":
         if not isinstance(value, str):
             raise CertifiedQueryError("invalid_parameter_value", f"parameter '{name}' must be a string")
@@ -117,6 +134,12 @@ def coerce_value(param_type: str, value: Any, name: str) -> Any:
 
 
 def _check_constraints(spec: ParamSpec, value: Any) -> None:
+    if is_list(spec.type):
+        if spec.allowed is not None and any(member not in spec.allowed for member in value):
+            raise CertifiedQueryError(
+                "parameter_not_allowed", f"parameter '{spec.name}' has a value that is not one of the allowed values"
+            )
+        return
     if spec.allowed is not None and value not in spec.allowed:
         raise CertifiedQueryError("parameter_not_allowed", f"parameter '{spec.name}' is not one of the allowed values")
     if spec.minimum is not None and value < spec.minimum:
@@ -125,13 +148,16 @@ def _check_constraints(spec: ParamSpec, value: Any) -> None:
         raise CertifiedQueryError("parameter_out_of_range", f"parameter '{spec.name}' is above its maximum")
 
 
-def normalize_parameters(raw: Any) -> list[ParamSpec]:
+def normalize_parameters(
+    raw: Any, *, max_parameters: int = MAX_PARAMETERS, allow_lists: bool = False
+) -> list[ParamSpec]:
+    types = (*PARAM_TYPES, *LIST_TYPES) if allow_lists else PARAM_TYPES
     if raw is None:
         return []
     if not isinstance(raw, list):
         raise CertifiedQueryError("invalid_parameter_spec", "parameters must be a list")
-    if len(raw) > MAX_PARAMETERS:
-        raise CertifiedQueryError("invalid_parameter_spec", f"at most {MAX_PARAMETERS} parameters are allowed")
+    if len(raw) > max_parameters:
+        raise CertifiedQueryError("invalid_parameter_spec", f"at most {max_parameters} parameters are allowed")
     specs: list[ParamSpec] = []
     seen: set[str] = set()
     for item in raw:
@@ -149,9 +175,9 @@ def normalize_parameters(raw: Any) -> list[ParamSpec]:
             raise CertifiedQueryError("invalid_parameter_spec", f"parameter '{name}' is declared twice")
         seen.add(name)
         param_type = item.get("type")
-        if param_type not in PARAM_TYPES:
+        if not isinstance(param_type, str) or param_type not in types:
             raise CertifiedQueryError(
-                "invalid_parameter_spec", f"parameter '{name}' type must be one of {', '.join(PARAM_TYPES)}"
+                "invalid_parameter_spec", f"parameter '{name}' type must be one of {', '.join(types)}"
             )
         required = item.get("required", True)
         if type(required) is not bool:
@@ -163,6 +189,11 @@ def normalize_parameters(raw: Any) -> list[ParamSpec]:
             raise CertifiedQueryError("invalid_parameter_spec", f"parameter '{name}' cannot be constrained")
         if param_type == "string" and (minimum_raw is not None or maximum_raw is not None):
             raise CertifiedQueryError("invalid_parameter_spec", f"parameter '{name}' is a string, use allowed values")
+        if is_list(param_type) and (minimum_raw is not None or maximum_raw is not None):
+            raise CertifiedQueryError(
+                "invalid_parameter_spec", f"parameter '{name}' is a list, use allowed values instead of min and max"
+            )
+        element_type = param_type[:-2] if is_list(param_type) else param_type
         if allowed_raw is not None and (minimum_raw is not None or maximum_raw is not None):
             raise CertifiedQueryError(
                 "invalid_parameter_spec", f"parameter '{name}' takes allowed values or min/max, not both"
@@ -173,7 +204,7 @@ def normalize_parameters(raw: Any) -> list[ParamSpec]:
                 raise CertifiedQueryError(
                     "invalid_parameter_spec", f"parameter '{name}' allowed must list 1-{MAX_ALLOWED_VALUES} values"
                 )
-            allowed = tuple(coerce_value(param_type, v, name) for v in allowed_raw)
+            allowed = tuple(coerce_value(element_type, v, name) for v in allowed_raw)
         minimum = None if minimum_raw is None else coerce_value(param_type, minimum_raw, name)
         maximum = None if maximum_raw is None else coerce_value(param_type, maximum_raw, name)
         if minimum is not None and maximum is not None and minimum > maximum:
@@ -259,6 +290,20 @@ def _sentinel(name: str) -> str:
     return f"{_SENTINEL_PREFIX}{name}__"
 
 
+def _is_list_position(column: exp.Column) -> bool:
+    parent = column.parent
+    if isinstance(parent, exp.In):
+        items = parent.args.get("expressions") or []
+        return (
+            len(items) == 1
+            and items[0] is column
+            and not any(parent.args.get(key) for key in ("query", "unnest", "field"))
+        )
+    if isinstance(parent, exp.Is):
+        return parent.this is column and isinstance(parent.expression, exp.Null)
+    return False
+
+
 def _is_value_position(column: exp.Column) -> bool:
     node: exp.Expression = column
     parent = node.parent
@@ -342,7 +387,7 @@ def parse_template(sql: str) -> ParsedTemplate:
             "a placeholder may only stand for a value, never for a table, column, alias, type or function name",
         )
     for column in columns:
-        if not _is_value_position(column):
+        if not (_is_value_position(column) or _is_list_position(column)):
             raise CertifiedQueryError(
                 "placeholder_position",
                 f"placeholder '${_name_of(column)}' is only allowed as a comparison operand, in an IN list, "
@@ -362,6 +407,81 @@ def check_declarations(
     unused = sorted(declared - set(parsed.names) - input_bindings)
     if unused:
         raise CertifiedQueryError("unused_parameter", f"declared but unused parameter: {', '.join(unused)}")
+    lists = {s.name for s in specs if is_list(s.type)}
+    for column in _sentinel_columns(parsed.tree):
+        name = _name_of(column)
+        if name in lists and not _is_list_position(column):
+            raise CertifiedQueryError(
+                "placeholder_position",
+                f"list parameter '${name}' only goes in an IN list of its own, `col IN (${name})`, "
+                f"or in `${name} IS NULL`",
+            )
+        if name not in lists and not _is_value_position(column):
+            raise CertifiedQueryError(
+                "placeholder_position",
+                f"placeholder '${name}' is only allowed as a comparison operand, in an IN list, "
+                "as a BETWEEN bound or as a scalar function argument",
+            )
+    for name in sorted(lists & set(parsed.names)):
+        in_tree = sum(
+            1
+            for column in _sentinel_columns(parsed.tree)
+            if _name_of(column) == name and isinstance(column.parent, exp.Is)
+        )
+        in_text = sum(
+            1 for span in parsed.spans if span.name == name and _IS_FOLLOWS.match(parsed.sql, span.end) is not None
+        )
+        if in_tree != in_text:
+            raise CertifiedQueryError(
+                "placeholder_position",
+                f"write the null check on list parameter '${name}' as `${name} IS NULL` or `${name} IS NOT NULL`",
+            )
+
+
+def _is_guard(node: exp.Expression, name: str) -> bool:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return (
+        isinstance(node, exp.Is)
+        and isinstance(node.this, exp.Column)
+        and not node.this.table
+        and node.this.name == _sentinel(name)
+        and isinstance(node.expression, exp.Null)
+    )
+
+
+def _in_main_filter(node: exp.Expression, root: exp.Expression) -> bool:
+    parent = node.parent
+    while isinstance(parent, (exp.Paren, exp.And)):
+        node, parent = parent, parent.parent
+    return isinstance(parent, (exp.Where, exp.Having)) and isinstance(root, exp.Select) and parent.parent is root
+
+
+def _guarding_ors(tree: exp.Expression, name: str) -> list[tuple[exp.Expression, exp.Expression]]:
+    found: list[tuple[exp.Expression, exp.Expression]] = []
+    for node in tree.find_all(exp.Or):
+        if not _in_main_filter(node, tree):
+            continue
+        left, right = node.this, node.expression
+        if _is_guard(left, name):
+            found.append((left, right))
+        if _is_guard(right, name):
+            found.append((right, left))
+    return found
+
+
+def _inside(column: exp.Column, ancestor: exp.Expression) -> bool:
+    return any(found is column for found in ancestor.find_all(exp.Column))
+
+
+def empty_list_reads_all(parsed: ParsedTemplate, name: str) -> bool:
+    occurrences = [column for column in _sentinel_columns(parsed.tree) if _name_of(column) == name]
+    if not any(isinstance(column.parent, exp.In) for column in occurrences):
+        return False
+    guards = _guarding_ors(parsed.tree, name)
+    return all(
+        any(_inside(column, guard) or _inside(column, branch) for guard, branch in guards) for column in occurrences
+    )
 
 
 def dependency_sql(sql: str) -> str:
@@ -382,8 +502,28 @@ class BoundQuery:
     values: dict[str, Any]
 
 
-def _replacement(value: Any) -> str:
+def _list_replacement(value: tuple[Any, ...], in_list: bool, portable_strings: bool = False) -> str:
+    if not value:
+        return "NULL"
+    if in_list:
+        return ", ".join(_replacement(member, portable_strings) for member in value)
+    return _replacement(value[0], portable_strings)
+
+
+def _portable_text(value: str) -> str:
+    parts: list[str] = []
+    for index, chunk in enumerate(value.split("'")):
+        if index:
+            parts.append("CHR(39)")
+        if chunk:
+            parts.append(literal(chunk))
+    return f"CONCAT({', '.join(parts)})"
+
+
+def _replacement(value: Any, portable_strings: bool = False) -> str:
     try:
+        if portable_strings and isinstance(value, str) and "'" in value:
+            return _portable_text(value)
         text = literal(value)
     except CompileError as exc:
         raise CertifiedQueryError("invalid_parameter_value", exc.message) from None
@@ -414,16 +554,29 @@ def resolve_values(specs: list[ParamSpec], values: Any) -> dict[str, Any]:
     return resolved
 
 
-def bind(sql: str, specs: list[ParamSpec], values: Any, input_bindings: frozenset[str] = frozenset()) -> BoundQuery:
+def bind(
+    sql: str,
+    specs: list[ParamSpec],
+    values: Any,
+    input_bindings: frozenset[str] = frozenset(),
+    portable_strings: bool = False,
+) -> BoundQuery:
     parsed = parse_template(sql)
     check_declarations(parsed, specs, input_bindings)
     resolved = resolve_values(specs, values)
-    replacements = {name: _replacement(resolved[name]) for name in parsed.names}
+    lists = {s.name for s in specs if is_list(s.type)}
+    replacements = {name: _replacement(resolved[name], portable_strings) for name in parsed.names if name not in lists}
+
+    def rendered(name: str, in_list: bool) -> str:
+        if name in lists:
+            return _list_replacement(resolved[name], in_list, portable_strings)
+        return replacements[name]
+
     pieces: list[str] = []
     cursor = 0
     for span in parsed.spans:
         pieces.append(sql[cursor : span.start])
-        pieces.append(replacements[span.name])
+        pieces.append(rendered(span.name, _IS_FOLLOWS.match(sql, span.end) is None))
         cursor = span.end
     pieces.append(sql[cursor:])
     bound_sql = "".join(pieces)
@@ -431,7 +584,21 @@ def bind(sql: str, specs: list[ParamSpec], values: Any, input_bindings: frozense
         bound_tree = sqlglot.parse_one(bound_sql.strip().rstrip(";"), read="duckdb")
         expected = parsed.tree.copy()
         for column in _sentinel_columns(expected):
-            column.replace(sqlglot.parse_one(replacements[_name_of(column)], read="duckdb"))
+            name = _name_of(column)
+            parent = column.parent
+            if name in lists and isinstance(parent, exp.In):
+                members = resolved[name] or (None,)
+                parent.set(
+                    "expressions",
+                    [
+                        exp.Null()
+                        if member is None
+                        else sqlglot.parse_one(_replacement(member, portable_strings), read="duckdb")
+                        for member in members
+                    ],
+                )
+            else:
+                column.replace(sqlglot.parse_one(rendered(name, False), read="duckdb"))
     except SqlglotError:
         raise CertifiedQueryError("bind_mismatch", "the bound statement does not match the template") from None
     if bound_tree != expected:
