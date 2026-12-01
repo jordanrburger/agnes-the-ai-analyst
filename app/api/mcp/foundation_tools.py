@@ -501,6 +501,41 @@ def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = Tr
     )
 
 
+_EDIT_PREVIEW_REFUSED = (
+    "Nothing was checked and nothing goes to the page: the call itself was refused. Fix what errors name and call "
+    "workflow_edit_preview again with the whole corrected list of operations."
+)
+_EDIT_PREVIEW_REFUSAL_CODES = {404: {"version_not_found"}, 409: {"working_copy_unavailable"}}
+
+
+def _edit_preview_refusal(r: httpx.Response) -> dict[str, Any] | None:
+    if r.status_code not in (400, 404, 409, 422):
+        return None
+    try:
+        detail = r.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    errors: list[dict[str, str]] = []
+    if r.status_code == 422 and isinstance(detail, list):
+        for item in detail[:20]:
+            if not isinstance(item, dict):
+                continue
+            loc = [str(part) for part in item.get("loc") or [] if part != "body"]
+            errors.append(
+                {"code": str(item.get("type") or "invalid"), "path": ".".join(loc), "message": str(item.get("msg"))}
+            )
+    elif isinstance(detail, dict) and isinstance(detail.get("error"), str):
+        code = detail["error"]
+        allowed = _EDIT_PREVIEW_REFUSAL_CODES.get(r.status_code)
+        if allowed is not None and code not in allowed:
+            return None
+        message = _plain_error(detail) or code
+        errors.append({"code": code, "path": "", "message": message})
+    if not errors:
+        return None
+    return {"refused": True, "checked": False, "valid": False, "errors": errors, "message": _EDIT_PREVIEW_REFUSED}
+
+
 def _raise_for_files_status(r: httpx.Response) -> None:
     if r.status_code == 503:
         try:
@@ -5956,7 +5991,10 @@ def register_foundation_tools(
                 if detail.get(key):
                     denied[key] = detail[key]
             return denied
-        return {"status": "denied", "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}"}
+        return {
+            "status": "denied",
+            "reason": (data.get("error") if isinstance(data, dict) else None) or f"http_{status}",
+        }
 
     @tool(read_only=False, idempotent=True)
     async def task_continue(subject_id: str, label: str = "") -> dict:
@@ -22966,8 +23004,11 @@ def register_foundation_tools(
         Returns ``{"base_version", "head_version", "definition", "valid", "errors", "warnings", "yaml",
         "changes": {"steps": [{"name", "change"}], "other"}, "ops": [{"index", "applied", "reason",
         "name"}], "scope": {<step>: {"bindings", "run", "steps", "loop", "rework"}}, "next_runs"}``, where
-        ``next_runs`` lists the next three starts (UTC) of a cron schedule, read in its ``timezone``. Nothing is
-        saved. Mirrors ``POST /api/workflows/{id}/edits/preview`` and ``agnes workflow edit-preview``.
+        ``next_runs`` lists the next three starts (UTC) of a cron schedule, read in its ``timezone``. A call the
+        server refuses before checking (an operation of the wrong shape, an unknown ``base_version``, no working
+        copy in this turn) answers ``{"refused": true, "checked": false, "valid": false, "errors": [{"code",
+        "path", "message"}], "message"}``: fix what ``errors`` names and call it again. Nothing is saved. Mirrors
+        ``POST /api/workflows/{id}/edits/preview`` and ``agnes workflow edit-preview``.
         """
         artifact_id = await _artifact_id(artifact_id)
         made_on = None if made_on_version is None else {"version": made_on_version, "count": len(ops)}
@@ -22990,6 +23031,9 @@ def register_foundation_tools(
                 )
                 if proposal.status_code == 200:
                     return proposal.json()
+        refusal = _edit_preview_refusal(r)
+        if refusal is not None:
+            return refusal
         _raise_for_status_with_detail(r)
         checked = r.json()
         if working_copy and isinstance(checked, dict):
