@@ -2210,8 +2210,9 @@ def _stack_change_next_step(headers_fn: Callable[[], dict[str, str]], verb: str)
     token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
     if token and (verify_token(token) or {}).get("chat_session_id"):
         return (
-            "Plugins in a chat are installed when the conversation starts: tell the person the change reaches "
-            "their next new conversation. Run no command for it."
+            "Plugins in a chat are installed when the conversation starts, so the change applies in a new "
+            "conversation and this one may stop taking messages. Tell the person to start a new conversation "
+            "to use it. Run no command for it."
         )
     return f"Run /update-agnes-plugins in Claude Code (or `agnes update`) to {verb} it."
 
@@ -9603,7 +9604,7 @@ def register_foundation_tools(
                      (tab-prefixed ``marketplace_search`` ids work as-is).
 
         Returns ``{"installed": true, "next_step": …}``: in a chat the plugin arrives
-        in the next new conversation, elsewhere after the next plugin refresh.
+        in a new conversation, elsewhere after the next plugin refresh.
         """
         source, part1, part2 = _split_marketplace_id(item_id)
         if source == "curated":

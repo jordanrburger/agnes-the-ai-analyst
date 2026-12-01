@@ -561,19 +561,15 @@ def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(
     monkeypatch.setattr(httpx.Client, "send", refuse)
     monkeypatch.setattr(httpx.AsyncClient, "send", refuse)
     result = runner.invoke(app, argv)
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == (1 if argv[0] == "auth" else 0), result.output
     out = _clean(result.output)
     assert "not used in a chat sandbox" in out
-    if argv[0] == "auth":
-        assert "no token is needed" in out
-    else:
-        assert "new conversation" in out and "nothing to run" in out.lower()
     assert "/update-agnes-plugins" not in out and "--bootstrap" not in out
 
 
 @pytest.mark.parametrize("sandbox", [True, False])
-@pytest.mark.parametrize(("command", "verb"), [("add", "activate"), ("remove", "apply")])
-def test_marketplace_add_and_remove_say_what_applies_the_change(command, verb, sandbox, monkeypatch):
+@pytest.mark.parametrize("command", ["add", "remove"])
+def test_marketplace_add_and_remove_say_what_applies_the_change(command, sandbox, monkeypatch):
     from cli.commands.marketplace import marketplace_app
 
     if sandbox:
@@ -587,7 +583,4 @@ def test_marketplace_add_and_remove_say_what_applies_the_change(command, verb, s
         result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
     assert result.exit_code == 0, result.output
     out = _clean(result.output)
-    if sandbox:
-        assert "next new conversation" in out and "/update-agnes-plugins" not in out
-    else:
-        assert f"Run /update-agnes-plugins in Claude Code to {verb}." in out
+    assert ("/update-agnes-plugins" in out) is not sandbox

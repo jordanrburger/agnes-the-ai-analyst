@@ -1108,8 +1108,8 @@ clone the marketplace, which cannot work from there — the git endpoint is
 PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
 routes no marketplace path. Shipping the marketplace as files is what makes the
 install offline, and therefore possible.
-`agnes refresh-marketplace`, `agnes update`, `agnes onboard`, `agnes global enable` and
-`agnes auth import-token` stop in a chat sandbox (`cli/chat_sandbox.py`) with that answer.
+`agnes refresh-marketplace`, `agnes update`, `agnes onboard` and `agnes global enable` stop in a
+chat sandbox with that answer (`cli/chat_sandbox.py`); `agnes auth import-token` refuses there.
 
 ### Corporate memory in a chat session
 

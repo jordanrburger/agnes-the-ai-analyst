@@ -16,7 +16,6 @@ SETUP_REASON = (
     "the chat sets up this workspace, the CLI and your plugins when the conversation starts, "
     "and a plugin added during a chat arrives in a new conversation. There is nothing to run."
 )
-SIGN_IN_REASON = "the chat signs the CLI in for you, and no token is needed. Do not paste a token here."
 
 
 def in_chat_sandbox() -> bool:

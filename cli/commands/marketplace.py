@@ -168,7 +168,10 @@ def _apply_hint(verb: str) -> str:
     from cli.chat_sandbox import in_chat_sandbox
 
     if in_chat_sandbox():
-        return "The change reaches your next new conversation; there is nothing to run here."
+        return (
+            "Plugins in a chat are installed when the conversation starts: the change applies in a new "
+            "conversation, and this one may stop taking messages. There is nothing to run here."
+        )
     return f"Run /update-agnes-plugins in Claude Code to {verb}."
 
 

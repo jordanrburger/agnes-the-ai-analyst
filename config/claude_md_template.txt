@@ -1121,8 +1121,9 @@ agnes marketplace add <id>
 agnes marketplace remove <id>
 ```
 
-{% if is_sandbox %}After `add` / `remove`, the change reaches the person's next new conversation:
-plugins in a chat are installed when it starts, so there is nothing to run.
+{% if is_sandbox %}After `add` / `remove`, the change applies in a new conversation, and this one
+may stop taking messages: plugins in a chat are installed when it starts. Tell the person to
+start a new conversation to use it; there is nothing to run.
 {% else %}After `add` / `remove`, the user must run `/update-agnes-plugins` inside
 Claude Code to apply the change to the running session — no restart needed.
 {% endif %}
@@ -1134,8 +1135,8 @@ Claude Code to apply the change to the running session — no restart needed.
   when served to Claude Code; you invoke them the same way as plugin-shipped
   skills.
 - Plugins served to Claude Code are addressed as `<plugin>@agnes`
-  (e.g. `claude plugin install <plugin>@agnes`). The SessionStart hook runs
-  `agnes refresh-marketplace --check` to detect upstream changes.
+  (e.g. `claude plugin install <plugin>@agnes`).{% if not is_sandbox %} The SessionStart hook runs
+  `agnes refresh-marketplace --check` to detect upstream changes.{% endif %}
 
 ## Remote Queries — when data isn't on the laptop
 {%- set has_bigquery = data_source.type == 'bigquery' or 'bigquery' in data_source.source_types %}
