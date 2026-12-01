@@ -490,7 +490,8 @@ async def get_user(
     target = users_repo().get_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    return _to_response(target, viewer_super=is_super_admin_session(user), merged_into=_merged_into(user_id))
+    merged_into = await run_in_threadpool(_merged_into, user_id)
+    return _to_response(target, viewer_super=is_super_admin_session(user), merged_into=merged_into)
 
 
 @router.post("", response_model=UserResponse, status_code=201)
@@ -618,14 +619,14 @@ async def update_user(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     target_is_admin = is_user_admin(target["id"], conn)
-    merged_into = _merged_into(target["id"])
+    merged_into = await run_in_threadpool(_merged_into, target["id"])
 
     updates: dict = {}
     if payload.name is not None and payload.name != target.get("name"):
         updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:
-        if payload.active and _is_merged(target["id"]):
+        if payload.active and await run_in_threadpool(_is_merged, target["id"]):
             raise HTTPException(
                 status_code=409,
                 detail={"code": "account_merged", "message": "this account was merged into another account"},
@@ -907,8 +908,11 @@ async def stop_user_sessions(
     from app.api.chat import fence_runs_before_teardown, tear_down_for_purge
     from app.chat.persistence import ChatRepository
 
-    sessions = ChatRepository(cast(duckdb.DuckDBPyConnection, conn)).list_sessions(
-        user_email, include_archived=True, include_profiled=True
+    sessions = await asyncio.to_thread(
+        ChatRepository(cast(duckdb.DuckDBPyConnection, conn)).list_sessions,
+        user_email,
+        include_archived=True,
+        include_profiled=True,
     )
     chat_ids = [s.id for s in sessions]
     await asyncio.to_thread(
