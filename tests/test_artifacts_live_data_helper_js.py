@@ -2133,6 +2133,24 @@ const scenarios = {
       picked: picks(parent).filter(b => b.attrs['aria-pressed'] === 'true').length};
   },
 
+  async a_parent_click_cannot_clear_a_child_whose_column_went_missing() {
+    const CAMP = {name: 'campaigns', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: []}, kq: {parameters: [LIST, CAMP]}};
+    tables = {acc: {columns: ['account'], rows: [['A']]}, camp: {columns: ['campaign'], rows: [['c1']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const parent = make('agnes-table', {query: 'acc', drill: 'accounts', 'drill-clears': 'campaigns'}, 'p1');
+    const child = make('agnes-table', {query: 'camp', drill: 'campaigns', 'drill-column': 'campaign'}, 'c1');
+    await settle();
+    await tap(child, 'c1');
+    tables.camp = {columns: ['other'], rows: [['x']]};
+    dataListeners.slice().forEach(fn => fn({}));
+    await settle();
+    const from = runs.length;
+    await tap(parent, 'A');
+    return {childOff: noteOf(child) !== '', runs: sent(from),
+      picked: picks(parent).filter(b => b.attrs['aria-pressed'] === 'true').length};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2502,3 +2520,8 @@ def test_two_drills_on_partly_overlapping_numbers_both_stay_off():
 def test_a_parent_click_cannot_clear_a_child_that_lost_its_numbers():
     result = _filter("a_parent_click_cannot_clear_a_child_that_lost_its_numbers")
     assert result == {"childOff": True, "runs": 0, "refused": True, "picked": 0}
+
+
+def test_a_parent_click_cannot_clear_a_child_whose_column_went_missing():
+    result = _filter("a_parent_click_cannot_clear_a_child_whose_column_went_missing")
+    assert result == {"childOff": True, "runs": [], "picked": 0}

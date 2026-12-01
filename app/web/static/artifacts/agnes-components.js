@@ -1613,7 +1613,7 @@
         queue = queue.concat(clearsOf(channel));
       });
     }
-    var problem = channelProblem(origin, steps);
+    var problem = channelProblem(origin, steps, cleared);
     if (problem) { return problem; }
     for (var s = 0; s < steps.length; s++) {
       for (var d = 0; d < steps[s].drivers.length; d++) {
@@ -1631,12 +1631,10 @@
     return "";
   }
 
-  function channelProblem(origin, steps) {
+  function channelProblem(origin, steps, cleared) {
     if (!isFilterDriver(origin) && !drillValid(origin)) { return drillProblem(origin); }
-    var names = [];
-    steps.forEach(function (step, at) {
-      if ((at > 0 || !isFilterDriver(origin)) && names.indexOf(step.name) < 0) { names.push(step.name); }
-    });
+    var names = isFilterDriver(origin) ? [] : [driverParam(origin)];
+    cleared.forEach(function (name) { if (names.indexOf(name) < 0) { names.push(name); } });
     for (var n = 0; n < names.length; n++) {
       var problem = declaredProblem(names[n]);
       if (problem) { return problem; }
@@ -1666,11 +1664,23 @@
 
   function declaredProblem(name) {
     var drivers = declaredDrivers(name);
-    for (var i = 0; i < drivers.length; i++) {
-      if (!isFilterDriver(drivers[i]) && !drillValid(drivers[i])) { return drillProblem(drivers[i]); }
-      for (var j = i + 1; j < drivers.length; j++) {
-        var a = paramTargets(drivers[i], true);
-        var b = paramTargets(drivers[j], true);
+    for (var d = 0; d < drivers.length; d++) {
+      if (!isFilterDriver(drivers[d]) && !drillValid(drivers[d])) { return drillProblem(drivers[d]); }
+    }
+    var sets = [];
+    var seen = [];
+    drivers.forEach(function (driver) {
+      var set = paramTargets(driver, true);
+      var key = set.map(function (target) { return registry.indexOf(target); }).sort(function (x, y) { return x - y; }).join(",");
+      if (seen.indexOf(key) < 0) {
+        seen.push(key);
+        sets.push(set);
+      }
+    });
+    for (var i = 0; i < sets.length; i++) {
+      for (var j = i + 1; j < sets.length; j++) {
+        var a = sets[i];
+        var b = sets[j];
         if (sharesAny(a, b) && !sameMembers(a, b)) {
           return "Controls for " + name + " on this page cover overlapping sets of numbers, so it cannot be changed here";
         }
