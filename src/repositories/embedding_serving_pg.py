@@ -129,6 +129,15 @@ class EmbeddingServingPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("UPDATE embedding_fill SET done = true WHERE model = :m"), {"m": model})
 
+    def has_endpoint_fill(self) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text("SELECT EXISTS (SELECT 1 FROM embedding_fill WHERE model LIKE :endpoint)"),
+                    {"endpoint": "%#%"},
+                ).scalar()
+            )
+
     def drop_fills(self, keep: str | None = None) -> None:
         with self._engine.begin() as conn:
             conn.execute(

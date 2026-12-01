@@ -234,6 +234,7 @@ def test_the_transition_runs_only_when_ready_and_without_an_endpoint(monkeypatch
     monkeypatch.setattr(emb, "TRANSITION_READY", ready)
     config = SimpleNamespace(model="m", revision="", dimensions=8)
     monkeypatch.setattr(emb, "_endpoint_config", lambda: config if endpoint else None)
+    monkeypatch.setattr(emb, "_search_key", lambda: "m#8" if endpoint else emb.BUILTIN_SEARCH)
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
 
@@ -672,6 +673,34 @@ def test_an_endpoint_is_held_back_only_when_there_are_builtin_vectors_to_keep_se
     key = f"BAAI/bge-m3#{dimensions}"
     assert emb.search_vector_key() == (builtin if held else key)
     assert state.search() == ("builtin" if held else key)
+
+
+def test_clearing_the_endpoint_during_the_fill_gives_every_chunk_a_builtin_vector_again(
+    world, embedding_endpoint, builtin_extra, monkeypatch
+):
+    from src.ingest import embedding_backfill
+
+    _, settings = embedding_endpoint
+    monkeypatch.setattr(embedding_backfill, "FILL_WINDOW", 1)
+    _chunk(world, "ck1", SMALL)
+    _chunk(world, "ck2", None)
+    chunks, state = _repos()
+    state.ensure("bge-small")
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-small")
+    monkeypatch.setattr(embedding_backfill, "target_model_key", lambda: "bge-small")
+    assert emb.search_vector_key() == "bge-small"
+    assert embedding_backfill.backfill_missing_embeddings()["embedded"] == 2
+
+    del settings[("embeddings", "url")], settings[("embeddings", "model")]
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
+    monkeypatch.setattr(embedding_backfill, "embed_texts", lambda texts, model_key=None: [SMALL for _ in texts])
+
+    assert embedding_backfill.backfill_missing_embeddings()["embedded"] == 1
+    assert chunks.list_embeddings_for_ids(collection_scope(["c1"]), ["ck1", "ck2"]) == {
+        "ck1": pytest.approx(SMALL),
+        "ck2": pytest.approx(SMALL),
+    }
+    assert state.find_fill("BAAI/bge-m3#8") is None
 
 
 def test_a_fill_continues_from_its_saved_position(world, embedding_endpoint):

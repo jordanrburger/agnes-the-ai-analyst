@@ -147,10 +147,11 @@ def _stored_search(config) -> str:
     if config is None:
         if _endpoint_half_set():
             return stored or BUILTIN_SEARCH
+        if stored not in (None, BUILTIN_SEARCH) or (stored == BUILTIN_SEARCH and repo.has_endpoint_fill()):
+            builtin = _stored_serving(target_model_key())
+            repo.drop_fills()
+            repo.fill(builtin)
         if stored != BUILTIN_SEARCH:
-            if stored is not None:
-                repo.drop_fills()
-                repo.fill(_stored_serving(target_model_key()))
             repo.set_search(BUILTIN_SEARCH)
         return BUILTIN_SEARCH
     key = endpoint_vector_key(config)
