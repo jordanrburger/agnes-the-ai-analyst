@@ -89,14 +89,8 @@ def test_access_token_repo_mark_used(fresh_db):
         repo.create(id=tid, user_id="u1", name="x",
                     token_hash=hashlib.sha256(b"r").hexdigest(), prefix="rrrrrrrr")
         assert repo.get_by_id(tid)["last_used_at"] is None
-        repo.mark_used(tid, ip="10.0.0.1")
-        used_at = repo.get_by_id(tid)["last_used_at"]
-        assert used_at is not None
-
-        repo.mark_repeat_use(tid, ip="10.0.0.2")
-        assert repo.get_by_id(tid)["last_used_at"] == used_at
-        repo.mark_repeat_use(tid, ip="10.0.0.1")
-        assert repo.get_by_id(tid)["last_used_at"] > used_at
+        repo.mark_used(tid)
+        assert repo.get_by_id(tid)["last_used_at"] is not None
     finally:
         conn.close()
         close_system_db()

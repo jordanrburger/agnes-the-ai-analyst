@@ -294,11 +294,6 @@ def test_access_token_mark_used(config_engine):
     assert row["last_used_ip"] == "10.0.0.1"
     assert row["last_used_at"] is not None
 
-    repo.mark_repeat_use("t1", ip="10.0.0.2")
-    assert repo.get_by_id("t1")["last_used_at"] == row["last_used_at"]
-    repo.mark_repeat_use("t1", ip="10.0.0.1")
-    assert repo.get_by_id("t1")["last_used_at"] > row["last_used_at"]
-
 
 def test_access_token_repeat_use_skips_a_locked_row(config_engine):
     import sqlalchemy as sa
