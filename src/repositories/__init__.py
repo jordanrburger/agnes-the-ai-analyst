@@ -362,6 +362,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_prepared_numbers_repo",
     "artifact_reader_drafts_repo",
     "artifact_response_receipts_repo",
     "artifact_thumbs_repo",
@@ -1515,6 +1516,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_recent_opens": {
         PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
+    },
+    "artifact_prepared_numbers": {
+        PG: ("src.repositories.artifact_prepared_numbers_pg", "ArtifactPreparedNumbersPgRepository"),
     },
     "artifact_sheet_drafts": {
         PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
@@ -2824,6 +2828,10 @@ def artifact_follows_repo() -> Any:
 def artifact_recent_opens_repo() -> Any:
     """Each person's own history of artifacts they opened (PG-only)."""
     return _build("artifact_recent_opens")
+
+
+def artifact_prepared_numbers_repo() -> Any:
+    return _build("artifact_prepared_numbers")
 
 
 def artifact_sheet_drafts_repo() -> Any:

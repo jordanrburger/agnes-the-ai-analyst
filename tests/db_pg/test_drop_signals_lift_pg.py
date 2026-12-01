@@ -109,3 +109,43 @@ def test_a_database_restamped_to_the_two_revisions_upgrades_to_the_merge_head(pg
     command.upgrade(cfg, "heads")
 
     _assert_at_head_without_signals(pg_engine)
+
+
+@pytest.fixture
+def pg_under_app(pg_engine, monkeypatch):
+    from src import db_pg
+
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+    monkeypatch.delenv("AGNES_DB_URL", raising=False)
+    db_pg.dispose()
+    yield pg_engine
+    db_pg.dispose()
+
+
+@pytest.mark.parametrize(
+    ("stranded", "base"),
+    [
+        ("0707_drop_data_app_signals", "0706_data_app_screenshots"),
+        ("0696_drop_data_app_signals", "0695_absences_view_one_account"),
+    ],
+)
+def test_a_database_stamped_at_an_old_drop_signals_id_is_repaired_to_head(pg_under_app, stranded, base):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _cfg(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision(LIFTED).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    _assert_at_head_without_signals(pg_under_app)

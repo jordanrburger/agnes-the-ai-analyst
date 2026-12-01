@@ -1277,6 +1277,29 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Seconds an unused allowance is kept before it is forgotten, 60 to 86400.",
     },
+    "artifacts.prepared_numbers.window_start": {
+        "label": "Morning window for prepared numbers",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Start of the two-hour window, HH:MM, in which readers' numbers are prepared on working days.",
+    },
+    "artifacts.prepared_numbers.timezone": {
+        "label": "Time zone of the morning window",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "IANA time zone of the morning window and of the working days, for example Europe/Prague.",
+    },
+    "artifacts.prepared_numbers.inactive_working_days": {
+        "label": "Pause preparation after days without an open",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Working days without an open of the report after which a reader's preparation pauses, 1 to 30. "
+        "Weekends do not count.",
+    },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
         "area": "integrations",
@@ -6667,6 +6690,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "People can save an artifact on their iPhone and read it without a connection for up to 14 days "
         "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
+        "control": "toggle",
+    },
+    "features.artifact_prepared_numbers": {
+        "label": "Keep my numbers ready",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers of a report where everyone sees their own numbers can have them kept encrypted and "
+        "prepared each working-day morning with their own sign-in. Turning this off deletes every kept number.",
         "control": "toggle",
     },
     "features.artifact_live_cursors": {
