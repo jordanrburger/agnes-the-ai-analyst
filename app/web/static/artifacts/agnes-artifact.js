@@ -55,7 +55,9 @@
   var progressUrl = "/p/" + encodeURIComponent(share) + "/fetch-progress";
   var preparedUrl = "/p/" + encodeURIComponent(share) + "/prepared";
   var preparedShown = null;
-  var preparedStamps = Object.create(null);
+  var preparedRows = Object.create(null);
+  var preparedEpoch = -1;
+  var preparedUntil = 0;
   var preparedGate = null;
   var preparedOpen = null;
   var lastRefreshMs = null;
@@ -448,14 +450,18 @@
       var snapshots = body && body.snapshots && typeof body.snapshots === "object" ? body.snapshots : {};
       var names = Object.keys(snapshots);
       if (!body || !body.prepared_at || !names.length) { return false; }
-      seedEntries({ snapshots: snapshots, refused: {}, omitted: [] });
-      preparedStamps = Object.create(null);
+      var kept = 0;
       for (var i = 0; i < names.length; i++) {
         var entry = snapshots[names[i]];
-        if (entry && entry.refreshed_at && !entry.error && Array.isArray(entry.rows)) {
-          preparedStamps[names[i]] = { refreshed_at: entry.refreshed_at, as_of: entry.as_of || null };
+        if (entry && typeof entry === "object" && Array.isArray(entry.rows) && Array.isArray(entry.columns)) {
+          preparedRows[names[i]] = entry;
+          kept += 1;
         }
       }
+      if (!kept) { return false; }
+      var until = Date.parse(body.expires_at || "");
+      preparedUntil = isNaN(until) ? 0 : until;
+      preparedEpoch = disclosureEpoch;
       preparedShown = { at: body.prepared_at, names: names };
       return true;
     }, function () { return false; });
@@ -483,9 +489,10 @@
   }
 
   function withPrepared(q) {
-    if (!q || q.refreshed_at || !manifest || manifest.mode !== "viewer" || disconnected || !preparedShown) { return q; }
-    var kept = Object.prototype.hasOwnProperty.call(preparedStamps, q.name) ? preparedStamps[q.name] : null;
-    if (!kept) { return q; }
+    if (!q || q.refreshed_at || !manifest || manifest.mode !== "viewer") { return q; }
+    if (disconnected || preparedEpoch !== disclosureEpoch || Date.now() >= preparedUntil) { return q; }
+    var kept = Object.prototype.hasOwnProperty.call(preparedRows, q.name) ? preparedRows[q.name] : null;
+    if (!kept || !kept.refreshed_at || kept.error) { return q; }
     var shown = {};
     for (var key in q) { if (Object.prototype.hasOwnProperty.call(q, key)) { shown[key] = q[key]; } }
     shown.refreshed_at = kept.refreshed_at;
@@ -801,6 +808,26 @@
     cache = {};
     cacheGeneration += 1;
     releaseSeeds();
+    preparedRows = Object.create(null);
+  }
+
+  function dropExpiredPrepared() {
+    if (!(Date.now() >= preparedUntil)) { return; }
+    for (var name in preparedRows) {
+      if (!Object.prototype.hasOwnProperty.call(preparedRows, name)) { continue; }
+      entryGeneration[name] = (entryGeneration[name] || 0) + 1;
+      delete cache[name];
+      delete fetchedAt[name];
+    }
+    preparedRows = Object.create(null);
+    preparedShown = null;
+  }
+
+  function preparedRead(name) {
+    dropExpiredPrepared();
+    if (disconnected || preparedEpoch !== disclosureEpoch) { return null; }
+    if (!Object.prototype.hasOwnProperty.call(preparedRows, name)) { return null; }
+    return { promise: Promise.resolve(copyBody(preparedRows[name])), at: Date.now() };
   }
 
   function seedFromRefresh(body) {
@@ -882,6 +909,7 @@
   }
 
   function readOnce(name) {
+    dropExpiredPrepared();
     if (delivering && delivering[name]) { return seedRead(delivering[name], name); }
     var seed = takeSeed(name);
     if (seed && delivering) { delivering[name] = seed; }
@@ -897,6 +925,8 @@
       }
       if (!pass.done[name] && pass.cold[name]) { return { promise: Promise.reject(notYetRun()), at: 0 }; }
     }
+    var prepared = preparedRead(name);
+    if (prepared) { return prepared; }
     return { promise: readRows(name), at: 0 };
   }
 
@@ -918,6 +948,7 @@
       var name = names[i];
       if (typeof name !== "string" || pass.done[name]) { continue; }
       pass.done[name] = true;
+      delete preparedRows[name];
       entryGeneration[name] = (entryGeneration[name] || 0) + 1;
       delete cache[name];
       delete rowReads[name];
@@ -1149,6 +1180,7 @@
     },
 
     verification: function (name) {
+      dropExpiredPrepared();
       var cached = cache[name] ? Promise.resolve(cache[name]) : Agnes.data(name);
       return cached.then(function (body) {
         var current = (body && body.verification) || null;
