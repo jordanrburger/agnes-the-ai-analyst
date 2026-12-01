@@ -567,6 +567,43 @@ class MemoryItemsPgRepository:
                 for r in conn.execute(stmt)
             ]
 
+    def private_source_ids(self, item_ids: Sequence[str], *, reader: MemoryReader) -> set[str]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return set()
+        items = self._items
+        stmt = sa.select(items.c.id).where(
+            items.c.id.in_(wanted), items.c.private_source_at.is_not(None), reader.item_clause(items)
+        )
+        with self._engine.connect() as conn:
+            return {str(r.id) for r in conn.execute(stmt)}
+
+    def revisions_of(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, list[dict]]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        stmt = (
+            sa.select(
+                revisions.c.item_id,
+                revisions.c.revision,
+                revisions.c.statement,
+                revisions.c.scope,
+                revisions.c.domain_ids,
+                revisions.c.proposal_id,
+                revisions.c.created_at,
+            )
+            .where(revisions.c.item_id.in_(wanted), reader.revision_clause(revisions))
+            .order_by(revisions.c.item_id, revisions.c.revision)
+        )
+        found: dict[str, list[dict]] = {}
+        with self._engine.connect() as conn:
+            for r in conn.execute(stmt):
+                found.setdefault(str(r.item_id), []).append({**r._mapping, "domain_ids": list(r.domain_ids or [])})
+        return found
+
     def retired_since(
         self, since: datetime, *, limit: int, reader: MemoryReader, until: datetime | None = None
     ) -> list[dict]:

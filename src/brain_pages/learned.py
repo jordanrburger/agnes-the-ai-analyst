@@ -374,7 +374,14 @@ def _conflict_items(rows: Sequence[dict]) -> tuple[dict[str, dict], dict[str, di
 
     proposals = _proposals(str(r.get("origin_ref") or "") for r in rows)
     targets = [str(p["target_id"]) for p in proposals.values() if p.get("target_id")]
-    items = memory_items_repo().current_many(targets, reader=org_reader()) if targets else {}
+    if not targets:
+        return proposals, {}
+    repo = memory_items_repo()
+    private = repo.private_source_ids(targets, reader=org_reader())
+    items = {
+        key: {**item, "private_source_at": True if key in private else None}
+        for key, item in repo.current_many(targets, reader=org_reader()).items()
+    }
     return proposals, items
 
 
@@ -580,13 +587,25 @@ def _settled_at(row: Mapping[str, Any]) -> Any:
     return row.get("decided_at") or row.get("closed_at") or row.get("updated_at")
 
 
+def _kept_statement(viewer: Viewer, row: Mapping[str, Any], revisions: Sequence[Mapping[str, Any]]) -> str | None:
+    moment = _stamp(_settled_at(row))
+    kept = [r for r in revisions if _stamp(r.get("created_at")) <= moment]
+    if not kept:
+        return None
+    revision = kept[-1]
+    key = f"kept:{row['id']}"
+    if not _row_readable(viewer, key, revision.get("scope"), revision.get("domain_ids"), revision.get("proposal_id")):
+        return None
+    return str(revision.get("statement") or "") or None
+
+
 def _settled_in_review(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
     proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
     return proposal.get("status") in (STATUS_APPLIED, STATUS_REJECTED)
 
 
 def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
-    from src.repositories import company_decisions_repo, decision_requests_repo
+    from src.repositories import company_decisions_repo, decision_requests_repo, memory_items_repo
     from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
 
     repo = decision_requests_repo()
@@ -612,6 +631,12 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
         _settled_at,
     )
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
+    kept_ids = [
+        str(item["id"])
+        for r in shown
+        if r["status"] != DECIDED and (item := _conflict_item(r, proposals, items)) is not None
+    ]
+    history = memory_items_repo().revisions_of(kept_ids, reader=org_reader()) if kept_ids else {}
     events = []
     for row in shown:
         item = _conflict_item(row, proposals, items)
@@ -623,7 +648,11 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
         else:
             proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
             applied = proposal.get("status") == STATUS_APPLIED
-            fact = (proposal.get("payload") or {}).get("statement") if applied else (item or {}).get("statement")
+            fact = (
+                (proposal.get("payload") or {}).get("statement")
+                if applied
+                else _kept_statement(viewer, row, history.get(str((item or {}).get("id") or ""), []))
+            )
             reason = row.get("close_note")
             decider = _decider(viewer, proposal.get("decided_by") or row.get("closed_by"))
         events.append(

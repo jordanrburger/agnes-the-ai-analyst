@@ -266,19 +266,26 @@ def sweep(
         if r.get("proposal_id") and str(r["proposal_id"]) in proposals
         for asked in [_asked_since(questions, _checked_at(proposals[str(r["proposal_id"])]))]
         if asked
-    ][:limit]
+    ]
     if not waiting:
         return []
     current = items_repo.current_many([str(r["item_id"]) for r, _ in waiting], reader=_reader())
     found: list[Answered] = []
+    judged = 0
     for row, asked in waiting:
         if deadline is not None and time.monotonic() >= deadline:
             break
         item = current.get(str(row["item_id"]))
+        still_open = {str(q.question_id) for q in questions}
+        open_asked = [q for q in asked if str(q.question_id) in still_open]
         if item is not None and int(item.get("revision") or 0) == int(row["revision"]):
-            answered = check_fact(item, asked, extractor=judging.model(), nearest=judging.nearest)
-            found += answered
-            for done in answered:
-                questions[:] = [q for q in questions if str(q.question_id) != done.question_id]
+            if candidates(_fact_text(item), open_asked):
+                if judged >= limit:
+                    break
+                judged += 1
+                answered = check_fact(item, open_asked, extractor=judging.model(), nearest=judging.nearest)
+                found += answered
+                closed = {done.question_id for done in answered}
+                questions[:] = [q for q in questions if str(q.question_id) not in closed]
         _mark(str(row["proposal_id"]), loaded)
     return found

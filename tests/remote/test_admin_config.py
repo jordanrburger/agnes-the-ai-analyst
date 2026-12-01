@@ -558,6 +558,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/brain-pages/learned", (404,), (200,)),),
         surface_needs_on=(
             "corporate_memory_v2",
+            "artifacts",
             "brain_pages",
             "artifact_space_reader",
             "artifact_viewer",

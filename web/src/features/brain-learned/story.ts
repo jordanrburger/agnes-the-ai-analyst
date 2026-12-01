@@ -13,13 +13,16 @@ export const CUT_NOTE =
 export function storyLine(data: Learned, brand: string): string {
   const { week } = data
   const parts: string[] = []
+  const floor = data.events_cut ? ` ${CUT_NOTE}` : ''
   if (week.learned) parts.push(`learned ${pluralize(week.learned, 'fact')}`)
   if (week.changed) parts.push(`corrected ${week.changed}`)
   if (week.removed) parts.push(`dropped ${week.removed}`)
-  if (parts.length === 0) return 'The Brain learned nothing new this week.'
+  if (parts.length === 0)
+    return data.events_cut
+      ? 'The Brain counted nothing new this week, but there were more changes than the page reads, so some may be missing.'
+      : 'The Brain learned nothing new this week.'
   const from = week.people ? ` from ${pluralize(week.people, 'person', 'people')}` : ''
   const refused = week.refused ? ` ${brand} refused ${pluralize(week.refused, 'statement')}.` : ''
-  const floor = data.events_cut ? ` ${CUT_NOTE}` : ''
   return `This week ${brand} ${parts[0]}${from}${parts.length > 1 ? `, ${joinWords(parts.slice(1))}` : ''}.${refused}${floor}`
 }
 
