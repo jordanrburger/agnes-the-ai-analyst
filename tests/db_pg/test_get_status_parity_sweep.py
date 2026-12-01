@@ -59,6 +59,22 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/brain-score/summary": (
+        "brain_score_repo() is Postgres-only (0707_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/sets": (
+        "brain_score_repo() is Postgres-only (0707_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/people": (
+        "brain_score_repo() is Postgres-only (0707_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/definitions": (
+        "brain_score_repo() is Postgres-only (0707_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
     "GET /api/v1/me/agent-exchange-policy": (
         "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),

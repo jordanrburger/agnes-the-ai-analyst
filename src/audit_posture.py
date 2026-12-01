@@ -55,6 +55,17 @@ from __future__ import annotations
 MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 
 POSTURE: dict[str, str] = {
+    "POST /api/admin/brain-score/sets": "brain_score_set.create",
+    "PATCH /api/admin/brain-score/sets/{set_id}": "brain_score_set.update",
+    "POST /api/admin/brain-score/sets/{set_id}/archive": "brain_score_set.archive",
+    "POST /api/admin/brain-score/sets/{set_id}/unarchive": "brain_score_set.unarchive",
+    "POST /api/admin/brain-score/sets/{set_id}/pin": "brain_score_set.pin",
+    "POST /api/admin/brain-score/sets/{set_id}/questions": "brain_score_question.create",
+    "POST /api/admin/brain-score/sets/{set_id}/questions/reorder": "brain_score_question.reorder",
+    "PATCH /api/admin/brain-score/questions/{question_id}": "brain_score_question.update",
+    "DELETE /api/admin/brain-score/questions/{question_id}": "brain_score_question.archive",
+    "POST /api/admin/brain-score/sets/{set_id}/personas": "brain_score_persona.add",
+    "DELETE /api/admin/brain-score/personas/{persona_id}": "brain_score_persona.remove",
     "POST /api/v1/monitoring/sets": "monitoring.set_saved",
     "PUT /api/v1/monitoring/sets/{set_id}": "monitoring.set_saved",
     "DELETE /api/v1/monitoring/sets/{set_id}": "monitoring.set_deleted",
@@ -1718,6 +1729,11 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/admin/brain-score/summary": "exempt:ui_support",
+    "GET /api/admin/brain-score/sets": "exempt:ui_support",
+    "GET /api/admin/brain-score/sets/{set_id}": "brain_score_set.read",
+    "GET /api/admin/brain-score/people": "exempt:ui_support",
+    "GET /api/admin/brain-score/definitions": "exempt:ui_support",
     "GET /api/v1/monitoring/sets": "monitoring.read",
     "GET /api/v1/monitoring/sets/{set_id}": "monitoring.read",
     "GET /api/v1/monitoring/selection": "monitoring.read",

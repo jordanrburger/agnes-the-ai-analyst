@@ -1114,7 +1114,7 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 
 *Component · FastAPI*
 
-Admin authoring of Brain Score sets, their questions with the Expected answer per Persona, and the Personas they run as, behind the brain_score switch. Every route is admin-only and Postgres-only; an Expected answer is shown only to admins who may view as that Persona.
+/api/admin/brain-score: admin authoring of Brain Score sets, their questions with the Expected answer per Persona, and the Personas they run as, behind the brain_score switch. Every route is admin-only and Postgres-only; an Expected answer is shown only to admins who may view as that Persona.
 
 - Uses:
   - → `appState` App state — Brain Score sets, questions, Expected answers and Personas [SQL]

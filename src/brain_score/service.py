@@ -371,6 +371,10 @@ def create_set(caller: dict, title: str) -> dict:
     return _set_out(repo.create_set(clean, caller["id"]))
 
 
+def get_set(caller: dict, set_id: str) -> dict:
+    return _set_out(_set_or_404(brain_score_repo(), set_id))
+
+
 def rename_set(caller: dict, set_id: str, title: str) -> dict:
     clean = _line(title, "title", TITLE_MAX)
     repo = brain_score_repo()
