@@ -42,20 +42,19 @@ def test_every_remote_test_file_has_a_domain_and_every_entry_matches_a_test():
 def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_path: Path):
     domains = domains_mod.load_domains(_write(tmp_path, MINI_MAP))
     resolved = {
-        test_id: (d.label, d.mapped)
+        test_id: domains_mod.domain_for(test_id, domains)
         for test_id in (
             "tests/remote/codex/test_00_smoke.py::test_x",
             "codex/test_llm_tasks.py::test_count[a-b]",
-            "/runner/work/repo/tests/remote/test_mix.py::test_agent_create_names[x]",
+            "/runner/work/repo/tests/remote/test_mix.py::test_agent_create_names[chromium]",
             "test_mix.py::test_other",
             "tests/remote/test_new.py::test_x",
         )
-        for d in [domains_mod.domain_for(test_id, domains)]
     }
     assert resolved == {
         "tests/remote/codex/test_00_smoke.py::test_x": ("domain:agents", True),
         "codex/test_llm_tasks.py::test_count[a-b]": ("domain:brain", True),
-        "/runner/work/repo/tests/remote/test_mix.py::test_agent_create_names[x]": ("domain:agents", True),
+        "/runner/work/repo/tests/remote/test_mix.py::test_agent_create_names[chromium]": ("domain:agents", True),
         "test_mix.py::test_other": ("domain:shared", True),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
     }

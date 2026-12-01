@@ -116,8 +116,9 @@ def _default_map() -> DomainMap:
     return load_domains()
 
 
-def domain_for(test_id: str, domains: DomainMap | None = None) -> Domain:
-    return (domains or _default_map()).resolve(test_id)
+def domain_for(test_id: str, domains: DomainMap | None = None) -> tuple[str, bool]:
+    domain = (domains or _default_map()).resolve(test_id)
+    return domain.label, domain.mapped
 
 
 def suite_files(root: Path = REPO_ROOT) -> list[str]:
@@ -180,7 +181,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(problem)
         return EXIT_BAD if problems else EXIT_OK
     for test_id in args.tests:
-        domain = domain_for(test_id, domains)
+        domain = domains.resolve(test_id)
         print(json.dumps({"test": test_id, "label": domain.label, "mapped": domain.mapped, "prefix": domain.prefix}))
     return EXIT_OK
 
