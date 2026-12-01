@@ -10291,6 +10291,16 @@
             "title": "Id",
             "type": "string"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleLastRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_run_at": {
             "anyOf": [
               {
@@ -126582,6 +126592,21 @@
               }
             ],
             "title": "Timezone"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
           }
         },
         "title": "ProposeScheduleRequest",
@@ -140685,6 +140710,89 @@
         "title": "ScalingDecisionsResponse",
         "type": "object"
       },
+      "ScheduleLastRunOut": {
+        "properties": {
+          "attention_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reason"
+          },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "needs_attention": {
+            "default": false,
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
+          "report_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Kind"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "ScheduleLastRunOut",
+        "type": "object"
+      },
       "ScheduleOut": {
         "description": "Public shape of one schedule row \u2014 mirrors :func:`_serialize`.",
         "properties": {
@@ -140989,6 +141097,22 @@
           "timezone": {
             "title": "Timezone",
             "type": "string"
+          },
+          "tools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScheduleToolOut"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "tools_granted": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools Granted",
+            "type": "array"
           },
           "undoable": {
             "default": false,
@@ -141479,6 +141603,39 @@
           "prompt"
         ],
         "title": "ScheduleTermsOut",
+        "type": "object"
+      },
+      "ScheduleToolOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "mutating": {
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "standing": {
+            "default": false,
+            "title": "Standing",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "source",
+          "mutating"
+        ],
+        "title": "ScheduleToolOut",
         "type": "object"
       },
       "SchedulerJobRow": {
@@ -309338,7 +309495,7 @@
     },
     "/api/v1/agent-schedule-proposals": {
       "post": {
-        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: \"applied\"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: \"pending\"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`; an applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken` or `409 schedule_changed`, and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
+        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`, `tools`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: \"applied\"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: \"pending\"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A `create` needs `tools`, and an `update` may give it (an `update` that gives only `tools` keeps the terms and settles the schedule's approvals): every connected-service and built-in tool the schedule's runs call, by its exact name (an empty list when it calls none). Each is checked the way a run nobody watches sees it; a tool that would ask is listed in the answer's `tools` and approved for the agent's unattended runs when the change is applied (`tools_granted` names the approvals that were new, and a tool an approval the agent already holds covers is listed with `standing: true` and adds nothing; Undo reverses the schedule change and keeps the approvals, which the owner manages in the agent's unattended approvals). `400 tools_required` without `tools` on a create, `409 schedule_tools_blocked` with `tools` (each `name`, `source`, `code`, `message`, `remedy`) when a tool can never run unattended (an action that always asks a person, a missing sign-in, no grant, a tool outside the agent's connections, a name two connections share, a tool that works only in a live chat, an unknown name), and `503 tools_check_failed`; nothing is recorded then. An applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken`, `409 schedule_changed` or `409 schedule_tools_changed` (an approval it relies on was removed meanwhile), and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
         "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
         "parameters": [
           {
@@ -309404,7 +309561,7 @@
     },
     "/api/v1/agent-schedule-proposals/schedules": {
       "get": {
-        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off.",
+        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) with `last_run`, the newest run the schedule started (`run_id`, `status`, `report_kind`, `headline`, `started_at`, `finished_at`, `needs_attention`, `attention_reason`, `content_withheld`; null before its first run; the report and attention text are withheld, `content_withheld` true, for a run that did not run as the current owner, such as one from before the agent changed hands), and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off. `last_status` says only whether the scheduler handed the last tick to the queue (`enqueued`, `backlogged`) or could not; how that run went is `last_run`.",
         "operationId": "list_agent_schedules_api_v1_agent_schedule_proposals_schedules_get",
         "parameters": [
           {
@@ -330122,7 +330279,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}/confirm": {
       "post": {
-        "description": "Apply the change a proposal describes (create, update, pause, resume or delete a schedule), running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the recorded outcome and changes nothing more. `409 schedule_changed` when the schedule was edited or deleted after the proposal, `409 proposal_expired` / `proposal_declined` / `proposal_superseded` / `schedule_name_taken` / `schedule_management_disabled`, `400 schedule_limit`.",
+        "description": "Apply the change a proposal describes (create, update, pause, resume or delete a schedule), running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the recorded outcome and changes nothing more. `409 schedule_changed` when the schedule was edited or deleted after the proposal, `409 proposal_expired` / `proposal_declined` / `proposal_superseded` / `schedule_name_taken` / `schedule_management_disabled`, `400 schedule_limit`. A pending proposal that names its tools is checked again first: `409 schedule_tools_blocked` with `tools` when one of them can no longer run unattended (a connection signed out, a grant removed), `409 schedule_tools_changed` when its runs would now need an approval the card did not show, and `503 tools_check_failed`; nothing is applied then.",
         "operationId": "confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post",
         "parameters": [
           {

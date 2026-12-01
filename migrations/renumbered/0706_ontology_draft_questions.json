@@ -1,7 +1,8 @@
 {
   "apply": [
     "0702_chunks_missing_embed_index",
-    "0703_corpus_chunk_embed_model"
+    "0703_corpus_chunk_embed_model",
+    "0704_schedule_tool_grants"
   ],
-  "stamp": "0708_ontology_draft_questions"
+  "stamp": "0709_ontology_draft_questions"
 }

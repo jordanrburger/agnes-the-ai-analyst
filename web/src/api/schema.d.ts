@@ -30212,6 +30212,7 @@ export interface components {
         AgentScheduleListItemOut: {
             enabled: boolean;
             id: string;
+            last_run?: components["schemas"]["ScheduleLastRunOut"] | null;
             last_run_at?: string | null;
             last_status?: string | null;
             name: string;
@@ -47138,6 +47139,7 @@ export interface components {
             schedule?: string | null;
             schedule_id?: string | null;
             timezone?: string | null;
+            tools?: string[] | null;
         };
         ProposedOrganisationMerge: {
             canonical_id: string;
@@ -49234,6 +49236,17 @@ export interface components {
             decisions: components["schemas"]["ScalingDecision"][];
             total: number;
         };
+        ScheduleLastRunOut: {
+            attention_reason?: string | null;
+            content_withheld: boolean;
+            finished_at?: string | null;
+            headline?: string | null;
+            needs_attention: boolean;
+            report_kind?: string | null;
+            run_id: string;
+            started_at?: string | null;
+            status: string;
+        };
         ScheduleOut: {
             agent_id: string;
             created_at?: string | null;
@@ -49277,6 +49290,8 @@ export interface components {
             status: string;
             target_schedule_id?: string | null;
             timezone: string;
+            tools: components["schemas"]["ScheduleToolOut"][];
+            tools_granted: string[];
             undoable: boolean;
             undone_at?: string | null;
         };
@@ -49334,6 +49349,13 @@ export interface components {
             schedule: string;
             schedule_label?: string | null;
             timezone: string;
+        };
+        ScheduleToolOut: {
+            key: string;
+            mutating: boolean;
+            name: string;
+            source: string;
+            standing: boolean;
         };
         SchedulerJobRow: {
             area: string;

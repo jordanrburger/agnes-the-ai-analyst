@@ -1569,7 +1569,7 @@ finds nothing.
 
 **Tools an admin marked read-only.** The runner gate treats every
 connected-service (passthrough) tool as a write, so each call raises a card.
-With the rollout switch `chat_passthrough_read_only_autoallow` on, the
+The
 manager answers such a request `allow` without a card when its name maps to
 exactly one enabled tool of an enabled source whose registry row has
 `mutating = false` and `admin_read_only = true` — the row an admin set
