@@ -13,9 +13,7 @@ RBAC: owner, Admin, or the app's OWN ``data-app:<slug>`` service token may
 reach every route above except ``DELETE`` (service tokens never delete — see
 ``_authorize``) and ``compact-tables`` (``require_admin`` only — the
 scheduler's bearer resolves to a synthetic Admin, same shape as
-``reap_idle_data_apps`` in ``app/api/data_apps.py``). An agent the app names
-on its agent list may only append rows (``agent_data_app_access`` switch).
-A caller holding only a
+``reap_idle_data_apps`` in ``app/api/data_apps.py``). A caller holding only a
 ``resource_grants`` view grant on the app is refused here even though it can
 view the app itself — this surface manages the app's OWN data, not a
 viewer's read access to it. All mutating routes go through
@@ -131,19 +129,18 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
     ``allow_viewer=True`` (ONLY the ``POST .../rows`` append route) additionally
-    accepts two restricted principals. A ``DataAppViewerPrincipal`` (a
-    viewer-mode app writing with the viewer data token,
-    `app/auth/data_app_viewer.py`) pinned to THIS exact app: both ``slug`` and
-    ``app_id`` must match, so a token minted for app A can never write to app
-    B's tables even if the slug was reused. An ``AgentPrincipal`` the app
-    names on its agent list, under the ``agent_data_app_access`` switch, when
-    both the agent's owner and the person driving the run can edit the app
-    (``views_service.agent_may_append_tables``). Declarations and stats are
-    owner/Admin/collaborator reads (docs/RBAC.md) and schema management is an
-    app-level action the app performs with its own service token, so
-    list/show/declare/delete refuse every principal. The principal branches
-    run BEFORE ``_require_app_editor``, which indexes ``user["id"]`` and would
-    crash on the frozen dataclass.
+    accepts a ``DataAppViewerPrincipal`` (a viewer-mode app writing with the
+    viewer data token, `app/auth/data_app_viewer.py`) pinned to THIS exact
+    app. Declarations and stats are owner/Admin/collaborator reads (docs/RBAC.md) and
+    schema management is an app-level action the app performs with its own
+    service token, so list/show/declare/delete refuse every principal. Both
+    ``slug`` and ``app_id`` must match, so a token minted for app A can never
+    write to app B's tables even if the slug was reused. The check is
+    attribute-based rather than an ``isinstance`` on the class so the two
+    modules stay decoupled; an ``AgentPrincipal`` may only append, per
+    ``views_service.agent_may_append_tables``. Note the principal
+    branch runs BEFORE ``_require_app_editor``, which indexes ``user["id"]``
+    and would crash on the frozen dataclass.
     """
     if isinstance(user, AgentPrincipal):
         if not (allow_viewer and views_service.agent_may_append_tables(row, user)):

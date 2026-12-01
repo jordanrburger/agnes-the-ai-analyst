@@ -89,3 +89,19 @@ def test_the_write_list_is_separate_and_one_agent_is_added_once(pg_engine_at_hea
         set_append=True,
     )
     assert cleared["append_agent_ids"] == [] and cleared["allowed_agent_ids"] == ["a1"]
+
+
+def test_a_change_to_the_write_list_applies_to_the_list_as_it_is_stored(pg_engine_at_head):
+    app_id = _app(pg_engine_at_head)
+    repo = DataAppAgentAccessPgRepository(pg_engine_at_head)
+    kwargs = {"enabled": None, "agent_ids": None, "set_agents": False, "updated_by": "owner1"}
+    first = repo.set_access(app_id, append_add=["a1", "a2"], **kwargs)
+    assert first["append_agent_ids"] == ["a1", "a2"]
+    with pg_engine_at_head.begin() as conn:
+        from src.repositories.data_app_agent_access_pg import add_append_agent_on
+
+        add_append_agent_on(conn, app_id, "b1", "other")
+    changed = repo.set_access(app_id, append_add=["a3", "a1"], append_remove=["a2"], **kwargs)
+    assert changed["append_agent_ids"] == ["a1", "b1", "a3"]
+    assert repo.set_access(app_id, append_remove=["zz"], **kwargs)["append_agent_ids"] == ["a1", "b1", "a3"]
+    assert repo.set_access(app_id, **kwargs)["append_agent_ids"] == ["a1", "b1", "a3"]

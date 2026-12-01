@@ -277,8 +277,36 @@ class TestAgentAllowlist:
                 "updated_by": "u1",
                 "append_agent_ids": None,
                 "set_append": False,
+                "append_add": None,
+                "append_remove": None,
             }
         ]
+
+    def test_a_writer_already_listed_is_kept_without_the_owner_being_able_to_run_it(self, monkeypatch):
+        calls: list[dict] = []
+
+        class Recorder(_FakeAccessRepo):
+            def set_access(self, app_id, **fields):
+                calls.append(fields)
+                return super().set_access(app_id, **fields)
+
+        class Agents:
+            def get_runnable_by_slug(self, user_id, ref):
+                return {"id": "m1", "deleted_at": None} if ref == "mine" else None
+
+            def get_by_ids(self, ids, include_managed=False):
+                return {}
+
+        store = {"a1": {"enabled": False, "append_agent_ids": ["private1"]}}
+        monkeypatch.setattr(views_service, "_repo", lambda: Recorder(store))
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
+        monkeypatch.setattr("src.repositories.agents_repo", lambda: Agents())
+        row = {"id": "a1", "slug": "demo"}
+        views_service.set_agent_access(row, None, "u1", append_add=["private1", "mine"], append_remove=["private1"])
+        assert calls[0]["append_add"] == ["private1", "m1"] and calls[0]["append_remove"] == ["private1"]
+        with pytest.raises(views_service.ViewAccessError) as refused:
+            views_service.set_agent_access(row, None, "u1", append_add=["stranger"])
+        assert refused.value.detail == {"agents": ["stranger"]}
 
     def test_only_the_listed_agents_may_read(self, monkeypatch):
         store: dict = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1"]}}
@@ -533,7 +561,17 @@ class _FakeAccessRepo:
         self.store.setdefault(app_id, {"enabled": False})["allowed_agent_ids"] = agent_ids
 
     def set_access(
-        self, app_id, *, enabled, agent_ids, set_agents, updated_by, append_agent_ids=None, set_append=False
+        self,
+        app_id,
+        *,
+        enabled,
+        agent_ids,
+        set_agents,
+        updated_by,
+        append_agent_ids=None,
+        set_append=False,
+        append_add=None,
+        append_remove=None,
     ):
         entry = self.store.setdefault(app_id, {"enabled": False})
         if enabled is not None:

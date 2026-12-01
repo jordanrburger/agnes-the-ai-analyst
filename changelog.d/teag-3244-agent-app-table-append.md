@@ -12,7 +12,9 @@
 - **A schedule that adds rows to an app gets its write permission when it is saved.** The agent
   names the app's slug in `apps` when it proposes a schedule that calls `data_app_table_append`;
   the app is checked before anything is saved (published, you can edit it), and saving the
-  schedule lets the agent write to that app's tables. The card shows it as "Can add rows to the
+  schedule lets the agent write to that app's tables. A schedule that needs a tool approval or
+  a write permission the agent does not hold yet now always waits for the button on its card,
+  even at Everything except critical or Everything. The card shows it as "Can add rows to the
   tables of" the app, and Undo keeps it. See [Creating agents from
   chat](/documentation/creating-agents-from-chat).
 

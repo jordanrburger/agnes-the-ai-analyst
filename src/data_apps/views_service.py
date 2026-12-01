@@ -290,12 +290,15 @@ def require_agent_ready(row: Mapping[str, Any]) -> ViewsDeclaration:
 UNSET: Any = object()
 
 
-def _resolve_agent_refs(refs: Any, user_id: str) -> list[str]:
+def _resolve_agent_refs(refs: Any, user_id: str, known: frozenset[str] = frozenset()) -> list[str]:
     from src.repositories import agents_repo
 
     resolved: list[str] = []
     missing: list[str] = []
     for ref in dict.fromkeys(str(a) for a in refs):
+        if ref in known:
+            resolved.append(ref)
+            continue
         agent = agents_repo().get_runnable_by_slug(user_id, ref)
         if agent is None or agent.get("deleted_at") is not None:
             missing.append(ref)
@@ -306,6 +309,11 @@ def _resolve_agent_refs(refs: Any, user_id: str) -> list[str]:
     return list(dict.fromkeys(resolved))
 
 
+def _stored_writers(row: Mapping[str, Any]) -> frozenset[str]:
+    stored = _repo().get(str(row["id"])) or {}
+    return frozenset(str(i) for i in stored.get("append_agent_ids") or [])
+
+
 def set_agent_access(
     row: Mapping[str, Any],
     enabled: bool | None,
@@ -313,12 +321,20 @@ def set_agent_access(
     *,
     agents: Any = UNSET,
     append_agents: Any = UNSET,
+    append_add: Any = UNSET,
+    append_remove: Any = UNSET,
 ) -> dict[str, Any]:
     _refuse_unsupported(row)
     if agents is not UNSET and agents is not None:
         agents = _resolve_agent_refs(agents, user_id)
+    touches_writers = any(arg is not UNSET for arg in (append_agents, append_add, append_remove))
+    writers = _stored_writers(row) if touches_writers else frozenset()
     if append_agents is not UNSET:
-        append_agents = _resolve_agent_refs(append_agents or [], user_id)
+        append_agents = _resolve_agent_refs(append_agents or [], user_id, writers)
+    if append_add is not UNSET:
+        append_add = _resolve_agent_refs(append_add or [], user_id, writers)
+    if append_remove is not UNSET:
+        append_remove = _removable_ids([str(r) for r in append_remove or []], user_id, writers)
     stored = _repo().set_access(
         str(row["id"]),
         enabled=enabled,
@@ -327,8 +343,24 @@ def set_agent_access(
         updated_by=user_id,
         append_agent_ids=None if append_agents is UNSET else append_agents,
         set_append=append_agents is not UNSET,
+        append_add=None if append_add is UNSET else append_add,
+        append_remove=None if append_remove is UNSET else append_remove,
     )
     return public_state(agent_access_state(row, stored))
+
+
+def _removable_ids(refs: list[str], user_id: str, writers: frozenset[str]) -> list[str]:
+    from src.repositories import agents_repo
+
+    out: list[str] = []
+    for ref in dict.fromkeys(refs):
+        if ref in writers:
+            out.append(ref)
+            continue
+        agent = agents_repo().get_runnable_by_slug(user_id, ref)
+        if agent is not None and agent.get("deleted_at") is None:
+            out.append(str(agent["id"]))
+    return out
 
 
 def sync_agent_access(row: Mapping[str, Any], user_id: str) -> tuple[dict[str, Any], bool]:

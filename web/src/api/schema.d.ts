@@ -56202,6 +56202,8 @@ export interface components {
         _AgentAccessBody: {
             allowed_agents?: string[] | null;
             append_agents?: string[] | null;
+            append_agents_add?: string[] | null;
+            append_agents_remove?: string[] | null;
             enabled?: boolean | null;
         };
         _AppendRowsBody: {

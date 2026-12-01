@@ -36,6 +36,10 @@ APP_SWITCH_OFF = (
     "Agent access to data apps is off on this instance, so a run nobody watches cannot write to an app's tables.",
     "Ask an admin to turn on Agent access to data apps, or leave this step out of the schedule.",
 )
+APP_HOSTED_OFF = (
+    "Hosted data apps are off on this instance, so a run nobody watches cannot write to an app's tables.",
+    "Ask an admin to turn on hosted data apps, or leave this step out of the schedule.",
+)
 APP_NOT_EDITABLE = (
     "You cannot edit this app, and only someone who can edit an app lets an agent write to its tables.",
     "Ask the app's owner to add you as a collaborator or to let this agent write to its tables, or leave this step out.",
@@ -135,7 +139,8 @@ def _passthrough(row: Any, result: ScheduleTools, requested: str, agent_id: str)
 
 
 def _check_apps(agent_id: str, owner_user_id: str, apps: list[str], result: ScheduleTools) -> None:
-    from app.auth.data_app_viewer import can_edit_data_app
+    from app.auth.data_app_viewer import can_edit_data_app, can_view_data_app
+    from app.instance_config import feature_enabled
     from src.data_apps import views_service
     from src.repositories import data_app_agent_access_repo, data_apps_repo
 
@@ -144,8 +149,14 @@ def _check_apps(agent_id: str, owner_user_id: str, apps: list[str], result: Sche
         if not views_service.switch_enabled():
             result.blockers.append(_blocker(slug, APP_SOURCE, "app_switch_off", APP_SWITCH_OFF))
             continue
+        if not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+            result.blockers.append(_blocker(slug, APP_SOURCE, "app_switch_off", APP_HOSTED_OFF))
+            continue
         row = data_apps_repo().get_by_slug(slug)
-        if row is None or views_service.unsupported_row(row) or not row.get("deployed_sha"):
+        if row is None or not can_view_data_app(owner_user_id, row):
+            result.blockers.append(_blocker(slug, APP_SOURCE, "app_not_found", APP_UNKNOWN))
+            continue
+        if views_service.unsupported_row(row) or not row.get("deployed_sha"):
             result.blockers.append(_blocker(slug, APP_SOURCE, "app_not_found", APP_UNKNOWN))
             continue
         if not can_edit_data_app(owner_user_id, row):

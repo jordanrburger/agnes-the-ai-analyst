@@ -175,8 +175,7 @@ def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> 
     agent_id = proposal["agent_id"]
     conn.execute(sa.text("SELECT id FROM agents WHERE id = :a FOR SHARE"), {"a": agent_id})
     standing = {str(grant["key"]) for grant in grants if grant.get("standing")}
-    standing_apps = {key for key in standing if key.startswith(APP_GRANT_PREFIX)}
-    standing_tools = sorted(standing - standing_apps)
+    standing_tools = sorted(key for key in standing if not key.startswith(APP_GRANT_PREFIX))
     if standing_tools:
         held = set(
             conn.execute(
@@ -186,15 +185,20 @@ def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> 
         )
         if held != set(standing_tools):
             raise ProposalRefusal("schedule_tools_changed")
-    for key in sorted(standing_apps):
-        if not append_agent_held_on(conn, _app_id(key), agent_id):
-            raise ProposalRefusal("schedule_tools_changed")
     new = {str(grant["key"]) for grant in grants if not grant.get("standing")}
-    app_keys = sorted(key for key in new if key.startswith(APP_GRANT_PREFIX))
-    keys = sorted(new - set(app_keys))
+    keys = sorted(key for key in new if not key.startswith(APP_GRANT_PREFIX))
+    app_grants = {
+        str(grant["key"]): bool(grant.get("standing"))
+        for grant in grants
+        if str(grant["key"]).startswith(APP_GRANT_PREFIX)
+    }
     added: list[str] = []
-    for key in app_keys:
+    for key in sorted(app_grants, key=_app_id):
         app_id = _app_id(key)
+        if app_grants[key]:
+            if not append_agent_held_on(conn, app_id, agent_id):
+                raise ProposalRefusal("schedule_tools_changed")
+            continue
         if not _deployed_app_on(conn, app_id):
             raise ProposalRefusal("schedule_tools_changed")
         if add_append_agent_on(conn, app_id, agent_id, owner_user_id):

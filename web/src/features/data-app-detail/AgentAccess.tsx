@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
 import {
+  LoadFailed,
   Note,
   PanelFilter,
   QUICK_FILTER_THRESHOLD,
@@ -627,14 +628,10 @@ function AgentWriters({
   })
   const save = useMutation({
     meta: { errorShownInline: true },
-    mutationFn: (ids: string[]) => client.setAppendAgents(slug, ids),
-    onSuccess: (data, ids) => {
-      toast(
-        ids.length === 0
-          ? "No agent can add rows to this app's tables."
-          : "The agents that can add rows to this app's tables are saved.",
-        'success',
-      )
+    mutationFn: (change: { add: string[]; remove: string[] }) =>
+      client.changeAppendAgents(slug, change),
+    onSuccess: (data) => {
+      toast("The agents that can add rows to this app's tables are saved.", 'success')
       if (data) queryClient.setQueryData(key, data)
       void queryClient.invalidateQueries({ queryKey: key })
     },
@@ -661,23 +658,32 @@ function AgentWriters({
       layout="stacked"
       control={({ controlId, descriptionId }) => (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          <MultiCombobox<string, PickerGroup>
-            {...picker}
-            id={controlId}
-            aria-describedby={descriptionId}
-            aria-label="Agents that may add rows to this app's tables"
-            value={writers.map((a) => a.id)}
-            disabled={save.isPending || options.isPending}
-            placeholder={
-              writers.length
-                ? 'Add another agent'
-                : 'No agent can add rows. Search agents, then pick'
-            }
-            allowClear
-            onValueChange={(next) => save.mutate(next)}
-          />
-          {options.isError && (
-            <Note tone="warn">{`Couldn't load your agents. ${humanError(options.error)}`}</Note>
+          {options.isPending ? (
+            <StateView state="loading" message="Loading agents…" />
+          ) : options.isError ? (
+            <LoadFailed what="your agents" query={options} size="inline" />
+          ) : (
+            <MultiCombobox<string, PickerGroup>
+              {...picker}
+              id={controlId}
+              aria-describedby={descriptionId}
+              aria-label="Agents that may add rows to this app's tables"
+              value={writers.map((a) => a.id)}
+              disabled={save.isPending}
+              placeholder={
+                writers.length
+                  ? 'Add another agent'
+                  : 'No agent can add rows. Search agents, then pick'
+              }
+              allowClear
+              onValueChange={(next) => {
+                const current = writers.map((a) => a.id)
+                save.mutate({
+                  add: next.filter((id) => !current.includes(id)),
+                  remove: current.filter((id) => !next.includes(id)),
+                })
+              }}
+            />
           )}
         </div>
       )}

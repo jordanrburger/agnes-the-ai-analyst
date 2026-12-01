@@ -112,14 +112,17 @@ card lists those tools under **Will run without asking you**, with the ones that
 listed apart. When a tool can never run without you (sending an email, sending a Slack message,
 a service you are not signed in to, a tool your groups may not use), the agent tells you why and
 saves nothing until you sort it out or leave that step out. **Undo** on the card reverses
-the schedule change but keeps those approvals; remove them in the agent's **Unattended approvals**
+the schedule change but keeps those approvals; a schedule that needs an approval the agent
+does not hold yet always waits for the button on its card, at any level, and one whose
+approvals the agent already holds is saved as the level says; remove them in the agent's **Unattended approvals**
 section if you no longer want them.
 
 A schedule that adds rows to a hosted data app's tables names that app, and the same
 rule holds: it is checked before the schedule is saved. The app has to be published, agent access to
 data apps has to be on, and you have to be able to edit the app (owner, collaborator or admin),
 otherwise the agent tells you why and saves nothing. Saving the schedule also lets the agent write to that
-app's tables, a permission that is separate from reading the app. The card lists it as **Can add rows
+app's tables, a permission that is separate from reading the app. A schedule that would add that
+permission always waits for the button on its card. The card lists it as **Can add rows
 to the tables of** the app. **Undo** keeps that permission too; remove it under **Agents that may write
 to this app's tables** in the app's Agent access.
 
@@ -137,7 +140,9 @@ do without asking (see [How much agents may do without asking](/documentation/ag
 - **Everything except critical:** a change is made at once with **Undo**; a change that lets the
   agent do more waits for the card. Adding or changing a routine and changing what the agent
   checks with you before acting count as that.
-- **Everything:** every change is made at once with **Undo**, routines too.
+- **Everything:** every change is made at once with **Undo**, routines too, except a schedule
+  that needs tools approved or a data app write permission the agent does not have yet: that
+  one always waits for the button on its card.
 
 Whatever you choose, deleting the agent, letting it do more without asking you (a looser approval
 level or more tools in unattended runs), sharing it with everyone and removing every limit on its

@@ -105,24 +105,33 @@ class DataAppAgentAccessPgRepository:
         updated_by: str | None,
         append_agent_ids: list[str] | None = None,
         set_append: bool = False,
+        append_add: list[str] | None = None,
+        append_remove: list[str] | None = None,
     ) -> dict[str, Any]:
         payload = None if agent_ids is None else json.dumps(agent_ids)
         append_payload = None if append_agent_ids is None else json.dumps(append_agent_ids)
+        delta = append_add is not None or append_remove is not None
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
                     sa.text(
-                        "INSERT INTO data_app_agent_access "
+                        "INSERT INTO data_app_agent_access AS t "
                         "(app_id, enabled, allowed_agent_ids, append_agent_ids, updated_by, updated_at) "
                         "VALUES (:id, COALESCE(CAST(:enabled AS boolean), false), "
                         "CASE WHEN :set_agents THEN CAST(:ids AS jsonb) END, "
-                        "CASE WHEN :set_append THEN CAST(:append_ids AS jsonb) END, :by, now()) "
+                        "CASE WHEN :set_append THEN CAST(:append_ids AS jsonb) "
+                        "WHEN :delta THEN CAST(:add AS jsonb) END, :by, now()) "
                         "ON CONFLICT (app_id) DO UPDATE SET "
-                        "enabled = COALESCE(CAST(:enabled AS boolean), data_app_agent_access.enabled), "
+                        "enabled = COALESCE(CAST(:enabled AS boolean), t.enabled), "
                         "allowed_agent_ids = CASE WHEN :set_agents THEN EXCLUDED.allowed_agent_ids "
-                        "ELSE data_app_agent_access.allowed_agent_ids END, "
+                        "ELSE t.allowed_agent_ids END, "
                         "append_agent_ids = CASE WHEN :set_append THEN EXCLUDED.append_agent_ids "
-                        "ELSE data_app_agent_access.append_agent_ids END, "
+                        "WHEN :delta THEN (SELECT COALESCE(jsonb_agg(e.v ORDER BY e.o), '[]'::jsonb) FROM ("
+                        "SELECT DISTINCT ON (x.v) x.v, x.o FROM jsonb_array_elements_text("
+                        "COALESCE(t.append_agent_ids, '[]'::jsonb) || CAST(:add AS jsonb)) "
+                        "WITH ORDINALITY AS x(v, o) ORDER BY x.v, x.o) e "
+                        "WHERE e.v <> ALL (CAST(:remove AS text[]))) "
+                        "ELSE t.append_agent_ids END, "
                         "updated_by = EXCLUDED.updated_by, updated_at = now() "
                         "RETURNING app_id, enabled, synced_at, synced_by, manifest_sha, allowed_agent_ids, "
                         "append_agent_ids"
@@ -134,6 +143,9 @@ class DataAppAgentAccessPgRepository:
                         "set_agents": set_agents,
                         "append_ids": append_payload,
                         "set_append": set_append,
+                        "delta": delta,
+                        "add": json.dumps(list(append_add or [])),
+                        "remove": list(append_remove or []),
                         "by": updated_by,
                     },
                 )

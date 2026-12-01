@@ -1760,7 +1760,7 @@ def agent_access(
     elif agent:
         change["allowed_agents"] = _resolve_agent_ids(agent)
     if append_agent:
-        change["append_agents"] = _resolve_agent_ids(append_agent)
+        change["append_agents"] = list(dict.fromkeys(append_agent))
     elif no_append_agents:
         change["append_agents"] = []
     if change:

@@ -347,11 +347,14 @@ export function dataAppDetailApi(api: ApiClient) {
           response: Response
         }>,
       ),
-    setAppendAgents: (slug: string, appendAgents: string[]): Promise<AgentAccess> =>
+    changeAppendAgents: (
+      slug: string,
+      change: { add: string[]; remove: string[] },
+    ): Promise<AgentAccess> =>
       unwrap(
         api.PUT('/api/data-apps/{slug}/agent-access', {
           params: { path: { slug } },
-          body: { append_agents: appendAgents },
+          body: { append_agents_add: change.add, append_agents_remove: change.remove },
         } as never) as unknown as Promise<{
           data?: AgentAccess
           error?: unknown
