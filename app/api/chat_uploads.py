@@ -54,13 +54,14 @@ import shutil
 import tempfile
 from enum import Enum
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_chat_access
+from app.chat.critical_threads import critical_thread
 from app.chat.workdir import (
     UPLOAD_STORAGE_BY_ID,
     UPLOADS_DIRNAME,
@@ -107,7 +108,7 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 MAX_CHAT_UPLOAD_BYTES: int = 20 * 1024 * 1024  # 20 MB
 
 _CHUNK_SIZE = 64 * 1024  # 64 KB read chunks
-_WORKSPACE_TABLE_REGISTRATION_LOCK = asyncio.Lock()
+_WORKSPACE_TABLE_LOCKS: WeakValueDictionary[Path, asyncio.Lock] = WeakValueDictionary()
 
 # What an upload may be — see src/chat_upload_types.py for why the allowlist
 # and the "does this qualify" decision live there rather than here: it is the
@@ -588,6 +589,7 @@ async def chat_upload(
     try:
         email: str = user["email"]
         uploads_dir = _user_uploads_dir(email)
+        workspace_lock = _WORKSPACE_TABLE_LOCKS.setdefault(uploads_dir, asyncio.Lock())
         upload_id = new_upload_id()
         dest = upload_storage_path(email, upload_id, safe_name)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -622,8 +624,9 @@ async def chat_upload(
 
         superseded = row.get("superseded") if isinstance(row, dict) else None
         if recorded and superseded:
-            with contextlib.suppress(OSError):
-                remove_upload_storage(email, superseded)
+            async with workspace_lock:
+                with contextlib.suppress(OSError):
+                    remove_upload_storage(email, superseded)
             try:
                 from src.repositories import chat_upload_conversions_repo
 
@@ -645,8 +648,8 @@ async def chat_upload(
             else:
                 candidate_table_name = _derive_table_name(Path(safe_name).stem)
             try:
-                async with _WORKSPACE_TABLE_REGISTRATION_LOCK:
-                    typing_note = await run_in_threadpool(
+                async with workspace_lock:
+                    typing_note = await critical_thread(
                         _register_workspace_table, uploads_dir, dest, candidate_table_name
                     )
                 resolved_table_name = candidate_table_name

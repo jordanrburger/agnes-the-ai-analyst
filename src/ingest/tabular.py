@@ -32,8 +32,10 @@ from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
     XLSX_EXTENSIONS,
     ExcelExtensionUnavailable,
+    SpreadsheetTypeMismatch,
     SpreadsheetUnreadable,
     XlsxSchema,
+    XlsxWorkbook,
     fallback_columns_note,
     is_legacy_xls,
     open_xlsx,
@@ -75,6 +77,12 @@ class SheetUnreadable(UnsupportedTabular):
     pass
 
 
+class SheetTypeMismatch(SheetUnreadable):
+    def __init__(self, table_id: str, message: str):
+        super().__init__(message)
+        self.table_id = table_id
+
+
 class IngestedTable(str):
     columns_read_as_text: bool = False
     fallback_columns: tuple[str, ...] = ()
@@ -88,6 +96,7 @@ class TabularIngest:
     columns_read_as_text: bool = False
     text_sheets: list[str] = field(default_factory=list)
     typing_notes: list[str] = field(default_factory=list)
+    retained_tables: list[str] = field(default_factory=list)
 
 
 class EmptyExtraction(Exception):
@@ -192,6 +201,7 @@ def ingest_tabular(
     table_base: str = "",
     rebuild: bool = True,
     xlsx_schemas: dict[str, XlsxSchema] | None = None,
+    workbook: XlsxWorkbook | None = None,
 ) -> IngestedTable:
     """Convert a tabular file to a registered DuckDB table. Returns its table id."""
     ext = (file_type or "").lower().lstrip(".")
@@ -239,9 +249,17 @@ def ingest_tabular(
                 reader, reader_params = _reader_expr(con, ext, storage_path)
                 if reader is None:
                     try:
-                        xlsx = open_xlsx(con, storage_path, sheet=sheet, **(previous_schema or {}))
+                        if previous_schema is not None:
+                            xlsx = open_xlsx(con, storage_path, sheet=sheet, workbook=workbook, **previous_schema)
+                        elif workbook is not None:
+                            xlsx = open_xlsx(con, storage_path, sheet=sheet, workbook=workbook)
+                        else:
+                            xlsx = open_xlsx(con, storage_path, sheet=sheet)
                     except ExcelExtensionUnavailable as exc:
                         raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
+                    except SpreadsheetTypeMismatch as exc:
+                        availability = " The previous table is still available." if parquet_path.is_file() else ""
+                        raise SheetTypeMismatch(table_id, f"{exc}{availability}") from exc
                     except SpreadsheetUnreadable as exc:
                         raise SheetUnreadable(str(exc)) from exc
                     reader = xlsx.relation
@@ -429,40 +447,48 @@ def ingest_tabular_detailed(
     unreadable_error: Exception | None = None
     text_sheets: list[str] = []
     typing_notes: list[str] = []
+    retained_tables: list[str] = []
     bases = _sheet_bases(filename or storage_path, sheets, _table_name_room(corpus_id, file_id))
-    for sheet, base in zip(sheets, bases):
-        try:
-            table = ingest_tabular(
-                corpus_id,
-                file_id,
-                storage_path,
-                file_type,
-                filename=filename,
-                registered_by=registered_by,
-                sheet=sheet,
-                table_base=base,
-                rebuild=False,
-                xlsx_schemas=xlsx_schemas,
-            )
-        except SheetUnreadable as exc:
-            unreadable_error = unreadable_error or exc
-            skipped.append(f"Skipped sheet {sheet!r}: it could not be read as a table.")
-            continue
-        except UnsupportedTabular:
-            raise
-        except EmptyExtraction:
-            skipped.append(f"Skipped sheet {sheet!r}: it has no rows.")
-            continue
-        except Exception as exc:  # noqa: BLE001
-            unreadable_error = unreadable_error or exc
-            skipped.append(f"Skipped sheet {sheet!r}: it could not be read ({exc}).")
-            continue
-        table_ids.append(table)
-        columns = getattr(table, "fallback_columns", ())
-        if columns:
-            typing_notes.append(f"Sheet {sheet!r}. {fallback_columns_note(columns)}")
-        elif getattr(table, "columns_read_as_text", False):
-            text_sheets.append(sheet)
+    with contextlib.closing(XlsxWorkbook(storage_path)) as workbook:
+        for sheet, base in zip(sheets, bases):
+            try:
+                table = ingest_tabular(
+                    corpus_id,
+                    file_id,
+                    storage_path,
+                    file_type,
+                    filename=filename,
+                    registered_by=registered_by,
+                    sheet=sheet,
+                    table_base=base,
+                    rebuild=False,
+                    xlsx_schemas=xlsx_schemas,
+                    workbook=workbook,
+                )
+            except SheetTypeMismatch as exc:
+                unreadable_error = unreadable_error or exc
+                retained_tables.append(exc.table_id)
+                typing_notes.append(f"Sheet {sheet!r}. {exc}")
+                continue
+            except SheetUnreadable as exc:
+                unreadable_error = unreadable_error or exc
+                skipped.append(f"Skipped sheet {sheet!r}: it could not be read as a table.")
+                continue
+            except UnsupportedTabular:
+                raise
+            except EmptyExtraction:
+                skipped.append(f"Skipped sheet {sheet!r}: it has no rows.")
+                continue
+            except Exception as exc:  # noqa: BLE001
+                unreadable_error = unreadable_error or exc
+                skipped.append(f"Skipped sheet {sheet!r}: it could not be read ({exc}).")
+                continue
+            table_ids.append(table)
+            columns = getattr(table, "fallback_columns", ())
+            if columns:
+                typing_notes.append(fallback_columns_note(columns, sheet=sheet))
+            elif getattr(table, "columns_read_as_text", False):
+                text_sheets.append(sheet)
     if not table_ids:
         if unreadable_error is not None:
             raise unreadable_error
@@ -473,7 +499,8 @@ def ingest_tabular_detailed(
     return TabularIngest(
         table_ids=table_ids,
         skipped=skipped,
-        columns_read_as_text=bool(text_sheets or typing_notes),
+        columns_read_as_text=bool(text_sheets or any(getattr(table, "fallback_columns", ()) for table in table_ids)),
         text_sheets=text_sheets,
         typing_notes=typing_notes,
+        retained_tables=retained_tables,
     )

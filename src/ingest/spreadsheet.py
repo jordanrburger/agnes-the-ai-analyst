@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import logging
+import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from functools import cached_property
 from itertools import islice
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
 from typing import TypedDict
 from uuid import uuid4
 
 import duckdb
 
+from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -19,7 +24,10 @@ TEXT_COLUMNS_NOTE = "Some columns could not be typed automatically, so every col
 XLSX_EXTENSIONS = frozenset({"xlsx", "xlsm"})
 XLSX_SCHEMAS_KEY = "xlsx_schemas"
 XLSX_TYPING_NOTE_KEY = "xlsx_typing_note"
+XLSX_RETAINED_TABLES_KEY = "xlsx_retained_tables"
 _XLSX_MAX_ROWS = 1_048_576
+_XLSX_LOCAL_BYTES = 4 * 1024 * 1024
+_XLSX_WORKERS = BoundedSemaphore(2)
 UNREADABLE_XLSX_MESSAGE = (
     "This spreadsheet could not be read as a table. Check that it is a valid .xlsx file, "
     "or save the sheet as .csv and upload that instead."
@@ -39,11 +47,44 @@ class SpreadsheetUnreadable(Exception):
     pass
 
 
+class SpreadsheetTypeMismatch(SpreadsheetUnreadable):
+    pass
+
+
 @dataclass(frozen=True)
 class XlsxReader:
     relation: str
     columns_read_as_text: bool
     fallback_columns: tuple[str, ...] = ()
+
+
+class XlsxWorkbook:
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+
+    @cached_property
+    def expanded_bytes(self) -> int:
+        from src.ingest.convert import ooxml_size_violation
+
+        with zipfile.ZipFile(self.path) as archive:
+            members = archive.infolist()
+            if ooxml_size_violation(members, self.path.suffix.lower()):
+                raise SpreadsheetUnreadable("This spreadsheet exceeds the size limit for expanded workbook files.")
+            return sum(member.file_size for member in members)
+
+    @cached_property
+    def open(self):
+        from openpyxl import load_workbook
+
+        book = load_workbook(self.path, read_only=True, data_only=True, keep_links=False)
+        date_styles, duration_styles = book._date_formats, book._timedelta_formats
+        book._date_formats, book._timedelta_formats = set(), set()
+        return book, date_styles, duration_styles
+
+    def close(self) -> None:
+        opened = self.__dict__.get("open")
+        if opened is not None:
+            opened[0].close()
 
 
 def is_legacy_xls(ext: str | None) -> bool:
@@ -135,11 +176,24 @@ _XLSX_TYPES = frozenset(_CELL_TYPES.values())
 _DATE_TYPES = {"DATE", "TIMESTAMP"}
 
 
-def _cell_type(cell, date_format) -> str:
-    value_type = _CELL_TYPES.get(type(cell.value), "VARCHAR")
-    if value_type == "TIMESTAMP" and date_format(cell.number_format) == "date" and cell.value.time() == time():
-        return "DATE"
-    return value_type
+def _temporal_value(cell, epoch, duration_styles):
+    from openpyxl.styles.numbers import is_datetime
+    from openpyxl.utils.datetime import from_excel
+
+    value = cell.value
+    style = cell._style_id
+    try:
+        if style in duration_styles:
+            return from_excel(value, epoch, timedelta=True)
+        parsed = from_excel(value, epoch)
+    except (OverflowError, ValueError):
+        return value
+    format_kind = is_datetime(cell.number_format)
+    if isinstance(parsed, time) and format_kind in ("date", "datetime"):
+        parsed = datetime.combine(epoch.date(), parsed)
+    if isinstance(parsed, datetime) and format_kind == "date" and parsed.time() == time():
+        return parsed.date()
+    return parsed
 
 
 def _sheet_rows(workbook, sheet: str | None, names: list[str], coordinates: list[str]):
@@ -176,15 +230,36 @@ def _typed_columns(observed: list[set[str]], names: list[str]) -> tuple[dict[str
     return typed, tuple(fallback)
 
 
+def _validate_column_types(conn, staging: str, previous: dict[str, str], inferred: dict[str, str]) -> None:
+    checks = {}
+    for name, kind in previous.items():
+        if name not in inferred or kind == "VARCHAR":
+            continue
+        col = f"NULLIF({quote_ident(name)}, '')"
+        invalid = f"TRY_CAST({col} AS {kind}) IS NULL"
+        if kind == "DATE":
+            invalid += f" OR CAST(TRY_CAST({col} AS TIMESTAMP) AS TIME) <> TIME '00:00:00'"
+        if inferred[name] != kind or kind == "DATE":
+            checks[name] = f"count_if({col} IS NOT NULL AND ({invalid})) > 0"
+    if not checks:
+        return
+    result = conn.execute(f"SELECT {', '.join(checks.values())} FROM {staging}").fetchone()
+    for name, invalid in zip(checks, result):
+        if invalid:
+            raise SpreadsheetTypeMismatch(
+                f"Column {name!r} contains a value that does not fit its existing {previous[name]} type. "
+                "Fix the column in the workbook and upload it again."
+            )
+
+
 def _open_typed_xlsx(
     conn,
     path: Path | str,
     sheet: str | None,
     column_types: dict[str, str] | None,
+    workbook: XlsxWorkbook,
 ) -> XlsxReader:
     import pyarrow as pa
-    from openpyxl import load_workbook
-    from openpyxl.styles.numbers import is_datetime
 
     names = conn.sql(f"SELECT * FROM {_relation(path, all_varchar=True, sheet=sheet)}").columns
     coordinates = conn.sql(f"SELECT * FROM {_relation(path, all_varchar=True, sheet=sheet, header=False)}").columns
@@ -194,42 +269,75 @@ def _open_typed_xlsx(
     batch_name = f"{staging_name}_batch"
     columns = ", ".join(f"{quote_ident(name)} VARCHAR" for name in names)
     conn.execute(f"CREATE TEMP TABLE {staging} ({columns})")
-    workbook = load_workbook(str(path), read_only=True, data_only=True, keep_links=False)
-    try:
-        rows = _sheet_rows(workbook, sheet, names, coordinates)
-        for batch in iter(lambda: list(islice(rows, max(1, 65536 // len(names)))), []):
-            values: list[list[str | None]] = [[] for _ in names]
-            for row in batch:
-                if not any(cell.value is not None and cell.value != "" for cell in row):
+    book, date_styles, duration_styles = workbook.open
+    temporal_styles = date_styles | duration_styles
+    rows = _sheet_rows(book, sheet, names, coordinates)
+    for batch in iter(lambda: list(islice(rows, max(1, 65536 // len(names)))), []):
+        values: list[list[str | None]] = [[] for _ in names]
+        for row in batch:
+            if not any(cell.value is not None and cell.value != "" for cell in row):
+                continue
+            for cell, cell_types, column in zip(row, observed, values):
+                value = cell.value
+                if value is None or value == "":
+                    column.append(value)
                     continue
-                for cell, cell_types, column in zip(row, observed, values):
-                    value = cell.value
-                    if value is None or value == "":
-                        column.append(None)
-                        continue
-                    cell_type = _cell_type(cell, is_datetime)
-                    cell_types.add(cell_type)
-                    if cell_type == "DATE" and isinstance(value, datetime):
-                        value = value.date()
-                    column.append(f"{value.total_seconds()} seconds" if isinstance(value, timedelta) else str(value))
-            chunk = pa.RecordBatch.from_arrays([pa.array(col, type=pa.string()) for col in values], names=names)
-            conn.register(batch_name, chunk)
-            try:
-                conn.execute(f"INSERT INTO {staging} SELECT * FROM {quote_ident(batch_name)}")
-            finally:
-                conn.unregister(batch_name)
-    finally:
-        workbook.close()
+                if type(value) in (int, float) and cell._style_id in temporal_styles:
+                    value = _temporal_value(cell, book.epoch, duration_styles)
+                cell_types.add(_CELL_TYPES.get(type(value), "VARCHAR"))
+                column.append(f"{value.total_seconds()} seconds" if isinstance(value, timedelta) else str(value))
+        chunk = pa.RecordBatch.from_arrays([pa.array(col, type=pa.string()) for col in values], names=names)
+        conn.register(batch_name, chunk)
+        try:
+            conn.execute(f"INSERT INTO {staging} SELECT * FROM {quote_ident(batch_name)}")
+        finally:
+            conn.unregister(batch_name)
 
     inferred, fallback = _typed_columns(observed, names)
-    types = {name: (column_types or {}).get(name, inferred[name]) for name in names}
+    previous = {name: kind for name, kind in (column_types or {}).items() if name in inferred}
+    types = inferred | previous
     if not set(types.values()) <= _XLSX_TYPES:
         raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE)
+    _validate_column_types(conn, staging, previous, inferred)
     projection = ", ".join(
-        f"CAST({quote_ident(name)} AS {kind}) AS {quote_ident(name)}" for name, kind in types.items()
+        quote_ident(name)
+        if kind == "VARCHAR"
+        else f"CAST(NULLIF({quote_ident(name)}, '') AS {kind}) AS {quote_ident(name)}"
+        for name, kind in types.items()
     )
     fallback = tuple(name for name in fallback if types[name] == "VARCHAR")
     return XlsxReader(f"(SELECT {projection} FROM {staging})", bool(fallback), fallback)
+
+
+def _open_xlsx_in_worker(
+    conn, workbook: XlsxWorkbook, sheet: str | None, column_types: dict[str, str] | None
+) -> XlsxReader:
+    with _XLSX_WORKERS, TemporaryDirectory(prefix="agnes-xlsx-") as temp_dir:
+        parquet = str(Path(temp_dir) / "sheet.parquet")
+        try:
+            result = run_subprocess_job(
+                "src.ingest.xlsx_worker",
+                {
+                    "path": str(workbook.path.resolve()),
+                    "sheet": sheet,
+                    "column_types": column_types,
+                    "parquet": parquet,
+                },
+                timeout_sec=180,
+            )
+        except SubprocessJobError as exc:
+            logger.warning("xlsx worker failed: %s", exc)
+            raise SpreadsheetUnreadable(
+                "This spreadsheet could not be read within the ingest resource limits."
+            ) from exc
+        if result.get("incompatible"):
+            raise SpreadsheetTypeMismatch(result["incompatible"])
+        if result.get("unreadable"):
+            raise SpreadsheetUnreadable(result["unreadable"])
+        staging = quote_ident(f"xlsx_{uuid4().hex}")
+        conn.execute(f"CREATE TEMP TABLE {staging} AS SELECT * FROM read_parquet(?)", [parquet])
+    fallback = tuple(result["fallback_columns"])
+    return XlsxReader(staging, bool(fallback), fallback)
 
 
 def open_xlsx(
@@ -239,6 +347,7 @@ def open_xlsx(
     sheet: str | None = None,
     column_types: dict[str, str] | None = None,
     legacy: bool = False,
+    workbook: XlsxWorkbook | None = None,
 ) -> XlsxReader:
     try:
         conn.execute("INSTALL excel; LOAD excel;")
@@ -251,7 +360,18 @@ def open_xlsx(
             actual = xlsx_column_types(conn, reader.relation)
             if all(actual.get(name, kind) == kind for name, kind in (column_types or {}).items()):
                 return reader
-        return _open_typed_xlsx(conn, path, sheet, column_types)
+            if column_types and set(column_types.values()) == {"VARCHAR"}:
+                as_text = _relation(path, all_varchar=True, sheet=sheet)
+                _scan_completes(conn, as_text)
+                return XlsxReader(as_text, True)
+        book = workbook if workbook is not None else XlsxWorkbook(path)
+        try:
+            if book.expanded_bytes > _XLSX_LOCAL_BYTES:
+                return _open_xlsx_in_worker(conn, book, sheet, column_types)
+            return _open_typed_xlsx(conn, path, sheet, column_types, book)
+        finally:
+            if workbook is None:
+                book.close()
     except SpreadsheetUnreadable:
         raise
     except Exception as exc:
@@ -264,6 +384,9 @@ def xlsx_column_types(conn, relation: str) -> dict[str, str]:
     return dict(zip(result.columns, map(str, result.types)))
 
 
-def fallback_columns_note(columns: tuple[str, ...]) -> str:
-    names = ", ".join(repr(name) for name in columns)
-    return f"Loaded as text because of mixed types: {names}."
+def fallback_columns_note(columns: tuple[str, ...], *, sheet: str | None = None) -> str:
+    names = ", ".join(repr(name if len(name) <= 48 else f"{name[:47]}…") for name in columns[:10])
+    if len(columns) > 10:
+        names += f" and {len(columns) - 10} more columns"
+    location = f" in sheet {sheet!r}" if sheet is not None else ""
+    return f"Loaded {names} as text{location} because of mixed types."

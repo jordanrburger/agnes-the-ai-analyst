@@ -1981,6 +1981,53 @@ def test_reingest_keeps_the_schema_of_a_preexisting_workbook(seeded_app, tmp_pat
     assert row["processing_detail"][XLSX_SCHEMAS_KEY][table_id]["column_types"] == {"id": "VARCHAR", "note": "VARCHAR"}
 
 
+def test_incompatible_xlsx_replacement_keeps_the_existing_table(seeded_app, tmp_path):
+    from openpyxl import Workbook
+
+    from src.repositories import corpus_files_repo
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    collection = client.post("/api/collections", json={"name": "Replacement workbook"}, headers=headers).json()
+    corpus_id = collection["id"]
+    book = tmp_path / "amounts.xlsx"
+
+    def upload(value):
+        workbook = Workbook()
+        workbook.active.append(["amount"])
+        workbook.active.append([value])
+        workbook.save(book)
+        response = client.post(
+            f"/api/collections/{corpus_id}/files",
+            headers=headers,
+            files={
+                "files": (
+                    book.name,
+                    book.read_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            data={"paths": book.name},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()[0]["file_id"]
+
+    file_id = upload(12)
+    detail = corpus_files_repo().get(file_id)["processing_detail"]
+    table_id = detail["derived_table_id"]
+    assert upload("n/a") == file_id
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "needs_review"
+    assert (
+        "Column 'amount' contains a value that does not fit its existing DOUBLE type"
+        in row["processing_detail"]["reason"]
+    )
+    assert "The previous table is still available" in row["processing_detail"]["reason"]
+    query = client.post("/api/query", json={"sql": f"SELECT sum(amount) FROM {table_id}"}, headers=headers)
+    assert query.status_code == 200, query.text
+    assert query.json()["rows"] == [[12]]
+
+
 def test_reingest_resets_status_and_reruns(seeded_app, tmp_path):
     """needs_review file + fixed content -> reingest -> indexed."""
     from src.repositories import corpus_files_repo, file_corpora_repo

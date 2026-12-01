@@ -1057,7 +1057,7 @@ def test_register_late_text_workbook_returns_a_table_with_every_row(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["table_name"] == "operations"
-    assert "Loaded as text because of mixed types: 'note'." in body["hint"]
+    assert "Loaded 'note' as text because of mixed types." in body["hint"]
     extract = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "extract.duckdb"
     conn = duckdb.connect(str(extract), read_only=True)
     try:

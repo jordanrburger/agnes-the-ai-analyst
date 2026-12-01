@@ -110,6 +110,10 @@ sheetEngineWorker = container "Sheet engine worker" "Short-lived Python child pr
     tags "Ephemeral"
 }
 
+xlsxParser = container "Excel ingest parser" "Short-lived Python child process for each large worksheet read. Inspects the worksheet cells, keeps compatible column types, and hands typed parquet and the names of mixed columns back to the caller. Excel archive expansion and DuckDB memory are bounded, the parser uses a disposable working directory, each caller process runs at most two of these children at once, and the process group is killed at the deadline." "Python, openpyxl, DuckDB" {
+    tags "Ephemeral"
+}
+
 dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy." "Docker" {
     tags "Ephemeral"
 }

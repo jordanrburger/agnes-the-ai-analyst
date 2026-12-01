@@ -25,9 +25,16 @@ from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension, embedding_reuse_identity
 from src.ingest.formats import TABULAR_EXTS
 from src.ingest.pages import pdf_page_starts, stored_source_name
-from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE, XLSX_EXTENSIONS, XLSX_SCHEMAS_KEY, XLSX_TYPING_NOTE_KEY
+from src.ingest.spreadsheet import (
+    TEXT_COLUMNS_NOTE,
+    XLSX_EXTENSIONS,
+    XLSX_RETAINED_TABLES_KEY,
+    XLSX_SCHEMAS_KEY,
+    XLSX_TYPING_NOTE_KEY,
+)
 from src.ingest.tabular import (
     EmptyExtraction,
+    SheetTypeMismatch,
     TabularIngest,
     UnsupportedTabular,
     _invalidate_catalog,
@@ -469,11 +476,14 @@ def ingest_file(
                 "note": _tabular_note(loaded.table_ids, loaded.skipped),
                 **schemas,
             }
+            if loaded.retained_tables:
+                detail[XLSX_RETAINED_TABLES_KEY] = loaded.retained_tables
+            notes = list(loaded.typing_notes)
             if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True
-                notes = list(loaded.typing_notes)
                 if loaded.text_sheets or not notes:
                     notes.append(_text_columns_note(loaded))
+            if notes:
                 typing_note = " ".join(notes)
                 detail[XLSX_TYPING_NOTE_KEY] = typing_note
                 detail["note"] = f"{detail['note']} {typing_note}"
@@ -560,6 +570,11 @@ def ingest_file(
             return superseded
         cf_repo.set_status(file_id, status="needs_review", detail=_STOPPED_DETAIL)
         return "needs_review"
+    except SheetTypeMismatch as exc:
+        note = str(exc)
+        return _set_unsearchable_status(
+            cf_repo, row, status="needs_review", detail={"reason": note, XLSX_TYPING_NOTE_KEY: note}
+        )
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
     except ScanOcrFailed as exc:
@@ -580,17 +595,27 @@ def ingest_file(
         cf_repo.set_status(
             file_id,
             status="needs_review",
-            detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
+            detail={
+                "tier": 1,
+                "kind": "tabular",
+                "reason": f"collection_ingest_busy: {exc}; reingest the file",
+                **schemas,
+            },
         )
         return "needs_review"
     except CollectionLockLost as exc:
         cf_repo.set_status(
             file_id,
             status="needs_review",
-            detail={"tier": 1, "kind": "tabular", "reason": f"collection_lock_lost: {exc}; reingest the file"},
+            detail={
+                "tier": 1,
+                "kind": "tabular",
+                "reason": f"collection_lock_lost: {exc}; reingest the file",
+                **schemas,
+            },
         )
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        cf_repo.set_status(file_id, status="rejected", detail=_ingest_error_detail(exc))
+        cf_repo.set_status(file_id, status="rejected", detail={**schemas, **_ingest_error_detail(exc)})
         return "rejected"

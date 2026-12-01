@@ -670,8 +670,8 @@ def test_a_workbook_note_names_only_the_sheets_read_as_text(e2e_env, tmp_path, m
 
     real_open_xlsx = tabular.open_xlsx
 
-    def notes_fall_back_to_text(conn, path, *, sheet=None):
-        reader = real_open_xlsx(conn, path, sheet=sheet)
+    def notes_fall_back_to_text(conn, path, *, sheet=None, workbook=None):
+        reader = real_open_xlsx(conn, path, sheet=sheet, workbook=workbook)
         if sheet == "Notes":
             return XlsxReader(relation=reader.relation, columns_read_as_text=True)
         return reader

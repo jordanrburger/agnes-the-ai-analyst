@@ -237,7 +237,14 @@ def _files_out(rows: list[dict], scope: ReadScope) -> list[dict]:
 
 
 def _file_out(row: dict, source_url: str | None = None) -> dict:
+    from src.ingest.spreadsheet import XLSX_RETAINED_TABLES_KEY, XLSX_SCHEMAS_KEY
+
     turn_marks.note_files([row["id"]])
+    detail = row.get("processing_detail")
+    if detail is not None:
+        detail = {
+            key: value for key, value in detail.items() if key not in (XLSX_SCHEMAS_KEY, XLSX_RETAINED_TABLES_KEY)
+        }
     return {
         "file_id": row["id"],
         "corpus_id": row["corpus_id"],
@@ -248,7 +255,7 @@ def _file_out(row: dict, source_url: str | None = None) -> dict:
         "parent_file_id": row.get("parent_file_id"),
         "path": row.get("path"),
         "processing_status": row["processing_status"],
-        "processing_detail": row.get("processing_detail"),
+        "processing_detail": detail,
         "created_at": str(row["created_at"]) if row.get("created_at") else None,
         "source_url": source_url,
     }
@@ -1075,7 +1082,8 @@ def _reingest_detail(row: dict, tables: list[dict]) -> dict:
 
 
 def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str], None]) -> None:
-    from src.ingest.runner import ingest_file, is_tabular_file
+    from src.ingest.runner import ingest_file, is_tabular_file, is_xlsx_file
+    from src.ingest.spreadsheet import XLSX_RETAINED_TABLES_KEY
 
     if _policied_derived_rows_for_file(corpus_id, file_id):
         raise ReingestRefused(
@@ -1085,17 +1093,29 @@ def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str],
         )
     row = corpus_files_repo().get(file_id)
     tables = _derived_rows_for_file(corpus_id, file_id)
-    if tables:
-        if row:
-            detail = _reingest_detail(row, tables)
-            if detail != (row.get("processing_detail") or {}):
-                corpus_files_repo().set_status(file_id, status=row["processing_status"], detail=detail)
+    preserve_tables = bool(tables and row and is_xlsx_file(row))
+    if row and preserve_tables:
+        detail = _reingest_detail(row, tables)
+        if detail != (row.get("processing_detail") or {}):
+            corpus_files_repo().set_status(file_id, status=row["processing_status"], detail=detail)
+    elif tables:
         owe(corpus_id)
         sources = _purge_derived_tabular_row_for_file(corpus_id, file_id, rebuild=False)
         for other in sources - {f"collection_{corpus_id}"}:
             owe(other.removeprefix("collection_"))
     try:
-        ingest_file(file_id, defer_rebuild=True)
+        status = ingest_file(file_id, defer_rebuild=True)
+        if preserve_tables and status == "processing":
+            current = corpus_files_repo().get(file_id) or {}
+            detail = current.get("processing_detail") or {}
+            kept = set(detail.get("derived_table_ids") or ()) | set(detail.get(XLSX_RETAINED_TABLES_KEY) or ())
+            obsolete = [table["id"] for table in tables if table["id"] not in kept]
+            if kept and obsolete:
+                for table_id in obsolete:
+                    table_registry_repo().unregister(table_id)
+                sources = _remove_derived_tables(f"collection_{corpus_id}", obsolete, rebuild=False)
+                for other in sources:
+                    owe(other.removeprefix("collection_"))
     finally:
         if row and is_tabular_file(row):
             owe((corpus_files_repo().get(file_id) or row)["corpus_id"])
@@ -2951,7 +2971,7 @@ def reingest_file(
         raise HTTPException(status_code=409, detail="reingest_in_progress")
 
     from app.roles import Role, role_enabled
-    from src.ingest.runner import mark_reingest_requested
+    from src.ingest.runner import is_xlsx_file, mark_reingest_requested
 
     with _corpus_file_write_lock:
         row = cf_repo.get(file_id)
@@ -2961,10 +2981,10 @@ def reingest_file(
             raise HTTPException(status_code=409, detail="reingest_in_progress")
         _refuse_reingest_of_policied_file(collection_id, file_id)
         if role_enabled(Role.WORKER):
-            detail = _reingest_detail(row, _derived_rows_for_file(collection_id, file_id))
-            mark_reingest_requested(file_id, detail)
+            mark_reingest_requested(file_id, row.get("processing_detail"))
             try:
-                _purge_derived_tabular_row_for_file(collection_id, file_id, rebuild=False)
+                if not is_xlsx_file(row):
+                    _purge_derived_tabular_row_for_file(collection_id, file_id, rebuild=False)
             except Exception:
                 _restore_status_after_failed_purge(file_id, row)
                 from src.ingest.collection_rebuild import schedule_collection_rebuild

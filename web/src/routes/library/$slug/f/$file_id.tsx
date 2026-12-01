@@ -222,9 +222,8 @@ function FileRoute() {
         menu: menu(file),
       })}
       notes={(file) => {
-        if (file.processing_status === 'indexed') {
-          return file.typing_note ? <Note tone="warn">{file.typing_note}</Note> : null
-        }
+        if (file.typing_note) return <Note tone="warn">{file.typing_note}</Note>
+        if (file.processing_status === 'indexed') return null
         return (
           <Note tone={file.processing_status === 'rejected' ? 'danger' : 'warn'}>
             {indexingProse(file, brand)}
