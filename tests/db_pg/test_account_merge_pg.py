@@ -111,6 +111,20 @@ def _seed_scoped_memory(env) -> None:
                 "('r1', 'm1', 1, 't', 's', 'user:dup1'), ('r2', 'm1', 2, 't', 's', 'user:dup10')"
             )
         )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_signals (id, origin, source, thread_id, signal_ordinal, prompt_version, "
+                "signal_kind, owner_user_id, subject, statement) VALUES "
+                "('sig1', 'personal_capture', 'chat', 't1', 0, 5, 'user_stated_self', 'dup1', 's', 's'), "
+                "('sig2', 'personal_capture', 'chat', 't1', 1, 5, 'user_stated_self', 'dup1', 's', 's')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_signal_placements (signal_id, place, scope) VALUES "
+                "('sig1', 'brief', 'user:dup1'), ('sig2', 'brief', 'agent:a1/user:dup1')"
+            )
+        )
 
 
 def test_merge_moves_everything_and_deactivates_duplicate(env):
@@ -163,6 +177,9 @@ def test_merge_moves_everything_and_deactivates_duplicate(env):
     assert _scalar(env, "SELECT user_id FROM personal_access_tokens WHERE id = 'pat1'") == "analyst1"
     assert _scalar(env, "SELECT owner_user_id FROM artifacts WHERE id = 'a1'") == "analyst1"
     assert _scalar(env, "SELECT author_user_id FROM artifact_versions WHERE artifact_id = 'a1'") == "analyst1"
+    assert _scalar(env, "SELECT string_agg(scope, ',' ORDER BY signal_id) FROM memory_signal_placements") == (
+        "user:analyst1,agent:a1/user:analyst1"
+    )
     assert _scalar(env, "SELECT string_agg(scope, ',' ORDER BY id) FROM memory_item_revisions") == (
         "user:analyst1,user:dup10"
     )

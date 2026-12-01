@@ -368,6 +368,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("memory_question_asks", "user_id"),
     *_not_refs("memory_question_asks", "subject"),
     *_moves("memory_signals", "author_user_id", "owner_user_id", "user_id"),
+    _handler("memory_signal_placements", "scope", "memory_placement_scope"),
     *_not_refs("memory_signal_placements", "subject"),
     *_not_refs("memory_signals", "confirmed_by_user", "subject"),
     *_moves("metric_approvals", "approved_by", "owner_user_id", "revoked_by"),
@@ -800,6 +801,27 @@ def _memory_revision_scope(conn: Connection, old: str, new: str) -> tuple[int, i
     return changed, 0
 
 
+def _memory_placement_scope(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT signal_id, scope FROM memory_signal_placements WHERE scope = :plain "
+            "OR (scope LIKE 'agent:%' AND right(scope, :n) = :suffix) FOR UPDATE"
+        ),
+        _scope_needles(old),
+    ).all()
+    changed = 0
+    for row in rows:
+        scope = _scope_for(row.scope, old, new)
+        if scope == row.scope:
+            continue
+        conn.execute(
+            sa.text("UPDATE memory_signal_placements SET scope = :scope WHERE signal_id = :id"),
+            {"scope": scope, "id": row.signal_id},
+        )
+        changed += 1
+    return changed, 0
+
+
 def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
@@ -918,6 +940,7 @@ HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "artifact_authorship": _artifact_authorship,
     "memory_revision_scope": _memory_revision_scope,
     "improvement_proposal_scope": _improvement_proposal_scope,
+    "memory_placement_scope": _memory_placement_scope,
     "artifact_user_ends": _artifact_user_ends,
     "notification_targets": _notification_targets,
     "client_identity_emails": _client_identity_emails,
