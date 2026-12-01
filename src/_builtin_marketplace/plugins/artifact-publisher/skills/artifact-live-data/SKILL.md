@@ -152,6 +152,15 @@ Each query is `{"name", "sql", "description"?, "max_rows"?}`:
   list: write `ORDER BY … LIMIT N` in the SQL (a result of exactly the cap is
   fine).
 
+With shared data, a publish runs each new or changed query once before it
+writes anything: one over its cap refuses the publish with `422
+row_cap_exceeded` naming the query, and nothing is published. A query the
+check could not run (timeout, data source down, no backing account) is
+published anyway and listed in the answer's `warnings`
+(`row_check_unavailable`, the query and the reason); tell the person and
+check it with `artifact_data` after a refresh. In viewer mode nothing runs at
+publish.
+
 How to send them differs by surface:
 
 - **MCP and REST:** `queries` is the ARRAY:

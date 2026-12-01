@@ -71,6 +71,7 @@ from src.artifacts import (
     reader_params,
     result_records,
     row_cap,
+    row_cap_notify,
     verified_metrics,
 )
 from src.artifacts.audience import COMPUTE
@@ -1026,6 +1027,15 @@ class LiveDataService:
                 **self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True),
                 **moved,
             }
+        row_cap_notify.announce(
+            current,
+            [
+                name
+                for name, result in results.items()
+                if result.get("error_code") == row_cap.CODE and row_cap.stored_refusal(name, previous.get(name)) is None
+            ],
+            head,
+        )
         # A principal-requested run is marked as such, so the usage event
         # never exports the person behind an agent as the one who acted.
         refresh_actor: dict | None = None
@@ -2215,6 +2225,24 @@ class LiveDataService:
     def _executable_sql(self, query: Any) -> str:
         return self._resolve_executable(query)[0]
 
+    @read_fresh
+    def row_check_identity(self, identity_user_id: str | None, artifact: dict | None = None) -> dict:
+        from app.auth.elevation import run_unnarrowed
+
+        if artifact is not None:
+            run_unnarrowed(lambda: self._require_audience(artifact, reader=COMPUTE))
+        return self._identity({"data_identity_user_id": identity_user_id})
+
+    @read_fresh
+    def check_row_cap(self, query: Any, identity: dict, *, timeout_s: int) -> None:
+        from app.auth.elevation import run_unnarrowed
+
+        def run() -> None:
+            with certified_entries.run_scope():
+                self._run(query, identity, shared_identity=True, sql=self._executable_sql(query), timeout_s=timeout_s)
+
+        run_unnarrowed(run)
+
     def _resolve_executable(self, query: Any) -> tuple[str, Any]:
         if getattr(query, "over_fetches", False):
             raise _fetch_execution_refusal()
@@ -2469,15 +2497,17 @@ class LiveDataService:
         http_request: Any = None,
         sql: str | None = None,
         inputs: Any = None,
+        timeout_s: int | None = None,
     ) -> Any:
         if getattr(query, "over_fetches", False):
             raise _fetch_execution_refusal()
         cap = self._row_cap(query)
+        limit_s = int(self.limits.get("query_timeout_s", 60))
         result = self.runner.run(
             query.sql if sql is None else sql,
             user=user,
             max_rows=cap,
-            timeout_s=int(self.limits.get("query_timeout_s", 60)),
+            timeout_s=limit_s if timeout_s is None else min(limit_s, int(timeout_s)),
             shared_identity=shared_identity,
             http_request=http_request,
             **({"inputs": inputs} if inputs is not None else {}),

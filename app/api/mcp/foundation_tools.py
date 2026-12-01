@@ -17881,6 +17881,10 @@ def register_foundation_tools(
         readable link to hand a person (``https://<agnes>/a/<four-words>``) and
         ``share_markdown`` the same link titled, ``[Title](share_url)``; ``url``
         is the reader link, the fallback when ``share_url`` is null.
+        With shared data, each query is run once before anything is written:
+        one over its row cap refuses the publish with ``422
+        row_cap_exceeded``; ``warnings`` lists each query the check could not
+        run (``row_check_unavailable``), and the artifact is published anyway.
         Mirrors ``POST /api/artifacts`` and ``agnes artifact create``.
         Postgres-backed instances only (A3 PG-first ratchet) — a
         DuckDB-backed instance answers ``501 requires_postgres_backend``.
@@ -18072,7 +18076,10 @@ def register_foundation_tools(
                               ``409 look_locked``.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
-        "versions_url", "review_url", ...}``. Mirrors
+        "versions_url", "review_url", "warnings", ...}``. With shared data,
+        each new or changed query is run once first: one over its row cap
+        refuses the publish with ``422 row_cap_exceeded``; ``warnings`` lists
+        each query the check could not run. Mirrors
         ``POST /api/artifacts/{id}/versions`` and ``agnes artifact update``.
         """
         artifact_id = await _artifact_id(artifact_id)

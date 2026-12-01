@@ -1982,6 +1982,16 @@ FIELDS: dict[str, _Field] = {
         "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
         "as far as reports need.",
     },
+    "artifacts.limits.publish_row_check_s": {
+        "label": "Row check time at publish",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long publishing a report with shared data may spend running its new or changed queries "
+        "once, 1 to 20 seconds, so the publish answers within the CLI and MCP timeouts. A query over its row cap stops the publish; one the check cannot finish in "
+        "time is published with a warning.",
+    },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
         "area": "server",

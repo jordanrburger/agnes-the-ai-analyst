@@ -787,14 +787,32 @@ class ArtifactNotice(_Out):
     message: str
 
 
+class ArtifactPublishWarning(_Out):
+    code: Literal["row_check_unavailable"]
+    query: str | None = Field(
+        default=None, description="The query the row cap could not be checked for; null when none was checked."
+    )
+    reason_code: Literal[
+        "deadline", "engine_error", "no_account", "not_started", "not_checked_viewer_mode", "byte_limit"
+    ] = Field(description="Why the check did not run; never carries engine or query text.")
+    reason: str = Field(description="A fixed sentence for reason_code.")
+
+
 _COMPOSED_DESCRIPTION = (
     "Only when the version was published from parts: the hash of each part (design, behaviour, content, each "
     "dataset) and of the compiled page."
 )
 
 
+_WARNINGS_DESCRIPTION = (
+    "Live-data queries this publish could not check against their row cap: the publish went through and a "
+    "reader whose result is over the cap sees an error."
+)
+
+
 class ArtifactCreated(ArtifactOut):
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    warnings: list[ArtifactPublishWarning] = Field(default_factory=list, description=_WARNINGS_DESCRIPTION)
     composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
@@ -808,6 +826,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     head_version: int | None = None
     head_pinned: bool = False
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    warnings: list[ArtifactPublishWarning] = Field(default_factory=list, description=_WARNINGS_DESCRIPTION)
     composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
