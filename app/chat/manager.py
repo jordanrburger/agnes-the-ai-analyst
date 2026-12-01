@@ -6804,8 +6804,11 @@ class ChatManager:
     async def _harvest_from_engine_before_handoff(self, session: ChatSession) -> int:
         from app.chat.runtime_workspace import WorkspaceTransferError, load_workspace, prepared_revision
 
+        def load_verified_workspace() -> dict[str, bytes]:
+            return load_workspace(session.id, revision=prepared_revision(self._repo, session))
+
         try:
-            files = await asyncio.to_thread(load_workspace, session.id, revision=prepared_revision(self._repo, session))
+            files = await asyncio.to_thread(load_verified_workspace)
         except WorkspaceTransferError as exc:
             raise _workspace_transfer_refusal(session.id, exc) from exc
         return len(files)
