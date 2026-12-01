@@ -1436,8 +1436,10 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   that same run, so no intermediate combination is ever requested. A filter
   or drill source connected or re-attached later takes the current choice
   of the drill controls it shares numbers with, and a component (re)attached
-  under an id named in an explicit `for` or `drill-for` takes that control's
-  current choice or its removal. While a source waits for a new result its
+  under an id named in an explicit `for` or `drill-for` of a parameter a
+  drill drives takes the latest choice or removal committed for that id
+  (pages with only plain filters keep the component's own choice, as
+  before). While a source waits for a new result its
   value buttons are withdrawn (Reset stays), so only values of the current
   result can be picked. Where filtered runs are unavailable (a signed-out
   reader of a public snapshot: `freshness().can_filter` is `false` without

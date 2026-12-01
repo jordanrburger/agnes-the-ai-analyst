@@ -1327,7 +1327,7 @@ function make(tag, attrs, id) {
   const el = new defined[tag]();
   el.tagName = tag.toUpperCase();
   Object.keys(attrs).forEach(k => el.setAttribute(k, attrs[k]));
-  if (id) { byId[id] = el; }
+  if (id) { byId[id] = el; el.setAttribute('id', id); }
   el.connectedCallback();
   return el;
 }
@@ -2317,6 +2317,28 @@ const scenarios = {
     return {during, after: sent(0)};
   },
 
+  async plain_explicit_filters_keep_a_reattached_panel_as_before() {
+    entries = {kq: {parameters: [LIST]}, kr: {parameters: [LIST]}};
+    const kpi = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const other = make('agnes-kpi', {query: 'kr', value: 'value'}, 'k2');
+    const first = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    const second = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    const lone = make('agnes-filter', {param: 'accounts', for: 'k2', options: 'A,B'});
+    make('agnes-filter', {param: 'accounts', for: 'k2', options: 'A,B'});
+    await settle();
+    const cycle = async (el, id) => {
+      el.isConnected = false; delete byId[id]; el.disconnectedCallback();
+      el.isConnected = true; byId[id] = el; el.connectedCallback();
+      await settle();
+    };
+    await pick(second, 'B');
+    await pick(first, 'A');
+    await cycle(kpi, 'k1');
+    await pick(lone, 'A');
+    await cycle(other, 'k2');
+    return {latest: kpi.textContent.indexOf('Filtered by accounts: A') >= 0, untouched: other.textContent.indexOf('Filtered by accounts: A') >= 0};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2730,3 +2752,8 @@ def test_an_ask_agnes_pick_click_never_filters():
     result = _filter("an_ask_agnes_pick_click_never_filters")
     assert result["during"] == {"runs": 0, "pressed": 0, "posted": ["ask-ready", "ask-capture-start"]}
     assert result["after"] == [{"accounts": ["A"]}]
+
+
+def test_plain_explicit_filters_keep_a_reattached_panel_as_before():
+    result = _filter("plain_explicit_filters_keep_a_reattached_panel_as_before")
+    assert result == {"latest": True, "untouched": True}

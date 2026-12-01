@@ -39,6 +39,7 @@
   var themeWatched = false;
   var focusWatched = false;
   var focusMoves = 0;
+  var explicitChoices = new Map();
 
   var registry = [];
   var waiting = [];
@@ -902,20 +903,28 @@
   }
 
   function syncExplicit(el) {
-    function take(name, has, value) {
+    var id = el.id || attr(el, "id");
+    if (!id) { return; }
+    explicitChoices.forEach(function (choice, key) {
+      if (key.split("\u0000")[0] !== id) { return; }
+      var name = key.slice(id.length + 1);
+      var drilled = declaredDrivers(name).some(function (driver) { return !isFilterDriver(driver); });
+      if (!drilled) { return; }
       var marked = el._selection && el._selection.reportNames[name];
-      if (!has && (marked || !el._selection)) { return; }
-      el.setParam(name, has ? value : undefined, false);
-    }
-    paramFilters.forEach(function (filter) {
-      var st = filter._param;
-      if (!filter.isConnected || reportScope(filter) || !st || !st.shape || paramTargets(filter).indexOf(el) < 0) { return; }
-      take(attr(filter, "param"), st.has, st.applied);
+      if (!choice.has && (marked || !el._selection)) { return; }
+      el.setParam(name, choice.has ? choice.value : undefined, false);
     });
-    registry.forEach(function (source) {
-      if (source === el || !source._shell || !attr(source, "drill-for") || !drillValid(source)) { return; }
-      if (paramTargets(source).indexOf(el) < 0) { return; }
-      take(attr(source, "drill"), !!source._drill.has, source._drill.value);
+  }
+
+  function recordExplicit(step) {
+    if (step.report) { return; }
+    step.drivers.forEach(function (driver) {
+      csv(attr(driver, isFilterDriver(driver) ? "for" : "drill-for")).filter(Boolean).forEach(function (id) {
+        explicitChoices.set(id + "\u0000" + step.name, {
+          has: step.value !== undefined,
+          value: step.value === undefined ? undefined : JSON.parse(JSON.stringify(step.value))
+        });
+      });
     });
   }
 
@@ -1762,6 +1771,7 @@
           reportTypes[step.name] = spec ? String(spec.type) : "";
         }
       }
+      recordExplicit(step);
       step.targets.forEach(function (target) {
         target.setParam(step.name, step.value, step.report);
         if (touched.indexOf(target) < 0) { touched.push(target); }
