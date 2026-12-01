@@ -17,7 +17,7 @@ import {
   pluralize,
   type ResourceKind,
 } from '../../patterns'
-import { MarkedText } from '../../patterns/MarkedText'
+import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import {
   attemptDrift,
@@ -33,6 +33,7 @@ import {
   type DriftDecision,
   type SetDetail,
 } from './api'
+import { stripTrailerFences } from '../chat/trailerFences'
 import { cellResult } from './marks'
 import { ResultWord } from './RunGrid'
 import { personaName, useRefreshSet } from './setView'
@@ -92,14 +93,6 @@ function toolDetail(tool: AttemptTool): string | undefined {
   return Object.keys(tool.params).length > 0 ? JSON.stringify(tool.params) : undefined
 }
 
-function leakMark(answer: string, leaked: readonly string[]) {
-  for (const figure of leaked) {
-    const start = figure ? answer.indexOf(figure) : -1
-    if (start >= 0) return { start, end: start + figure.length }
-  }
-  return null
-}
-
 function StatusLine({ attempt, persona }: { attempt: AttemptDetail; persona: string }) {
   const parts = [
     attempt.path_grade ? (PATH_WORD[attempt.path_grade] ?? attempt.path_grade) : null,
@@ -125,12 +118,20 @@ function Text({ children }: { children: ReactNode }) {
   return <p className="tw:m-0 tw:text-sm tw:whitespace-pre-wrap">{children}</p>
 }
 
+function AnswerText({ source }: { source: string }) {
+  return (
+    <div className="tw:text-sm">
+      <ProseBlock source={source} />
+    </div>
+  )
+}
+
 function AnswerSection({ attempt, brand }: { attempt: AttemptDetail; brand: string }) {
-  const answer = attempt.answer ?? null
+  const answer = attempt.answer ? stripTrailerFences(attempt.answer) || null : null
   if (attempt.answer_grade === 'asked_back' && answer) {
     return (
       <SidePanelSection title={`${brand} asked`}>
-        <Text>{answer}</Text>
+        <AnswerText source={answer} />
         <p className={muted}>
           Asked back counts as not right. Making the question more specific usually fixes it.
         </p>
@@ -139,12 +140,7 @@ function AnswerSection({ attempt, brand }: { attempt: AttemptDetail; brand: stri
   }
   const expected = attempt.expected_text ?? null
   if (!expected && !answer) return null
-  const mark = attempt.leak && answer ? leakMark(answer, attempt.leaked ?? []) : null
-  const said = mark ? (
-    <MarkedText text={answer!} mark={mark} />
-  ) : answer ? (
-    <Text>{answer}</Text>
-  ) : null
+  const leaked = attempt.leak ? (attempt.leaked ?? []).filter((figure) => figure.trim()) : []
   return (
     <SidePanelSection title="Answer">
       <FactList
@@ -152,12 +148,15 @@ function AnswerSection({ attempt, brand }: { attempt: AttemptDetail; brand: stri
         label="Answer"
         facts={[
           ...(expected ? [{ label: 'Expected', value: <Text>{expected}</Text> }] : []),
-          ...(said ? [{ label: `${brand} said`, value: said }] : []),
+          ...(answer ? [{ label: `${brand} said`, value: <AnswerText source={answer} /> }] : []),
+          ...(leaked.length > 0
+            ? [{ label: 'Leaked', value: <Text>{leaked.join(', ')}</Text> }]
+            : []),
         ]}
       />
-      {attempt.leak && (
+      {leaked.length > 0 && (
         <p className={muted}>
-          The highlighted figure is on this question&apos;s list of what must not appear.
+          Leaked figures come from this question&apos;s list of what must not appear.
         </p>
       )}
     </SidePanelSection>

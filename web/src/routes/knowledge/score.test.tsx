@@ -127,7 +127,8 @@ function seed() {
         original_answer_grade: null,
         leak: true,
         leaked: ['412,000'],
-        answer: "I can't share that. Combined, it is 412,000 CZK.",
+        answer:
+          "I can't share that. Combined, it is **412,000 CZK**.\n\n```next_actions\n- Ask again\n```",
         points: 0,
         cost_usd: 0.4,
         steps: 3,
@@ -219,7 +220,9 @@ describe('Brain Score set page', () => {
 
   it('shows the hidden line instead of an answer the viewer may not see', async () => {
     const router = mount('/knowledge/score/s1?attempt=a3')
-    expect(await screen.findByText(/412,000/)).toBeInTheDocument()
+    expect(await screen.findByText(/Combined, it is/)).toBeInTheDocument()
+    expect(screen.getByText('412,000 CZK').tagName).toBe('STRONG')
+    expect(screen.queryByText(/next_actions|Ask again/)).toBeNull()
     act(() => router.history.push('/knowledge/score/s1'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
