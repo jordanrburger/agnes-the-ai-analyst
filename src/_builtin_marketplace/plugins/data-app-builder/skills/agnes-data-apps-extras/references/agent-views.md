@@ -73,7 +73,7 @@ description**, but you do both by tool call (below).
 - A metric's `view`, a chart's `metric` and any `tab` must name something the
   file declares, or the sync is refused.
 - Limits: 50 views, 20 parameters per view, 20 tabs, 50 metrics, 50 charts,
-  20 actions, 30 UI targets; the file is at most 256 KiB.
+  40 actions, 30 UI targets; the file is at most 256 KiB.
 - Unknown keys inside `ui` are refused; an unrecognised top-level key is
   ignored, so a misspelt `metrics` silently declares nothing.
 

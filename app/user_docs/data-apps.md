@@ -1055,7 +1055,7 @@ header, because every hosted app shares one network. A value that is not plain A
 as a name with an accent, is percent-encoded. An action call carries who the agent acts
 for, never a data token, so an app on viewer identity cannot read data on the agent's
 behalf through it. Header names start
-with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
+with `x-`, never `x-agnes`. Declare up to 40 actions and 10 headers; actions
 need at least one header.
 
 An agent calls an action with `agnes app actions call <slug> <action> --param
