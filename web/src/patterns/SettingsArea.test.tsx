@@ -161,6 +161,40 @@ describe('SettingsArea', () => {
     )
   })
 
+  it('reviews a repair that saves the displayed choices without editing them', async () => {
+    const items = WORKSPACE_ITEMS.map((item) =>
+      item.key === 'access.methods' ? { ...item, repairLabel: 'Keep these sign-in methods' } : item,
+    )
+    const onSave = vi.fn().mockResolvedValue('Saved 1 change.')
+    renderArea(
+      props('access', { onSave, query: { isPending: false, isError: false, data: { items } } }),
+    )
+    const choice = await screen.findByRole('checkbox', { name: 'Google' })
+    expect(choice).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep these sign-in methods' }))
+    expect(choice).toBeChecked()
+    expect(onSave).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Review and save' }))
+    const review = within(await screen.findByRole('dialog', { name: 'Review 1 change' }))
+    const before = review.getByRole('deletion')
+    const after = review.getByRole('insertion')
+    expect(before.textContent?.trim()).toBeTruthy()
+    expect(before.textContent?.trim()).not.toBe(after.textContent?.trim())
+    expect(after).toHaveTextContent('Google')
+    await userEvent.click(review.getByRole('button', { name: 'Save 1 change' }))
+    expect(onSave).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          item: expect.objectContaining({ key: 'access.methods' }),
+          before: ['google'],
+          after: ['google'],
+          reset: false,
+        }),
+      ],
+      [],
+    )
+  })
+
   it('needs an acknowledgement for a risky change and retries with a server confirmation', async () => {
     const onSave = vi
       .fn()

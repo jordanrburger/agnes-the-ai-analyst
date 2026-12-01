@@ -38752,39 +38752,15 @@ export interface components {
             people: number;
             synced_at?: string | null;
         };
-        EnterpriseLeader: {
-            active_days: number;
-            claude_code_tokens: number;
-            display_name: string;
-            is_me: boolean;
-            rank: number;
-            requests: number;
-            team_label: string;
-            tokens: number;
-        };
-        EnterpriseLeaderboard: {
-            rows: components["schemas"]["EnterpriseLeader"][];
-            teams: components["schemas"]["EnterpriseTeam"][];
-            top_count: number;
-        };
         EnterpriseProduct: {
             counted_by_otel: boolean;
             product?: string | null;
             requests: number | null;
             tokens: number | null;
         };
-        EnterpriseTeam: {
-            display_name: string;
-            initials: string;
-            name: string;
-            requests: number;
-            seat_users: number;
-            tokens: number;
-        };
         EnterpriseUsage: {
             first_day?: string | null;
             last_day?: string | null;
-            leaderboard?: components["schemas"]["EnterpriseLeaderboard"] | null;
             only_you: boolean;
             people: number;
             products: components["schemas"]["EnterpriseProduct"][];
@@ -50428,6 +50404,7 @@ export interface components {
             areas: components["schemas"]["SettingsArea"][];
             cards: components["schemas"]["SettingsCard"][];
             settings: components["schemas"]["SettingEntry"][];
+            stored_issues?: components["schemas"]["StoredConfigIssue"][];
         };
         ServerConfigUpdateRequest: {
             acknowledge_subprocessor: boolean;
@@ -52860,6 +52837,10 @@ export interface components {
         StoreSubmitterItem: {
             submitter_email?: string | null;
             submitter_id: string;
+        };
+        StoredConfigIssue: {
+            path: string[];
+            problem: "unknown" | "invalid";
         };
         StoredExecutionProfile: {
             egress_allow?: string[];
