@@ -970,6 +970,12 @@ class MemoryRetireIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str | None = Field(None, max_length=2000, description="Why the item is retired; kept on the item.")
+    expected_revision: int | None = Field(
+        None,
+        ge=1,
+        description="Retire only while the item is still at this revision; otherwise `409 item_changed`, so a "
+        "retire confirmed on an older wording never removes a newer one.",
+    )
 
 
 class MemoryReachPreviewOut(BaseModel):
@@ -1023,6 +1029,9 @@ class MemoryAutopilotRunOut(BaseModel):
     error: int
     results: list[MemoryAutopilotResultOut]
     repaired: MemoryAutopilotRepairOut = Field(default_factory=lambda: MemoryAutopilotRepairOut())
+    questions_answered: int = Field(
+        0, description="Open knowledge questions this run closed because a stored fact answers them."
+    )
 
 
 class MemorySourceGapPromotionIn(BaseModel):
@@ -1282,7 +1291,9 @@ def _summary(
     shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
-        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {})
+        if gap and row["status"] in OPEN_STATUSES
+        else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -2212,7 +2223,9 @@ def decide_memory_proposal(
     if body.groups:
         raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
     guard = {"expected_statement", "expected_title", "as_new_item", "groups"}
-    edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    edits = (
+        body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    )
     as_decision_owner = reviewer.decides_as_owner(row)
     try:
         result = decide(
@@ -2665,7 +2678,13 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     left open.
     """
     try:
-        retired = retire_item(item_id, curated=reviewer.curated, actor_id=reviewer.id, note=body.note)
+        retired = retire_item(
+            item_id,
+            curated=reviewer.curated,
+            actor_id=reviewer.id,
+            note=body.note,
+            expected_revision=body.expected_revision,
+        )
     except ReviewError as exc:
         if exc.code == "target_not_active" and _close_retire_proposals(item_id, reviewer, body.note):
             invalidate_counts()

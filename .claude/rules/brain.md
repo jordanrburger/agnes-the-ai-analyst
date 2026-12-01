@@ -126,7 +126,8 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    change: a conversation is proposed right after capture, without memory
    domains; no checks run; `ai_judge.py` approves or rejects each proposal
    with one model call as `agnes-autopilot`. Conflicts, defined terms and
-   widening an item stay with people (`held_for_people`).
+   widening an item stay with people (`held_for_people`). An open question a
+   stored fact answers is closed by Agnes (`answered_questions.py`).
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits

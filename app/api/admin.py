@@ -13324,6 +13324,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "effect on the next call."
             ),
         },
+        "brain_learned_page": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_learned_page", False),
+            "hint": (
+                "What the Brain learned: a page in the Brain Space that shows what changed in company memory and "
+                "why, with Undo for people who may retire memory and the refusals for admins. Needs Brain "
+                "pages on. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "agent_instruction_proposals": {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_proposals", False),

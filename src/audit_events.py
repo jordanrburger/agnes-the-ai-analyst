@@ -3483,6 +3483,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A person gave back, or force-released, the writer lease of their own repository; params carry the "
         "generation and whether it was forced.",
     ),
+    "memory.changes_browse": AuditEvent(
+        "memory.changes_browse",
+        "read",
+        "A person read what the Brain learned: the changes to company memory they may see, with their reasons.",
+    ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
         "read",

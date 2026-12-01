@@ -69,6 +69,7 @@ function idleLimit(seconds: number): string | null {
 }
 
 const MESSAGES: Record<string, Message> = {
+  item_changed: 'This fact changed since the page loaded. Reload the page to see what it says now.',
   full_data_access_required:
     'This needs Full data access, which only a super admin grants. Ask one of them if your work needs it.',
   access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
