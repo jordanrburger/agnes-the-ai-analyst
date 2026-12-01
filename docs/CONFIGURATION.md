@@ -517,8 +517,8 @@ arrays and each app process ranks them in memory, up to
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
 | Built-in model of the image (`bge-small` or `bge-m3`) | `search.embeddings.builtin_model` | empty: `bge-small`, or `bge-m3` with the switch `bge_m3_default` on |
-| Share of a CPU the background embedding of stored texts always keeps on the built-in model, 1 to 100 (the floor) | `search.embeddings.background_cpu_percent` | `25` |
-| Ceiling of that share for each background job while the app container is idle, 1 to 100 (two jobs can run at once): it rises by 25 points after each run that saw no task waiting for CPU and no throttling, and returns to the floor at the first that did; equal to the floor keeps it fixed | `search.embeddings.background_cpu_percent_max` | the floor (`25`) |
+| Share of a CPU the background embedding of stored texts may use on the built-in model, 1 to 100 | `search.embeddings.background_cpu_percent` | `25` |
+| Maximum CPU share per background embedding job, 1 to 100. Up to two jobs can run at once. The floor is `background_cpu_percent`. After each run with no task waiting for CPU and no throttling, the share rises by 25 percentage points up to this ceiling. It returns to the floor on the first run with either kind of CPU pressure. Set both limits to the same value to keep the share fixed. | `search.embeddings.background_cpu_percent_max` | the floor (`25`) |
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |

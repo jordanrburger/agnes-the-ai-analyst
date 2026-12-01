@@ -10,7 +10,6 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field
 
 from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
-from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -323,6 +322,7 @@ def _load_static_config() -> dict:
 def build_settings_response() -> ServerConfigSettingsResponse:
     from app.api import admin
     from app.switches import SWITCHES
+    from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 
     registry = _walk_registry(admin._known_fields_resolved())
     switches = {tuple(s.config_keys): s for s in SWITCHES if s.config_keys}
