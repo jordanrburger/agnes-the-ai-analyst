@@ -125,12 +125,18 @@ jobs:
         run: |
           set -euo pipefail
           last="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --event workflow_dispatch --branch "${GITHUB_REF_NAME}" --status success \
-            --limit "${RC_RECENT_RUNS}" --json displayTitle \
-            --jq '[.[] | select(.displayTitle | endswith(" on daily")) | .displayTitle][0] // ""')"
-          last_tag="$(sed -n 's/^Release regression \(.*\) on daily$/\1/p' <<< "${last}")"
-          if [ "${last_tag}" = "${TAG}" ]; then
+            --limit "${RC_RECENT_RUNS}" --json databaseId,displayTitle \
+            --jq '[.[] | select(.displayTitle | endswith(" on daily")) | "\(.databaseId) \(.displayTitle)"][0] // ""')"
+          last_id="${last%% *}"
+          last_tag="$(sed -n 's/^Release regression \(.*\) on daily$/\1/p' <<< "${last#* }")"
+          verdict=""
+          if [ -n "${last_id}" ] && [ "${last_tag}" = "${TAG}" ] \
+            && gh run download "${last_id}" --name rc-regression-semaphore --dir last-semaphore; then
+            verdict="$(jq -r '.verdict // ""' last-semaphore/result.json)"
+          fi
+          if [ "${last_tag}" = "${TAG}" ] && [[ "${verdict}" =~ ^(GREEN|AMBER|RED)$ ]]; then
             echo "run=false" >> "${GITHUB_OUTPUT}"
-            echo "Skipped: the last successful daily regression already ran on ${TAG}; nothing new reached :daily" >> "${GITHUB_STEP_SUMMARY}"
+            echo "Skipped: the last daily regression already reached a ${verdict} verdict on ${TAG}; nothing new reached :daily" >> "${GITHUB_STEP_SUMMARY}"
           else
             echo "run=true" >> "${GITHUB_OUTPUT}"
           fi
