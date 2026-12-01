@@ -667,7 +667,7 @@ def test_a_personal_result_past_a_time_bound_reads_as_withheld_not_failed(world,
 
     manifest = live.manifest_for(ARTIFACT, viewer=VIEWER)
     entry = {q["name"]: q for q in manifest["queries"]}["payroll"]
-    assert entry["withheld"] is True and entry["row_count"] is None
+    assert entry["withheld"] is True and entry["row_count"] == 0
     assert (entry["result_duration_ms"], entry["last_attempt_duration_ms"], entry["last_attempt_status"]) == (
         None,
         None,

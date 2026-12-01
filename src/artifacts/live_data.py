@@ -531,7 +531,7 @@ class LiveDataService:
                     **query_timing.of(result),
                 )
                 if result.get("withheld"):
-                    entry.update(row_count=None, truncated=False, withheld=True, **query_timing.of(None))
+                    entry.update(withheld=True, **query_timing.of(None))
                 from src.artifacts import fetch_live
 
                 if result.get("run_date"):

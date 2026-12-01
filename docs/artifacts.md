@@ -5896,7 +5896,10 @@ link**; the created thread and reply carry `url`. A link grants no access.
   its counts and both timings hidden wherever its rows are, in the manifest,
   the snapshot and the status alike (per-reader results included), and the
   status's `withheld` list names it while its stamps stay out of the freshness
-  summary; a row-cap failure keeps its attempt timing in both views and has no
+  summary. A per-reader result the serve-time access check removes (a lost
+  grant, a changed rule, a passed time bound) keeps its existing `row_count`
+  of 0 and is marked `withheld` with its timing hidden; a row-cap failure
+  keeps its attempt timing in both views and has no
   result duration unless the result is withheld. Metric verification reads
   each approval and metric once per request.
   Live data belongs to one version, `served_version` (the default); asking for
