@@ -23,6 +23,7 @@ import {
   type NoteItem,
 } from '../../../patterns'
 import { useFormSections } from '../../../patterns/FormPage'
+import { LeaveGuard, type GuardedLocation } from '../../../patterns/leaveGuard'
 import { PaneHostContext } from '../../../patterns/PaneHost'
 import { toast } from '../../../patterns/toast'
 import { useElementWidth } from '../../../patterns/useElementWidth'
@@ -66,6 +67,12 @@ const FlowDiagram = lazy(() =>
 )
 
 const DIRTY_ID = 'workflow-diagram-editor'
+const EDITOR_TABS = new Set([undefined, 'diagram', 'runs'])
+
+function sameWorkflowEditor(current: GuardedLocation, next: GuardedLocation): boolean {
+  const tab = (next.search as Record<string, unknown>).tab
+  return current.pathname === next.pathname && EDITOR_TABS.has(tab as string | undefined)
+}
 const WIDE_MIN = 900
 const FULL_ROW_MIN = 560
 const SHORT_ROW_MIN = 360
@@ -257,7 +264,7 @@ export function useDiagramEditor({
     enabled: editing || designing || cardEdit,
     persist: id,
   })
-  const restoredCopy = editor.restored
+  const restoredCopy = editor.restored && !editor.handedOver
   useEffect(() => {
     if (restoredCopy) toast.info('Your unsaved changes are back from before the page reloaded.')
   }, [restoredCopy])
@@ -794,7 +801,9 @@ export function useDiagramEditor({
           lanes={instance ? undefined : laned?.rows ? laned.lanes : WORKFLOW_LANES}
           laneRows={laned?.rows === true}
           compact
-          legendSlot={instance ? undefined : <LaneSwitch mode={laneMode} onPick={pickLaneMode} />}
+          legendSlot={
+            instance || beside ? undefined : <LaneSwitch mode={laneMode} onPick={pickLaneMode} />
+          }
           wrap
           stack={beside}
           selectedId={selectedNode}
@@ -936,7 +945,7 @@ export function useDiagramEditor({
         onConfirm={discardNow}
       />
       {bindingEditor.dialog}
-      {forms.guard}
+      <LeaveGuard dirty={forms.dirty} allows={sameWorkflowEditor} />
     </>
   )
 
