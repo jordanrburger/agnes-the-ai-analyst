@@ -43,6 +43,13 @@ _MOVE_CONVERSATIONS = (
     f"AND t.state IN {_OPEN_TASK_STATES}) THEN s.agent_thread END WHERE s.user_email = :email AND s.agent_id = :from"
 )
 
+_MOVE_CHANNEL_SEATS = (
+    "UPDATE chat_sessions AS s SET agent_id = CAST(:into AS VARCHAR) "
+    "FROM chat_channel_threads AS t JOIN chat_channels AS c ON c.id = t.channel_id "
+    "WHERE s.channel_thread_id = t.id AND s.channel_thread_id IS NOT NULL AND s.archived = FALSE "
+    "AND c.agent_id = :into AND s.agent_id = :from"
+)
+
 
 _NAME_LIMIT = 200
 
@@ -248,6 +255,7 @@ class PersonalAgentsPgRepository:
             counts[table] = conn.execute(
                 sa.text(f"UPDATE {table} SET agent_id = :into WHERE agent_id = :from"), moved
             ).rowcount
+        counts["channel_seats"] = conn.execute(sa.text(_MOVE_CHANNEL_SEATS), moved).rowcount
         for table, keys in _KEYED_TABLES.items():
             same = " AND ".join(f"o.{key} = t.{key}" for key in keys)
             counts[table] = conn.execute(

@@ -634,3 +634,38 @@ def test_an_open_task_of_the_former_chief_of_staff_still_delivers_into_its_topic
         task_agent = conn.execute(sa.text("SELECT agent_id FROM agent_tasks WHERE id = 't-report'")).scalar()
     assert post.message.content == "Done."
     assert task_agent == default_id
+
+
+def test_a_channel_seat_of_the_former_chief_of_staff_answers_on_the_default(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    import sqlalchemy as sa
+
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff
+    from src.db_pg import get_engine
+    from src.repositories import chat_channel_repo
+    from src.repositories.chat_channels_pg import seat_email
+
+    default_id = _retired_chief_of_staff()
+    with get_engine().begin() as conn:
+        for statement in (
+            "INSERT INTO chat_channels (id, name, agent_id, created_by_user_id) "
+            "VALUES ('ch-1', 'Team', 'ag-old-cos', 'owner1')",
+            "INSERT INTO chat_channel_threads (id, channel_id, title, started_by_user_id) "
+            "VALUES ('th-1', 'ch-1', 'Plan', 'owner1')",
+            "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived, agent_id, "
+            "delegation_depth, agent_thread, origin, memory_off, channel_thread_id) VALUES "
+            "('seat-old', :email, 'channel', now(), 0, TRUE, 'ag-old-cos', 0, 'channel', 'channel', TRUE, 'th-1'), "
+            "('seat-1', :email, 'channel', now(), 0, FALSE, 'ag-old-cos', 0, 'channel', 'channel', TRUE, 'th-1')",
+        ):
+            conn.execute(sa.text(statement), {"email": seat_email("ch-1")})
+
+    assert ensure_chief_of_staff("owner1")["id"] == default_id
+
+    assert chat_channel_repo().seat_session_id("th-1") == "seat-1"
+    with get_engine().connect() as conn:
+        seats = dict(
+            conn.execute(sa.text("SELECT id, agent_id FROM chat_sessions WHERE channel_thread_id = 'th-1'")).all()
+        )
+    assert seats == {"seat-1": default_id, "seat-old": "ag-old-cos"}
