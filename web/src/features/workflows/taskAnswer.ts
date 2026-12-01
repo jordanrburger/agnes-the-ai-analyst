@@ -108,6 +108,7 @@ export interface TaskDecision {
   kind: 'boolean' | 'choice' | 'named'
   choices: readonly string[]
   note: string | undefined
+  noteRequired: boolean
 }
 
 export const MAX_CHOICE_BUTTONS = 5
@@ -139,15 +140,23 @@ export function decisionOf(fields: TaskField[], step?: string): TaskDecision | u
   if (!flag) {
     const only = fields.length === 1 ? fields[0] : undefined
     return only && only.name === 'answer' && only.kind === 'text' && namesADecision(step)
-      ? { field: only.name, kind: 'named', choices: [], note: undefined }
+      ? { field: only.name, kind: 'named', choices: [], note: undefined, noteRequired: false }
       : undefined
   }
   if (fields.length > 2) return undefined
   const kind = flag.kind === 'boolean' ? 'boolean' : 'choice'
   const note = fields.find((field) => field !== flag)
-  if (!note) return { field: flag.name, kind, choices: flag.choices, note: undefined }
-  return note.kind === 'text' && !note.required
-    ? { field: flag.name, kind, choices: flag.choices, note: note.name }
+  if (!note) {
+    return { field: flag.name, kind, choices: flag.choices, note: undefined, noteRequired: false }
+  }
+  return note.kind === 'text'
+    ? {
+        field: flag.name,
+        kind,
+        choices: flag.choices,
+        note: note.name,
+        noteRequired: note.required,
+      }
     : undefined
 }
 

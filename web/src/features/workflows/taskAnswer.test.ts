@@ -32,6 +32,22 @@ describe('a person step that asks for a decision', () => {
       kind: 'boolean',
       choices: [],
       note: 'note',
+      noteRequired: false,
+    })
+  })
+
+  it('keeps Approve and Reject when the note is required, and says the note is needed', () => {
+    const noted = taskFields({
+      type: 'object',
+      properties: { note: { type: 'string' }, approved: { type: 'boolean' } },
+      required: ['note', 'approved'],
+    })
+    expect(decisionOf(noted)).toEqual({
+      field: 'approved',
+      kind: 'boolean',
+      choices: [],
+      note: 'note',
+      noteRequired: true,
     })
   })
 
@@ -46,6 +62,7 @@ describe('a person step that asks for a decision', () => {
       kind: 'choice',
       choices: ['pass on', 'stop'],
       note: 'note',
+      noteRequired: false,
     })
     const optional = taskFields({
       type: 'object',
@@ -56,7 +73,13 @@ describe('a person step that asks for a decision', () => {
 
   it('is a step without an answer shape whose name says approve or OK', () => {
     const decision = decisionOf(free, 'ok_intake')
-    expect(decision).toEqual({ field: 'answer', kind: 'named', choices: [], note: undefined })
+    expect(decision).toEqual({
+      field: 'answer',
+      kind: 'named',
+      choices: [],
+      note: undefined,
+      noteRequired: false,
+    })
     expect(decisionOf(free, 'approveReply')?.kind).toBe('named')
     expect(decisionOf(free, 'book_flight')).toBeUndefined()
     expect(decisionAnswer(decision!, true, '')).toEqual({ answer: 'Approved' })
@@ -64,7 +87,13 @@ describe('a person step that asks for a decision', () => {
   })
 
   it('answers in the shape its schema asks for', () => {
-    const flag = { field: 'approved', kind: 'boolean', choices: [], note: 'note' } as const
+    const flag = {
+      field: 'approved',
+      kind: 'boolean',
+      choices: [],
+      note: 'note',
+      noteRequired: false,
+    } as const
     expect(decisionAnswer(flag, false, 'Wrong price')).toEqual({
       approved: false,
       note: 'Wrong price',

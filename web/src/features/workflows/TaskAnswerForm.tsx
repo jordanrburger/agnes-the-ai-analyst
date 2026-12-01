@@ -111,9 +111,15 @@ function DecisionForm({
 }) {
   const noteId = useId()
   const [note, setNote] = useState('')
-  const [noting, setNoting] = useState(false)
+  const [noting, setNoting] = useState(decision.noteRequired)
+  const [missing, setMissing] = useState(false)
   const [chosen, setChosen] = useState<boolean | string | undefined>()
   const decide = (value: boolean | string) => {
+    if (decision.noteRequired && note.trim() === '') {
+      setMissing(true)
+      document.getElementById(noteId)?.focus()
+      return
+    }
     setChosen(value)
     onAnswer(decisionAnswer(decision, value, note))
   }
@@ -128,16 +134,26 @@ function DecisionForm({
   return (
     <>
       {takesNote(decision) && noting && (
-        <FormGroup>
-          <Label htmlFor={noteId}>Note (optional)</Label>
+        <FormGroup state={missing ? 'error' : undefined}>
+          <Label htmlFor={noteId}>{decision.noteRequired ? 'Note' : 'Note (optional)'}</Label>
           <Textarea
             id={noteId}
             value={note}
             disabled={busy}
             maxLength={10000}
-            autoFocus
-            onValueChange={setNote}
+            autoFocus={!decision.noteRequired}
+            state={missing ? 'error' : undefined}
+            aria-invalid={missing ? true : undefined}
+            onValueChange={(next) => {
+              setNote(next)
+              if (next.trim() !== '') setMissing(false)
+            }}
           />
+          {missing && (
+            <FormGroup.Error>
+              This step needs a note with your answer. Write one, then choose again.
+            </FormGroup.Error>
+          )}
         </FormGroup>
       )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">

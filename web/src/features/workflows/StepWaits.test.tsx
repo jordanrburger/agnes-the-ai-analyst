@@ -75,6 +75,41 @@ describe('A step that waits on the run page', () => {
     )
   })
 
+  it('asks for a required note before Approve sends the decision', async () => {
+    renderAt(RUN_PAGE, {
+      'GET /api/workflow-runs/run-live': runWith({
+        ...ASKING,
+        waits_for: { kind: 'question', who: 'person', name: 'Tester', you: true },
+      }),
+      'GET /api/workflow-tasks': () =>
+        json({
+          data: [
+            {
+              ...TASK,
+              answer_schema: {
+                type: 'object',
+                properties: { note: { type: 'string' }, approved: { type: 'boolean' } },
+                required: ['note', 'approved'],
+              },
+            },
+          ],
+        }),
+      'POST /api/workflow-tasks/wht-1/answer': () =>
+        json({ id: 'wht-1', state: 'answered', answered_at: null }),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    expect(screen.getByText(/needs a note with your answer/)).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Go ahead' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', '/api/workflow-tasks/wht-1/answer')).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', '/api/workflow-tasks/wht-1/answer')).toEqual({
+      answer: { approved: true, note: 'Go ahead' },
+    })
+  })
+
   it('approves the action that waits for the viewer from its step', async () => {
     const planned = {
       id: 'inv-notify',
