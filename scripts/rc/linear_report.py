@@ -45,6 +45,8 @@ CREATE = "create"
 CREATE_OVER_CAP = "create_over_cap"
 ALREADY_REPORTED = "already_reported"
 SKIPPED_CLASS = "skipped_class"
+UPGRADE_KEY = "upgrade"
+UPGRADE_KEY_PREFIX = "upgrade:"
 
 
 class LinearError(Exception):
@@ -186,6 +188,15 @@ def _over_cap(creates: Sequence[tuple[Action, Mapping[str, Any]]], run: Run) -> 
             )
         )
     return capped
+
+
+def with_upgrade_domain(test_domain_for: DomainFor, upgrade_domain: str) -> DomainFor:
+    def domain_for(key: str) -> tuple[str, bool]:
+        return (
+            (upgrade_domain, True) if key == UPGRADE_KEY or key.startswith(UPGRADE_KEY_PREFIX) else test_domain_for(key)
+        )
+
+    return domain_for
 
 
 def plan(
@@ -554,6 +565,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--child-labels", required=True, type=_comma_list)
     parser.add_argument("--classes", required=True, type=_comma_list, help="finding classes to file")
     parser.add_argument("--max-new", required=True, type=int)
+    parser.add_argument("--upgrade-domain", required=True)
     parser.add_argument("--mode", required=True, choices=MODES)
     parser.add_argument("--token-env", required=True, help="the environment variable that holds the Linear key")
     parser.add_argument("--timeout-s", required=True, type=float)
@@ -580,7 +592,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UsageError as exc:
         print(f"::error::linear_report: {exc}")
         return EXIT_USAGE
-    domain_for = _load("rc_linear_report_domains", "domains.py").domain_for
+    test_domain_for = _load("rc_linear_report_domains", "domains.py").domain_for
+    domain_for = with_upgrade_domain(test_domain_for, args.upgrade_domain)
     run = Run(
         date=args.run_date,
         url=args.run_url,

@@ -1553,7 +1553,8 @@ candidate and "Daily regression" for the daily build.
   "Regression tests findings YYYY-MM-DD" (Europe/Prague date), labelled QA and
   Bug. A finding of a filed class (`regression`, `pre_existing`,
   `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
-  `domain:*` label `scripts/rc/domains.py` maps its test to. Each issue
+  `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
+  check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Each issue
   carries an `rc-fingerprint` of the finding key, so a later run comments on
   the open issue with the same fingerprint instead of filing it again, and
   files a new related issue when the earlier one was closed. At most

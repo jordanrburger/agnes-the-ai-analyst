@@ -106,3 +106,10 @@ def test_findings_over_the_cap_become_one_issue_per_domain_and_comments_still_ha
     assert all(f"rc-fingerprint: {lr.fingerprint(key)}" in shared.body for key in keys[:2])
     assert sorted(shared.unmapped) == keys[:2]
     assert cli.keys == [keys[2]]
+
+
+def test_upgrade_checks_take_the_upgrade_domain_and_tests_keep_theirs():
+    domain_for = lr.with_upgrade_domain(_domain_for, "domain:operation")
+    assert domain_for("upgrade") == ("domain:operation", True)
+    assert domain_for("upgrade:migrations") == ("domain:operation", True)
+    assert domain_for("tests/remote/test_cli.py::test_x") == ("domain:cli", True)
