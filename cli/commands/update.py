@@ -1142,6 +1142,9 @@ def update(
     as_json: bool = typer.Option(False, "--json", help="Emit the run report as a single JSON object on stdout."),
 ) -> None:
     """Converge the workspace + CLI; safe to run repeatedly and from any cwd."""
+    from cli.chat_sandbox import SETUP_REASON, stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("update", SETUP_REASON)
     from cli.lib.push_lock import acquire_path_or_skip
     from cli.maintenance import blip_retries
 

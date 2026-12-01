@@ -1121,9 +1121,11 @@ agnes marketplace add <id>
 agnes marketplace remove <id>
 ```
 
-After `add` / `remove`, the user must run `/update-agnes-plugins` inside
+{% if is_sandbox %}After `add` / `remove`, the change reaches the person's next new conversation:
+plugins in a chat are installed when it starts, so there is nothing to run.
+{% else %}After `add` / `remove`, the user must run `/update-agnes-plugins` inside
 Claude Code to apply the change to the running session — no restart needed.
-
+{% endif %}
 ### Notes on behavior
 
 - System plugins (admin-pinned) cannot be removed — the API returns 409.

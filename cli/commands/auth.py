@@ -1158,6 +1158,10 @@ def import_token(
 
     import jwt as pyjwt
 
+    from cli.chat_sandbox import SIGN_IN_REASON, stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("auth import-token", SIGN_IN_REASON)
+
     if not token:
         token = typer.prompt("Token", hide_input=True).strip()
     if not token:

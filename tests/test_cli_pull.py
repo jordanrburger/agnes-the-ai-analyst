@@ -530,3 +530,64 @@ def test_data_commands_say_they_are_not_used_in_a_chat_sandbox(command, monkeypa
     out = _clean(result.output)
     assert "not used in a chat sandbox" in out and "agnes query" in out
     assert "import-token" not in out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["refresh-marketplace"],
+        ["refresh-marketplace", "--bootstrap"],
+        ["refresh-marketplace", "--check"],
+        ["update"],
+        ["onboard"],
+        ["global", "enable"],
+        ["auth", "import-token", "--token", "x.y.z"],
+    ],
+)
+def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(argv, monkeypatch):
+    import subprocess
+
+    import httpx
+
+    from cli.main import app
+
+    def refuse(*_a, **_k):
+        raise AssertionError("no network or subprocess call in a chat sandbox")
+
+    monkeypatch.setenv("AGNES_SESSION_ID", "chat-1")
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    monkeypatch.setattr(subprocess, "run", refuse)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(httpx.Client, "send", refuse)
+    monkeypatch.setattr(httpx.AsyncClient, "send", refuse)
+    result = runner.invoke(app, argv)
+    assert result.exit_code == 0, result.output
+    out = _clean(result.output)
+    assert "not used in a chat sandbox" in out
+    if argv[0] == "auth":
+        assert "no token is needed" in out
+    else:
+        assert "new conversation" in out and "nothing to run" in out.lower()
+    assert "/update-agnes-plugins" not in out and "--bootstrap" not in out
+
+
+@pytest.mark.parametrize("sandbox", [True, False])
+@pytest.mark.parametrize(("command", "verb"), [("add", "activate"), ("remove", "apply")])
+def test_marketplace_add_and_remove_say_what_applies_the_change(command, verb, sandbox, monkeypatch):
+    from cli.commands.marketplace import marketplace_app
+
+    if sandbox:
+        monkeypatch.setenv("AGNES_SESSION_ID", "chat-1")
+    else:
+        monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    with (
+        patch("cli.commands.marketplace.api_post_json", return_value={}),
+        patch("cli.commands.marketplace.api_delete", return_value=None),
+    ):
+        result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
+    assert result.exit_code == 0, result.output
+    out = _clean(result.output)
+    if sandbox:
+        assert "next new conversation" in out and "/update-agnes-plugins" not in out
+    else:
+        assert f"Run /update-agnes-plugins in Claude Code to {verb}." in out

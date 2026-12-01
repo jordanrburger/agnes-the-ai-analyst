@@ -2203,6 +2203,19 @@ def _graph_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
     return caller
 
 
+def _stack_change_next_step(headers_fn: Callable[[], dict[str, str]], verb: str) -> str:
+    from app.auth.jwt import verify_token
+
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    if token and (verify_token(token) or {}).get("chat_session_id"):
+        return (
+            "Plugins in a chat are installed when the conversation starts: tell the person the change reaches "
+            "their next new conversation. Run no command for it."
+        )
+    return f"Run /update-agnes-plugins in Claude Code (or `agnes update`) to {verb} it."
+
+
 def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
     from app.auth.access import caller_agent_id, refuse_graph_for_agent
     from app.auth.jwt import verify_token
@@ -9589,8 +9602,8 @@ def register_foundation_tools(
             item_id: ``<marketplace_id>/<plugin_name>`` or a flea entity UUID
                      (tab-prefixed ``marketplace_search`` ids work as-is).
 
-        Returns ``{"installed": true, "next_step": …}`` — the plugin activates
-        after the user's next plugin refresh.
+        Returns ``{"installed": true, "next_step": …}``: in a chat the plugin arrives
+        in the next new conversation, elsewhere after the next plugin refresh.
         """
         source, part1, part2 = _split_marketplace_id(item_id)
         if source == "curated":
@@ -9600,10 +9613,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}{path}", json={}, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
-        return {
-            "installed": True,
-            "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to activate it.",
-        }
+        return {"installed": True, "next_step": _stack_change_next_step(headers_fn, "activate")}
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def marketplace_remove(item_id: str) -> dict:
@@ -9625,10 +9635,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.delete(f"{base_url}{path}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
-        return {
-            "removed": True,
-            "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to apply it.",
-        }
+        return {"removed": True, "next_step": _stack_change_next_step(headers_fn, "apply")}
 
     @tool(read_only=False)
     async def store_update(
