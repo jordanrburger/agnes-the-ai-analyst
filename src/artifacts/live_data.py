@@ -530,6 +530,8 @@ class LiveDataService:
                     last_attempt_at=result.get("last_attempt_at") or (cached.get("refreshed_at") if result else None),
                     **query_timing.of(result),
                 )
+                if result.get("withheld"):
+                    entry.update(row_count=None, truncated=False, withheld=True, **query_timing.of(None))
                 from src.artifacts import fetch_live
 
                 if result.get("run_date"):
@@ -3154,7 +3156,8 @@ class LiveDataService:
             if denied is None:
                 checked[name] = result_records.public_entry(result)
             else:
-                checked[name] = _viewer_carry_forward(None, None, denied, result.get("last_attempt_at"))
+                withheld = _viewer_carry_forward(None, None, denied, result.get("last_attempt_at"))
+                checked[name] = {**withheld, "withheld": True}
         return checked
 
     def _identity_still_active(self, artifact: dict) -> bool:

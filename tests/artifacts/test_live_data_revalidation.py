@@ -655,6 +655,29 @@ def test_rows_computed_before_a_time_bound_of_the_rule_are_withheld_after_it(wor
     assert snapshot["rows"] == [] and "time limit" in snapshot["last_error"]
 
 
+def test_a_personal_result_past_a_time_bound_reads_as_withheld_not_failed(world, registry):
+    from src.artifacts.reader_data_status import query_states, summarise
+
+    bound = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    rule = f"SELECT * FROM friendly_report WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    registry.rows = [{**r, "access_policy_sql": rule} if r["id"] == "warehouse_report" else r for r in registry.rows]
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    _age(world["cache"], 3600)
+
+    manifest = live.manifest_for(ARTIFACT, viewer=VIEWER)
+    entry = {q["name"]: q for q in manifest["queries"]}["payroll"]
+    assert entry["withheld"] is True and entry["row_count"] is None
+    assert (entry["result_duration_ms"], entry["last_attempt_duration_ms"], entry["last_attempt_status"]) == (
+        None,
+        None,
+        None,
+    )
+    assert {q["name"]: q["state"] for q in query_states(manifest)}["payroll"] == "withheld"
+    lists = summarise(manifest)
+    assert "payroll" in lists["withheld"] and "payroll" not in lists["failed_updates"]
+
+
 def test_a_prepared_action_input_is_denied_once_a_time_bound_of_the_rule_passed(world, registry):
     bound = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
     rule = f"SELECT * FROM friendly_report WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
