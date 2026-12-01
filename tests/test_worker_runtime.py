@@ -314,7 +314,7 @@ def test_worker_executor_is_shut_down_when_the_loop_exits(worker_db, monkeypatch
     asyncio.run(_run_and_cancel(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert len(created) == 1
-    assert created[0]._max_workers == 2 + runtime._MAX_WORKFLOW_SLOTS
+    assert created[0]._max_workers == 2 + runtime._MAX_WORKFLOW_SLOTS + runtime._PERSON_CONCURRENCY
     assert created[0]._shutdown
 
 
