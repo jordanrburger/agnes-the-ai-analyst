@@ -164,7 +164,7 @@ class FakeManager:
     async def detach_sink(self, chat_id, sink) -> None:
         pass
 
-    async def cancel(self, chat_id) -> None:
+    async def cancel(self, chat_id: str, *, running_only: bool = False) -> None:
         pass
 
     async def kill(self, chat_id, *, reason: str) -> None:
