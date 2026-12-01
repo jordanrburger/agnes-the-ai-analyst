@@ -819,3 +819,14 @@ def test_a_worker_that_gets_a_handoff_with_nothing_left_to_do_still_wakes_the_on
 
     _wait_until(lambda: artifact_previews_repo().get(artifact_id, 1)["status"] == "done" and _workers_idle())
     assert [spec for spec in pg.specs if spec.get("cookies")] == []
+
+
+def test_clearing_an_expired_handoff_still_counts_as_releasing_it():
+    from app.render import browser_turn
+
+    browser_turn._yielding.clear()
+    browser_turn.hand_over(browser_turn.ARTIFACT_PREVIEWS, browser_turn.APP_SCREENSHOTS)
+    browser_turn._yielding[browser_turn.ARTIFACT_PREVIEWS] = 0.0
+
+    assert browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS) is True
+    assert browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS) is False

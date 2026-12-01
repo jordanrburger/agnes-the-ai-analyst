@@ -30,5 +30,4 @@ def hand_over(kind: str, to: str) -> None:
 
 def take_back(kind: str) -> bool:
     with _lock:
-        until = _yielding.pop(kind, None)
-    return until is not None and time.monotonic() < until
+        return _yielding.pop(kind, None) is not None
