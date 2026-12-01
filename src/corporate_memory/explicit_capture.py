@@ -102,6 +102,14 @@ def persons_words(note: Mapping[str, Any]) -> str:
         return ""
 
 
+def _quote(note: Mapping[str, Any], content: str | None) -> str:
+    if content is not None:
+        return content
+    if not note.get("source_session_id"):
+        return str(note.get("content") or "")
+    return persons_words(note)
+
+
 def not_suggestable(note: Mapping[str, Any]) -> bool:
     return note.get("origin") == "observed" or bool((note.get("replaces_id") or "").strip())
 
@@ -137,7 +145,7 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
             subject=prepared.subject,
             statement=prepared.statement,
             pii_findings=prepared.pii_findings,
-            evidence_quote=redact_contact_details(persons_words(note) if content is None else content),
+            evidence_quote=redact_contact_details(_quote(note, content)),
         )
     except ScopeMoveRefused as exc:
         raise SuggestRefused(exc.status, exc.code) from exc

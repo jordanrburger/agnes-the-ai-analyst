@@ -143,7 +143,9 @@ def test_suggesting_for_everyone_waits_for_organisation_capture(laptop, monkeypa
     assert suggested.status_code == 201, suggested.text
     assert suggested.json()["status"] == "suggested" and suggested.json()["signal_id"]
     with get_engine().connect() as conn:
-        signals = conn.execute(sa.text("SELECT id, confirmed_by_user FROM memory_signals")).fetchall()
-    assert [(s.id, s.confirmed_by_user) for s in signals] == [(suggested.json()["signal_id"], True)]
+        signals = conn.execute(sa.text("SELECT id, confirmed_by_user, evidence_quote FROM memory_signals")).fetchall()
+    assert [(s.id, s.confirmed_by_user, s.evidence_quote) for s in signals] == [
+        (suggested.json()["signal_id"], True, body["content"])
+    ]
     taken_back = client.delete(f"/api/me/memory/notes/{suggested.json()['id']}", headers=headers)
     assert (taken_back.status_code, taken_back.json()["detail"]["code"]) == (409, "memory_suggested")
