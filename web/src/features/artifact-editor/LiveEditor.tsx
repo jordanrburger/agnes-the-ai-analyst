@@ -2119,6 +2119,7 @@ export function LiveEditor({
             artifactId={artifactId}
             title={title}
             me={userId}
+            ownerName={artifactView.data?.viewer?.owner_name ?? ''}
             canManage={canShare}
             onRename={() => {
               setArtifactPanel(null)

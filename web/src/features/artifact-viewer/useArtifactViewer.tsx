@@ -2961,6 +2961,12 @@ export function useArtifactViewer(
                 title: data.title || 'Untitled artifact',
                 editPeople: true,
                 linkUrl: data.share_url ?? data.url ?? null,
+                linkPassword: Boolean(data.has_password),
+                publicLinks: bootstrap.artifacts?.public_links !== false,
+                linkOwner: {
+                  name: data.viewer?.owner_name ?? '',
+                  you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
+                },
                 linkTitle: data.title || 'Untitled artifact',
               }}
               extraDirty={shareExtraDirty}

@@ -837,7 +837,6 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     } else if (info.last_error && !refusals.length) {
       notes.push("Last refresh reported: " + info.last_error);
     }
-    if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
     var waitUntil = !info.can_refresh ? info.next_allowed_at : null;

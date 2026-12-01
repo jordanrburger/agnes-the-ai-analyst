@@ -23,6 +23,7 @@ ACCESS_BOUND_KINDS = frozenset(
         "artifact_public_link_admin_off",
         "artifact_code_review",
         "report_action_outcome",
+        "artifact_row_cap",
         "workflow_task",
         "workflow_approval",
         "workflow_consent_request",

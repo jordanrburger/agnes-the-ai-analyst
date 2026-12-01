@@ -21,6 +21,19 @@ function storedTop(): string | null {
   }
 }
 
+export function fullyVisibleWithin(item: Element, rail: Element): boolean {
+  const box = item.getBoundingClientRect()
+  for (let el = item.parentElement; el && el !== rail; el = el.parentElement) {
+    const style = getComputedStyle(el)
+    const overflow = style.overflowY
+    if (overflow !== 'auto' && overflow !== 'scroll' && overflow !== 'hidden') continue
+    const area = el.getBoundingClientRect()
+    const covered = Number.parseFloat(style.scrollPaddingTop) || 0
+    if (box.top < area.top + covered - 1 || box.bottom > area.bottom + 1) return false
+  }
+  return true
+}
+
 function shown(el: Element) {
   const box = el.getBoundingClientRect()
   return box.height > 0 && box.width > 0
@@ -43,7 +56,7 @@ export function useRailTab(
 
     const current = (): HTMLElement | null => {
       for (const pick of rail.querySelectorAll<HTMLElement>(
-        '.rail-history li.is-active > a, a.rail-i.on',
+        '.rail-history li.is-active > a, a.rail-i.on, button.rail-i.on[data-app-menu-trigger]',
       )) {
         if (shown(pick)) return pick
       }
@@ -57,7 +70,7 @@ export function useRailTab(
 
     const place = (animate: boolean) => {
       const item = current()
-      if (!enabled() || !item || item.offsetParent === null) {
+      if (!enabled() || !item || item.offsetParent === null || !fullyVisibleWithin(item, rail)) {
         tab.hidden = true
         rail.classList.remove('has-rail-tab')
         return

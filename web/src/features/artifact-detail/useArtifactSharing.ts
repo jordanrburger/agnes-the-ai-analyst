@@ -66,7 +66,8 @@ export function useArtifactSharing({
 }: ArtifactSharingOptions) {
   const queryClient = useQueryClient()
   const id = artifact?.id ?? ''
-  const audienceSummary = (value: SharingDraft): string => sharingSummary(value, brand)
+  const owner = context ? { name: context.owner_label, you: context.is_owner } : null
+  const audienceSummary = (value: SharingDraft): string => sharingSummary(value, brand, owner)
   const canShare = Boolean(
     context && (context.level === 'owner' || context.level === 'admin') && !artifact?.trashed_at,
   )

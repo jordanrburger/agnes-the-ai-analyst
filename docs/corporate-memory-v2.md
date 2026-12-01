@@ -2188,7 +2188,8 @@ storing. Off, every step below behaves as described in the rest of this document
    the policy rules that otherwise make retire wait and want one domain do not apply. A model error leaves the
    proposal open for the next sweep: the hourly run judges up to 20 open proposals, oldest first.
 5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
-   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`); a proposal naming an agreed
+   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`) once it passes the
+   contradiction screen (below); a proposal naming an agreed
    metric or glossary term (`defined_terms`); one that widens an item's scope; an admin-only proposal; a
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
@@ -2201,6 +2202,42 @@ storing. Off, every step below behaves as described in the rest of this document
    `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
    is left. With `{"rejected": true}` (`--rejected`) the run reopens up to `limit` proposals Agnes rejected and
    judges them again, for example after a change to the judge.
+
+8. **One contradiction per disputed fact.** Both the fast path and the session-analysis path reach the same
+   code: when the improvement agent decides `resolve_conflict` on a stored item, the proposal is a memory
+   proposal whatever kind the signal had (`_as_contradiction` in `improvement_agent.py`), so a statement read
+   as a `source_gap` no longer lands in the Source gaps queue. Before writing a new one, `_joined_conflict`
+   looks for an open contradiction about any of the same items (`open_conflicts_about`, keyed on `target_id`
+   and `conflict_item_ids`, which also place it on its Brain page). Under the switch it joins only one that
+   is already held for people (screened, or with an open decision request: `conflict_reports.is_held`), so a
+   report never rides on a contradiction the screen may still drop. It joins only when every item it disputes
+   is already on the open one (`covers`), so the open one's items, card key and settling stay as they were;
+   a report that names more items stays a contradiction of its own. The report attaches as evidence, so its
+   person becomes a party and gets the card. A statement that differs from the open one's, from a person not
+   already on it, is kept in `payload.other_versions` (`note_version`, under the proposal's lock, at most 5)
+   and shown on the decide page under the new side as "Also said", but only when that conversation used no
+   files the restricted-source manifest guards (`shareable`), because voters see it. An `attach` the model
+   picks from a source-gap signal to an open contradiction is honoured the same way; the screen reads the
+   first eight evidence quotes that are not withdrawn. Settling closes the one proposal and its one decision request.
+9. **The contradiction screen.** The first time `settle()` meets a contradiction that is not yet held, one
+   call (`memory_autopilot_conflict_screen`, `ai_judge.screen_conflict`) applies the judge's rules
+   (`JUDGE_RULES`) plus two of its own: a guess ("I think", "maybe") and a statement that does not actually
+   disagree with the stored item are dropped. It never decides which side is right. A no rejects the proposal
+   as `agnes-autopilot` with the reason (`review._autopilot_allows` lets Agnes reject a held conflict only while
+   it is unscreened); a yes sets `payload.conflict_screened` and files the decision request. Under the switch
+   `file_for_proposal` files only a screened contradiction, and `open_items` offers cards and the Brain page
+   comment only for one, so neither a card answer nor a page link can skip the screen; a contradiction already held through an open request is marked
+   screened on its next settle. A
+   contradiction whose stored item is no longer active is rejected without a call. A model error leaves it
+   for the next sweep.
+10. **Repairing misrouted contradictions.** Each autopilot sweep (hourly, and `agnes admin memory autopilot run`)
+   first runs `conflict_reports.repair_misrouted`, oldest first. An open source gap with `action`
+   `resolve_conflict` is merged into a held contradiction about the same item (destination locked and
+   rechecked, its items covered, evidence moved, status `merged`, its statement noted as another version), or, when there is
+   none, turned into a memory proposal in place (`move_to_memory`, gap-only payload keys dropped) and screened
+   at once, before the next gap is looked at. Each of those screens counts against the run's `limit` and
+   deadline, and the gaps left count in `remaining`, so the CLI keeps going until none is left. It is idempotent; the run's `repaired` field lists what it
+   changed.
 
 Delivery without domains and conflict cards are separate parts of the same rollout.
 

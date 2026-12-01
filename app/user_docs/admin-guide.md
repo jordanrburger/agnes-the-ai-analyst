@@ -732,6 +732,12 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+`agnes admin config export` reports settings it leaves out because their
+values are invalid (`hidden_invalid_keys`) or their keys are unknown
+(`hidden_unknown_keys`). Look for these lists on stderr and in the YAML
+comments, including when you save the export with `--out`. With `--json`,
+the lists are on stderr only.
+
 The settings history lists changes that were saved. A request that was refused,
 for example one from a signed-in person who is not an admin, changed nothing and is not
 listed there; it stays in the [Audit log](/admin/activity) with its status.
@@ -1683,6 +1689,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  In the [REST API](/documentation/api), `GET /api/admin/activity` treats `%`
+  and `_` literally in its `action_prefix` and `resource_prefix` parameters.
   When an event refers to an account that has been removed, its user is
   shown as **Deleted user**.
   With super admin mode on, reading the audit log of everyone needs Audit log

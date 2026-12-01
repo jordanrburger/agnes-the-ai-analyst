@@ -1974,7 +1974,15 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
 - Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
   `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
   `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
-  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  origin. When the app's pages are in a left-menu section, the page posts `agnes:menu
+  {shown}` so the app can hide its own sidebar; the app posts `agnes:location {tab, title,
+  period, company}` whenever it shows another page, and the page follows it (highlight, `?tab=`
+  replaced, header, Ask context), accepting it only from the framed window and origin. An app
+  whose `agnes:ready` carries `navigate: true` gets `agnes:navigate {tab, path}` when the person
+  picks another page in Agnes and should show it with `history.replaceState` (Agnes already
+  added the history entry) and answer with `agnes:location`; without an answer for that tab
+  within 1.5 seconds, or for an app that doesn't opt in, Agnes reloads the frame at the page's
+  path. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
   only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
   destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
   human step.

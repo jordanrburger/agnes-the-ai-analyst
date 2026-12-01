@@ -12742,6 +12742,139 @@
         "title": "AnswerOut",
         "type": "object"
       },
+      "AppMenuItem": {
+        "properties": {
+          "aliases": {
+            "description": "Other declared pages that open the same screen; visiting one marks this item.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "href": {
+            "description": "`/apps/view/<slug>?tab=<tab id>`.",
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "path": {
+            "description": "The page's path inside the app, as the app declares it.",
+            "title": "Path",
+            "type": "string"
+          },
+          "tab_id": {
+            "title": "Tab Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab_id",
+          "label",
+          "path",
+          "href"
+        ],
+        "title": "AppMenuItem",
+        "type": "object"
+      },
+      "AppMenuList": {
+        "properties": {
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/AppMenuSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sections"
+        ],
+        "title": "AppMenuList",
+        "type": "object"
+      },
+      "AppMenuSection": {
+        "properties": {
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "covers": {
+            "description": "Other declared pages at the same path as an item, without its query.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Covers",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppMenuItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "more": {
+            "description": "The app's other declared pages, neither listed nor covered; used to mark one as current while it is open.",
+            "items": {
+              "$ref": "#/components/schemas/AppMenuItem"
+            },
+            "title": "More",
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_slug",
+          "app_name",
+          "label",
+          "items"
+        ],
+        "title": "AppMenuSection",
+        "type": "object"
+      },
+      "AppMenuSectionSave": {
+        "properties": {
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "position": {
+            "default": 0,
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "tab_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Tab Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "tab_ids"
+        ],
+        "title": "AppMenuSectionSave",
+        "type": "object"
+      },
       "AppliedPurchaseFilters": {
         "properties": {
           "agent_id": {
@@ -16490,6 +16623,14 @@
             ],
             "title": "Visibility"
           },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
           "writing_style_ref": {
             "anyOf": [
               {
@@ -16878,7 +17019,8 @@
           "code": {
             "enum": [
               "access_policy",
-              "refresh_failed"
+              "refresh_failed",
+              "row_cap_exceeded"
             ],
             "title": "Code",
             "type": "string"
@@ -17160,6 +17302,31 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
+          },
           "behind": {
             "anyOf": [
               {
@@ -17219,6 +17386,18 @@
               }
             ],
             "title": "Description"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when the query returns more rows than its cap; no rows are shown.",
+            "title": "Error Code"
           },
           "last_attempt_at": {
             "anyOf": [
@@ -17418,6 +17597,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           }
         },
@@ -17648,6 +17828,18 @@
             ],
             "title": "Columns"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when this query returns more rows than its cap: no rows, the reason in last_error, sibling queries unaffected.",
+            "title": "Error Code"
+          },
           "generation": {
             "anyOf": [
               {
@@ -17658,6 +17850,18 @@
               }
             ],
             "title": "Generation"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to change when error_code is set.",
+            "title": "Hint"
           },
           "last_error": {
             "anyOf": [
@@ -17724,6 +17928,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           },
           "verification": {
@@ -17754,6 +17959,12 @@
       "ArtifactDataStatus": {
         "description": "Live-data state of one version for the caller, as the reader host would answer that caller's frame.",
         "properties": {
+          "as_of_due": {
+            "default": false,
+            "description": "The oldest numbers shown are older than one cadence or from an earlier UTC day.",
+            "title": "As Of Due",
+            "type": "boolean"
+          },
           "can_refresh": {
             "default": false,
             "title": "Can Refresh",
@@ -17768,6 +17979,14 @@
                 "type": "null"
               }
             ]
+          },
+          "failed_updates": {
+            "description": "Queries that still show numbers although their last update failed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Updates",
+            "type": "array"
           },
           "frame": {
             "$ref": "#/components/schemas/ArtifactFrameState"
@@ -17850,6 +18069,26 @@
               }
             ],
             "title": "Next Allowed At"
+          },
+          "not_computed": {
+            "description": "Queries with no numbers yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Computed",
+            "type": "array"
+          },
+          "oldest_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest numbers shown were fetched (their as_of, else their refresh).",
+            "title": "Oldest As Of"
           },
           "oldest_refreshed_at": {
             "anyOf": [
@@ -17948,6 +18187,14 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "withheld": {
+            "description": "Queries whose numbers are not shown.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Withheld",
+            "type": "array"
           }
         },
         "required": [
@@ -19382,6 +19629,18 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first.",
+            "title": "Error Code"
           },
           "expires_at": {
             "anyOf": [
@@ -24547,6 +24806,52 @@
         "title": "ArtifactPresenceRoster",
         "type": "object"
       },
+      "ArtifactPublishWarning": {
+        "properties": {
+          "code": {
+            "const": "row_check_unavailable",
+            "title": "Code",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The query the row cap could not be checked for; null when none was checked.",
+            "title": "Query"
+          },
+          "reason": {
+            "description": "A fixed sentence for reason_code.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_code": {
+            "description": "Why the check did not run; never carries engine or query text.",
+            "enum": [
+              "deadline",
+              "engine_error",
+              "no_account",
+              "not_started",
+              "not_checked_viewer_mode",
+              "byte_limit"
+            ],
+            "title": "Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "reason_code",
+          "reason"
+        ],
+        "title": "ArtifactPublishWarning",
+        "type": "object"
+      },
       "ArtifactQueriesChange": {
         "properties": {
           "added": {
@@ -24621,6 +24926,31 @@
             ],
             "title": "Artifact Id"
           },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP inputs, else the refresh time).",
+            "title": "As Of"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+            "title": "Attempt"
+          },
           "columns": {
             "items": {},
             "title": "Columns",
@@ -24661,6 +24991,18 @@
               }
             ],
             "title": "Description"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-reader results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it.",
+            "title": "Due"
           },
           "error": {
             "anyOf": [
@@ -24734,7 +25076,7 @@
                 "type": "null"
               }
             ],
-            "description": "Queries over fetches: the UTC date the run resolved.",
+            "description": "Queries over fetches and per-reader catalog queries: the UTC date the run resolved.",
             "title": "Run Date"
           },
           "share_id": {
@@ -28478,6 +28820,14 @@
               }
             ],
             "title": "Versions Url"
+          },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
           },
           "writing_style_digest": {
             "anyOf": [
@@ -101378,6 +101728,44 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryAutopilotMergeOut": {
+        "properties": {
+          "into": {
+            "title": "Into",
+            "type": "string"
+          },
+          "source_gap_id": {
+            "title": "Source Gap Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_gap_id",
+          "into"
+        ],
+        "title": "MemoryAutopilotMergeOut",
+        "type": "object"
+      },
+      "MemoryAutopilotRepairOut": {
+        "properties": {
+          "converted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Converted",
+            "type": "array"
+          },
+          "merged": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryAutopilotMergeOut"
+            },
+            "title": "Merged",
+            "type": "array"
+          }
+        },
+        "title": "MemoryAutopilotRepairOut",
+        "type": "object"
+      },
       "MemoryAutopilotResultOut": {
         "properties": {
           "item_id": {
@@ -101474,6 +101862,9 @@
           "remaining": {
             "title": "Remaining",
             "type": "integer"
+          },
+          "repaired": {
+            "$ref": "#/components/schemas/MemoryAutopilotRepairOut"
           },
           "results": {
             "items": {
@@ -190067,7 +190458,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.48.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -241647,6 +242038,190 @@
         ]
       }
     },
+    "/api/app-menu": {
+      "get": {
+        "operationId": "list_app_menu_api_app_menu_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMenuList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List App Menu",
+        "tags": [
+          "app-menu"
+        ]
+      }
+    },
+    "/api/app-menu/{slug}": {
+      "delete": {
+        "operationId": "delete_app_menu_section_api_app_menu__slug__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete App Menu Section",
+        "tags": [
+          "app-menu"
+        ]
+      },
+      "put": {
+        "operationId": "save_app_menu_section_api_app_menu__slug__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppMenuSectionSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMenuSection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save App Menu Section",
+        "tags": [
+          "app-menu"
+        ]
+      }
+    },
     "/api/artifact-ownership-transfers/{transfer_id}": {
       "get": {
         "description": "One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it\nis offered to.",
@@ -291646,7 +292221,7 @@
     },
     "/api/memory/autopilot/runs": {
       "post": {
-        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
+        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nBefore judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or\nmerged into the open contradiction about the same stored item; `repaired` lists both.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
         "operationId": "run_memory_autopilot_api_memory_autopilot_runs_post",
         "parameters": [
           {
