@@ -301,6 +301,7 @@ export const BootstrapSchema = z.object({
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
       artifact_recently_opened: z.boolean().optional(),
+      artifact_prepared_numbers: z.boolean().optional(),
       artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),

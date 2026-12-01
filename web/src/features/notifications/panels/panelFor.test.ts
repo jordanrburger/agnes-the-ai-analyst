@@ -25,16 +25,16 @@ describe('replyIdFromUrl', () => {
   })
 })
 
-describe('panelFor app signals', () => {
-  it('opens a signal by the app in its url and the signal id after the app id', () => {
+describe('panelFor app notices', () => {
+  it('opens a notice from an app by the app in its url', () => {
     expect(
       panelFor({
-        kind: 'data_app_signal',
+        kind: 'app_notice_needs_you',
         url: '/apps/view/cfo-daily-os?tab=signals',
         target_id: 'app_87988231e7fe:COMP-001',
       }),
-    ).toEqual({ name: 'app_signal', slug: 'cfo-daily-os', signalId: 'COMP-001' })
-    expect(panelFor({ kind: 'data_app_signal', url: '/inbox', target_id: 'app_1:x' })).toBeNull()
+    ).toEqual({ name: 'app_notice', slug: 'cfo-daily-os' })
+    expect(panelFor({ kind: 'app_notice', url: '/inbox', target_id: 'app_1:x' })).toBeNull()
   })
 })
 

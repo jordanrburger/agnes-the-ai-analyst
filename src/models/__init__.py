@@ -50,6 +50,7 @@ from src.models.artifact_guests import (
     ArtifactGuestInvite,
 )
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
+from src.models.artifact_prepared_numbers import ArtifactPreparedConsent, ArtifactPreparedResult
 from src.models.artifact_reader_drafts import ArtifactReaderDraft
 from src.models.artifact_response_receipts import ArtifactResponseReceipt
 from src.models.artifact_thumbs import ArtifactThumb
@@ -129,7 +130,6 @@ from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, 
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.agent_flags import AgentFlag
 from src.models.data_app_collaborators import DataAppCollaborator
-from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -564,6 +564,8 @@ __all__ = [
     "ArtifactWorkingCopy",
     "ArtifactReaderDraft",
     "ArtifactResponseReceipt",
+    "ArtifactPreparedConsent",
+    "ArtifactPreparedResult",
     "ArtifactThumb",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
@@ -624,9 +626,6 @@ __all__ = [
     "DataApp",
     "AgentFlag",
     "DataAppCollaborator",
-    "DataAppSignal",
-    "DataAppSignalFollow",
-    "DataAppSignalReport",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",
