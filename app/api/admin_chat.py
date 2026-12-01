@@ -8,6 +8,7 @@ import secrets
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
@@ -99,7 +100,7 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
         from app.web import spa
 
         shell = next(r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix)
-        return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
+        return await run_in_threadpool(spa.render_shell, request, admin, shell, spa.SPA_ROUTES)
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
         return AdminChatSessionList(sessions=[], warning="chat_disabled")

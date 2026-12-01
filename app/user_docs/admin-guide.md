@@ -746,10 +746,21 @@ script; a query with no matching setting shows **Nothing found**. Clear the
 search to return to the normal overview or area controls. Searching does not
 save configuration changes.
 
-For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
-`access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
-The response names the unknown keys and the known settings. You can still
-remove a previously saved unknown key by sending `null`.
+For API patches, unknown settings and unknown keys inside declared
+objects are refused with HTTP 422. You can still remove a previously
+saved unknown key by sending `null`.
+
+If the overview lists stored settings that need attention, choose
+**Review stored settings**. In **Server & operations**, choose **Remove**
+beside each setting you want to clear, then **Review and save**.
+If saving would restore group source settings that change how the source is
+used, the save is refused. Open **Group sources** to review and repair that
+source.
+
+If an old audience hint is invalid, **Knowledge & memory** shows a warning.
+Choose **Review audience settings** to open the field. Select **Keep these
+audiences**, then **Review and save**, to keep the valid choices and clear the
+invalid hint.
 `corporate_memory_v2.auto_audience_hints` accepts only a list of `org-wide`
 and `team`; an empty list uses `org-wide`, and `null` restores the default.
 An invalid hint or a value that is not a list is refused before anything is saved.

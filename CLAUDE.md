@@ -193,11 +193,11 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
 ## Landing a PR
 
 Deliver one task in one PR per repository. Combine parallel work before verifying
-the requested scenario through its real entry point. Use a local run when it
-faithfully exercises the behavior and an authorized test deployment for evidence
-that depends on that environment. Fix failures in the same PR. Split delivery
-only when the next step requires deploying and verifying the prior one, and name
-that dependency. See the [development workflow](CONTRIBUTING.md#dev-workflow).
+the requested scenario through its real entry point: locally if that is faithful,
+else on an authorized test deployment. Fix failures in the same PR. Split delivery
+only when the next step requires deploying and verifying the prior one (name it),
+or when [Devin cannot review the diff](CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
+See the [development workflow](CONTRIBUTING.md#dev-workflow).
 
 Ready, not draft, once the change, its changelog fragment and your lane are
 done and the person you work for wants it shipped (unsure: draft, and ask);

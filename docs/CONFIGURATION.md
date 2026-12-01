@@ -171,10 +171,11 @@ migrated twice.
 **The rule: an admin can change a new value on a running instance, and the
 change takes effect without restarting the container, pod or VM.**
 
-`POST /api/admin/server-config` refuses a key that is not declared in the
-`features`, `mcp`, `voice`, `access_policies`, `memory` and `acl_sync` sections
-(`_CLOSED_SCHEMA_SECTIONS`), so a new key there
-needs its `_KNOWN_FIELDS` entry or `Switch` first.
+`POST /api/admin/server-config` refuses undeclared keys in editable sections
+and declared objects. Declare a new setting in `_KNOWN_FIELDS` or as a
+`Switch` before adding its writer. Dynamic maps such as connector parameters
+keep their existing keys, and settings with a dedicated edit policy still
+follow that policy.
 
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|

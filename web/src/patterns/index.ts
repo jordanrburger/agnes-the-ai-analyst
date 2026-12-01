@@ -399,6 +399,7 @@ export {
   ChatCardActions,
   ChatCardHead,
   ChatCardStage,
+  ChatFold,
   ChatOption,
   MarginNote,
   MarkBadge,

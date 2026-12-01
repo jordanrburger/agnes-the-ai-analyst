@@ -819,7 +819,7 @@ Platform-wide settings live here, including the data source connection configura
 | `GET` | `/api/admin/server-config/history` | Plain-language list of recent configuration changes (`area`, `limit` query params), newest first, read from the audit log; secrets only as "updated"; a refused request (any 4xx or 5xx) is not a change and is left out |
 | `GET` | `/api/admin/server-config/connection-tests` | Latest recorded test result of each connection card on the redesigned page (`ok`, plain result, when, by whom), read from the audit log |
 | `POST` | `/api/admin/server-config/connection-tests` | Record a connection test the page just ran (`connection`, `ok`, plain `text`); audited as `connection.test`, never a key |
-| `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag (secrets never returned) |
+| `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag, and the paths of unknown or invalid overlay settings in `stored_issues` (secrets never returned) |
 | `POST` | `/api/admin/configure` | Full wizard-style setup; missing fields get nulled. Prefer the partial-patch above. |
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
@@ -829,7 +829,16 @@ Platform-wide settings live here, including the data source connection configura
 `access_policies`, `acl_sync`, `chat`, `facts`, `features`, `guardrails`,
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
-rejected with 400.
+rejected with 400. Unknown keys in editable sections and declared objects
+return 422. Dynamic maps such as the named AI providers and connector
+parameters continue to use their own schemas. The overlay and settings
+responses return `stored_issues` entries with a `path` array (section first)
+and a `problem` of `unknown` or `invalid`. These entries identify paths
+without returning their stored values. Send a nested patch with `null` at
+the listed path to remove a leftover setting. If removing a malformed
+`group_sources` override would change how the source is used, the request
+returns 422. Review the configuration through the dedicated Group sources
+controls before changing it.
 A section that belongs to a locked switch (`agent_profiles`, `access`), and
 the key of a locked switch in any other section (`data_apps.enabled`,
 `data_apps.allow_same_origin`, `artifacts.enabled`, `agents.inbound_triggers.enabled`),
@@ -6564,6 +6573,10 @@ The file is read before the report is created, so a refused file files
 nothing, and the screenshot is on the row before the operator and support
 mirrors run.
 
+All four issue report lists (`/api/issues/mine`, `/api/issues/shared`,
+`/api/issues/assigned`, and `/api/admin/issues`) return HTTP 422 for a
+`limit` below 1. The server caps larger limits at 500.
+
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
@@ -9806,6 +9819,12 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 `id ASC` tie-break, because files uploaded in one batch share a `created_at`
 and without it a page boundary would repeat or skip rows.
 
+Both `GET /api/collections/search` and `GET /api/knowledge/search` include
+individually shared documents in search. `shared_documents_in_scope` counts
+these documents before any path or format filters. `searched_collections` and `searched_in` count
+collections the caller can browse. An explicit `corpus_id` restricts the
+search to that collection and any individually shared files in it.
+
 **`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
 longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
 (`collections.search_max_chunks`, default 25000) on how many chunks of the
@@ -10525,6 +10544,15 @@ data-app viewer token, artifact reader credential or agent file link minted
 from a token whose stored scope is not `general`, `bootstrap-analyst` or
 `telemetry`. Any other claim on a token without
 a stored scope keeps working as before, as its owner.
+
+### `GET /auth/admin/tokens` — admin token list
+
+`GET /auth/admin/tokens` lists personal access tokens across the instance for
+admins. Each row includes `scopes`, the stored scope as a string, or `null` if
+the row has no stored scope. The value is returned as stored. Legacy values
+can cause HTTP `401` with `{"detail": "Token scope does not allow this request"}`.
+The separate service-account token scope list (for example, `["read:data"]`)
+is returned by `GET /api/admin/service-accounts/{service_account_id}`.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
@@ -11556,7 +11584,11 @@ is the single derivation both the page and this API call; `agnes library
 list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
 `library_add`/`library_remove` are its MCP tool siblings.
 
-- `GET /api/library` — the caller's Library. Query params: `tab`
+- `GET /api/library` — the caller's Library. A document shared on its own
+  from a collection the caller cannot browse appears as a `files` row with
+  its file ID and `backing.type: corpus_file`. Its detail path opens it and its
+  access block offers no Stack action. The row detail includes `collection_id`
+  and `collection_slug` for clients that open the file through the API. Query params: `tab`
   (`knowledge` | `capabilities`, omit for both), `section` (a section key,
   e.g. `data_package`), `query` (server-side search over the caller's rows
   — the ONLY name the route reads; a `q` parameter is silently ignored, not
@@ -11721,6 +11753,17 @@ Postgres app-state backend (typed `501 requires_postgres_backend` otherwise).
 token is read from a hidden prompt.
 
 ### `/api/mcp` — MCP passthrough and per-table query
+
+For bearer authentication, Streamable HTTP (`/api/mcp/http`) accepts a
+personal access token (PAT) issued for a person or an MCP OAuth access token
+issued for the connector. Agent PATs and browser session JWTs are refused
+with `401 invalid_token`. The response points to the supported credentials,
+and its `WWW-Authenticate` challenge carries the OAuth discovery URL.
+
+The legacy SSE transport is mounted at `/api/mcp` and connects at
+`/api/mcp/sse`. It also accepts a browser session JWT in the
+`Authorization: Bearer` header. Tools that require an interactive session can
+be available to that SSE caller, subject to the tool's permissions.
 
 Successful passthrough calls forward text and structured data on SSE, Streamable HTTP and CLI stdio. With configured PII fields and structured data, the existing redaction policy replaces the text summary with serialized redacted records. MCP responses include `content` and `structuredContent`; the latter is the upstream object (or parsed JSON data), with configured PII redaction applied before forwarding. Non-object parsed JSON is carried as `{"data": <value>}` because MCP structured content is an object; absent data omits the structured channel and empty objects are retained. REST continues to return its existing `{is_error, text, data}` envelope. With the `mcp_passthrough_images` switch on, an upstream `image` block that passes the image checks (type, size, dimensions, not animated; withheld for a tool with PII fields and for an error result) is forwarded as MCP `ImageContent` after the text block, and REST adds it to `images: [{mime_type, data}]` (always present, empty while the switch is off). With `for_model`, the text gains one line saying what was returned or withheld.
 

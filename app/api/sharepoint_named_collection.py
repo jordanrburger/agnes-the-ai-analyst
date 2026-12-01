@@ -5,7 +5,7 @@ import secrets
 
 from fastapi import HTTPException
 
-from app.api.collections import _blank_name
+from src.plain_text import has_visible_character
 from src.repositories import file_corpora_repo
 
 
@@ -15,7 +15,7 @@ def collection_slug(text: str) -> str:
 
 def named_collection_name(raw: str) -> str:
     name = raw.strip()
-    if _blank_name(name):
+    if not has_visible_character(name):
         raise HTTPException(
             status_code=400,
             detail={

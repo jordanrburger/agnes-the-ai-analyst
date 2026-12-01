@@ -5876,7 +5876,7 @@
         "type": "object"
       },
       "AdminTokenItem": {
-        "description": "Admin list row: adds owner identity + last IP for incident response.",
+        "description": "Admin list row with owner identity, last IP and stored scope.",
         "properties": {
           "created_at": {
             "title": "Created At",
@@ -5938,6 +5938,18 @@
             ],
             "title": "Revoked At"
           },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored personal access token scope. Null when no scope was stored.",
+            "title": "Scopes"
+          },
           "surface": {
             "anyOf": [
               {
@@ -5974,7 +5986,8 @@
           "expires_at",
           "last_used_at",
           "revoked_at",
-          "user_id"
+          "user_id",
+          "scopes"
         ],
         "title": "AdminTokenItem",
         "type": "object"
@@ -69915,83 +69928,6 @@
         "title": "EnterpriseEngagement",
         "type": "object"
       },
-      "EnterpriseLeader": {
-        "properties": {
-          "active_days": {
-            "title": "Active Days",
-            "type": "integer"
-          },
-          "claude_code_tokens": {
-            "title": "Claude Code Tokens",
-            "type": "integer"
-          },
-          "display_name": {
-            "title": "Display Name",
-            "type": "string"
-          },
-          "is_me": {
-            "title": "Is Me",
-            "type": "boolean"
-          },
-          "rank": {
-            "title": "Rank",
-            "type": "integer"
-          },
-          "requests": {
-            "title": "Requests",
-            "type": "integer"
-          },
-          "team_label": {
-            "title": "Team Label",
-            "type": "string"
-          },
-          "tokens": {
-            "title": "Tokens",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "rank",
-          "display_name",
-          "team_label",
-          "tokens",
-          "requests",
-          "claude_code_tokens",
-          "active_days",
-          "is_me"
-        ],
-        "title": "EnterpriseLeader",
-        "type": "object"
-      },
-      "EnterpriseLeaderboard": {
-        "properties": {
-          "rows": {
-            "items": {
-              "$ref": "#/components/schemas/EnterpriseLeader"
-            },
-            "title": "Rows",
-            "type": "array"
-          },
-          "teams": {
-            "items": {
-              "$ref": "#/components/schemas/EnterpriseTeam"
-            },
-            "title": "Teams",
-            "type": "array"
-          },
-          "top_count": {
-            "title": "Top Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "rows",
-          "top_count",
-          "teams"
-        ],
-        "title": "EnterpriseLeaderboard",
-        "type": "object"
-      },
       "EnterpriseProduct": {
         "properties": {
           "counted_by_otel": {
@@ -70040,44 +69976,6 @@
         "title": "EnterpriseProduct",
         "type": "object"
       },
-      "EnterpriseTeam": {
-        "properties": {
-          "display_name": {
-            "title": "Display Name",
-            "type": "string"
-          },
-          "initials": {
-            "title": "Initials",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "requests": {
-            "title": "Requests",
-            "type": "integer"
-          },
-          "seat_users": {
-            "title": "Seat Users",
-            "type": "integer"
-          },
-          "tokens": {
-            "title": "Tokens",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "name",
-          "display_name",
-          "initials",
-          "seat_users",
-          "tokens",
-          "requests"
-        ],
-        "title": "EnterpriseTeam",
-        "type": "object"
-      },
       "EnterpriseUsage": {
         "properties": {
           "first_day": {
@@ -70101,16 +69999,6 @@
               }
             ],
             "title": "Last Day"
-          },
-          "leaderboard": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EnterpriseLeaderboard"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "only_you": {
             "title": "Only You",
@@ -111668,6 +111556,21 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "checked_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agnes",
+                  "reviewer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked By"
+          },
           "client": {
             "anyOf": [
               {
@@ -146933,6 +146836,13 @@
             },
             "title": "Settings",
             "type": "array"
+          },
+          "stored_issues": {
+            "items": {
+              "$ref": "#/components/schemas/StoredConfigIssue"
+            },
+            "title": "Stored Issues",
+            "type": "array"
           }
         },
         "required": [
@@ -162765,6 +162675,31 @@
           "submitter_id"
         ],
         "title": "StoreSubmitterItem",
+        "type": "object"
+      },
+      "StoredConfigIssue": {
+        "properties": {
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "problem": {
+            "enum": [
+              "unknown",
+              "invalid"
+            ],
+            "title": "Problem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "problem"
+        ],
+        "title": "StoredConfigIssue",
         "type": "object"
       },
       "StoredExecutionProfile": {
@@ -207176,6 +207111,7 @@
             "required": false,
             "schema": {
               "default": 100,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -276504,6 +276440,7 @@
             "required": false,
             "schema": {
               "default": 100,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -276603,6 +276540,7 @@
             "required": false,
             "schema": {
               "default": 50,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -276702,6 +276640,7 @@
             "required": false,
             "schema": {
               "default": 50,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
             }
@@ -286498,7 +286437,7 @@
         ]
       },
       "post": {
-        "description": "Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and waits for a reviewer. `client` and `client_session_id` record the session it came from.",
+        "description": "Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and is checked before anyone gets it: automatically within minutes under Brain autopilot (`checked_by` `agnes`), otherwise by a reviewer (`checked_by` `reviewer`). `client` and `client_session_id` record the session it came from.",
         "operationId": "create_note_api_me_memory_notes_post",
         "parameters": [
           {
@@ -289488,7 +289427,7 @@
     },
     "/api/me/stats/claude-enterprise": {
       "get": {
-        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage.leaderboard`` ranks the seat users those rows hold by tokens\noutside Claude Code, with team totals, when the leaderboard is on and the\nrows are not only the caller's own; it is ``null`` otherwise, when no seat\nhas usage outside Claude Code in the period, or when a row policy masks a\ncolumn the ranking uses. ``usage`` and ``engagement`` are ``null`` when the\ncaller cannot read that table or it has not synced yet. A read that returns\neither is audited as ``usage.claude_enterprise_view``.",
+        "description": "Claude Enterprise seat usage and engagement for the Activity center:\ntotals by product over the rows the caller's package grant and row policy\nallow. ``usage`` and ``engagement`` are ``null`` when the caller cannot\nread that table or it has not synced yet. A read that returns either is\naudited as ``usage.claude_enterprise_view``.",
         "operationId": "get_claude_enterprise_activity_api_me_stats_claude_enterprise_get",
         "parameters": [
           {
@@ -329066,7 +329005,7 @@
     },
     "/api/v1/sessions/{session_id}/memories": {
       "post": {
-        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for a\nreviewer and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory or session analysis\nis off, or the instance runs on the DuckDB backend.",
+        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for\nreview (automatically within minutes under Brain autopilot, otherwise by\na reviewer) and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory or session analysis\nis off, or the instance runs on the DuckDB backend.",
         "operationId": "remember_api_v1_sessions__session_id__memories_post",
         "parameters": [
           {
