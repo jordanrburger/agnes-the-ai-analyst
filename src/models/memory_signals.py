@@ -251,3 +251,34 @@ class MemoryQuestionAsk(Base):
             postgresql_where=text("channel = 'chat'"),
         ),
     )
+
+
+class MemorySignalPlacement(Base):
+    __tablename__ = "memory_signal_placements"
+
+    signal_id: Mapped[str] = mapped_column(
+        String, ForeignKey("memory_signals.id", ondelete="CASCADE", name="fk_memory_signal_placements_signal")
+    )
+    place: Mapped[str] = mapped_column(String, nullable=False)
+    subject_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    subject: Mapped[str | None] = mapped_column(String, nullable=True)
+    scope: Mapped[str | None] = mapped_column(String, nullable=True)
+    states_rule: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    topic_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("signal_id", name="pk_memory_signal_placements"),
+        CheckConstraint(
+            "place IN ('definition', 'brief', 'question', 'drop', 'data_request')",
+            name="ck_memory_signal_placements_place",
+        ),
+        CheckConstraint(
+            "subject_kind IS NULL OR subject_kind IN ('existing_table', 'new_table', 'access')",
+            name="ck_memory_signal_placements_subject_kind",
+        ),
+        Index("ix_memory_signal_placements_place_settled", "place", "settled_at"),
+    )

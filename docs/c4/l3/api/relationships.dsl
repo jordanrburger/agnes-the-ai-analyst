@@ -22,6 +22,7 @@ apiMiddleware -> apiDataApps "Rewrites <slug>.<subdomain> to /apps/<slug>" "in-p
 apiMiddleware -> apiSourceAccess "Opens a per-request enforcement snapshot" "in-process"
 apiMiddleware -> appState "Writes the route's declared audit action when the handler wrote none" "SQL"
 apiMiddleware -> apiAudit "Request audit context, declared route posture and fallback writes" "in-process"
+apiMiddleware -> httpErrorWorker "Sends error JSON above 1 MiB with the request ID for annotation" "stdio"
 
 apiTelemetry -> apiLlmObservability "OTLP export setup per entry point" "in-process"
 apiTelemetry -> appState "Queued-job gauge" "SQL"

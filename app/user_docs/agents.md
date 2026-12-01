@@ -1183,6 +1183,10 @@ This also happens when the answer was still being written at the deadline, so
 you never get part of an answer. Send `"background": true` to get the `202` at
 once.
 
+A replay with the same `Idempotency-Key` can return a cached 503 without
+running the agent again. Its `request_id` and `X-Request-ID` identify the
+current request.
+
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
 

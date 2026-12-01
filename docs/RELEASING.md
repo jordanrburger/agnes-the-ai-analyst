@@ -350,7 +350,8 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   PR left in draft gets none of it. So: `gh pr ready <N>`, turn on the CI
   monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
   with `auto_fix` + `address_comments`) so the session is woken on CI failures,
-  merge conflicts and review comments, and arm auto-merge. The only manual step
+  merge conflicts and review comments, and arm auto-merge once `pr-next-step`
+  says so, after Devin's verdict. The only manual step
   left is addressing what the review finds. The monitor does not see the merge
   queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
   ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
