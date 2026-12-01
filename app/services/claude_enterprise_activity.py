@@ -184,7 +184,7 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
     governed = _governed_source(analytics, row, user, USAGE_COLUMNS)
     if governed is None:
         return None
-    source, bound, masked, numbers = governed
+    source, bound, _, numbers = governed
     tokens_sum, requests_sum = (
         f"sum({quote_ident(column)})" if column in numbers else "NULL" for column in ("total_tokens", "requests")
     )
