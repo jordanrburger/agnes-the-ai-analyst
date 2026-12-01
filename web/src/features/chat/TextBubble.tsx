@@ -1,3 +1,4 @@
+import { Lexer } from 'marked'
 import { createContext, useContext, type ReactNode } from 'react'
 
 export const AnswerBubblesContext = createContext(false)
@@ -14,9 +15,10 @@ export const TextBubble = ({ children }: { children: ReactNode }) => (
   </div>
 )
 
-const WIDGET = /^\s*(\||`{3,}|~{3,}|<svg)/
+const WIDGETS = new Set(['table', 'code', 'html'])
 
-export const isBubbleProse = (source: string) => !WIDGET.test(source)
+export const isBubbleProse = (source: string) =>
+  !new Lexer().lex(source).some((token) => WIDGETS.has(token.type))
 
 export interface BubbleEntry {
   node: ReactNode

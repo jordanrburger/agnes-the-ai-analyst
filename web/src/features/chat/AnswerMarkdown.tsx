@@ -1,5 +1,5 @@
 import { splitSealedBlocks, withholdOpenTail } from '@keboola/design'
-import { Lexer } from 'marked'
+import { Lexer, type TokensList } from 'marked'
 import { Markdown } from '../../patterns/markdown'
 import { useLookNext } from '../../patterns'
 import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
@@ -29,13 +29,25 @@ const HELD_FENCES = [
   VIEW_LANGUAGE,
 ]
 
+const definitionLines = (links: TokensList['links']) =>
+  Object.entries(links)
+    .map(([label, { href, title }]) =>
+      !href ? '' : `[${label}]: <${href}>${title ? ` "${title.replace(/"/g, '\\"')}"` : ''}`,
+    )
+    .filter(Boolean)
+    .join('\n')
+
 const tailBlocks = (text: string): string[] => {
+  const tokens = new Lexer().lex(text)
   const blocks: string[] = []
-  for (const token of new Lexer().lex(text)) {
+  for (const token of tokens) {
+    if (token.type === 'def') continue
     if (token.type === 'space' && blocks.length > 0) blocks[blocks.length - 1] += token.raw
     else blocks.push(token.raw)
   }
-  return blocks.length > 0 ? blocks : [text]
+  if (blocks.length < 2) return [text]
+  const definitions = definitionLines(tokens.links)
+  return definitions ? blocks.map((block) => `${block.trimEnd()}\n\n${definitions}\n`) : blocks
 }
 
 export const AnswerMarkdown = ({
@@ -112,7 +124,7 @@ export const AnswerMarkdown = ({
               diagramActions={diagramActions}
             />
           ),
-          part.kind !== 'view' && isBubbleProse(part.text),
+          inBubble && part.kind !== 'view' && isBubbleProse(part.text),
         ),
       )
       return
@@ -130,7 +142,7 @@ export const AnswerMarkdown = ({
           diagramActions={diagramActions}
         />
       ),
-      !chart && isBubbleProse(block),
+      inBubble && !chart && isBubbleProse(block),
     )
   })
   tailPieces.forEach((piece, index) => {
@@ -159,7 +171,7 @@ export const AnswerMarkdown = ({
         >
           {part}
         </Markdown.Block>,
-        isBubbleProse(part),
+        inBubble && isBubbleProse(part),
       ),
     )
   })
