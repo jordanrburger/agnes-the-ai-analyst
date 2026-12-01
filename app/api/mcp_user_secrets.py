@@ -145,6 +145,9 @@ async def delete_my_secret(
         if not per_user_secrets_repo().has(source_id, user["id"]):
             raise
     per_user_secrets_repo().delete(source_id, user["id"])
+    from src.artifacts.prepared_numbers import source_disconnected
+
+    source_disconnected(str(user["id"]), source_id)
     log_safe(
         user_id=user["id"],
         action="mcp_user_secret.clear",

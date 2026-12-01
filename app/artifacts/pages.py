@@ -1584,6 +1584,59 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
     )
 
 
+def prepared_numbers_consent_page(
+    share_id: str, *, csrf_token: str, state: dict, done: bool = False, error: str | None = None
+) -> str:
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short() or "Agnes"
+    on = bool(state.get("consent")) and state.get("state") != "needs_reconsent"
+    explain = (
+        f"{brand} will keep your numbers for this report encrypted and compute them again each working-day "
+        "morning with your own sign-in, also while you are away. It hands them only to you: to no colleague, "
+        "author, admin or agent. Switching off deletes the kept numbers at once."
+    )
+    if error:
+        title = "Your numbers are not kept"
+        body = f"<p>{html.escape(error)}</p>"
+    elif done:
+        title = "Your numbers are kept ready" if on else "Your numbers are no longer kept"
+        body = "<p>You can close this tab and reload the report.</p>"
+    else:
+        action = html.escape("/p/" + quote(share_id, safe="") + "/prepared/consent", quote=True)
+        field = _csrf_field(csrf_token)
+        if on:
+            title = "Stop keeping your numbers ready?"
+            form = f"""<form method="post" action="{action}">
+{field}
+<input type="hidden" name="choice" value="off">
+<button type="submit" class="btn btn-wide">Stop and delete my kept numbers</button>
+</form>"""
+        else:
+            title = (
+                "This report changed. Keep your numbers ready?"
+                if state.get("state") == "needs_reconsent"
+                else "Keep your numbers ready?"
+            )
+            form = f"""<form method="post" action="{action}">
+{field}
+<input type="hidden" name="choice" value="on">
+<button type="submit" class="btn btn-primary btn-wide">Keep my numbers ready</button>
+</form>"""
+        body = f"<p>{html.escape(explain)}</p>\n{form}"
+    return _gate_page(
+        title,
+        "",
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
 def _guest_path(share_id: str, tail: str = "") -> str:
     return "/p/" + quote(share_id, safe="") + "/guest" + tail
 

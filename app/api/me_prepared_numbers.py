@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
+
+from app.artifacts.access import require_artifacts_enabled
+from app.auth.dependencies import get_current_user
+
+router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
+
+PreparedState = Literal[
+    "active",
+    "paused_signin",
+    "paused_failures",
+    "paused_budget",
+    "paused_capacity",
+    "paused_inactive",
+    "needs_reconsent",
+]
+
+
+class PreparedNumbersState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    available: bool
+    reason: str | None = None
+    consent: bool
+    state: PreparedState | None = None
+    prepared_at: datetime | None = None
+    expires_at: datetime | None = None
+    last_error_code: str | None = None
+
+
+class PreparedNumbersItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str
+    title: str
+    state: PreparedState
+    prepared_at: datetime | None = None
+    last_open_at: datetime | None = None
+    last_error_code: str | None = None
+    switched_on_at: datetime
+
+
+class PreparedNumbersList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    items: list[PreparedNumbersItem]
+
+
+class PreparedNumbersOff(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    switched_off: int
+
+
+def _person(request: Request, user: Any) -> str:
+    from app.artifacts.reader_auth import interactive_self
+
+    person = interactive_self(request, user)
+    if person is None:
+        raise HTTPException(status_code=403, detail={"error": "interactive_session_required"})
+    return person
+
+
+def _enabled() -> None:
+    from src.artifacts import prepared_numbers
+
+    if not prepared_numbers.enabled():
+        raise HTTPException(status_code=404, detail={"error": "prepared_numbers_disabled"})
+
+
+def _readable(artifact_id: str, user: Any) -> dict:
+    from app.artifacts.access import at_least
+    from app.artifacts.reader_auth import reader_level
+    from src.artifacts.code_review import reader_view
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or artifact.get("status") == "trashed" or not at_least(reader_level(user, artifact), "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    return reader_view(artifact)
+
+
+def _raise(exc: Any) -> None:
+    raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+
+
+@router.get("/api/me/prepared-numbers", response_model=PreparedNumbersList)
+def list_prepared_numbers(request: Request, user: Any = Depends(get_current_user)) -> dict:
+    """The reports Agnes keeps ready for the caller with their own sign-in.
+
+    Only the person in their own browser session: a personal access token, an
+    agent, a shared session or an admin's view-as get ``403
+    interactive_session_required``. ``404 prepared_numbers_disabled`` while the
+    ``artifact_prepared_numbers`` switch is off. Carries no numbers.
+    """
+    _enabled()
+    person = _person(request, user)
+    from src.repositories import artifact_prepared_numbers_repo
+
+    rows = artifact_prepared_numbers_repo().list_for_user(person)
+    return {
+        "enabled": True,
+        "items": [
+            {
+                "artifact_id": row["artifact_id"],
+                "title": row.get("title") or "Untitled",
+                "state": row["state"],
+                "prepared_at": row.get("computed_at"),
+                "last_open_at": row.get("last_open_at"),
+                "last_error_code": row.get("last_error_code"),
+                "switched_on_at": row["created_at"],
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.delete("/api/me/prepared-numbers", response_model=PreparedNumbersOff)
+def switch_off_all_prepared_numbers(request: Request, user: Any = Depends(get_current_user)) -> dict:
+    """Switch off prepared numbers for every report and delete what Agnes kept.
+
+    Only the person in their own browser session. ``404
+    prepared_numbers_disabled`` while the switch is off.
+    """
+    _enabled()
+    person = _person(request, user)
+    from src.artifacts import prepared_numbers
+
+    return {"switched_off": prepared_numbers.withdraw_all(person, surface="list")}
+
+
+@router.get("/api/me/prepared-numbers/{artifact_id}", response_model=PreparedNumbersState)
+def prepared_numbers_state(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
+    """Whether the caller keeps their numbers of this report ready, and since when.
+
+    Only the person in their own browser session. Never carries a number.
+    """
+    _enabled()
+    person = _person(request, user)
+    artifact = _readable(artifact_id, user)
+    from src.artifacts import prepared_numbers
+    from src.artifacts.live_data import live_data_service
+
+    return prepared_numbers.state_of(live_data_service(), artifact, person)
+
+
+@router.put("/api/me/prepared-numbers/{artifact_id}", response_model=PreparedNumbersState)
+def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
+    """Keep the caller's numbers of this per-reader report ready.
+
+    Agnes keeps the caller's last numbers encrypted for at most 72 hours and
+    computes them again each working-day morning with the caller's own sign-in.
+    Only the person in their own browser session may switch it on: a personal
+    access token, an agent, a shared session or an admin's view-as get ``403
+    interactive_session_required``. ``409 not_per_reader`` for a report without
+    per-reader data, ``409 vault_key_unstable`` when the server has no stable
+    encryption key.
+    """
+    _enabled()
+    person = _person(request, user)
+    artifact = _readable(artifact_id, user)
+    from src.artifacts import prepared_numbers
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.live_data import live_data_service
+
+    live = live_data_service()
+    try:
+        prepared_numbers.give_consent(live, artifact, dict(user), surface="viewer")
+    except ArtifactError as exc:
+        _raise(exc)
+    return prepared_numbers.state_of(live, artifact, person)
+
+
+@router.delete("/api/me/prepared-numbers/{artifact_id}", response_model=PreparedNumbersState)
+def switch_off_prepared_numbers(artifact_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
+    """Stop keeping the caller's numbers of this report and delete what Agnes kept.
+
+    Only the person in their own browser session. Switching off an artifact the
+    caller can no longer read still works: it only deletes their own row.
+    """
+    _enabled()
+    person = _person(request, user)
+    from src.artifacts import prepared_numbers
+
+    prepared_numbers.withdraw({"id": artifact_id}, person, surface="viewer")
+    return {"available": True, "consent": False}

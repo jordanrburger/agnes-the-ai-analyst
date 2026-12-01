@@ -2776,6 +2776,18 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_artifacts_prepare(payload: dict) -> dict:
+    from app.worker.kinds_artifact_prepare import run_prepare
+
+    return run_prepare(payload)
+
+
+def _run_artifacts_prepare_pair(payload: dict) -> Any:
+    from app.worker.kinds_artifact_prepare import run_prepare_pair
+
+    return run_prepare_pair(payload)
+
+
 def _run_capability_evidence(payload: dict) -> dict:
     from app.worker.kinds_capability_evidence import run_capability_evidence
 
@@ -3702,6 +3714,24 @@ def register_all_kinds() -> None:
             handler=_run_artifacts_access_ends,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-prepare",
+            handler=_run_artifacts_prepare,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-prepare-pair",
+            handler=_run_artifacts_prepare_pair,
+            lane=LIGHT_LANE,
+            lease_seconds=900,
             retry_in_seconds=None,
         )
     )

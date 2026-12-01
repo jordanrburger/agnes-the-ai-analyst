@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+from cryptography.fernet import Fernet
+
+from tests.db_pg import test_artifacts_data_reader_pg as reader_routes
+from tests.db_pg.test_artifacts_data_reader_pg import OWNER, READER, FakeResult, _auth
+
+stack = reader_routes.stack
+client = reader_routes.client
+
+VALUE = 918273645.125
+OTHER = "artdata-other"
+
+
+def _origin() -> dict:
+    now = int(time.time())
+    return {"k": "session", "iat": now - 10, "exp": now + 3600, "person": True}
+
+
+def _person(stack, user_id: str = READER) -> dict:
+    binding = {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id, "rsid": "rs-test", "org": _origin()}
+    return _auth(stack, user_id, binding)
+
+
+@pytest.fixture
+def prepared(stack, pg_engine_at_head, monkeypatch):
+    from src.artifacts import code_review as cr
+    from src.artifacts import prepared_numbers
+    from src.repositories.artifact_prepared_numbers_pg import ArtifactPreparedNumbersPgRepository
+
+    repo = ArtifactPreparedNumbersPgRepository(pg_engine_at_head)
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr("src.repositories.artifact_prepared_numbers_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(prepared_numbers, "enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    runner = stack["runner"]
+
+    def run(sql, *, user, **kwargs):
+        runner.calls.append({"sql": sql, "user": user})
+        return FakeResult(columns=["n"], rows=[[VALUE]])
+
+    monkeypatch.setattr(runner, "run", run)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :e, now()) ON CONFLICT DO NOTHING"),
+            {"id": OTHER, "e": "other@example.com"},
+        )
+    stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    cr.admin_decide(
+        stack["artifact"], number=None, decision="approve", reason="checked", admin_id=OWNER, repo=stack["repo"]
+    )
+    stack["artifact"] = stack["repo"].get(stack["artifact"]["id"])
+    return repo
+
+
+def _consent(stack, user_id: str = READER) -> dict:
+    from src.artifacts import prepared_numbers
+
+    user = {"id": user_id, "email": f"{user_id}@example.com"}
+    return prepared_numbers.give_consent(stack["live"], stack["artifact"], user, surface="test")
+
+
+def _open(client, stack, user_id: str = READER):
+    share = stack["artifact"]["share_id"]
+    answer = client.post(f"/p/{share}/data/refresh", headers=_person(stack, user_id))
+    assert answer.status_code == 200, answer.text
+    return answer
+
+
+def _restart(stack) -> None:
+    stack["live"].cache.values.clear()
+
+
+def test_a_reader_with_consent_sees_their_numbers_after_a_restart_with_no_new_run(client, stack, prepared):
+    _consent(stack)
+    _open(client, stack)
+    calls = len(stack["runner"].calls)
+    _restart(stack)
+
+    share = stack["artifact"]["share_id"]
+    kept = client.get(f"/p/{share}/prepared", headers=_person(stack))
+    assert kept.status_code == 200, kept.text
+    body = kept.json()
+    assert body["snapshots"]["revenue"]["rows"] == [[VALUE]]
+    assert body["prepared_at"] is not None
+    assert len(stack["runner"].calls) == calls
+    row = prepared.get_result(stack["artifact"]["id"], READER)
+    assert str(VALUE).encode() not in bytes(row["ciphertext"])
+
+
+def test_nobody_but_the_reader_gets_the_readers_numbers(client, stack, prepared):
+    _consent(stack)
+    _open(client, stack)
+    share = stack["artifact"]["share_id"]
+
+    for user_id in (OTHER, OWNER):
+        other = client.get(f"/p/{share}/prepared", headers=_person(stack, user_id))
+        assert other.status_code == 200
+        assert str(VALUE) not in other.text and other.json()["prepared_at"] is None
+
+    pat = _auth(stack, READER, {"sb": "pat", "pjti": "pat-1"})
+    view_as = _auth(stack, READER, {"sb": "cookie", "sms": 1, "sadm": OWNER, "rsid": "rs", "org": _origin()})
+    chat = _auth(stack, READER, {"sb": "cookie", "sms": 1, "sadm": READER, "rsid": "rs", "org": {"k": "session"}})
+    for headers in (pat, view_as, chat):
+        refused = client.get(f"/p/{share}/prepared", headers=headers)
+        assert refused.status_code in (403, 404), refused.text
+        assert str(VALUE) not in refused.text
+    assert client.get(f"/p/{share}/prepared").status_code in (401, 403)
+
+
+def test_switching_off_during_a_preparation_stops_it_and_drops_a_late_write(client, stack, prepared):
+    from src.artifacts import prepared_numbers
+
+    consent = _consent(stack)
+    _open(client, stack)
+    captured = prepared_numbers.capture(stack["live"], stack["artifact"], {"id": READER})
+    authority = prepared_numbers.PreparationAuthority(
+        stack["artifact"]["id"], READER, consent["generation"], consent["computation_digest"]
+    )
+    assert authority.proceed() is True
+
+    prepared_numbers.withdraw(stack["artifact"], READER, surface="test")
+
+    assert authority.proceed() is False
+    late = prepared_numbers.keep(
+        stack["live"],
+        stack["artifact"],
+        {"id": READER},
+        captured,
+        generation=consent["generation"],
+        digest=consent["computation_digest"],
+    )
+    assert late is False
+    assert prepared.get_result(stack["artifact"]["id"], READER) is None
+    assert prepared.get_consent(stack["artifact"]["id"], READER) is None
+
+
+def test_a_write_from_an_older_consent_generation_is_fenced_out(client, stack, prepared):
+    from src.artifacts import prepared_numbers
+
+    first = _consent(stack)
+    _open(client, stack)
+    captured = prepared_numbers.capture(stack["live"], stack["artifact"], {"id": READER})
+    second = _consent(stack)
+    assert second["generation"] == first["generation"] + 1
+    assert prepared.get_result(stack["artifact"]["id"], READER) is None
+
+    stale = prepared_numbers.keep(
+        stack["live"], stack["artifact"], {"id": READER}, captured, generation=first["generation"]
+    )
+    assert stale is False
+    assert prepared.get_result(stack["artifact"]["id"], READER) is None
+    assert prepared_numbers.keep(
+        stack["live"], stack["artifact"], {"id": READER}, captured, generation=second["generation"]
+    )
+
+
+@pytest.mark.parametrize("change", ["account", "computation", "mode"])
+def test_a_changed_account_computation_or_mode_needs_the_reader_to_confirm_again(
+    client, stack, prepared, monkeypatch, change
+):
+    from src.artifacts import prepared_numbers
+
+    _consent(stack)
+    _open(client, stack)
+    assert prepared.get_result(stack["artifact"]["id"], READER) is not None
+    if change == "account":
+        monkeypatch.setattr(prepared_numbers, "credential_identity", lambda *a: ("another-account", ["src"]))
+    elif change == "computation":
+        monkeypatch.setattr(prepared_numbers, "computation_digest", lambda *a: "another-computation")
+    else:
+        with prepared.engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_prepared_consents SET data_mode = 'shared' WHERE user_id = :u"),
+                {"u": READER},
+            )
+
+    state = prepared_numbers.state_of(stack["live"], stack["artifact"], READER)
+    assert state["state"] == "needs_reconsent"
+    assert prepared.get_result(stack["artifact"]["id"], READER) is None
+    share = stack["artifact"]["share_id"]
+    assert client.get(f"/p/{share}/prepared", headers=_person(stack)).json()["prepared_at"] is None
+
+
+def test_kept_numbers_live_at_most_72_hours_and_the_sweep_deletes_them(client, stack, prepared):
+    from src.artifacts import prepared_numbers
+
+    _consent(stack)
+    _open(client, stack)
+    now = datetime.now(UTC)
+    with prepared.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_prepared_results SET computed_at = :computed, expires_at = :expires WHERE user_id = :u"
+            ),
+            {"computed": now - timedelta(hours=73), "expires": now + timedelta(hours=1), "u": READER},
+        )
+    share = stack["artifact"]["share_id"]
+    assert client.get(f"/p/{share}/prepared", headers=_person(stack)).json()["prepared_at"] is None
+
+    with prepared.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_prepared_results SET expires_at = :expires WHERE user_id = :u"),
+            {"expires": now - timedelta(minutes=1), "u": READER},
+        )
+    prepared_numbers.sweep(now)
+    assert prepared.get_result(stack["artifact"]["id"], READER) is None
+
+
+def test_a_preparation_writes_only_to_the_prepared_store_and_leaks_no_value(
+    client, stack, prepared, monkeypatch, pg_engine_at_head, caplog
+):
+    from src.artifacts import prepared_numbers
+    from src.artifacts.live_data import LiveDataService
+
+    consent = _consent(stack)
+    base = stack["live"]
+    store = prepared_numbers._PreparationStore(base.cache)
+    live = LiveDataService(
+        repo=base.repo,
+        data_repo=base.data_repo,
+        store=base.store,
+        runner=base.runner,
+        cache=store,
+        limits=base.limits,
+        users_repo=base._users,
+        jobs_repo=base._jobs,
+        table_access=lambda user, table_id: True,
+    )
+    monkeypatch.setattr(prepared_numbers, "preparation_service", lambda: live)
+    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: "read")
+
+    from app.worker.kinds_artifact_prepare import allowed_result
+
+    result = allowed_result(
+        prepared_numbers.prepare(stack["artifact"]["id"], READER, consent["generation"], day="2026-12-02")
+    )
+    assert result["status"] == "prepared", result
+    assert not any(key.startswith("artdata:") for key in base.cache.values)
+    assert base.viewer_snapshots(stack["artifact"], viewer={"id": READER}) == {"revenue": None}
+    assert prepared.get_result(stack["artifact"]["id"], READER) is not None
+
+    share = stack["artifact"]["share_id"]
+    kept = client.get(f"/p/{share}/prepared", headers=_person(stack)).json()
+    assert kept["snapshots"]["revenue"]["rows"] == [[VALUE]]
+
+    needle = "918273645"
+    assert needle not in json.dumps(result)
+    assert needle not in caplog.text
+    with pg_engine_at_head.connect() as conn:
+        audit = conn.execute(sa.text("SELECT CAST(params AS TEXT) FROM audit_log")).scalars().all()
+        dumped = conn.execute(sa.text("SELECT ciphertext, wrapped_key FROM artifact_prepared_results")).all()
+    assert all(needle not in (row or "") for row in audit)
+    assert all(needle.encode() not in bytes(cell) for row in dumped for cell in row)
+
+
+def test_the_planner_skips_a_pair_over_capacity_and_marks_it(stack, prepared, monkeypatch):
+    from src.artifacts import prepared_numbers
+
+    _consent(stack)
+    _consent(stack, OTHER)
+    with prepared.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_prepared_consents SET last_call_count = 80, last_open_at = :at WHERE user_id = :u"
+            ),
+            {"at": datetime.now(UTC) - timedelta(hours=1), "u": READER},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_prepared_consents SET last_call_count = 80, last_open_at = :at WHERE user_id = :u"
+            ),
+            {"at": datetime.now(UTC) - timedelta(hours=2), "u": OTHER},
+        )
+    monkeypatch.setattr(prepared_numbers, "window", lambda now: (True, "2026-12-02", UTC))
+    monkeypatch.setattr(prepared_numbers, "_call_cap", lambda artifact_id: 100)
+    monkeypatch.setattr(prepared_numbers, "sweep", lambda now=None: {})
+    enqueued: list[dict] = []
+
+    class Jobs:
+        def enqueue(self, kind, payload, **kwargs):
+            enqueued.append(payload)
+            return {"id": "job", "deduped": False}
+
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: Jobs())
+    summary = prepared_numbers.schedule(datetime.now(UTC))
+    assert summary["enqueued"] == 1 and summary["capacity"] == 1
+    assert [p["user_id"] for p in enqueued] == [READER]
+    assert prepared.get_consent(stack["artifact"]["id"], OTHER)["state"] == "paused_capacity"

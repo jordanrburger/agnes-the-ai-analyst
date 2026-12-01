@@ -2616,6 +2616,11 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   prepared_numbers:                 # morning preparation of readers' own numbers (switch
+#                                     # artifact_prepared_numbers); editable in /admin/server-config
+#     window_start: "05:00"           # start of the two-hour window, working days only
+#     timezone: UTC                   # IANA zone of the window and of the working days
+#     inactive_working_days: 3        # pause after this many working days without an open
 #   handover:                         # bulk reassign of a leaver's artifacts; editable in
 #                                     # /admin/server-config, read per call
 #     request_budget_s: 20            # seconds one request keeps starting new artifacts

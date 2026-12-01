@@ -126,6 +126,8 @@ class TestRegisterAllKinds:
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",
+        "artifacts-prepare",
+        "artifacts-prepare-pair",
         "capability-evidence",
         "directory-sweep",
         "computers-idle-sweep",
