@@ -6,7 +6,7 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-11 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8-12 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
@@ -255,10 +255,15 @@ large for Devin to review. Full text:
 - a new rollout or kill switch with neither operational need, or a second
   control for surfaces governed by the same rollout decision;
 - a new rollout switch that has no `issue` or no `introduced`, starts enabled,
-  or lacks its registry, documentation or sweep entry.
+  or lacks its registry, documentation or sweep entry;
+- a new or changed `SWEEP` entry in `tests/remote/test_admin_config.py` whose
+  PR does not show that switch's sweep case passing against a local instance
+  (`docs/feature-flags.md`, *How to add a switch*, step 6); an
+  `EXCLUDED_FROM_SWEEP` entry needs only its reason.
 
 **Do not flag:** missing scenario evidence on a change with no behavior to
-observe (documentation, a refactor, CI or tooling, tests); a permanent
+observe (documentation, a refactor, CI or tooling, tests), except that a new
+or changed `SWEEP` entry still needs its local passing case; a permanent
 configuration switch for a durable per-instance setting, which section 4
 covers; a PR that flips an existing switch to `default=True` or deletes a
 switch past its window, which is the lifecycle working as designed.
@@ -448,3 +453,41 @@ redaction, a raw export, the artifact reader's own forms) is not a violation.
   owner-aware helper for another person's private item), or `admin_reach`
   called with the user id where the read's contract depends on the credential
   surface (`docs/RBAC.md` names the identity-only paths).
+
+## 12. Defect classes a test database hides
+
+**Rule.** Release QA keeps finding these on real instances after every test
+passed. Full text in each linked playbook.
+
+**Flag:**
+
+- a new or changed query on a table that grows with content (chunks,
+  vectors, messages, audit, search) whose work can grow with the table — a
+  scan, a filter that inspects a wide value per row, a backlog walk past
+  finished rows — when the PR shows no analyzed plan from a production-size
+  local or staging copy (`EXPLAIN (ANALYZE, BUFFERS)` on Postgres, `EXPLAIN
+  ANALYZE` on DuckDB), or shows avoidable work that grows with the table, or
+  candidate rows (an index recheck, rows the result needs) beyond a bounded
+  volume or the statement's time budget (a write's plan comes from a
+  disposable copy, or a rolled-back transaction only when every effect is
+  transactional); a point lookup on a unique
+  key, or an index access that stops after a small bounded number of entries
+  (no deep `OFFSET`), needs none
+  ([`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md#query-cost-at-the-largest-instances-size));
+- a cancel, stop, retry, revoke or similar action that, when there is nothing
+  to act on (no running turn, an already revoked token), changes state or
+  writes a domain record (a message, an event row). It answers with its
+  documented response for that state — the idle success where the contract
+  says so, a documented refusal such as `409 task_not_failed` where it says
+  that — and the audit entry of the request itself stays. A shared idle guard
+  that already exists is used, not bypassed
+  (`ChatManager.cancel(..., running_only=True)` from a public cancel route).
+  Where the contract promises one record per action, racing calls claim it
+  atomically;
+- a change to a renderer whose output is hashed or signed and later verified
+  against a stored value (an export manifest `revision`, a stored checksum or
+  signature; not a cache validator such as an ETag) unless every reader picks
+  the renderer of the stored value's format for every stored shape: a stored
+  format version, a frozen copy of the old renderer, or a migration that
+  verifies each stored value against the old format before rewriting it
+  ([`migration.md`](.claude/skills/agnes-conventions/references/migration.md#persisted-renderings-are-schema-too)).
