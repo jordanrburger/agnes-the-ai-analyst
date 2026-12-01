@@ -2468,10 +2468,11 @@ no grant anyone can check. CTE names, table functions (`range`, `unnest`) and
 `VALUES` lists are not tables and pass. `information_schema` and `pg_catalog`
 names are skipped by this registry check only; the SQL gate still refuses
 system relations, so an artifact query cannot read them. When DuckDB cannot
-parse a statement (BigQuery SQL with a backtick path), only its bare one-part
-table names are checked against the registry; qualified BigQuery paths such as
-`dataset.table` are not part of this publish check, and the BigQuery execution
-gate still resolves them when the query runs.
+parse a statement (BigQuery SQL with a backtick path), a full three-part
+backtick path and a `bq.`, `sf.` or `kbc.` path must still match a registry
+row, as before, and the added check covers only its bare one-part table names.
+A two-part BigQuery path such as `dataset.table` is not checked at publish; the
+BigQuery execution gate resolves it when the query runs.
 The check runs on create, publish, head moves and data-settings changes, before
 the publish row check; it does not touch artifacts already published, whose
 readers get a per-query error from the refresh instead.
