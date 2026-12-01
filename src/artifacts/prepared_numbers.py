@@ -654,6 +654,8 @@ def take(live: Any, artifact: dict, user: dict) -> dict[str, Any] | None:
         for name, entry in (captured.get("results") or {}).items()
         if isinstance(entry, dict) and isinstance(entry.get("rows"), list)
     }
+    if not results:
+        return None
     served = live._served_results(artifact, manifest, user, results, prepared=True)
     _audit(user_id, "artifact.prepared_numbers.read", artifact, {"queries": len(served)})
     return {

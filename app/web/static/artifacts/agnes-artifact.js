@@ -489,7 +489,7 @@
   }
 
   function withPrepared(q) {
-    if (!q || q.refreshed_at || !manifest || manifest.mode !== "viewer") { return q; }
+    if (!q || !manifest || manifest.mode !== "viewer") { return q; }
     if (disconnected || preparedEpoch !== disclosureEpoch || Date.now() >= preparedUntil) { return q; }
     var kept = Object.prototype.hasOwnProperty.call(preparedRows, q.name) ? preparedRows[q.name] : null;
     if (!kept || !kept.refreshed_at || kept.error) { return q; }

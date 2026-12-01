@@ -412,28 +412,40 @@ def test_a_public_link_reader_is_not_offered_consent_and_an_old_consent_points_t
     assert state["consent_url"].endswith("/me/prepared-numbers")
 
 
-def test_a_certified_result_is_kept_with_its_rows_not_as_a_pointer_to_the_page_cache():
-    from src.artifacts import certified_input_live
+def test_a_certified_result_is_kept_with_its_rows_not_as_a_pointer_to_the_page_cache(monkeypatch):
+    from types import SimpleNamespace
 
+    from app.coordination.memory import MemoryCoordinationBackend
+    from src.artifacts import certified_input_live
+    from src.artifacts.live_data import LiveDataService
+
+    artifact = {"id": "art_1", "share_generation": 3, "data_mode": "viewer"}
+    viewer = {"id": "reader"}
+    manifest = SimpleNamespace(hash="m1", queries=(), fetches=())
+    cache = MemoryCoordinationBackend()
+    live = LiveDataService(repo=None, data_repo=None, store=None, runner=None, cache=cache, limits={})
+    monkeypatch.setattr(live, "manifest", lambda a: manifest)
+    key = certified_input_live._key(artifact, manifest, viewer, "c_mrr")
+    cache.kv_set(
+        certified_input_live._rows_key(key, "run-7"),
+        "\n".join(certified_input_live._rows_lines([[918273645]])),
+        ttl_s=600,
+    )
     meta = {"columns": ["mrr"], "row_count": 1, "refreshed_at": "2026-12-02T06:12:00+00:00", "run_id": "run-7"}
     plain = {"columns": ["n"], "rows": [[1]], "refreshed_at": "2026-12-02T06:12:00+00:00"}
+    monkeypatch.setattr(
+        live,
+        "_viewer_cached",
+        lambda a, v: {"refreshed_at": None, "enforcement_mode": "service", "results": {"c_mrr": meta, "f": plain}},
+    )
 
-    class Live:
-        def _viewer_cached(self, artifact, viewer):
-            return {"refreshed_at": None, "enforcement_mode": "service", "results": {"c_mrr": meta, "f": plain}}
+    captured = prepared_numbers.capture(live, artifact, viewer)
 
-        def _with_rows(self, artifact, viewer, results):
-            filled = {}
-            for name, entry in results.items():
-                if certified_input_live.ROWS_OF in entry:
-                    assert entry[certified_input_live.ROWS_OF] == "run-7"
-                    entry = {k: v for k, v in entry.items() if k != certified_input_live.ROWS_OF}
-                    entry = {**entry, "rows": [[918273645]]}
-                filled[name] = entry
-            return filled
-
-    captured = prepared_numbers.capture(Live(), {"id": "art_1"}, {"id": "reader"})
     assert captured["results"]["c_mrr"]["rows"] == [[918273645]]
     assert certified_input_live.ROWS_OF not in captured["results"]["c_mrr"]
     assert captured["results"]["c_mrr"]["run_id"] == "run-7"
     assert captured["results"]["f"]["rows"] == [[1]]
+
+    cache.kv_delete(certified_input_live._rows_key(key, "run-7"))
+    lost = prepared_numbers.capture(live, artifact, viewer)
+    assert "c_mrr" not in lost["results"]
