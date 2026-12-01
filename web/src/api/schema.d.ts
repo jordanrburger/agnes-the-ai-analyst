@@ -48409,13 +48409,39 @@ export interface components {
                 [key: string]: unknown;
             };
             reduced: boolean;
-            run: components["schemas"]["RunOut"];
+            run: components["schemas"]["RunDetailRunOut"];
             runs: {
                 [key: string]: unknown;
             }[];
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        RunDetailRunOut: {
+            activation_id: string;
+            artifact_id: string;
+            cancel_requested_at?: string | null;
+            created?: boolean | null;
+            created_at: string;
+            definition_version?: number | null;
+            error?: string | null;
+            error_code?: string | null;
+            finished_at?: string | null;
+            id: string;
+            initiator_user_id?: string | null;
+            mode: string;
+            owner_user_id: string;
+            parent_run_id?: string | null;
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
+            seeded_from_run_id?: string | null;
+            started_at?: string | null;
+            started_from?: "jira" | null;
+            state: string;
+            trigger_kind: string;
         };
         RunEnd: {
             api_error_status?: number | null;
@@ -55547,8 +55573,10 @@ export interface components {
             expires_at: string;
             id: string;
             run_id: string;
+            run_url?: string | null;
             state: string;
             step: string;
+            step_title?: string | null;
             task: string;
             task_parts?: components["schemas"]["WorkflowTaskPart"][] | null;
             test_run: boolean;

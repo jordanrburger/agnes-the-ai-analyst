@@ -3,7 +3,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import type { DiagramModel } from './diagram'
 import { clip, humanize, isObj, items, list, resolve, stepKind, str, type Obj } from './present'
-import { stepMark, stepState } from './runs'
+import { stepMark, stepState, triggerLabel } from './runs'
 import type { AgentRunRef, Definition, RunStep } from './types'
 
 const LOUD: ReadonlySet<StatusTone> = new Set(['needs-you', 'failed', 'running', 'stuck'])
@@ -131,6 +131,14 @@ function crossings(model: DiagramModel, start: string | undefined): Crossing[] {
   return [...found.values()]
 }
 
+function startTitle(run: PassRun, title: string): string {
+  if (run.trigger_kind === 'manual') return 'Started by hand'
+  if (run.trigger_kind === 'rerun' || run.trigger_kind === 'replay') {
+    return triggerLabel(run.trigger_kind)
+  }
+  return title
+}
+
 function startWho(run: PassRun): string {
   if (run.trigger_kind === 'schedule') return 'Schedule'
   if (run.initiator_name) return `Started by ${run.initiator_name}`
@@ -187,7 +195,10 @@ export function computePasses(input: {
   for (const step of [...steps].sort((a, b) => time(a.started_at) - time(b.started_at))) {
     byKey.set(step.step_path, [...(byKey.get(step.step_path) ?? []), step])
   }
-  const titleOf = (id: string) => model.nodes.find((node) => node.id === id)?.title ?? ''
+  const titleOf = (id: string) => {
+    const title = model.nodes.find((node) => node.id === id)?.title ?? ''
+    return id === start ? startTitle(run, title) : title
+  }
   const detailOf = (id: string) => model.nodes.find((node) => node.id === id)?.detail
   const side = (id: string, step: RunStep | null): PassSide => {
     const key = model.info.get(id)?.stepKey

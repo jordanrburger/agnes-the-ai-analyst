@@ -249,8 +249,14 @@ class RunConsoleDetailOut(BaseModel):
     )
 
 
+class RunDetailRunOut(RunOut):
+    definition_version: int | None = Field(
+        default=None, description="The saved version of the workflow this run's activation ran."
+    )
+
+
 class RunDetailOut(BaseModel):
-    run: RunOut
+    run: RunDetailRunOut
     runs: list[dict[str, Any]]
     steps: list[dict[str, Any]] = Field(
         description="The run's steps. A step an approval stopped or decided carries `approval`: "
@@ -572,7 +578,18 @@ def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     _add_waits_for(result, human_id(user))
     _add_data_reads(result)
     _add_job(result)
+    _add_definition_version(result)
     return result
+
+
+def _add_definition_version(result: dict) -> None:
+    from app.instance_config import get_agent_workflows_works
+
+    run = result.get("run")
+    if not run:
+        return
+    shown = result.get("console") or {}
+    run["definition_version"] = shown.get("definition_version") if get_agent_workflows_works() else None
 
 
 _FAILURE_BY_CODE = {

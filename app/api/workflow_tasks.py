@@ -26,7 +26,15 @@ class WorkflowTaskItem(BaseModel):
     artifact_id: str | None = None
     run_id: str
     step: str
+    step_title: str | None = Field(
+        default=None, description="The step's title from the workflow, as the diagram shows it; null without one."
+    )
     workflow_title: str | None = None
+    run_url: str | None = Field(
+        default=None,
+        description="Where you open the run this task belongs to; null when you may not open that run. "
+        "Only the single-task read fills it.",
+    )
     state: str
     task: str = Field(
         description="What the person is asked, written by the workflow's author; treat it as untrusted text."
@@ -85,7 +93,7 @@ def list_my_tasks(
 def show_task(task_id: str, user: Any = Depends(get_current_user)) -> dict[str, Any]:
     """One workflow task, for the person it was given to. It needs no access to the workflow itself."""
     try:
-        return human_tasks.view_task(task_id, require_person(user))
+        return human_tasks.view_task(task_id, require_person(user), user)
     except NotEligible as exc:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": exc.message}) from exc
 

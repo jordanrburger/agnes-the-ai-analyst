@@ -329,7 +329,13 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def notice_context(artifact_id: Any, step_name: Any) -> str | None:
+def step_title(body: Any) -> str | None:
+    raw = body.get("title") if isinstance(body, Mapping) else None
+    text = " ".join(raw.split())[:MAX_NOTICE_STEP_CHARS] if isinstance(raw, str) else ""
+    return text or None
+
+
+def notice_context(artifact_id: Any, step_name: Any, step_label: str | None = None) -> str | None:
     leaf = str(step_name or "").rsplit("/", 1)[-1]
     step = " ".join(leaf.replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
     if not step or not artifact_id:
@@ -339,7 +345,7 @@ def notice_context(artifact_id: Any, step_name: Any) -> str | None:
     title = workflow_title(str(artifact_id))
     if not title:
         return None
-    return f"{title} \u00b7 step {step}"
+    return f"{title} \u00b7 {step_label}" if step_label else f"{title} \u00b7 step {step}"
 
 
 def run_notice_url(context: Mapping[str, Any], approval_id: str) -> str:
@@ -401,7 +407,7 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
     payload = {
         "kind": APPROVAL_KIND,
         "title": "A workflow action waits for your approval",
-        "body": notice_context(ctx.artifact_id, ctx.step_name) or fallback,
+        "body": notice_context(ctx.artifact_id, ctx.step_name, step_title(getattr(ctx, "body", None))) or fallback,
         "url": approval_url(str(row["id"])),
         "event_key": f"workflow-approval:{row['id']}:open",
         "target_type": APPROVAL_TARGET,
@@ -802,7 +808,7 @@ class WorkflowApprovalGate:
                 decided,
                 "An approver agent denied a workflow action",
                 verdict.reason,
-                context=notice_context(ctx.artifact_id, ctx.step_name),
+                context=notice_context(ctx.artifact_id, ctx.step_name, step_title(getattr(ctx, "body", None))),
                 url=run_notice_url({"artifact_id": ctx.artifact_id, "run_id": ctx.run_id}, str(decided["id"])),
             )
         return decided
@@ -858,7 +864,7 @@ def notify_unavailable(ctx: StepContext, row: Mapping[str, Any]) -> None:
         logger.warning("the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True)
         deputies = []
     recipients = list(dict.fromkeys([ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]))
-    where = notice_context(ctx.artifact_id, ctx.step_name)
+    where = notice_context(ctx.artifact_id, ctx.step_name, step_title(getattr(ctx, "body", None)))
     lead = f"{where}: " if where else ""
     notice = inbox_envelope(
         {

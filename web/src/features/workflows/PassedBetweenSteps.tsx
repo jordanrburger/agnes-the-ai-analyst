@@ -74,7 +74,12 @@ export function PassedBetweenSteps({
     setDecided((current) => new Set(current).add(choice.approval.id)),
   )
   const open = openPass(rows, picked)
-  const ordered = youFirst(rows)
+  const sameHands = (row: Pass) => {
+    if (row.from.step || waitsForViewer(row)) return false
+    const from = laneOf?.(row.from.nodeId)
+    return from !== undefined && from.id === laneOf?.(row.to.nodeId)?.id
+  }
+  const ordered = youFirst(rows.filter((row) => !sameHands(row)))
 
   const items: ActivityItem[] = ordered.map((row) => {
     const step = row.to.step

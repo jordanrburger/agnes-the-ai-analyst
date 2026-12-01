@@ -3,6 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { CodeBlock, StateView } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { readableReply } from '../workflows/activityModel'
 import type { AgentsListApi, TranscriptMessage } from './api'
 
 type Part = Record<string, unknown>
@@ -52,7 +53,10 @@ function Message({ message }: { message: TranscriptMessage }) {
         {text(p)}
       </p>
     ) : text(p) ? (
-      <ProseBlock key={i} source={text(p)} />
+      <ProseBlock
+        key={i}
+        source={message.role === 'assistant' ? readableReply(text(p)) : text(p)}
+      />
     ) : null,
   )
   return (

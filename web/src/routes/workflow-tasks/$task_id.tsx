@@ -6,7 +6,7 @@ import { TASK_KEY } from '../../features/workflows/keys'
 import { TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
-import { DetailPage, LoadFailed, Note, StateView } from '../../patterns'
+import { AppLink, DetailPage, LoadFailed, Note, StateView } from '../../patterns'
 
 export const Route = createFileRoute('/workflow-tasks/$task_id')({
   component: WorkflowTaskRoute,
@@ -26,11 +26,21 @@ function WorkflowTaskRoute() {
   return (
     <DetailPage<WorkflowTask>
       query={query}
-      header={(task) => ({
-        eyebrow: 'Workflow question',
-        title: task.workflow_title?.trim() || 'Workflow question',
-        facts: [{ label: 'Step', value: task.step }],
-      })}
+      header={(task) => {
+        const workflow = task.workflow_title?.trim() || null
+        const step = task.step_title?.trim() || null
+        return {
+          eyebrow: 'Workflow question',
+          title: step ?? workflow ?? 'Workflow question',
+          facts: [
+            ...(step && workflow ? [{ label: 'Workflow', value: workflow }] : []),
+            ...(step ? [] : [{ label: 'Step', value: task.step }]),
+            ...(task.run_url
+              ? [{ label: 'Run', value: <AppLink href={task.run_url}>Open the run</AppLink> }]
+              : []),
+          ],
+        }
+      }}
       sections={(task) => [
         {
           id: 'question',
@@ -46,6 +56,12 @@ function WorkflowTaskRoute() {
             ) : task.state === 'answered' ? (
               <Note tone="neutral" heading="Answered">
                 Your answer was sent and the run goes on.
+                {task.run_url && (
+                  <>
+                    {' '}
+                    <AppLink href={task.run_url}>Open the run</AppLink>
+                  </>
+                )}
               </Note>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">
