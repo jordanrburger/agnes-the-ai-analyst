@@ -63,7 +63,7 @@ The designer does not save. It changes your unsaved copy of the workflow, the
 same one you change by hand in the diagram: each change appears in the diagram
 at once, the cards it changed are marked for a moment, and **Undo** takes the
 whole change back. When it proposes a change while you are on another tab, the
-page opens the Diagram tab and puts the change there. You save it with **Save
+page opens the Design tab and puts the change there. You save it with **Save
 as a new version** when you are happy with it. A link that names a step opens
 the designer with a message about that step in the message box; it is not sent
 until you finish it and send it.
