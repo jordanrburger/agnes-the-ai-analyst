@@ -102,7 +102,12 @@ function TypeDialog({
         const current = (kind === 'entity' ? types.nodes : types.edges)[name ?? ''] ?? previous
         const opened = name === null ? null : initial
         const spec = specOf(kind, form, opened, current)
-        return changed(saveType(types, kind, name, next, spec))
+        const update = changed(saveType(types, kind, name, next, spec))
+        if (name === null || name === next) return update
+        const renames = { [next]: name }
+        return kind === 'entity'
+          ? { ...update, node_type_renames: renames }
+          : { ...update, edge_type_renames: renames }
       })
       onSaved?.()
       onClose()

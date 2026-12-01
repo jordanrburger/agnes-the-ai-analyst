@@ -105,6 +105,12 @@ class OntologyDraftUpdate(BaseModel):
     name: Optional[str] = None
     node_types: Optional[Dict[str, Any]] = None
     edge_types: Optional[Dict[str, Any]] = None
+    node_type_renames: Dict[str, str] = Field(
+        default_factory=dict, description="Entity types renamed by this save, as new name to previous name."
+    )
+    edge_type_renames: Dict[str, str] = Field(
+        default_factory=dict, description="Relationship types renamed by this save, as new name to previous name."
+    )
     document_sample: Optional[list] = None
     questions: Optional[List[Question]] = Field(
         default=None, max_length=_QUESTION_LIMIT, description="The saved test questions; replaces the whole list."
@@ -256,13 +262,17 @@ def _visible_draft(row: Dict[str, Any], scope: ReadScope) -> Dict[str, Any]:
 
 
 def _with_hidden_examples(
-    sent: Optional[Dict[str, Any]], stored: Optional[Dict[str, Any]], scope: ReadScope, reserved: frozenset[str]
+    sent: Optional[Dict[str, Any]],
+    stored: Optional[Dict[str, Any]],
+    renames: Dict[str, str],
+    scope: ReadScope,
+    reserved: frozenset[str],
 ) -> Optional[Dict[str, Any]]:
     if sent is None:
         return None
     merged: Dict[str, Any] = {}
     for name, spec in sent.items():
-        previous = (stored or {}).get(name)
+        previous = (stored or {}).get(renames.get(name, name))
         if (
             isinstance(spec, dict)
             and isinstance(previous, dict)
@@ -389,8 +399,12 @@ def update_draft(
     row = ontology_drafts_repo().update(
         draft_id,
         name=body.name,
-        node_types=_with_hidden_examples(body.node_types, current.get("node_types"), scope, reserved),
-        edge_types=_with_hidden_examples(body.edge_types, current.get("edge_types"), scope, reserved),
+        node_types=_with_hidden_examples(
+            body.node_types, current.get("node_types"), body.node_type_renames, scope, reserved
+        ),
+        edge_types=_with_hidden_examples(
+            body.edge_types, current.get("edge_types"), body.edge_type_renames, scope, reserved
+        ),
         document_sample=sample,
         questions=body.questions,
         dry_run_results=body.dry_run_results,

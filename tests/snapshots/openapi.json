@@ -114110,6 +114110,14 @@
             "description": "The last dry run on a sample document and the questions ticked as answered; {} clears it.",
             "title": "Dry Run Results"
           },
+          "edge_type_renames": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Relationship types renamed by this save, as new name to previous name.",
+            "title": "Edge Type Renames",
+            "type": "object"
+          },
           "edge_types": {
             "anyOf": [
               {
@@ -114132,6 +114140,14 @@
               }
             ],
             "title": "Name"
+          },
+          "node_type_renames": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Entity types renamed by this save, as new name to previous name.",
+            "title": "Node Type Renames",
+            "type": "object"
           },
           "node_types": {
             "anyOf": [
@@ -190479,7 +190495,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {

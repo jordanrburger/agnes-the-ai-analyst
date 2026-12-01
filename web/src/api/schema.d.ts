@@ -45291,10 +45291,16 @@ export interface components {
             dry_run_results?: {
                 [key: string]: unknown;
             } | null;
+            edge_type_renames?: {
+                [key: string]: string;
+            };
             edge_types?: {
                 [key: string]: unknown;
             } | null;
             name?: string | null;
+            node_type_renames?: {
+                [key: string]: string;
+            };
             node_types?: {
                 [key: string]: unknown;
             } | null;

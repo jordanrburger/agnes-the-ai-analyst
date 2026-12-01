@@ -366,6 +366,12 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
     assert kept["node_types"]["service"] == quoted["service"]
     assert kept["node_types"]["team"] == {"description": "Owners."}
     assert kept["document_sample"] == [reference]
+    renamed = {"platform": {}, "team": edited["team"]}
+    body = {"node_types": renamed, "node_type_renames": {"platform": "service"}}
+    shown = client.put(f"{base}/drafts/{draft}", json=body, headers=headers).json()
+    assert shown["node_types"]["platform"] == {}
+    kept = repos.ontology_drafts_repo().get(draft)
+    assert kept["node_types"] == {"platform": quoted["service"], "team": edited["team"]}
     from_sample = client.post(
         f"{base}/drafts/{draft}/propose", json={"use_draft_sample": True, "replace": True}, headers=headers
     )
