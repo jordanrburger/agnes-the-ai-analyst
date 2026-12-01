@@ -103,7 +103,7 @@ def shot(world):
         pytest.skip("app screenshots are Postgres-only (A3 ratchet)")
     deployment_id = _deploy(world.app_id)
     repo = data_app_screenshots_repo()
-    repo.enqueue(world.app_id, deployment_id, "deployed", deadline_s=900)
+    repo.enqueue(world.app_id, deployment_id, "deployed", deployed_sha="abc123", deadline_s=900)
     row = repo.claim(lease_s=300, max_attempts=3)
     grant = app_screenshot_grants.mint_app_screenshot(
         row=data_apps_repo().get(world.app_id), deployment_id=deployment_id, lease_token=row["lease_token"], ttl_s=300
@@ -188,7 +188,7 @@ def test_a_grant_stops_working_when_the_job_ends_the_switch_turns_off_or_a_new_d
 
     newer = _deploy(world.app_id)
     assert _get(world, token).status_code == 403
-    assert shot.repo.enqueue(world.app_id, newer, "deployed", deadline_s=900)
+    assert shot.repo.enqueue(world.app_id, newer, "deployed", deployed_sha="abc123", deadline_s=900)
     assert not shot.repo.lease_holds(world.app_id, shot.deployment_id, shot.lease)
 
     app_screenshot_grants.revoke_app_screenshot(token)

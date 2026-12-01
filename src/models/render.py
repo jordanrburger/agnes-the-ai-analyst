@@ -87,6 +87,7 @@ class DataAppScreenshot(Base):
     deployment_id: Mapped[str] = mapped_column(Text, primary_key=True)
     status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    deployed_sha: Mapped[str] = mapped_column(Text, server_default=text("''"), nullable=False)
     outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

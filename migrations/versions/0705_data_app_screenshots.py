@@ -26,6 +26,7 @@ def upgrade() -> None:
         sa.Column("deployment_id", sa.Text(), nullable=False),
         sa.Column("status", sa.Text(), server_default=sa.text("'queued'"), nullable=False),
         sa.Column("reason", sa.Text(), nullable=False),
+        sa.Column("deployed_sha", sa.Text(), server_default=sa.text("''"), nullable=False),
         sa.Column("outcome", sa.Text(), nullable=True),
         sa.Column("attempts", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("run_after", sa.DateTime(timezone=True), nullable=True),

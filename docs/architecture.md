@@ -2371,10 +2371,13 @@ three tries already spent on that `deployed_sha`, within
 deployment whatever its trigger, so an app that only ever woke up still gets a
 first picture. The deployment hook and the current deployment queued after a
 superseded row skip a deployment whose trigger is `wake-redeploy`.
-A cancelled or superseded row queued again keeps its count of tries, and the
-queue, the claim and each retry count the failed tries of every deployment of
-the same code, so one deployed code opens the app at most three times without a
-stored picture, across wakes and redeploys. Eligible means hosted, not trashed, not a
+A try is counted only when the browser is about to open the app (after the
+claim, under the lease), so a row claimed and then superseded or cancelled
+spends nothing. Each row stores the `deployed_sha` it was queued for; the queue,
+the claim, the opening and each retry add up the tries of the app's rows of that
+sha that hold no stored picture, so one deployed code opens the app at most three
+times without a stored picture, across wakes, redeploys and pruned deployment
+history. Eligible means hosted, not trashed, not a
 draft, deployed, data identity `owner` or a Service account (never `viewer`),
 no uploaded `_cover.*` file, and an instance with `data_apps.subdomain_base`;
 it is checked when a row is queued, when it is claimed and in the store

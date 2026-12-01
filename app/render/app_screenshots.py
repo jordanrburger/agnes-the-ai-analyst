@@ -199,24 +199,29 @@ def drain() -> int:
     return processed
 
 
-def _deployment_takes_picture(app_id: str, deployment_id: str, *, wake: bool = False) -> bool:
+def _picture_code(app_id: str, deployment_id: str, *, wake: bool = False) -> str | None:
     from src.repositories import data_app_deployments_repo
 
     deployment = data_app_deployments_repo().get(app_id, deployment_id)
-    return (
-        deployment is not None
-        and deployment.get("state") == "succeeded"
-        and deployment.get("mode") == "prod"
-        and (wake or deployment.get("trigger") != WAKE_TRIGGER)
-    )
+    if (
+        deployment is None
+        or deployment.get("state") != "succeeded"
+        or deployment.get("mode") != "prod"
+        or (not wake and deployment.get("trigger") == WAKE_TRIGGER)
+    ):
+        return None
+    return str(deployment.get("sha") or "")
 
 
 def _enqueue(app_id: str, deployment_id: str, reason: str) -> bool:
-    if not _deployment_takes_picture(app_id, deployment_id, wake=reason == BACKFILL):
+    code = _picture_code(app_id, deployment_id, wake=reason == BACKFILL)
+    if code is None:
         return False
     repo = _repo()
     with repo.engine.begin() as conn:
-        added, superseded = repo.enqueue_in(conn, app_id, deployment_id, reason, deadline_s=DEADLINE_S)
+        added, superseded = repo.enqueue_in(
+            conn, app_id, deployment_id, reason, deployed_sha=code, deadline_s=DEADLINE_S
+        )
     _audit_closed(superseded)
     return bool(added)
 
@@ -291,7 +296,6 @@ def _finish(row: Mapping[str, Any], *, status: str, outcome: str, slug: str | No
         str(row["lease_token"]),
         status=status,
         outcome=outcome,
-        opened=False,
     )
     _log(row, outcome=outcome)
     if closed:
@@ -300,7 +304,7 @@ def _finish(row: Mapping[str, Any], *, status: str, outcome: str, slug: str | No
 
 
 def _retry(row: Mapping[str, Any], problem: str, render_s: float | None, slug: str | None) -> str:
-    attempts = int(row.get("attempts") or 1)
+    attempts = int(row.get("attempts") or 0) + 1
     delay = RETRY_DELAYS_S[min(attempts, len(RETRY_DELAYS_S)) - 1]
     status = _repo().retry(
         str(row["app_id"]),
@@ -318,8 +322,10 @@ def _retry(row: Mapping[str, Any], problem: str, render_s: float | None, slug: s
     return "retry"
 
 
-def _release(row: Mapping[str, Any], outcome: str, delay_s: int) -> str:
-    _repo().release(str(row["app_id"]), str(row["deployment_id"]), str(row["lease_token"]), delay_s=delay_s)
+def _release(row: Mapping[str, Any], outcome: str, delay_s: int, *, refund: bool = False) -> str:
+    _repo().release(
+        str(row["app_id"]), str(row["deployment_id"]), str(row["lease_token"]), delay_s=delay_s, refund=refund
+    )
     _log(row, outcome=outcome)
     return "released"
 
@@ -435,17 +441,26 @@ def process(row: dict[str, Any]) -> str:
 def _capture(row: dict[str, Any], grant: grants.AppShotGrant, slug: str | None) -> str:
     from app.render.previews import _screenshot
 
-    started = time.monotonic()
     try:
         spec = _spec(grant)
-        result = runner_client.preview_shot(spec, timeout=spec["timeout_s"] + RUNNER_SLACK_S)
     except RenderRefused as exc:
         return _finish(row, status="cancelled", outcome=str(exc.code)[:48], slug=slug)
+    app_id, deployment_id, lease = str(row["app_id"]), str(row["deployment_id"]), str(row["lease_token"])
+    if not _repo().open_attempt(app_id, deployment_id, lease, max_attempts=MAX_ATTEMPTS):
+        if _repo().close(app_id, deployment_id, lease, status="failed", outcome="budget_spent"):
+            _log(row, outcome="budget_spent")
+            _audit(row, "budget_spent", slug)
+            return "budget_spent"
+        _log(row, outcome="discarded_lease_lost")
+        return "discarded_lease_lost"
+    started = time.monotonic()
+    try:
+        result = runner_client.preview_shot(spec, timeout=spec["timeout_s"] + RUNNER_SLACK_S)
     except runner_client.RenderRunnerError as exc:
         code = str(exc.code)
         if code in _NOT_OPENED or (code == "runner_unavailable" and not exc.sent):
             _mark_runner_down()
-            return _release(row, "waiting_" + code[:48], RUNNER_BACKOFF_S)
+            return _release(row, "waiting_" + code[:48], RUNNER_BACKOFF_S, refund=True)
         if code == "runner_unavailable":
             _mark_runner_down()
             return _retry(row, "runner_lost", round(time.monotonic() - started, 1), slug)
@@ -454,7 +469,7 @@ def _capture(row: dict[str, Any], grant: grants.AppShotGrant, slug: str | None) 
     result = result if isinstance(result, dict) else {}
     if not runner_carried_cookie(result):
         _mark_runner_down()
-        return _release(row, "waiting_runner_upgrade", RUNNER_BACKOFF_S)
+        return _release(row, "waiting_runner_upgrade", RUNNER_BACKOFF_S, refund=True)
     png, problem = _screenshot(result, auth_errors=False)
     if problem is None and not document_succeeded(result):
         problem = "http_status"

@@ -531,7 +531,7 @@ def test_cancelling_and_queueing_a_deployment_again_never_opens_the_app_more_tha
     _due(pg.app_id)
     assert _run() == "failed"
     assert app_screenshots.sweep()["queued_backfill"] == 0
-    assert not repo.enqueue(pg.app_id, deployment_id, "backfill", deadline_s=900)
+    assert not repo.enqueue(pg.app_id, deployment_id, "backfill", deployed_sha="abc123", deadline_s=900)
     assert len(pg.specs) == 3
 
 
@@ -894,8 +894,9 @@ def test_the_sweep_stops_queueing_code_whose_three_openings_are_spent(pg):
     with data_app_screenshots_repo().engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO data_app_screenshots (app_id, deployment_id, status, reason, attempts, deadline_at) "
-                "VALUES (:a, :d, 'failed', 'backfill', 3, now())"
+                "INSERT INTO data_app_screenshots "
+                "(app_id, deployment_id, status, reason, deployed_sha, attempts, deadline_at) "
+                "VALUES (:a, :d, 'failed', 'backfill', 'abc123', 3, now())"
             ),
             {"a": pg.app_id, "d": woken},
         )

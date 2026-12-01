@@ -12,7 +12,7 @@ from src.repositories.artifact_previews_pg import BROWSER_BUSY_SQL, BROWSER_LOCK
 _APP_LOCK_SPACE = 7
 
 _COLUMNS = (
-    "app_id, deployment_id, status, reason, outcome, attempts, run_after, deadline_at, lease_token, lease_until, "
+    "app_id, deployment_id, status, reason, deployed_sha, outcome, attempts, run_after, deadline_at, lease_token, lease_until, "
     "cover_key, cover_sha256, authority, created_at, updated_at, finished_at"
 )
 
@@ -36,16 +36,14 @@ def _row(r: Any) -> dict[str, Any]:
     return m
 
 
-def _code_openings(app_sql: str, deployment_sql: str) -> str:
+def _code_openings(app_sql: str, sha_sql: str) -> str:
     return (
         "(SELECT COALESCE(sum(o.attempts), 0) FROM data_app_screenshots o "
-        "JOIN data_app_deployments od ON od.id = o.deployment_id "
-        f"WHERE o.app_id = {app_sql} AND o.status NOT IN ('done', 'deleted') "
-        f"AND od.sha = (SELECT cd.sha FROM data_app_deployments cd WHERE cd.id = {deployment_sql}))"
+        f"WHERE o.app_id = {app_sql} AND o.deployed_sha = {sha_sql} AND o.status NOT IN ('done', 'deleted'))"
     )
 
 
-_SPENT = f"(r.attempts >= :m OR {_code_openings('r.app_id', 'r.deployment_id')} >= :m)"
+_SPENT = f"(r.attempts >= :m OR {_code_openings('r.app_id', 'r.deployed_sha')} >= :m)"
 
 
 def _closed(rows: Any) -> list[dict[str, str]]:
@@ -64,12 +62,14 @@ class DataAppScreenshotsPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def enqueue(self, app_id: str, deployment_id: str, reason: str, *, deadline_s: int) -> bool:
+    def enqueue(self, app_id: str, deployment_id: str, reason: str, *, deployed_sha: str, deadline_s: int) -> bool:
         with self._engine.begin() as conn:
-            return self.enqueue_in(conn, app_id, deployment_id, reason, deadline_s=deadline_s)[0]
+            return self.enqueue_in(
+                conn, app_id, deployment_id, reason, deployed_sha=deployed_sha, deadline_s=deadline_s
+            )[0]
 
     def enqueue_in(
-        self, conn: Connection, app_id: str, deployment_id: str, reason: str, *, deadline_s: int
+        self, conn: Connection, app_id: str, deployment_id: str, reason: str, *, deployed_sha: str, deadline_s: int
     ) -> tuple[bool, list[dict[str, str]]]:
         _lock_app(conn, app_id)
         superseded = conn.execute(
@@ -82,14 +82,14 @@ class DataAppScreenshotsPgRepository:
             {"a": app_id, "d": deployment_id},
         ).fetchall()
         spent = conn.execute(
-            sa.text(f"SELECT {_code_openings(':a', ':d')}"), {"a": app_id, "d": deployment_id}
+            sa.text(f"SELECT {_code_openings(':a', ':sha')}"), {"a": app_id, "sha": deployed_sha}
         ).scalar_one()
         if int(spent) >= CAPTURE_BUDGET:
             return False, _closed(superseded)
         inserted = conn.execute(
             sa.text(
-                "INSERT INTO data_app_screenshots AS s (app_id, deployment_id, status, reason, deadline_at) "
-                "VALUES (:a, :d, 'queued', :r, now() + make_interval(secs => :dl)) "
+                "INSERT INTO data_app_screenshots AS s (app_id, deployment_id, status, reason, deployed_sha, deadline_at) "
+                "VALUES (:a, :d, 'queued', :r, :sha, now() + make_interval(secs => :dl)) "
                 "ON CONFLICT (app_id, deployment_id) DO UPDATE SET status = 'queued', reason = EXCLUDED.reason, "
                 "outcome = NULL, run_after = NULL, deadline_at = EXCLUDED.deadline_at, "
                 "lease_token = NULL, lease_until = NULL, cover_key = NULL, cover_sha256 = NULL, authority = NULL, "
@@ -97,7 +97,14 @@ class DataAppScreenshotsPgRepository:
                 "WHERE s.status IN ('superseded', 'cancelled') AND s.attempts < :m "
                 "RETURNING 1"
             ),
-            {"a": app_id, "d": deployment_id, "r": reason, "dl": int(deadline_s), "m": CAPTURE_BUDGET},
+            {
+                "a": app_id,
+                "d": deployment_id,
+                "r": reason,
+                "sha": deployed_sha,
+                "dl": int(deadline_s),
+                "m": CAPTURE_BUDGET,
+            },
         ).fetchone()
         return inserted is not None, _closed(superseded)
 
@@ -125,14 +132,14 @@ class DataAppScreenshotsPgRepository:
                 return None
             row = conn.execute(
                 sa.text(
-                    "UPDATE data_app_screenshots SET status = 'running', lease_token = :t, attempts = attempts + 1, "
+                    "UPDATE data_app_screenshots SET status = 'running', lease_token = :t, "
                     "lease_until = now() + make_interval(secs => :l), run_after = NULL, updated_at = now() "
                     "WHERE (app_id, deployment_id) = ("
                     "SELECT c.app_id, c.deployment_id FROM data_app_screenshots c "
                     "WHERE ((c.status = 'queued' AND (c.run_after IS NULL OR c.run_after <= now())) "
                     "OR (c.status = 'running' AND c.lease_until <= now())) AND c.attempts < :m "
                     "AND c.deadline_at > now() "
-                    f"AND {_code_openings('c.app_id', 'c.deployment_id')} < :m "
+                    f"AND {_code_openings('c.app_id', 'c.deployed_sha')} < :m "
                     "ORDER BY (c.reason = :p) DESC, c.created_at FOR UPDATE OF c SKIP LOCKED LIMIT 1) "
                     f"RETURNING {_COLUMNS}"
                 ),
@@ -190,17 +197,32 @@ class DataAppScreenshotsPgRepository:
         ).fetchone()
         return row is not None
 
-    def release(self, app_id: str, deployment_id: str, token: str, *, delay_s: int) -> bool:
+    def open_attempt(self, app_id: str, deployment_id: str, token: str, *, max_attempts: int) -> bool:
         with self._engine.begin() as conn:
             return bool(
                 conn.execute(
                     sa.text(
-                        "UPDATE data_app_screenshots SET status = 'queued', attempts = GREATEST(attempts - 1, 0), "
+                        "UPDATE data_app_screenshots AS r SET attempts = r.attempts + 1, updated_at = now() "
+                        "WHERE r.app_id = :a AND r.deployment_id = :d AND r.status = 'running' "
+                        "AND r.lease_token = :t AND r.lease_until > now() AND r.deadline_at > now() "
+                        f"AND NOT {_SPENT}"
+                    ),
+                    {"a": app_id, "d": deployment_id, "t": token, "m": int(max_attempts)},
+                ).rowcount
+            )
+
+    def release(self, app_id: str, deployment_id: str, token: str, *, delay_s: int, refund: bool) -> bool:
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE data_app_screenshots SET status = 'queued', "
+                        "attempts = CASE WHEN :rf THEN GREATEST(attempts - 1, 0) ELSE attempts END, "
                         "lease_token = NULL, lease_until = NULL, run_after = now() + make_interval(secs => :s), "
                         "updated_at = now() "
                         "WHERE app_id = :a AND deployment_id = :d AND status = 'running' AND lease_token = :t"
                     ),
-                    {"a": app_id, "d": deployment_id, "t": token, "s": int(delay_s)},
+                    {"a": app_id, "d": deployment_id, "t": token, "s": int(delay_s), "rf": bool(refund)},
                 ).rowcount
             )
 
@@ -222,19 +244,16 @@ class DataAppScreenshotsPgRepository:
             ).fetchone()
         return str(row[0]) if row is not None else None
 
-    def close(
-        self, app_id: str, deployment_id: str, token: str, *, status: str, outcome: str, opened: bool = True
-    ) -> bool:
+    def close(self, app_id: str, deployment_id: str, token: str, *, status: str, outcome: str) -> bool:
         with self._engine.begin() as conn:
             return bool(
                 conn.execute(
                     sa.text(
                         "UPDATE data_app_screenshots SET status = :st, outcome = :o, lease_token = NULL, "
-                        "lease_until = NULL, finished_at = now(), updated_at = now(), "
-                        "attempts = CASE WHEN :op THEN attempts ELSE GREATEST(attempts - 1, 0) END "
+                        "lease_until = NULL, finished_at = now(), updated_at = now() "
                         "WHERE app_id = :a AND deployment_id = :d AND status = 'running' AND lease_token = :t"
                     ),
-                    {"a": app_id, "d": deployment_id, "t": token, "st": status, "o": outcome, "op": bool(opened)},
+                    {"a": app_id, "d": deployment_id, "t": token, "st": status, "o": outcome},
                 ).rowcount
             )
 
@@ -387,10 +406,7 @@ class DataAppScreenshotsPgRepository:
                         "OR s.attempts >= :m)) "
                         "OR s.status IN ('queued', 'running') "
                         "OR (s.status = 'done' AND s.authority ->> 'deployed_sha' = a.deployed_sha))) "
-                        "AND (SELECT COALESCE(sum(s2.attempts), 0) FROM data_app_screenshots s2 "
-                        "JOIN data_app_deployments d2 ON d2.id = s2.deployment_id "
-                        "WHERE s2.app_id = a.id AND s2.status NOT IN ('done', 'deleted') "
-                        "AND d2.sha = a.deployed_sha) < :m "
+                        f"AND {_code_openings('a.id', 'a.deployed_sha')} < :m "
                         "ORDER BY a.last_request_at DESC NULLS LAST, a.id LIMIT :l"
                     ),
                     {"l": int(limit), "m": CAPTURE_BUDGET},
