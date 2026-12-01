@@ -77,7 +77,7 @@ description**, but you do both by tool call (below).
   required parameter without a default. The source returns exactly one row with
   a numeric `value`, and optionally `previous`, `target`, `period` and `unit`.
   Return the headline figure (for example the group total) in a view made for
-  it; Agnes never picks one row out of several.
+  it; the server never picks one row out of several.
 - Limits: 50 views, 20 parameters per view, 20 tabs, 50 metrics, 50 charts,
   30 UI targets, no limit on actions; the file is at most 256 KiB.
 - Unknown keys inside `ui` are refused; an unrecognised top-level key is
