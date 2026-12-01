@@ -536,15 +536,42 @@ def manifest_flag(artifact: dict, claims: dict | None, user: Any, request: Any =
         if not use_pg():
             return None
         consent = _repo().get_consent(str(artifact["id"]), str(user["id"]))
+        granted = granted_reader(user, artifact)
     except Exception:
         log.warning("prepared numbers: could not read a reader's consent", exc_info=True)
         return None
-    return {
+    if not granted and consent is None:
+        return None
+    flag: dict[str, Any] = {
         "available": vault_stable(),
         "consent": consent is not None,
         "state": consent["state"] if consent is not None else None,
         "offer_after_s": OFFER_AFTER_S,
     }
+    if not granted:
+        flag["manage_url"] = manage_url()
+    return flag
+
+
+def manage_url() -> str:
+    from app.artifacts.headers import main_origin
+
+    return f"{main_origin()}/me/prepared-numbers"
+
+
+def reader_host_state(live: Any, artifact: dict, user: dict, consent_url: str) -> dict[str, Any]:
+    if not granted_reader(user, artifact):
+        consent = _repo().get_consent(str(artifact["id"]), str(user["id"])) if enabled() else None
+        if consent is None:
+            return {"available": False, "reason": "not_granted", "consent": False, "state": None}
+        return {
+            "available": True,
+            "reason": "not_granted",
+            "consent": True,
+            "state": consent["state"],
+            "consent_url": manage_url(),
+        }
+    return {**state_of(live, artifact, str(user["id"])), "consent_url": consent_url}
 
 
 def keep_after_open(live: Any, artifact: dict, viewer: Any, claims: dict | None = None, request: Any = None) -> None:

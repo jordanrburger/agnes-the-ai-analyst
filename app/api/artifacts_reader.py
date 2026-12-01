@@ -6516,8 +6516,8 @@ def prepared_numbers_state(request: Request, ctx: DataContext = _DATA, live=_LIV
     prepared_numbers.require_enabled()
     if prepared_numbers.reader_presence_refusal(ctx.claims, ctx.user, request) is not None:
         return _data_json({"available": False, "reason": "reader_only", "consent": False, "state": None})
-    state = prepared_numbers.state_of(live, ctx.artifact, ctx.user_id)
-    return _data_json({**state, "consent_url": f"/p/{quote(ctx.artifact['share_id'], safe='')}/prepared/consent"})
+    consent_url = f"/p/{quote(ctx.artifact['share_id'], safe='')}/prepared/consent"
+    return _data_json(prepared_numbers.reader_host_state(live, ctx.artifact, ctx.user, consent_url))
 
 
 def _prepared_consent_response(

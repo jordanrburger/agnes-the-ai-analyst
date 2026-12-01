@@ -380,3 +380,32 @@ def test_a_reader_whose_only_access_is_a_public_link_gets_no_consent_page(monkey
     monkeypatch.setattr("src.artifacts.code_review.reader_view", lambda artifact, repo=None: artifact)
     artifact, user = _prepared_consent_reader(ctx)
     assert artifact["id"] == "art_1" and user["id"] == "reader"
+
+
+def test_a_public_link_reader_is_not_offered_consent_and_an_old_consent_points_to_the_list(monkeypatch):
+    import time
+
+    origin = {"k": "session", "iat": int(time.time()) - 10, "exp": int(time.time()) + 3600, "person": True}
+    claims = {"bnd": {"sb": "cookie", "sadm": "reader", "org": origin}}
+    user = {"id": "reader", "email": "r@example.com"}
+    artifact = {"id": "art_1", "data_mode": "viewer", "status": "final"}
+    consents: dict = {}
+
+    class Repo:
+        def get_consent(self, artifact_id, user_id):
+            return consents.get((artifact_id, user_id))
+
+    monkeypatch.setattr(prepared_numbers, "enabled", lambda: True)
+    monkeypatch.setattr(prepared_numbers, "_repo", lambda: Repo())
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(prepared_numbers, "granted_reader", lambda u, a: False)
+    monkeypatch.setattr(prepared_numbers, "manage_url", lambda: "https://agnes.example.com/me/prepared-numbers")
+
+    assert prepared_numbers.manifest_flag(artifact, claims, user) is None
+    assert prepared_numbers.reader_host_state(object(), artifact, user, "/p/s/prepared/consent")["available"] is False
+
+    consents[("art_1", "reader")] = {"state": "active"}
+    flag = prepared_numbers.manifest_flag(artifact, claims, user)
+    assert flag["consent"] is True and flag["manage_url"].endswith("/me/prepared-numbers")
+    state = prepared_numbers.reader_host_state(object(), artifact, user, "/p/s/prepared/consent")
+    assert state["consent_url"].endswith("/me/prepared-numbers")

@@ -1267,7 +1267,8 @@
         queries: queries,
         prepared: (manifest && manifest.prepared) || null,
         prepared_at: preparedShown ? preparedShown.at : null,
-        consent_url: "/p/" + encodeURIComponent(share) + "/prepared/consent",
+        consent_url: (manifest && manifest.prepared && manifest.prepared.manage_url) ||
+          "/p/" + encodeURIComponent(share) + "/prepared/consent",
         last_refresh_s: lastRefreshMs === null ? null : Math.round(lastRefreshMs / 1000)
       };
     },
