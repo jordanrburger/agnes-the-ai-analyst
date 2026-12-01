@@ -175,6 +175,10 @@ def _close(question: Any, item: dict, reason: str) -> bool:
     return True
 
 
+def _eligible(item: dict) -> bool:
+    return item.get("status") in (None, "active") and str(item.get("scope") or "all") == "all"
+
+
 def check_fact(
     item: dict,
     questions: list[Any],
@@ -183,7 +187,7 @@ def check_fact(
     nearest: Callable[[str], list],
     definitions: list[Any] | None = None,
 ) -> list[Answered]:
-    if item.get("status") not in (None, "active") or str(item.get("scope") or "all") != "all":
+    if not _eligible(item):
         return []
     found: list[Answered] = []
     for question in candidates(_fact_text(item), questions):
@@ -357,7 +361,7 @@ def sweep(
         still_open = {str(q.question_id) for q in questions}
         open_asked = [q for q in asked if str(q.question_id) in still_open]
         open_placed = [d for d in placed if d in definitions]
-        if item is not None and int(item.get("revision") or 0) == int(row["revision"]):
+        if item is not None and int(item.get("revision") or 0) == int(row["revision"]) and _eligible(item):
             text = _fact_text(item)
             if candidates(text, open_asked) or candidates(text, open_placed, one_term=True):
                 if judged >= limit:

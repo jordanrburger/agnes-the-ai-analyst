@@ -62,6 +62,9 @@ def signal_key(kind: Any, subject: Any) -> tuple[str, str]:
     return str(kind or ""), " ".join(str(subject or "").split()).lower()
 
 
+CONSUMPTION_FIELDS = ("consumed_at", "consumed_by_proposal_id")
+
+
 def _remark_key(kind: Any, subject: Any, statement: Any) -> tuple[str, str, str]:
     from src.repositories.improvement_proposals_pg import normalise_statement
 
@@ -255,7 +258,9 @@ class MemorySignalsPgRepository:
         )
         return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def _placed(self, conn: Connection, replaced: Any) -> dict[tuple[str, str, str], dict[str, Any]]:
+    def _placed(
+        self, conn: Connection, replaced: Any
+    ) -> tuple[dict[tuple[str, str, str], dict[str, Any]], set[tuple[str, str]]]:
         table, placements = self._table, self._placements
         stmt = (
             sa.select(
@@ -271,10 +276,12 @@ class MemorySignalsPgRepository:
             )
         )
         kept: dict[tuple[str, str, str], dict[str, Any]] = {}
+        subjects: set[tuple[str, str]] = set()
         for row in conn.execute(stmt).mappings():
             values = {name: row[name] for name in placements.c.keys() if name != "signal_id"}
             kept.setdefault(_remark_key(row["of_kind"], row["of_subject"], row["of_statement"]), values)
-        return kept
+            subjects.add(signal_key(row["of_kind"], row["of_subject"]))
+        return kept, subjects
 
     def replace_for_conversation(
         self,
@@ -325,12 +332,16 @@ class MemorySignalsPgRepository:
                 conversation_end=conversation_end,
                 same_version=same_end_recapture,
             )
-            placed = self._placed(conn, same_conversation)
+            placed, placed_subjects = self._placed(conn, same_conversation)
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
             inserted: list[dict[str, Any]] = []
             for row in rows:
-                match = carried.get(signal_key(row.get("signal_kind"), row.get("subject")), {})
+                subject = signal_key(row.get("signal_kind"), row.get("subject"))
+                match = carried.get(subject, {})
+                kept = placed.get(_remark_key(row.get("signal_kind"), row.get("subject"), row.get("statement")))
+                if kept is None and subject in placed_subjects:
+                    match = {name: value for name, value in match.items() if name not in CONSUMPTION_FIELDS}
                 if match.get("consumed_at") is None:
                     unconsumed += 1
                 values = {
@@ -344,9 +355,6 @@ class MemorySignalsPgRepository:
                 }
                 conn.execute(sa.insert(table).values(**values))
                 inserted.append(values)
-                kept = placed.get(
-                    _remark_key(values.get("signal_kind"), values.get("subject"), values.get("statement"))
-                )
                 if kept is not None:
                     conn.execute(sa.insert(MemorySignalPlacement).values(signal_id=values["id"], **kept))
             if on_superseded is not None and (superseded or reconcile_without_superseded):

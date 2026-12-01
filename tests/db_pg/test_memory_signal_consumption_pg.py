@@ -319,3 +319,23 @@ def test_a_reanalysis_keeps_where_each_remark_was_placed(repo):
     assert placed[new["orders"]]["proposal_id"] == "prop_orders"
     assert new["refunds"] not in placed
     assert new["fiscal year"] not in placed
+
+    assert _consume(repo, _pending(repo)[0]) is True
+    repo.replace_for_conversation(
+        source="chat",
+        thread_id="c1",
+        conversation_end=T0 + timedelta(minutes=5),
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[churn, {**orders, "statement": "The orders table has no country column either."}],
+        same_end_recapture=True,
+    )
+    pending = repo.signals_for_conversation(
+        source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+    )
+    assert [s["subject"] for s in pending] == ["orders"]
+    assert [p["thread_id"] for p in _pending(repo)] == ["c1"]
+    again = {
+        r["subject"]: r["id"]
+        for r in repo.list_signals(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
+    }
+    assert set(placements.placed(list(again.values()))) == {again["churn"]}
