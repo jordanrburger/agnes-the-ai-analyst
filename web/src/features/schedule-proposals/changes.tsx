@@ -70,16 +70,20 @@ function bySource(tools: ScheduleTool[]): string {
   return [...groups].map(([source, names]) => `${source}: ${names.join(', ')}`).join(' · ')
 }
 
+function toolsHeading(row: ScheduleProposal): string | null {
+  if (row.status === 'applied') return 'Runs without asking you'
+  if (row.status === 'pending' && !row.stale) return 'Will run without asking you'
+  return null
+}
+
 function ScheduleTools({ row }: { row: ScheduleProposal }) {
-  if (row.tools.length === 0) return null
+  const heading = toolsHeading(row)
+  if (row.tools.length === 0 || heading === null) return null
   const reads = row.tools.filter((tool) => !tool.mutating)
   const writes = row.tools.filter((tool) => tool.mutating)
-  const settled = row.status === 'applied'
   return (
     <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
-      <span className="tw:font-semibold">
-        {settled ? 'Runs without asking you' : 'Will run without asking you'}
-      </span>
+      <span className="tw:font-semibold">{heading}</span>
       {reads.length > 0 && <p className="tw:m-0">Reads with {bySource(reads)}</p>}
       {writes.length > 0 && <p className="tw:m-0">Can change data with {bySource(writes)}</p>}
     </div>

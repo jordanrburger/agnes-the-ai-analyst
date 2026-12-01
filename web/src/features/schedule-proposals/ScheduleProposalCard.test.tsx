@@ -33,6 +33,8 @@ const row = (status: string, extra: Partial<ScheduleProposal> = {}): SchedulePro
   status,
   schedule_id: status === 'applied' ? 's1' : null,
   changed_fields: [],
+  tools: [],
+  tools_granted: [],
   stale: false,
   applied_in_turn: false,
   undoable: false,
