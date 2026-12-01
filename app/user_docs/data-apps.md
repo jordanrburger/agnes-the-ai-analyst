@@ -625,7 +625,7 @@ queries once {{ brand }} has refreshed its catalog. `agnes app tables show
 
 An agent can save rows into the app's tables too, for example a scheduled agent
 that keeps a daily snapshot. Writing is its own choice, apart from reading: under
-**Agents that may write to this app's tables** (on the app's Agent access, while an
+**Agents that may add rows to this app's tables** (on the app's Agent access, while an
 admin has agent access to data apps on) you pick the agents that may add rows. An
 agent on the read list, or one that may read every app, still cannot write until
 you pick it there, and an app that lets agents read today lets none of them write

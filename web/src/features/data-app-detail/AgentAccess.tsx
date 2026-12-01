@@ -631,8 +631,8 @@ function AgentWriters({
     onSuccess: (data, ids) => {
       toast(
         ids.length === 0
-          ? "No agent can write to this app's tables."
-          : "The agents that can write to this app's tables are saved.",
+          ? "No agent can add rows to this app's tables."
+          : "The agents that can add rows to this app's tables are saved.",
         'success',
       )
       if (data) queryClient.setQueryData(key, data)
@@ -656,8 +656,8 @@ function AgentWriters({
   )
   return (
     <SettingRow
-      label="Agents that may write to this app's tables"
-      description="Reading and writing are separate. An agent that can read this app cannot add rows to its tables unless it is on this list, whatever the read setting says. A schedule that adds rows to this app is put on the list when it is saved."
+      label="Agents that may add rows to this app's tables"
+      description="Agents on this list can add rows to this app's tables. Reading is a separate setting."
       layout="stacked"
       control={({ controlId, descriptionId }) => (
         <div className="tw:flex tw:flex-col tw:gap-2">
@@ -665,11 +665,13 @@ function AgentWriters({
             {...picker}
             id={controlId}
             aria-describedby={descriptionId}
-            aria-label="Agents that may write to this app's tables"
+            aria-label="Agents that may add rows to this app's tables"
             value={writers.map((a) => a.id)}
             disabled={save.isPending || options.isPending}
             placeholder={
-              writers.length ? 'Add another agent' : 'No agent can write. Search agents, then pick'
+              writers.length
+                ? 'Add another agent'
+                : 'No agent can add rows. Search agents, then pick'
             }
             allowClear
             onValueChange={(next) => save.mutate(next)}
