@@ -1197,7 +1197,7 @@
         withheld: withheld,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
-        can_filter: !!token,
+        can_filter: !!token && !disconnected,
         refreshing: !!refreshing,
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,
         last_error: error,

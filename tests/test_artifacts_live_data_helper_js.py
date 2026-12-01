@@ -711,7 +711,7 @@ const scenarios = {
     try { await Agnes.data('a'); } catch (e) { again = e.code; }
     try { await Agnes.refresh(); } catch (e) { refreshError = e.code; }
     return {
-      error, disconnected: f.disconnected, message: f.message, can_refresh: f.can_refresh,
+      error, disconnected: f.disconnected, message: f.message, can_refresh: f.can_refresh, can_filter: f.can_filter,
       again, refreshError, refreshes: count('POST /refresh'),
       renewals: calls.filter(c => c.key === 'POST /token').length,
       reads: calls.filter(c => c.key === 'GET /a').length,
@@ -1055,7 +1055,7 @@ def test_a_refusal_drops_rows_and_a_refused_renewal_disconnects_and_asks_for_a_r
     assert result["reads"] == 1  # no retry, and nothing sent once disconnected
     assert result["again"] == "disconnected"
     assert result["refreshError"] == "disconnected" and result["refreshes"] == 0
-    assert result["can_refresh"] is False
+    assert result["can_refresh"] is False and result["can_filter"] is False
     assert result["polling"] == 0  # live() polling stopped
     assert "agnes:data-disconnected" in result["events"]
     assert _run("password_set_disconnects") == {
@@ -2391,6 +2391,76 @@ const scenarios = {
       reset: !!button(period, 'Reset').disabled};
   },
 
+  async a_stale_filter_reset_still_clears_the_drilled_child() {
+    const CAMP = {name: 'campaigns', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: [LIST]}, ad: {parameters: [LIST, CAMP]}};
+    tables = {acc: {columns: ['account'], rows: [['a1'], ['a2']]}, camp: {columns: ['campaign'], rows: [['c1'], ['c2']]}};
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      return Promise.resolve(Object.assign({columns: ['value'], rows: [[2]]}, tables[name], {filters_echo: {params: options.params || {}}}));
+    };
+    make('agnes-table', {query: 'acc', drill: 'accounts', 'drill-clears': 'campaigns'}, 'p1');
+    const campaign = make('agnes-table', {query: 'camp', drill: 'campaigns'}, 'c1');
+    const ad = make('agnes-kpi', {query: 'ad', value: 'value'}, 'k1');
+    const first = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'a1,a2'});
+    const second = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'a1,a2'});
+    await settle();
+    await pick(first, 'a1');
+    const select = selectOf(second);
+    const follows = find(select, n => n.tagName === 'OPTION' && n.value === select.value)[0].text;
+    await tap(campaign, 'c1');
+    await click(second, 'Reset');
+    return {follows, ad: ad.textContent.indexOf('Filtered by') < 0};
+  },
+
+  async resetting_one_drill_group_keeps_the_other_groups_choice() {
+    entries = {src: {parameters: []}, kq: {parameters: [LIST]}};
+    tables = {src: {columns: ['account'], rows: [['A'], ['B']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const panel = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k2');
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k3');
+    const one = make('agnes-table', {query: 'src', drill: 'accounts', 'drill-for': 'k1'}, 't1');
+    const two = make('agnes-table', {query: 'src', drill: 'accounts', 'drill-for': 'k2,k3'}, 't2');
+    await settle();
+    await tap(one, 'A');
+    await tap(two, 'B');
+    panel.isConnected = false;
+    delete byId.k2;
+    panel.disconnectedCallback();
+    resetOf(one).fire('click');
+    await settle();
+    panel.isConnected = true;
+    byId.k2 = panel;
+    panel.connectedCallback();
+    await settle();
+    const kept = panel.textContent.indexOf('Filtered by accounts: B') >= 0;
+    const reset = picks(one).filter(b => b.attrs['aria-pressed'] === 'true').length;
+    ['k2', 'k3'].forEach(id => { const el = byId[id]; el.isConnected = false; delete byId[id]; el.disconnectedCallback(); });
+    const from = runs.length;
+    await tap(one, 'A');
+    return {kept, reset, alone: sent(from)};
+  },
+
+  async controls_turn_off_when_the_page_disconnects() {
+    let lost = false;
+    window.Agnes.freshness = () => ({mode: 'viewer', queries: [{name: 'kq'}], can_filter: !lost, disconnected: lost});
+    entries = {kq: {parameters: [LIST].concat(DATES), reader_filters: ['region']}, src: {parameters: []}};
+    tables = {src: {columns: ['account'], rows: [['A']]}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const param = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    const dimension = make('agnes-filter', {dimension: 'region', for: 'k1', options: 'EU,US'});
+    const period = make('agnes-time-filter', {scope: 'report', presets: '7'});
+    const table = make('agnes-table', {query: 'src', drill: 'accounts'}, 't1');
+    await settle();
+    const before = [param, dimension, period].map(el => !!selectOf(el).disabled).concat([picks(table).filter(b => !b.disabled).length]);
+    lost = true;
+    (docListeners['agnes:data-disconnected'] || []).forEach(fn => fn({type: 'agnes:data-disconnected'}));
+    await settle();
+    const after = [param, dimension, period].map(el => !!selectOf(el).disabled).concat([picks(table).filter(b => !b.disabled).length]);
+    const notes = [param, dimension, period].map(el => el.textContent.indexOf('Reload the page to filter') >= 0);
+    return {before, after, notes, drill: noteOf(table).indexOf('Reload the page to filter') >= 0};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2561,10 +2631,6 @@ def test_the_size_check_measures_each_request_a_query_would_really_get():
     assert sent == {"v": {"accounts": sorted(ids)}, "t": {"from": {"days_ago": 7}, "to": {"days_ago": 1}}}
     for params in sent.values():
         assert len(json.dumps(params, sort_keys=True, separators=(",", ":"))) <= 4096
-
-
-def test_an_explicit_period_picker_follows_the_kpi_value_query_only():
-    assert _filter("explicit_picker_follows_the_value_query") == {"pickerHidden": True}
 
 
 def test_a_reattached_panel_follows_the_current_report_choice():
@@ -2748,10 +2814,6 @@ def test_every_bar_is_reachable_from_choose_values():
     assert result == {"counts": [200, 400, 450], "moreHidden": True, "last": "v449"}
 
 
-def test_a_drill_source_connecting_before_the_helper_does_not_throw():
-    assert _filter("a_drill_source_connecting_before_the_helper_does_not_throw") == {"ok": True}
-
-
 def test_two_drills_on_partly_overlapping_numbers_both_stay_off():
     result = _filter("two_drills_on_overlapping_numbers_both_stay_off")
     assert result["before"] == result["after"] == {"narrow": 0, "wide": 0}
@@ -2768,16 +2830,6 @@ def test_a_parent_click_cannot_clear_a_child_whose_column_went_missing():
     assert result == {"childOff": True, "runs": [], "picked": 0}
 
 
-def test_focus_returns_to_the_same_row_when_its_result_comes_back():
-    result = _filter("focus_returns_to_the_same_row_when_its_result_comes_back")
-    assert result == {"pending": True, "back": True, "moved": True}
-
-
-def test_focus_memory_ends_when_the_reader_moves_or_the_query_changes():
-    result = _filter("focus_memory_ends_when_the_reader_moves_or_the_query_changes")
-    assert result == {"returned": True, "requeried": True}
-
-
 def test_choose_values_offer_only_the_current_result():
     result = _filter("choose_values_offer_only_the_current_result")
     assert result == {"before": 2, "pending": 0, "after": ["c9"], "reset": True}
@@ -2787,11 +2839,6 @@ def test_a_signed_out_snapshot_keeps_its_numbers_and_says_why():
     result = _filter("a_signed_out_snapshot_keeps_its_numbers_and_says_why")
     assert (result["buttons"], result["note"], result["runs"]) == (0, True, 0)
     assert "Filtered by" not in result["shown"]
-
-
-def test_an_explicit_target_reattached_later_takes_the_current_choice():
-    result = _filter("an_explicit_target_reattached_later_takes_the_current_choice")
-    assert result == {"changed": True, "cleared": True, "fresh": True}
 
 
 def test_two_plain_filters_apply_independently():
@@ -2804,11 +2851,6 @@ def test_an_ask_agnes_pick_click_never_filters():
     result = _filter("an_ask_agnes_pick_click_never_filters")
     assert result["during"] == {"runs": 0, "pressed": 0, "posted": ["ask-ready", "ask-capture-start"]}
     assert result["after"] == [{"accounts": ["A"]}]
-
-
-def test_plain_explicit_filters_keep_a_reattached_panel_as_before():
-    result = _filter("plain_explicit_filters_keep_a_reattached_panel_as_before")
-    assert result == {"latest": True, "untouched": True}
 
 
 def test_a_report_reset_clears_a_remembered_explicit_choice():
@@ -2825,3 +2867,39 @@ def test_every_filter_on_a_signed_out_snapshot_is_off_with_a_sign_in_note():
     for scenario in ("a_dimension_filter_on_a_signed_out_snapshot", "a_time_filter_on_a_signed_out_snapshot"):
         assert _filter(scenario, {"can": False}) == {**off, "reset": True}
         assert _filter(scenario, {"can": True}) == {**on, "reset": False}
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("explicit_picker_follows_the_value_query", {"pickerHidden": True}),
+        ("a_drill_source_connecting_before_the_helper_does_not_throw", {"ok": True}),
+        (
+            "an_explicit_target_reattached_later_takes_the_current_choice",
+            {"changed": True, "cleared": True, "fresh": True},
+        ),
+        ("focus_returns_to_the_same_row_when_its_result_comes_back", {"pending": True, "back": True, "moved": True}),
+        ("focus_memory_ends_when_the_reader_moves_or_the_query_changes", {"returned": True, "requeried": True}),
+        ("plain_explicit_filters_keep_a_reattached_panel_as_before", {"latest": True, "untouched": True}),
+    ],
+)
+def test_a_component_scenario_reaches_its_expected_state(scenario, expected):
+    assert _filter(scenario) == expected
+
+
+def test_a_stale_filter_reset_still_clears_the_drilled_child():
+    result = _filter("a_stale_filter_reset_still_clears_the_drilled_child")
+    assert result["follows"] == "a1"
+    assert result["ad"] is True
+
+
+def test_resetting_one_drill_group_keeps_the_other_groups_choice():
+    result = _filter("resetting_one_drill_group_keeps_the_other_groups_choice")
+    assert result == {"kept": True, "reset": 0, "alone": [{"accounts": ["A"]}]}
+
+
+def test_controls_turn_off_when_the_page_disconnects():
+    result = _filter("controls_turn_off_when_the_page_disconnects")
+    assert result["before"] == [False, False, False, 1]
+    assert result["after"] == [True, True, True, 0]
+    assert result["notes"] == [True, True, True] and result["drill"] is True

@@ -1242,7 +1242,10 @@ follows it: `<agnes-filter>` (param and dimension), `<agnes-time-filter>`
 and click-to-filter sources are shown disabled with "Sign in to filter these
 numbers" (a drill source: "... by clicking"), and the published numbers stay.
 Every reader with a data token (shared and viewer modes, password links,
-embeds) is unaffected.
+embeds) is unaffected. When the token can no longer be renewed the page
+disconnects: `can_filter` turns `false` as well, and on the
+`agnes:data-disconnected` event every control switches off the same way
+with "Reload the page to filter these numbers".
 
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and
@@ -1431,13 +1434,17 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   support that filter), checks, for the parameter a click sets and every
   parameter a `drill-clears` cascade resets, every filter and drill source
   declared for it on the page, valid or not and however late it joined:
-  any disabled drill or any two of them covering partly overlapping sets of
-  numbers refuses the whole change (two plain filters with partly
+  any disabled drill (one whose targets are all detached does not count)
+  or any two of them covering partly overlapping sets of numbers refuses
+  the whole change (two plain filters with partly
   overlapping `for` and no drill involved keep working as before), and
   refuses a click when another multi-select filter whose value would
   change holds unapplied ticks (a filter's own *Reset* always discards its
   own ticks; a change made from a filter is never blocked by another
-  filter and does not rewrite other filters, as before), writes everything, drops every affected component's in-flight
+  filter, and on a parameter no drill drives it does not rewrite other
+  filters, as before; where a drill drives it every filter on those numbers
+  takes the committed value and the change is compared with that committed
+  value), writes everything, drops every affected component's in-flight
   answer at once, and runs each affected component once after a 250 ms
   trailing pause; a period change or data event on a held component joins
   that same run, so no intermediate combination is ever requested. A filter
@@ -1445,8 +1452,9 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   of the drill controls it shares numbers with, and a component (re)attached
   under an id named in an explicit `for` or `drill-for` of a parameter a
   drill drives takes the latest choice or removal committed for that id;
-  any removal or report-wide change of that parameter retires remembered
-  choices, so a later report Reset is never undone by a reattach (pages
+  a removal retires the remembered choice of the ids that control reaches,
+  and a report-wide change retires every remembered choice of that
+  parameter, so a later report Reset is never undone by a reattach (pages
   with only plain filters keep the component's own choice, as before). While a source waits for a new result its
   value buttons are withdrawn (Reset stays), so only values of the current
   result can be picked. Where filtered runs are unavailable (a signed-out

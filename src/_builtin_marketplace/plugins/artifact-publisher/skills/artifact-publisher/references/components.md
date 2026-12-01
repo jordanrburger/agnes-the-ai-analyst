@@ -258,7 +258,9 @@ Rules for `param` filters:
   public snapshot (a public link read without signing in) every filter,
   period picker and click-to-filter chart or table is shown turned off with
   "Sign in to filter these numbers", and the published numbers stay. Write
-  a public report so it reads well at its published defaults.
+  a public report so it reads well at its published defaults. A page whose
+  data access lapsed (disconnected) shows "Reload the page to filter these
+  numbers" the same way.
 - *Reset* restores the published default of that one parameter; other filters
   and the period stay.
 
@@ -298,7 +300,12 @@ same parameter on the same components, both show the same choice.
   none of them; a partial overlap turns the click off with a note.
 - Each click is a filtered run for each affected component, against the
   artifact's hourly limit like any filter; clicks are coalesced for a quarter
-  of a second, but a run already started still counts.
+  of a second, but a run already started still counts. The clicked value
+  must keep every affected component under its row cap; one over it shows
+  `row_cap_exceeded` in that component.
+- Declare the drill parameter `string[]` with `"default": []` and the
+  `($p IS NULL OR col IN ($p))` guard: the published default (All) is what
+  the publish check runs.
 - Like every filter it needs a signed-in reader; on a public snapshot the
   bars and rows are not clickable and the line above says "Sign in to filter
   these numbers by clicking".

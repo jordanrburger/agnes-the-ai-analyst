@@ -41,6 +41,8 @@
   var focusWatched = false;
   var focusMoves = 0;
   var explicitChoices = new Map();
+  var disconnectWatched = false;
+  var lockables = [];
 
   var registry = [];
   var waiting = [];
@@ -110,6 +112,7 @@
   ].join("\n");
 
   function installStyle() {
+    watchDisconnect();
     if (document.getElementById("agnes-components-style")) { return; }
     var style = document.createElement("style");
     style.id = "agnes-components-style";
@@ -919,7 +922,7 @@
 
   function recordExplicit(step) {
     var cleared = step.report || step.value === undefined;
-    if (cleared) {
+    if (step.report) {
       Array.from(explicitChoices.keys()).forEach(function (key) {
         if (key.slice(key.indexOf("\u0000") + 1) === step.name) { explicitChoices.set(key, { has: false, value: undefined }); }
       });
@@ -1329,7 +1332,7 @@
         disable(kids[i]);
       }
     })(box);
-    box.appendChild(node("span", "agnes-note", SIGN_IN));
+    box.appendChild(node("span", "agnes-note", filterNote()));
   }
 
   function filterBox(el, labelText, control, onReset, note, extra) {
@@ -1693,7 +1696,8 @@
   function transact(origin, value) {
     var first = channelOf(origin);
     var steps = [{ name: first.name, value: value, targets: first.targets, drivers: first.drivers, report: first.report, primary: true }];
-    var before = driverState(origin);
+    var committed = isFilterDriver(origin) ? first.drivers.filter(function (driver) { return !isFilterDriver(driver); })[0] : null;
+    var before = driverState(committed || origin);
     var changed = before.has !== (value !== undefined) || setKey(before.value) !== setKey(value);
     var seen = [first.name];
     var cleared = [];
@@ -1760,7 +1764,8 @@
   function declaredProblem(name) {
     var drivers = declaredDrivers(name);
     for (var d = 0; d < drivers.length; d++) {
-      if (!isFilterDriver(drivers[d]) && !drillValid(drivers[d])) { return drillProblem(drivers[d]); }
+      var idle = !isFilterDriver(drivers[d]) && !paramTargets(drivers[d], true).length;
+      if (!isFilterDriver(drivers[d]) && !idle && !drillValid(drivers[d])) { return drillProblem(drivers[d]); }
     }
     var sets = [];
     var seen = [];
@@ -1809,7 +1814,7 @@
     });
     steps.forEach(function (step) {
       step.drivers.forEach(function (driver) {
-        if (step.primary && driver !== origin && isFilterDriver(driver) && isFilterDriver(origin)) { return; }
+        if (step.primary && driver !== origin && isFilterDriver(driver) && isFilterDriver(origin) && !drillDriven(step.name)) { return; }
         syncDriver(driver, step.value, driver === origin);
       });
     });
@@ -1959,6 +1964,30 @@
     return "";
   }
 
+  function drillDriven(name) {
+    return declaredDrivers(name).some(function (driver) { return !isFilterDriver(driver); });
+  }
+
+  function filterState() {
+    if (!window.Agnes || typeof window.Agnes.freshness !== "function") { return {}; }
+    try { return window.Agnes.freshness() || {}; } catch (err) { return {}; }
+  }
+
+  function filterNote() {
+    return filterState().disconnected ? "Reload the page to filter these numbers" : SIGN_IN;
+  }
+
+  function watchDisconnect() {
+    if (disconnectWatched) { return; }
+    disconnectWatched = true;
+    document.addEventListener("agnes:data-disconnected", function () {
+      if (filteringAvailable()) { return; }
+      paramFilters.slice().forEach(function (filter) { if (filter.isConnected) { loadParam(filter); } });
+      lockables.slice().forEach(function (control) { if (control.isConnected) { lockFilter(control); } });
+      repaintDrills();
+    });
+  }
+
   function filteringAvailable() {
     if (!window.Agnes || typeof window.Agnes.freshness !== "function") { return true; }
     var state;
@@ -1971,7 +2000,7 @@
     if (!name) { return { problem: "Name the query parameter in drill" }; }
     if (name === "from" || name === "to") { return { problem: "from and to are set by <agnes-time-filter>, not drill" }; }
     if (el.tagName === "AGNES-CHART" && attr(el, "type") !== "bar") { return { problem: "Click to filter works on bar charts only" }; }
-    if (!filteringAvailable()) { return { problem: "Sign in to filter these numbers by clicking" }; }
+    if (!filteringAvailable()) { return { problem: filterNote() + " by clicking" }; }
     var targets = paramTargets(el, true);
     var shape = paramShape(el, targets);
     if (shape.loading) { return { loading: true }; }
@@ -2592,7 +2621,7 @@
       return;
     }
     if (!filteringAvailable()) {
-      problemBox(el, SIGN_IN);
+      problemBox(el, filterNote());
       return;
     }
     if (el.hasAttribute("multiple") && !shape.list) {
@@ -2669,6 +2698,7 @@
         return;
       }
       var self = this;
+      if (lockables.indexOf(this) < 0) { lockables.push(this); }
       var optionsQuery = attr(this, "options-query");
       if (!optionsQuery) {
         this.build(csv(attr(this, "options")).filter(Boolean), null);
@@ -2771,6 +2801,7 @@
     connectedCallback() {
       installStyle();
       var self = this;
+      if (lockables.indexOf(this) < 0) { lockables.push(this); }
       var customOption = node("option", null, "Custom range");
       customOption.value = "custom";
       var visibility = function () {
