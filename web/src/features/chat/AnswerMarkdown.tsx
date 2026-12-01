@@ -1,4 +1,5 @@
 import { splitSealedBlocks, withholdOpenTail } from '@keboola/design'
+import { Lexer } from 'marked'
 import { Markdown } from '../../patterns/markdown'
 import { useLookNext } from '../../patterns'
 import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
@@ -16,6 +17,7 @@ import { diagramFullScreenOn } from '../../patterns/diagramFullScreen'
 import { ChatViewBlock, ChatViewPending } from './genui/ChatViewBlock'
 import { fencedViewOf, hasOpenView, splitViews, viewKeyOf, type ViewSplit } from './genui/fence'
 import { VIEW_LANGUAGE } from './genui/schema'
+import { inBubbles, isBubbleProse, useInBubble, type BubbleEntry } from './TextBubble'
 
 const HELD_FENCES = [
   ...DIAGRAM_LANGUAGES,
@@ -26,6 +28,15 @@ const HELD_FENCES = [
   'builder_patch',
   VIEW_LANGUAGE,
 ]
+
+const tailBlocks = (text: string): string[] => {
+  const blocks: string[] = []
+  for (const token of new Lexer().lex(text)) {
+    if (token.type === 'space' && blocks.length > 0) blocks[blocks.length - 1] += token.raw
+    else blocks.push(token.raw)
+  }
+  return blocks.length > 0 ? blocks : [text]
+}
 
 export const AnswerMarkdown = ({
   text,
@@ -76,18 +87,20 @@ export const AnswerMarkdown = ({
     seen.set(hash, n)
     return `view-${hash}-${n}`
   }
-  const items: ReactNode[] = []
+  const inBubble = useInBubble()
+  const items: BubbleEntry[] = []
+  const push = (node: ReactNode, prose: boolean) => items.push({ node, prose })
   sealed.forEach((block, index) => {
     const caret = !shownTail && index === sealed.length - 1 ? caretMoment : undefined
     const view = fencedViewOf(block)
     if (view !== null) {
-      items.push(<ChatViewBlock key={viewKey(view)} source={view} />)
+      push(<ChatViewBlock key={viewKey(view)} source={view} />, false)
       return
     }
     const parts = splitViews(block)
     if (parts.some((part) => part.kind === 'view')) {
       parts.forEach((part, at) =>
-        items.push(
+        push(
           part.kind === 'view' ? (
             <ChatViewBlock key={viewKey(part.source)} source={part.source} />
           ) : (
@@ -99,12 +112,13 @@ export const AnswerMarkdown = ({
               diagramActions={diagramActions}
             />
           ),
+          part.kind !== 'view' && isBubbleProse(part.text),
         ),
       )
       return
     }
     const chart = next ? fencedChartOf(block) : null
-    items.push(
+    push(
       chart ? (
         <AnswerChart key={`sealed-${index}`} spec={chart} />
       ) : (
@@ -116,36 +130,45 @@ export const AnswerMarkdown = ({
           diagramActions={diagramActions}
         />
       ),
+      !chart && isBubbleProse(block),
     )
   })
-  tailPieces.forEach((piece, index) =>
-    items.push(
-      piece.kind === 'view' ? (
-        <ChatViewBlock key={viewKey(piece.source)} source={piece.source} />
-      ) : piece.kind === 'chart' ? (
-        <AnswerChart key={`tail-${index}`} spec={piece.spec} />
-      ) : (
+  tailPieces.forEach((piece, index) => {
+    if (piece.kind === 'view') {
+      push(<ChatViewBlock key={viewKey(piece.source)} source={piece.source} />, false)
+      return
+    }
+    if (piece.kind === 'chart') {
+      push(<AnswerChart key={`tail-${index}`} spec={piece.spec} />, false)
+      return
+    }
+    const parts = inBubble ? tailBlocks(piece.text) : [piece.text]
+    parts.forEach((part, at) =>
+      push(
         <Markdown.Block
-          key={`tail-${index}`}
+          key={`tail-${index}-${at}`}
           highlight
           sortable
           allowSvgFences
           diagramDownload
           diagramActions={diagramActions}
-          caret={index === tailPieces.length - 1 ? caretMoment : undefined}
+          caret={
+            index === tailPieces.length - 1 && at === parts.length - 1 ? caretMoment : undefined
+          }
           components={blocks}
         >
-          {piece.text}
-        </Markdown.Block>
+          {part}
+        </Markdown.Block>,
+        isBubbleProse(part),
       ),
-    ),
-  )
+    )
+  })
   return (
     <Markdown.Root
       headingScale={next ? 'compact' : undefined}
       className={fullScreen ? diagramViewerHost : undefined}
     >
-      {items}
+      {inBubble ? inBubbles(items) : items.map((item) => item.node)}
       {pendingView && <ChatViewPending />}
     </Markdown.Root>
   )

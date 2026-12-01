@@ -2,14 +2,50 @@ import { createContext, useContext, type ReactNode } from 'react'
 
 export const AnswerBubblesContext = createContext(false)
 
-export const TextBubble = ({ children }: { children: ReactNode }) =>
-  useContext(AnswerBubblesContext) ? (
-    <div
-      data-answer-bubble
-      className="tw:w-fit tw:max-w-full tw:rounded-2xl tw:bg-muted tw:px-3 tw:py-2"
-    >
+const InBubbleContext = createContext(false)
+
+export const useInBubble = () => useContext(InBubbleContext)
+
+export const TextBubble = ({ children }: { children: ReactNode }) => (
+  <div className="tw:min-w-0 tw:max-w-full">
+    <InBubbleContext.Provider value={useContext(AnswerBubblesContext)}>
       {children}
-    </div>
-  ) : (
-    <div className="tw:min-w-0 tw:max-w-full">{children}</div>
-  )
+    </InBubbleContext.Provider>
+  </div>
+)
+
+const WIDGET = /^\s*(\||`{3,}|~{3,}|<svg)/
+
+export const isBubbleProse = (source: string) => !WIDGET.test(source)
+
+export interface BubbleEntry {
+  node: ReactNode
+  prose: boolean
+}
+
+export const inBubbles = (entries: readonly BubbleEntry[]): ReactNode[] => {
+  const out: ReactNode[] = []
+  let run: ReactNode[] = []
+  const flush = () => {
+    if (run.length === 0) return
+    out.push(
+      <div
+        key={`bubble-${out.length}`}
+        data-answer-bubble
+        className="tw:w-fit tw:max-w-full tw:rounded-2xl tw:bg-muted tw:px-3 tw:py-2"
+      >
+        {run}
+      </div>,
+    )
+    run = []
+  }
+  for (const entry of entries) {
+    if (entry.prose) run.push(entry.node)
+    else {
+      flush()
+      out.push(entry.node)
+    }
+  }
+  flush()
+  return out
+}
