@@ -2721,6 +2721,14 @@
             "title": "Agents Paused",
             "type": "integer"
           },
+          "assistant_merged": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "What the merge moved from the merged account's personal assistant (its default agent) into the survivor's, counted per kind and never with content: conversations, notes, schedules and runs, standing instructions, credentials, follows; `binding_dropped` when the survivor kept its own assistant binding, `about_moved` or `about_kept_as_instruction` for the merged account's About section, `retired` when the merged account's default agent was retired. Empty when only one account had a default agent.",
+            "title": "Assistant Merged",
+            "type": "object"
+          },
           "deactivated_credentials_revoked": {
             "additionalProperties": {
               "type": "integer"

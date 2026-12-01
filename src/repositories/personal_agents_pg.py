@@ -327,14 +327,23 @@ class PersonalAgentsPgRepository:
         counts["retired"] = int(soft_delete_on(conn, from_agent_id))
         return {key: value for key, value in counts.items() if value}
 
+    def drop_on(self, conn: Connection, user_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(sa.text("DELETE FROM personal_agents WHERE user_id = :uid RETURNING *"), {"uid": user_id})
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
     def set_about(self, user_id: str, about: str) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "UPDATE personal_agents SET about = :about, updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"
-                ),
-                {"uid": user_id, "about": about or None},
-            )
+            self.set_about_on(conn, user_id, about)
+
+    def set_about_on(self, conn: Connection, user_id: str, about: str) -> None:
+        conn.execute(
+            sa.text("UPDATE personal_agents SET about = :about, updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"),
+            {"uid": user_id, "about": about or None},
+        )
 
     def set_state(self, user_id: str, state: str, reason: str | None = None) -> dict[str, Any] | None:
         with self._engine.begin() as conn:

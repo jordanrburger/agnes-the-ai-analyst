@@ -139,6 +139,7 @@ class MergeReport:
     agents_paused: int
     default_agent_disabled: dict[str, int]
     workflows_paused: int
+    assistant_merged: dict[str, int]
     files_status: str
     files: dict[str, str]
     duration_ms: dict[str, int]
@@ -283,6 +284,76 @@ def _disable_default_agent_automation(conn: Connection, merged: dict) -> dict[st
         trigger_repo.update_on(conn, trigger_id, enabled=False)
     disabled = {"agent_schedules": len(schedules), "agent_triggers": len(triggers)}
     return {table: count for table, count in disabled.items() if count}
+
+
+def _live_default_id(conn: Connection, owner_id: str) -> str | None:
+    agent_id = conn.execute(
+        sa.text(
+            "SELECT id FROM agents WHERE owner_user_id = :id AND is_default AND deleted_at IS NULL "
+            "ORDER BY created_at, id LIMIT 1"
+        ),
+        {"id": owner_id},
+    ).scalar()
+    return str(agent_id) if agent_id is not None else None
+
+
+def _drop_merged_binding(conn: Connection, survivor_id: str, merged_id: str) -> dict[str, Any] | None:
+    from src.repositories import personal_agents_repo
+
+    bindings = personal_agents_repo()
+    for user_id in sorted((survivor_id, merged_id)):
+        bindings.lock_user(conn, user_id)
+    if bindings.get_in(conn, survivor_id) is None:
+        return None
+    return bindings.drop_on(conn, merged_id)
+
+
+def _carry_about(conn: Connection, survivor_id: str, dropped: dict[str, Any]) -> dict[str, int]:
+    from src.repositories import personal_agents_repo, standing_instructions_repo
+
+    about = str(dropped.get("about") or "").strip()
+    bindings = personal_agents_repo()
+    binding = bindings.get_in(conn, survivor_id)
+    if not about or binding is None:
+        return {}
+    kept = str(binding.get("about") or "").strip()
+    if not kept:
+        bindings.set_about_on(conn, survivor_id, about)
+        return {"about_moved": 1}
+    if kept == about:
+        return {}
+    standing_instructions_repo().add_moved_on(
+        conn, agent_id=str(binding["agent_id"]), person_user_id=survivor_id, text=about
+    )
+    return {"about_kept_as_instruction": 1}
+
+
+def _merge_assistants(
+    conn: Connection,
+    survivor_id: str,
+    final_email: str,
+    defaults: tuple[str | None, str | None],
+    dropped: dict[str, Any] | None,
+) -> dict[str, int]:
+    from src.chief_of_staff.provisioning import merge_into_default
+
+    kept_id, gone_id = defaults
+    counts: dict[str, int] = {}
+    if kept_id and gone_id and kept_id != gone_id:
+        rows = {
+            str(row["id"]): dict(row)
+            for row in conn.execute(
+                sa.text("SELECT * FROM agents WHERE id IN (:kept, :gone) AND deleted_at IS NULL FOR UPDATE"),
+                {"kept": kept_id, "gone": gone_id},
+            ).mappings()
+        }
+        if kept_id in rows and gone_id in rows:
+            owner = {"id": survivor_id, "email": final_email}
+            counts.update(merge_into_default(conn, owner, rows[gone_id], rows[kept_id]))
+    if dropped is not None:
+        counts["binding_dropped"] = 1
+        counts.update(_carry_about(conn, survivor_id, dropped))
+    return {key: value for key, value in counts.items() if value}
 
 
 def _pause_inactive_workflows(conn: Connection, merged: dict) -> int:
@@ -600,6 +671,8 @@ def _merge_rows(
     tombstone = tombstone_email(merged_id)
     now = datetime.now(UTC)
     inactive = not merged.get("active", True)
+    defaults = (_live_default_id(conn, survivor_id), _live_default_id(conn, merged_id))
+    dropped_binding = _drop_merged_binding(conn, survivor_id, merged_id)
     inactive_credentials = _revoke_inactive_credentials(conn, merged, now)
     phone_numbers_released = _release_phone_numbers(conn, merged)
     paused_agents = _pause_inactive_agents(conn, merged, actor_id, now)
@@ -661,6 +734,7 @@ def _merge_rows(
     if final != survivor_email:
         checks.append(("survivor's former address", email_refs, survivor_email, renamed))
     _self_check(conn, checks)
+    assistant_merged = _merge_assistants(conn, survivor_id, final, defaults, dropped_binding)
     report = MergeReport(
         survivor_id=survivor_id,
         merged_id=merged_id,
@@ -693,6 +767,7 @@ def _merge_rows(
         agents_paused=agents_paused,
         default_agent_disabled=default_agent_disabled,
         workflows_paused=workflows_paused,
+        assistant_merged=assistant_merged,
         files_status="pending",
         files={},
         duration_ms={"database": _elapsed_ms(started)},
@@ -819,6 +894,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool, on_recorded: Callable[[Mer
         agents_paused=stored.get("agents_paused", 0),
         default_agent_disabled=stored.get("default_agent_disabled", {}),
         workflows_paused=stored.get("workflows_paused", 0),
+        assistant_merged=stored.get("assistant_merged", {}),
         files_status=record["files_status"],
         files={},
         duration_ms={},

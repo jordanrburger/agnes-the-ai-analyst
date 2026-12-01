@@ -29142,6 +29142,9 @@ export interface components {
         AccountMergeResponse: {
             access_kept: string[];
             agents_paused: number;
+            assistant_merged?: {
+                [key: string]: number;
+            };
             deactivated_credentials_revoked: {
                 [key: string]: number;
             };

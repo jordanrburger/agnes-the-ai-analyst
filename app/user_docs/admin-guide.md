@@ -400,6 +400,15 @@ What to know before you run them:
   grant is revoked, which only the client does when you disconnect it there:
   revoking the original's sessions stops it on the REST API but not on the
   streamable MCP transport, and its refresh token can get a new access token.
+- **Two personal assistants become one.** Each account's default agent is
+  its personal assistant. When only the duplicate has one, it moves to the
+  original whole. When both have one, the duplicate's is merged into the
+  original's: its conversations, notes, schedules and runs, standing
+  instructions, priorities, artifact follows and saved credentials move over,
+  its agent keys are revoked, its webhooks are turned off and it is retired.
+  The original keeps its About section; the duplicate's is kept as a standing
+  instruction. The report counts what moved (`assistant_merged`), and the dry
+  run counts it without changing anything.
 - **A duplicate that was already deactivated.** A merge never brings back
   what deactivating it ended:
   - It revokes all of the duplicate's tokens (personal access and agent
@@ -437,9 +446,8 @@ What to know before you run them:
   - Its agents move to the original but are paused (`agents_paused`); an
     admin or the person resumes them. Its default agent cannot be paused, so
     its schedules and inbound triggers are switched off
-    (`default_agent_disabled`). It moves to the original only when the
-    original has no default agent; usually the original has one, and it
-    stays on the deactivated account.
+    (`default_agent_disabled`) before it moves or merges like any
+    duplicate's personal assistant (see below).
   - Its workflows move paused (`workflows_paused`); the person resumes them
     as their owner. Copies of agents that a workflow uses are not paused:
     they run only through their workflow, which is paused.

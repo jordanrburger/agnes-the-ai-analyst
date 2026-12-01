@@ -1330,6 +1330,14 @@ class AccountMergeResponse(BaseModel):
         description="Per table, the enabled schedules and inbound triggers of the default agent of a merged account "
         "that was already deactivated before the merge, switched off because a default agent cannot be paused."
     )
+    assistant_merged: dict[str, int] = Field(
+        default_factory=dict,
+        description="What the merge moved from the merged account's personal assistant (its default agent) into "
+        "the survivor's, counted per kind and never with content: conversations, notes, schedules and runs, "
+        "standing instructions, credentials, follows; `binding_dropped` when the survivor kept its own assistant "
+        "binding, `about_moved` or `about_kept_as_instruction` for the merged account's About section, `retired` "
+        "when the merged account's default agent was retired. Empty when only one account had a default agent.",
+    )
     workflows_paused: int = Field(
         description="Workflows of a merged account that was already deactivated before the merge, paused as they "
         "move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations "
@@ -1430,6 +1438,7 @@ async def merge_user_accounts(
                     "agents_paused": recorded.agents_paused,
                     "default_agent_disabled": sum(recorded.default_agent_disabled.values()),
                     "workflows_paused": recorded.workflows_paused,
+                    "assistant_merged": dict(recorded.assistant_merged),
                 },
             )
 

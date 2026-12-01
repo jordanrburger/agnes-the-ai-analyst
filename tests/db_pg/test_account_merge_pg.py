@@ -676,8 +676,8 @@ def test_survivor_chat_session_token_minted_before_a_merge_is_refused(env, monke
 def test_a_chat_token_minted_just_after_the_merge_is_accepted_and_one_without_micros_is_not(env):
     import jwt
 
-    from app.auth.jwt import ALGORITHM, get_signing_secret
     from app.auth.access import mint_session_jwt
+    from app.auth.jwt import ALGORITHM, get_signing_secret
     from app.auth.pat_resolver import resolve_token_to_user
     from app.chat.types import Surface
     from src.repositories import chat_session_repo, users_repo
@@ -1365,3 +1365,89 @@ def test_replayed_merge_through_the_api_revokes_and_stops_nothing_again(env, mon
     assert stopped == []
     assert _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'dup1'") == revoked
     assert _scalar(env, "SELECT session_revoked_before FROM users WHERE id = 'analyst1'") == survivor_revoked
+
+
+def _assistant(env, user_id: str, email: str, about: str) -> tuple[str, str]:
+    from app.chat.types import Surface
+    from src.repositories import agent_conversation_repo, agents_repo, chat_session_repo, personal_agents_repo
+
+    default = agents_repo().get_or_create_default(user_id)["id"]
+    with env.engine.begin() as conn:
+        personal_agents_repo().insert(conn, user_id, default)
+    personal_agents_repo().set_about(user_id, about)
+    agent_conversation_repo().ensure_main(user_email=email, agent_id=default)
+    plain = chat_session_repo().create_session(user_email=email, surface=Surface.WEB, agent_id=default)
+    return default, plain.id
+
+
+def test_merge_folds_the_duplicates_assistant_into_the_survivors_and_a_dry_run_only_counts(env, monkeypatch):
+    import app.api.users as users_api
+    from src.repositories import agent_schedules_repo, agents_repo, personal_agents_repo, standing_instructions_repo
+
+    async def stopped(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(users_api, "stop_user_sessions", stopped)
+    _switch_on(env)
+    kept, _ = _assistant(env, "analyst1", ORIGINAL, "I run analytics.")
+    gone, chat = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
+    agent_schedules_repo().create(id="s-dup", agent_id=gone, name="Brief", schedule="daily 08:00", prompt="Brief me.")
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_webhooks (id, agent_id, owner_user_id, url, secret) "
+                "VALUES ('wh-dup', :gone, 'dup1', 'https://hooks.example.com/x', 'whsec')"
+            ),
+            {"gone": gone},
+        )
+
+    preview = _api_merge(env, dry_run=True)
+
+    assert preview.status_code == 200, preview.text
+    counted = preview.json()["assistant_merged"]
+    assert (counted.get("conversations"), counted.get("agent_schedules"), counted.get("binding_dropped")) == (2, 1, 1)
+    assert personal_agents_repo().get("dup1")["agent_id"] == gone
+    assert agents_repo().get_by_id(gone)["deleted_at"] is None
+    assert _scalar(env, "SELECT agent_id FROM agent_schedules WHERE id = 's-dup'") == gone
+
+    merged = _api_merge(env)
+
+    assert merged.status_code == 200, merged.text
+    assistant = merged.json()["assistant_merged"]
+    assert (assistant["about_kept_as_instruction"], assistant["agent_webhooks_disabled"], assistant["retired"]) == (
+        1,
+        1,
+        1,
+    )
+    assert personal_agents_repo().get("dup1") is None
+    binding = personal_agents_repo().get("analyst1")
+    assert (binding["agent_id"], binding["merged_agent_id"], binding["about"]) == (kept, gone, "I run analytics.")
+    assert agents_repo().get_by_id(gone)["deleted_at"] is not None
+    assert _scalar(env, "SELECT agent_id FROM agent_schedules WHERE id = 's-dup'") == kept
+    assert _scalar(env, "SELECT agent_id || ':' || user_email FROM chat_sessions WHERE id = :id", id=chat) == (
+        f"{kept}:{ORIGINAL}"
+    )
+    mains = "SELECT count(*) FROM chat_sessions WHERE agent_id = :kept AND agent_thread = 'main'"
+    assert _scalar(env, mains, kept=kept) == 1
+    instructions = standing_instructions_repo().list_active(kept, "analyst1")
+    assert [row["text"] for row in instructions] == ["I like short answers."]
+    audited = _scalar(
+        env, "SELECT params FROM audit_log WHERE action = 'user.merge' ORDER BY timestamp DESC, id DESC LIMIT 1"
+    )
+    params = audited if isinstance(audited, dict) else json.loads(audited)
+    assert params["assistant_merged"]["binding_dropped"] == 1
+
+
+def test_merge_moves_the_duplicates_assistant_whole_when_the_survivor_has_none(env):
+    from src.repositories import agents_repo, personal_agents_repo
+
+    gone, chat = _assistant(env, "dup1", DUPLICATE, "I like short answers.")
+
+    report = _merge(keep_email="survivor")
+
+    assert report.assistant_merged == {}
+    binding = personal_agents_repo().get("analyst1")
+    assert (binding["agent_id"], binding["about"]) == (gone, "I like short answers.")
+    assert agents_repo().get_by_id(gone)["owner_user_id"] == "analyst1"
+    assert agents_repo().get_by_id(gone)["deleted_at"] is None
+    assert _scalar(env, "SELECT agent_id FROM chat_sessions WHERE id = :id", id=chat) == gone
