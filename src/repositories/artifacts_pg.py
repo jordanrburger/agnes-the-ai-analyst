@@ -1983,7 +1983,6 @@ class ArtifactsPgRepository:
         page_level: bool,
         threshold: float,
         templates: bool = True,
-        index_model: str | None = None,
     ) -> list[dict[str, Any]]:
         if not queries or not pool:
             return []
