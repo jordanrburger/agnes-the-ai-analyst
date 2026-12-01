@@ -193,6 +193,14 @@ def scoring_persona(binding: ScoringBinding) -> dict:
     return with_read_actor(_persona_row(binding), actor_user_id=binding.initiator_user_id, via=SCORING_VIA)
 
 
+def runner_user_id() -> str | None:
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    runner = memoized(("brain_score_runner",), lambda: users_repo().get_by_email(BRAIN_SCORE_RUNNER_USER_EMAIL))
+    return str(runner["id"]) if runner else None
+
+
 def is_scoring_runner(email: str | None) -> bool:
     return (email or "").strip().lower() == BRAIN_SCORE_RUNNER_USER_EMAIL
 

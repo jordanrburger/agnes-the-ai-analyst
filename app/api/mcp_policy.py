@@ -187,9 +187,13 @@ class CallerAuthority:
     action_mode: bool = False
     session_id: Optional[str] = None
     channel_answer: bool = False
+    read_via: Optional[str] = None
+    rate_limit_as: Optional[str] = None
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
+        if self.rate_limit_as:
+            return self.rate_limit_as
         if self.driven_by_non_owner and self.driver_user_id:
             return self.driver_user_id
         return self.user_id
@@ -206,7 +210,9 @@ def caller_authority(caller: Any) -> CallerAuthority:
     """Normalize a caller (user id / user dict / ``Principal`` / ``None``)
     into a :class:`CallerAuthority`. See that class for the semantics."""
     from app.auth.access import is_user_admin
+    from app.auth.scoring_identity import SCORING_VIA, runner_user_id
     from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
+    from src.source_access.principal import read_actor
 
     if caller is None:
         return CallerAuthority(user_id=None)
@@ -227,7 +233,11 @@ def caller_authority(caller: Any) -> CallerAuthority:
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
-    return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+    actor = read_actor(caller)
+    read_via = actor.via if actor is not None else None
+    if read_via == SCORING_VIA:
+        return CallerAuthority(user_id=user_id, is_admin=False, read_via=read_via, rate_limit_as=runner_user_id())
+    return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id), read_via=read_via)
 
 
 def agent_principal_authority(
@@ -309,7 +319,14 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
             return base
     except Exception:
         logger.warning("agent_call_authority: agent %s lookup failed; gating as restricted", agent_id, exc_info=True)
-    return CallerAuthority(user_id=base.user_id, is_admin=False, agent_id=str(agent_id), restricted=True)
+    return CallerAuthority(
+        user_id=base.user_id,
+        is_admin=False,
+        agent_id=str(agent_id),
+        restricted=True,
+        read_via=base.read_via,
+        rate_limit_as=base.rate_limit_as,
+    )
 
 
 class AgentIdentityUnavailable(Exception):

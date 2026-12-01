@@ -31,6 +31,14 @@ from fastapi import Request
 
 from app.auth.admin_gate import ADMIN_CHANGE_CLAIM, verified_admin_change
 from app.auth.jwt import verify_token_with_expiry
+from app.auth.scoring_identity import (
+    SCORING_CLAIM,
+    ScoringAuthorityLost,
+    binding_from_claims,
+    binding_of_session,
+    checked_binding,
+    scoring_persona,
+)
 
 if TYPE_CHECKING:
     from app.auth.session_principal import Principal
@@ -69,6 +77,7 @@ ResolutionReason = Literal[
     "channel_scope_not_shared",
     "channel_sealed",
     "chat_channels_disabled",
+    "scoring_authority_lost",
 ]
 
 # Path prefixes an agent PAT (typ="agent_pat") is allowed to authenticate
@@ -682,6 +691,9 @@ def resolve_token_to_user(
     if expired:
         return None, _expired_token_refusal(payload, token)
 
+    if SCORING_CLAIM in payload and typ not in (None, "session"):
+        return None, "invalid_token"
+
     if ADMIN_CHANGE_CLAIM in payload:
         mark = verified_admin_change(request, payload, bound=True)
         if mark is None or mark.get("approved") is not True or mark.get("id") != payload.get(ADMIN_CHANGE_CLAIM):
@@ -870,6 +882,8 @@ def resolve_token_to_user(
 
         if session is None and payload.get(CHANNEL_SESSION_CLAIM) is True:
             return None, "invalid_token"
+        if SCORING_CLAIM not in payload and session is not None and binding_of_session(session) is not None:
+            return None, "scoring_authority_lost"
         channel_session = session if is_channel_session(session) else None
         if session is not None and getattr(session, "channel_thread_id", None):
             return None, "channel_session_token_required"
@@ -890,6 +904,9 @@ def resolve_token_to_user(
         return None, "user_not_found"
     if not bool(user.get("active", True)):
         return None, "deactivated"
+
+    if SCORING_CLAIM in payload:
+        return _resolve_scoring(payload, user, request)
 
     if channel_session is not None:
         from src.source_access.channel_reach import channel_principal
@@ -1063,6 +1080,35 @@ def resolve_token_to_user(
         _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _resolve_scoring(
+    payload: dict[str, Any], user: dict[str, Any], request: Request | None
+) -> tuple[dict[str, Any] | None, ResolutionReason | None]:
+    from src.repositories import chat_session_repo
+
+    claims_binding = binding_from_claims(payload)
+    session_id = payload.get("chat_session_id")
+    if (
+        payload.get("typ") in _PAT_LIKE_TYPES
+        or payload.get("scope") != "chat"
+        or not isinstance(session_id, str)
+        or not session_id
+        or claims_binding is None
+    ):
+        return None, "invalid_token"
+    try:
+        binding = checked_binding(chat_session_repo().get_session(session_id), claims_binding)
+        if str(user.get("id")) != binding.acting_user_id:
+            return None, "invalid_token"
+        persona = scoring_persona(binding)
+    except ScoringAuthorityLost:
+        return None, "scoring_authority_lost"
+    persona["credential_surface"] = "stack"
+    persona["admin_gate_closed"] = True
+    _carry_reader_session(persona, payload)
+    _stash_payload(request, payload)
+    return persona, None
 
 
 def _channel_narrowed(session, intersection):

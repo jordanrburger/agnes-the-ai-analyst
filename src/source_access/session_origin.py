@@ -11,6 +11,7 @@ UNKNOWN_AGENT_API = "unknown_agent_api"
 UNKNOWN_SLACK_THREAD = "unknown_slack_thread"
 UNKNOWN_ORIGIN = "unknown"
 AGENT_EXCHANGE_ORIGIN = "agent_exchange"
+BRAIN_SCORE_ORIGIN = "brain_score"
 ALLOWED_ORIGINS: frozenset[str] = frozenset(
     {"session", "user_pat", "schedule", "slack_dm", "teams_dm", AGENT_EXCHANGE_ORIGIN}
 )
@@ -27,6 +28,7 @@ ORIGINS: frozenset[str] = frozenset(
         "artifact_watch",
         "shared",
         "channel",
+        BRAIN_SCORE_ORIGIN,
         UNKNOWN_AGENT_API,
         UNKNOWN_SLACK_THREAD,
         UNKNOWN_ORIGIN,
@@ -78,7 +80,12 @@ _CHANNEL_HINT = (
     "Everyone in this channel reads this conversation. Reads under a person's own source identity "
     "are not available in it; ask the agent in a conversation of your own instead."
 )
+BRAIN_SCORE_HINT = (
+    "This conversation is a Brain Score attempt run as another person. Reads under that person's own "
+    "source identity are not available in it."
+)
 _HINTS = {
+    BRAIN_SCORE_ORIGIN: BRAIN_SCORE_HINT,
     "channel": _CHANNEL_HINT,
     "webhook": _TRIGGER_HINT,
     "artifact_watch": _TRIGGER_HINT,

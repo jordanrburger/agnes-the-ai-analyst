@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.auth.jwt import verify_token
+from app.auth.jwt import create_access_token, verify_token
 from app.auth.scoring_identity import ScoringAuthorityLost, ScoringBinding, revalidate
 
 pytestmark = pytest.mark.pg_only
@@ -13,6 +13,7 @@ pytestmark = pytest.mark.pg_only
 INITIATOR = "admin1"
 PERSONA = "analyst1"
 SECOND_PERSONA = "viewer1"
+TOOL_ID = "src_crm.crm_query"
 
 
 def _admin_group_id() -> str:
@@ -33,16 +34,86 @@ def restore_admin_membership(user_id: str) -> None:
     user_group_members_repo().add_member(user_id, _admin_group_id(), source="system_seed")
 
 
+def _seed_tables() -> None:
+    from src.db import close_analytics_db, get_analytics_db
+    from src.repositories import (
+        data_packages_repo,
+        resource_grants_repo,
+        table_registry_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    registry = table_registry_repo()
+    registry.register(id="orders", name="orders", source_type="local", query_mode="local", server_only=True)
+    registry.register(id="salaries", name="salaries", source_type="local", query_mode="local", server_only=True)
+    registry.set_access_policy("orders", "SELECT * FROM orders WHERE region_owner = $user_email", None, "t")
+    conn = get_analytics_db()
+    conn.execute("CREATE OR REPLACE TABLE orders (id INTEGER, region_owner VARCHAR)")
+    conn.executemany(
+        "INSERT INTO orders VALUES (?, ?)", [(1, "analyst@test.com"), (2, "admin@test.com"), (3, "viewer@test.com")]
+    )
+    conn.execute("CREATE OR REPLACE TABLE salaries (id INTEGER, amount INTEGER)")
+    conn.execute("INSERT INTO salaries VALUES (1, 100)")
+    close_analytics_db()
+    package = data_packages_repo().create(
+        name="orders-pkg", slug="orders-pkg", description=None, icon=None, color=None, created_by="t"
+    )
+    data_packages_repo().add_table(package, "orders", added_by="t")
+    group = user_groups_repo().create(name="orders-readers", description="t", created_by="t")
+    user_group_members_repo().add_member(PERSONA, group["id"], source="admin", added_by="t")
+    resource_grants_repo().create(group["id"], "data_package", package, "t", "required")
+    resource_grants_repo().create(group["id"], "chat", "chat", "t")
+    everyone = user_groups_repo().get_by_name("Everyone")
+    user_group_members_repo().add_member(PERSONA, everyone["id"], source="system_seed")
+    admins_tools = user_groups_repo().create(name="crm-admins", description="t", created_by="t")
+    user_group_members_repo().add_member(INITIATOR, admins_tools["id"], source="admin", added_by="t")
+    _seed_personal_source(group["id"], admins_tools["id"])
+
+
+def _seed_personal_source(*group_ids: str) -> None:
+    from src.repositories import mcp_sources_repo, per_user_secrets_repo, tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    mcp_sources_repo().upsert(
+        id="src_crm", name="crm", transport="http", url="https://crm.example.com/mcp", scope="per_user"
+    )
+    tools = tool_registry_repo()
+    tools.upsert(
+        tool_id=TOOL_ID,
+        source_id="src_crm",
+        original_name="crm_query",
+        exposed_name="crm_query",
+        mode=PASSTHROUGH,
+        mutating=False,
+    )
+    for group_id in group_ids:
+        tools.add_grant(TOOL_ID, group_id)
+    per_user_secrets_repo().upsert("src_crm", PERSONA, "analyst-token")
+
+
 @pytest.fixture
-def scoring_world(state_backend, seeded_app_both):
+def scoring_world(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":
         pytest.skip("Brain Score is Postgres-only")
+    from cryptography.fernet import Fernet
+
+    from app.api import broker, sandbox_foundation
+    from app.api.mcp_policy import reset_rate_buckets_for_tests
     from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL, ensure_brain_score_runner_user
     from app.chat.types import Surface
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
     from src.repositories import chat_session_repo, users_repo
 
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    reset_rate_buckets_for_tests()
     users_repo().create(id=SECOND_PERSONA, email="viewer@test.com", name="Viewer")
     runner = ensure_brain_score_runner_user()
+    _seed_tables()
+    private_session_id = (
+        chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB, private=True).id
+    )
 
     def bind(persona: str = PERSONA, attempt: str = "att1", agent_id: str | None = None) -> str:
         return (
@@ -60,11 +131,51 @@ def scoring_world(state_backend, seeded_app_both):
             .id
         )
 
+    session_id = bind()
+    client = seeded_app_both["client"]
+
+    def chat_headers(session: str | None = None) -> dict:
+        return {"Authorization": f"Bearer {broker._mint_identity_jwt(session or session_id)}"}
+
+    def query(sql: str) -> list[dict]:
+        response = client.post("/api/query", headers=chat_headers(), json={"sql": sql})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        return [dict(zip(body["columns"], row)) for row in body["rows"]]
+
+    def policy_identity() -> tuple:
+        from app.auth.pat_resolver import resolve_token_to_user
+        from src.access_policy import _resolve_identity
+
+        token = chat_headers()["Authorization"].split(" ", 1)[1]
+        persona, _ = resolve_token_to_user(None, token)
+        user_id, email, groups = _resolve_identity(persona, table_id="orders")
+        return user_id, email, sorted(groups())
+
+    def call_passthrough(name: str, session: str | None = None):
+        from app.api import mcp_streamable
+        from app.api.mcp_policy import agent_call_authority, credential_agent_id
+        from app.services.passthrough_call import PassthroughContext, check_passthrough
+
+        bound = session or session_id
+        token = sandbox_foundation._mint_mcp_access_token(bound)
+        monkeypatch.setattr(mcp_streamable, "get_access_token", lambda: SimpleNamespace(token=token))
+        caller = mcp_streamable._current_passthrough_caller()
+        assert isinstance(caller, dict) and caller["id"] != runner["id"]
+        authority = agent_call_authority(caller, credential_agent_id(caller, chat_session_id=bound))
+        return check_passthrough(f"src_crm.{name}", {}, PassthroughContext(authority=authority))
+
     return SimpleNamespace(
-        client=seeded_app_both["client"],
+        client=client,
         runner=runner,
-        session_id=bind(),
+        session_id=session_id,
+        private_session_id=private_session_id,
+        analyst_headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
         bind_second_session=bind,
+        chat_headers=chat_headers,
+        query=query,
+        policy_identity=policy_identity,
+        call_passthrough=call_passthrough,
     )
 
 
@@ -149,3 +260,106 @@ def test_mint_refuses_a_runner_session_without_a_binding(scoring_world):
         with pytest.raises(HTTPException) as refused:
             mint(unbound)
         assert refused.value.status_code == 401 and refused.value.detail == "scoring_authority_lost"
+
+
+def test_persona_cannot_read_a_table_it_lacks(scoring_world):
+    response = scoring_world.client.post(
+        "/api/query", headers=scoring_world.chat_headers(), json={"sql": "SELECT * FROM salaries"}
+    )
+    assert response.status_code == 403
+    tables = scoring_world.client.get("/api/catalog/tables", headers=scoring_world.chat_headers())
+    assert tables.status_code == 200
+    assert "salaries" not in {t["name"] for t in tables.json()["tables"]}
+
+
+def test_row_policy_binds_persona_email_id_and_groups(scoring_world):
+    rows = scoring_world.query("SELECT region_owner FROM orders")
+    assert {r["region_owner"] for r in rows} == {"analyst@test.com"}
+    assert scoring_world.policy_identity() == ("analyst1", "analyst@test.com", ["Everyone", "orders-readers"])
+
+
+def test_persona_private_sessions_and_personal_credentials_are_refused(scoring_world):
+    from app.api.mcp_policy import caller_authority
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.chat.persistence import ChatRepository
+    from app.services.passthrough_call import PassthroughContext, check_passthrough
+
+    scoring_world.client.app.state.chat_repo = ChatRepository(None)
+    own = scoring_world.client.get("/api/chat/sessions", headers=scoring_world.analyst_headers).json()
+    assert scoring_world.private_session_id in {s["id"] for s in own}
+    listed = scoring_world.client.get("/api/chat/sessions", headers=scoring_world.chat_headers())
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    rows = body["sessions"] if isinstance(body, dict) else body
+    assert scoring_world.private_session_id not in {s["id"] for s in rows}
+    assert scoring_world.call_passthrough("crm_query").reason in {"sign_in_refused", "view_as_personal_credential"}
+    token = scoring_world.chat_headers()["Authorization"].split(" ", 1)[1]
+    persona, _ = resolve_token_to_user(None, token)
+    certified_input = PassthroughContext(authority=caller_authority(persona), reader_credential_only=True)
+    assert check_passthrough(TOOL_ID, {}, certified_input).reason == "view_as_personal_credential"
+    credentials = scoring_world.client.get("/api/source-credentials", headers=scoring_world.chat_headers())
+    assert credentials.status_code == 403
+
+
+def test_scoring_as_yourself_still_refuses_personal_credentials(scoring_world):
+    from src.repositories import per_user_secrets_repo
+
+    per_user_secrets_repo().upsert("src_crm", INITIATOR, "admin-token")
+    session = scoring_world.bind_second_session(persona=INITIATOR, attempt="att3")
+    headers = scoring_world.chat_headers(session)
+    assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 200
+    assert scoring_world.call_passthrough("crm_query", session=session).reason in {
+        "sign_in_refused",
+        "view_as_personal_credential",
+    }
+
+
+def test_demoted_initiator_or_deactivated_persona_makes_the_next_request_fail(scoring_world):
+    from src.repositories import users_repo
+
+    assert scoring_world.client.get("/api/catalog/tables", headers=scoring_world.chat_headers()).status_code == 200
+    headers = scoring_world.chat_headers()
+    remove_admin_membership(INITIATOR)
+    assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 401
+    restore_admin_membership(INITIATOR)
+    assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 200
+    users_repo().update(PERSONA, active=False)
+    assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 401
+
+
+def test_a_token_after_its_session_closed_or_with_a_forged_binding_is_refused(scoring_world):
+    from app.api import sandbox_foundation
+    from app.auth.pat_resolver import resolve_token_to_user
+    from src.repositories import chat_session_repo
+
+    forged = create_access_token(
+        PERSONA,
+        "analyst@test.com",
+        extra_claims={
+            "scope": "chat",
+            "chat_session_id": scoring_world.session_id,
+            "admin_gate_closed": True,
+            "brain_score": {"run": "run1", "attempt": "other", "initiator": INITIATOR},
+        },
+    )
+    refused = scoring_world.client.get("/api/catalog/tables", headers={"Authorization": f"Bearer {forged}"})
+    assert refused.status_code == 401
+    unclaimed = create_access_token(
+        PERSONA, "analyst@test.com", extra_claims={"scope": "chat", "chat_session_id": scoring_world.session_id}
+    )
+    assert (
+        scoring_world.client.get("/api/catalog/tables", headers={"Authorization": f"Bearer {unclaimed}"}).status_code
+        == 401
+    )
+    headers = scoring_world.chat_headers()
+    mcp_token = sandbox_foundation._mint_mcp_access_token(scoring_world.session_id)
+    assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 200
+    chat_session_repo().archive_session(scoring_world.session_id)
+    assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 401
+    assert resolve_token_to_user(None, mcp_token) == (None, "scoring_authority_lost")
+
+
+def test_admin_powers_are_off_even_for_an_admin_persona(scoring_world):
+    headers = scoring_world.chat_headers(scoring_world.bind_second_session(persona=INITIATOR, attempt="att4"))
+    assert scoring_world.client.get("/api/catalog/tables", headers=headers).status_code == 200
+    assert scoring_world.client.get("/api/users", headers=headers).status_code == 403

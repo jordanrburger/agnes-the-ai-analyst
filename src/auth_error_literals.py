@@ -47,6 +47,7 @@ AUTH_DETAIL_BY_REASON: dict[str, str] = {
     "channel_scope_not_shared": "channel_scope_not_shared",
     "channel_sealed": "channel_sealed",
     "chat_channels_disabled": "chat_channels_disabled",
+    "scoring_authority_lost": "This Brain Score attempt is no longer authorized",
 }
 
 #: Reasons (keys of ``AUTH_DETAIL_BY_REASON``) where re-running

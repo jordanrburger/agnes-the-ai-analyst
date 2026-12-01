@@ -351,6 +351,10 @@ def _current_passthrough_caller() -> object | None:
         return principal
     if payload.get("typ") == "agent_session":
         return principal if isinstance(principal, AgentPrincipal) else None
+    from src.source_access.principal import read_actor
+
+    if isinstance(principal, dict) and read_actor(principal) is not None:
+        return principal
     sub = payload.get("sub")
     return str(sub) if principal is not None and sub else None
 
