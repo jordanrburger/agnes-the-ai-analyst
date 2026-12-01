@@ -50,7 +50,6 @@ function ConnectRoute() {
         data ? (
           <ConnectChoice
             agents={data.agents}
-            connectorUi={data.mcp_connector_ui}
             choice={selection.choice}
             onPick={selection.pickChoice}
           />

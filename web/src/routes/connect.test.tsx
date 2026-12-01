@@ -27,7 +27,6 @@ function home(connectorUi: boolean): HomePage {
     agents: ids.filter((id) => connectorUi || !CLOUD.includes(id)).map(agent),
     example_prompts: [],
     setup_script: '',
-    mcp_connector_ui: connectorUi,
     cli_profile_name: 'acme',
     macos_app_download: false,
     macos_app_connect_url: null,

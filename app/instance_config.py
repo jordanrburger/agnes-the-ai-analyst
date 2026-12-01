@@ -3071,7 +3071,8 @@ def get_connect_page_enabled() -> bool:
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether setup is shown for MCP clients that reach the server from their
     vendor's cloud: the Claude connector (claude.ai, Claude desktop) and
-    ChatGPT (``Agent.cloud`` in ``app/web/agent_registry.py``).
+    ChatGPT (agents with ``switch="mcp_connector_ui"`` in
+    ``app/web/agent_registry.py``).
 
     On by default. An instance opts out with
     ``AGNES_MCP_CONNECTOR_UI_ENABLED=0`` (or ``mcp.connector_ui_enabled:

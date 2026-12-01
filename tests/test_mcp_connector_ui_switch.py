@@ -45,10 +45,8 @@ class TestInNetworkSetupsStayWhenOff:
             headers=_auth(seeded_app["analyst_token"]),
             follow_redirects=False,
         )
-        from app.instance_config import get_connect_page_enabled
-
         assert resp.status_code == 302
-        assert resp.headers["location"] == ("/connect" if get_connect_page_enabled() else "/home#connect")
+        assert resp.headers["location"] == "/home#connect"
 
     def test_mcp_connect_config_is_served(self, seeded_app, switch_off):
         resp = seeded_app["client"].get("/api/mcp-connect", headers=_auth(seeded_app["analyst_token"]))
