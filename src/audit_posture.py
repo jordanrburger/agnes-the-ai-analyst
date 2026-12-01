@@ -3461,6 +3461,7 @@ JOB_POSTURE: dict[str, str] = {
     "brain-fast-path": "job.run",
     "corporate-memory-improve": "job.run",
     "corporate-memory-check": "job.run",
+    "brain-score-run": "job.run",
     "corporate-memory-recheck": "job.run",
     "brain-pages-sync": "job.run",
     "brain-pages-settle": "job.run",

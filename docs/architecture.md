@@ -2611,6 +2611,10 @@ why: [`jobs-classification.md`](jobs-classification.md).
 
 ---
 
+### Brain Score
+
+A confirmed Brain Score run enqueues the chat-bound job `brain-score-run` (`app/worker/kinds_brain_score.py`), which asks every planned question as every persona through `run_one_shot(..., scoring=...)` on the chat loop, one attempt at a time per persona and up to `brain_score.parallel_attempts` personas at once, reserving each attempt's estimated cost against the run budget, revalidating the initiator's authority before every attempt, and grading, drift-checking and diagnosing in the job's own threads (`src/brain_score/runner.py`); a reclaimed job releases every ungraded attempt the lost worker held and runs it again. An answer has two copies, the attempt row (`brain_score_attempts`) and the runner's archived chat session, and both follow the instance's chat retention: purging a session also clears the answer, tools, drift and diagnosis of its attempts, keeping grades, points and cost; removing a set removes its expectations, their history and its attempts through the foreign keys.
+
 ## Coordination Backend
 
 `app/coordination/` provides a `CoordinationBackend` abstraction (`base.py`)

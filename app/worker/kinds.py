@@ -2530,6 +2530,12 @@ def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     return run_corporate_memory_checks(payload)
 
 
+def _run_brain_score(payload: dict, claim: ClaimContext) -> dict:
+    from app.worker.kinds_brain_score import run_brain_score_job
+
+    return run_brain_score_job(payload, claim)
+
+
 def _run_corporate_memory_rechecks(payload: dict) -> dict:
     from app.worker.kinds_memory_rechecks import run_corporate_memory_rechecks
 
@@ -4630,6 +4636,16 @@ def register_all_kinds() -> None:
                 lane=AGENT_LANE,
                 lease_seconds=900,
                 retry_in_seconds=600,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="brain-score-run",
+                handler=_run_brain_score,
+                lane=AGENT_LANE,
+                lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+                retry_in_seconds=None,
+                takes_claim=True,
             )
         )
     else:

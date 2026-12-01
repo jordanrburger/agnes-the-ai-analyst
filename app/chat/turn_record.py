@@ -56,9 +56,11 @@ def _note_subjects(session: Any) -> list[str]:
 
 
 def _push_not_tracked(session: Any) -> bool:
+    from app.auth.scoring_identity import is_scoring_runner
     from src.corporate_memory.check_sessions import is_check_runner
 
-    return is_check_runner(getattr(session, "user_email", None))
+    user_email = getattr(session, "user_email", None)
+    return is_check_runner(user_email) or is_scoring_runner(user_email)
 
 
 def pushed_content(session: Any) -> PushedContent:

@@ -762,6 +762,29 @@ class BrainScoreRepository:
                 )
             )
 
+    def release_slot(self, attempt_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET status = 'pending', started_at = NULL, chat_id = NULL "
+                    "WHERE id = :id AND status = 'running' AND answer_grade IS NULL"
+                ),
+                {"id": attempt_id},
+            )
+
+    def scrub_sessions(self, chat_ids: list[str]) -> int:
+        if not chat_ids:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_attempts SET answer = NULL, answer_detail = NULL, tools = NULL, "
+                    "drift = NULL, diagnosis = NULL WHERE chat_id = ANY(:ids)"
+                ),
+                {"ids": list(chat_ids)},
+            )
+            return int(result.rowcount or 0)
+
     def record_attempt(self, attempt_id: str, **fields: Any) -> None:
         values = _checked(fields, _ATTEMPT_FIELDS)
         if not values:

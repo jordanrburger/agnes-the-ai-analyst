@@ -324,8 +324,7 @@ def _previous_finished(run: dict) -> dict | None:
     return None
 
 
-def _rescored(run_id: str) -> Breakdown:
-    run = _run_or_404(run_id)
+def scored_breakdown(run: dict) -> Breakdown:
     plan = _plan(run)
     previous = _previous_finished(run)
     stored = previous.get("breakdown") if previous else None
@@ -340,6 +339,12 @@ def _rescored(run_id: str) -> Breakdown:
     )
     if breakdown.comparable_to is not None and breakdown.change is None:
         breakdown = replace(breakdown, comparable_to=None, regressions=[], fixes=[])
+    return breakdown
+
+
+def _rescored(run_id: str) -> Breakdown:
+    run = _run_or_404(run_id)
+    breakdown = scored_breakdown(run)
     fields: dict[str, Any] = {"breakdown": breakdown_to_json(breakdown)}
     if run["status"] == "finished":
         fields["score"] = breakdown.score

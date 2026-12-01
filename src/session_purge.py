@@ -53,6 +53,7 @@ class PurgeReport:
     knowledge_repositories: int = 0
     data_request_reports: int = 0
     fast_path_decisions: int = 0
+    brain_score_answers: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -114,6 +115,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         agent_schedule_proposals_repo,
         agent_schedules_repo,
         agents_repo,
+        brain_score_repo,
         chat_card_facts_repo,
         company_decision_usage_repo,
         improvement_proposals_repo,
@@ -165,6 +167,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         report, "agent_run_shadows", lambda: agent_run_shadows_repo().delete_for_sessions(ids)
     )
     report.card_frames += _attempt(report, "chat_card_facts", lambda: chat_card_facts_repo().scrub_sessions(ids))
+    report.brain_score_answers += _attempt(
+        report, "brain_score_attempts", lambda: brain_score_repo().scrub_sessions(ids)
+    )
     return report
 
 
