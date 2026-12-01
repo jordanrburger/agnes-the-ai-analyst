@@ -12,6 +12,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, is_local_dev_mode, require_session_token
@@ -906,7 +907,7 @@ async def setup_confirm(
         return _form_error("This account is deactivated.")
 
     display_name = name.strip()
-    if display_name and not has_visible_character(display_name):
+    if display_name and not await run_in_threadpool(has_visible_character, display_name):
         return _form_error("Display name cannot be empty.")
 
     ph = PasswordHasher()

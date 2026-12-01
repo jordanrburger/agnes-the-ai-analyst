@@ -1149,7 +1149,7 @@ async def update_group(
     name = payload.name.strip() if payload.name is not None and payload.name != g["name"] else None
     if name == g["name"]:
         name = None
-    if name is not None and not has_visible_character(name):
+    if name == "":
         raise HTTPException(status_code=400, detail="Group name is required")
     if g.get("is_system") and name is not None:
         # System groups: block renames (the canonical names "Admin" /
@@ -1188,6 +1188,8 @@ async def update_group(
                         }
                     ]
                 )
+            if not has_visible_character(new_name):
+                raise HTTPException(status_code=400, detail="Group name is required")
             _reject_reserved_name(new_name)
             await run_in_threadpool(_reject_taken_name, new_name, group_id)
         try:
