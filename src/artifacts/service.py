@@ -1836,6 +1836,7 @@ class ArtifactsService:
         before_run: Callable[[], object] | None = None,
         check: bool = True,
         artifact: dict | None = None,
+        reader: Any = None,
     ) -> list[dict[str, Any]]:
         if not check or candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
             return []
@@ -1854,6 +1855,7 @@ class ArtifactsService:
             head=current,
             before_run=before_run,
             artifact=artifact,
+            reader=reader,
         )
 
     def _before_row_check(self, artifact_id: str, actor: Any, built: Any) -> None:
@@ -2123,6 +2125,7 @@ class ArtifactsService:
             before_run=lambda: self._before_row_check(artifact_id, actor, built),
             check=check_row_cap,
             artifact=artifact,
+            reader=actor,
         )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the

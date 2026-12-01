@@ -3143,6 +3143,34 @@ def test_a_report_outside_its_accounts_audience_is_not_checked(svc, repos, runne
     )
 
 
+def test_an_editor_who_may_not_read_the_live_data_gets_no_row_check(svc, repos, live, runner, limits, monkeypatch):
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    asked: list = []
+    original = live._require_audience
+
+    def gate(artifact, *, reader):
+        asked.append(reader)
+        if isinstance(reader, dict):
+            raise ArtifactError("audience_exceeded", 409, "the live data of this artifact is not open to you")
+        return original(artifact, reader=reader)
+
+    monkeypatch.setattr(live, "_require_audience", gate)
+    runner.calls.clear()
+    written = _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}])
+
+    assert {"id": "u1"} in asked
+    assert runner.calls == []
+    assert repos["pub"].get(pub["id"])["head_version"] == written["number"]
+    [warning] = written["warnings"]
+    assert (warning["code"], warning["query"], warning["reason_code"]) == (
+        "row_check_unavailable",
+        "revenue",
+        "not_started",
+    )
+
+
 def test_an_oversized_document_is_refused_for_its_size_before_any_query_runs(svc, repos, runner, limits):
     pub = _artifact(svc, repos, mode="shared")
     limits["max_rows_per_query"] = 1

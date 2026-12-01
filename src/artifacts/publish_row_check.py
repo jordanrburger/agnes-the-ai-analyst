@@ -74,6 +74,7 @@ def check(
     head: Manifest | None,
     before_run: Callable[[], object] | None = None,
     artifact: dict | None = None,
+    reader: Any = None,
 ) -> list[dict[str, Any]]:
     if data_mode not in ("shared", "viewer"):
         return []
@@ -90,7 +91,7 @@ def check(
     future: Future | None = None
     try:
         future = _EXECUTOR.submit(
-            contextvars.copy_context().run, _run_all, live, identity_user_id, artifact, queries, ends, progress
+            contextvars.copy_context().run, _run_all, live, identity_user_id, artifact, reader, queries, ends, progress
         )
         future.result(timeout=budget)
         return _unsettled(progress, queries, DEADLINE)
@@ -137,6 +138,7 @@ def _run_all(
     live_of: Callable[[], Any],
     identity_user_id: str | None,
     artifact: dict | None,
+    reader: Any,
     queries: list[Query],
     ends: float,
     progress: _Progress,
@@ -145,7 +147,7 @@ def _run_all(
         return progress.snapshot()
     live = live_of()
     try:
-        identity = live.row_check_identity(identity_user_id, artifact)
+        identity = live.row_check_identity(identity_user_id, artifact, reader)
     except ArtifactError as exc:
         reason = NO_ACCOUNT if exc.code == "data_identity_unavailable" else NOT_STARTED
         for query in queries:

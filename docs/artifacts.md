@@ -1068,8 +1068,10 @@ carries engine or exception text, which could hold values of rows the
 backing account reads; the error is logged on the server. Readers are
 still protected by the runtime rule. The check applies the same audience
 rule as a shared refresh: a report the backing account may no longer serve
-is not checked and gets the generic `not_started` warning, so the publish
-response never tells whether its result is over the cap. In `viewer` mode nothing is run,
+is not checked and gets the generic `not_started` warning, and so is a
+publish by an Editor who may not read the report's live data (the reader
+rule of the data routes), so the publish response never tells whether its
+result is over the cap. In `viewer` mode nothing is run,
 because each reader's rows differ; a publish that changed queries carries one
 warning with `query: null` saying so. The bundle compared is the one the
 version will carry, so a publish that sends no `queries` on an older base
