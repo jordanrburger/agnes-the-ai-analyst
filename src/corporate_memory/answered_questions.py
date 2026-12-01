@@ -64,18 +64,20 @@ def _words(text: str) -> frozenset[str]:
     return suggestion_words(text)
 
 
-def resembles(question: str, fact: str) -> bool:
+def resembles(question: str, fact: str, *, one_term: bool = False) -> bool:
     asked = _words(question)
     stated = _words(fact)
     shared = len(asked & stated)
+    if one_term and len(asked) == 1:
+        return shared == 1
     return bool(asked) and shared >= MIN_SHARED_WORDS and shared / len(asked) >= MIN_SHARE
 
 
-def candidates(fact_text: str, questions: Sequence[Any]) -> list[Any]:
+def candidates(fact_text: str, questions: Sequence[Any], *, one_term: bool = False) -> list[Any]:
     scored = []
     for group in questions:
         wordings = [group.subject, *(w.subject for w in getattr(group, "wordings", []) or [])]
-        if any(resembles(w, fact_text) for w in wordings if w):
+        if any(resembles(w, fact_text, one_term=one_term) for w in wordings if w):
             asked = _words(group.subject)
             scored.append((len(asked & _words(fact_text)), group))
     scored.sort(key=lambda pair: (-pair[0], str(pair[1].question_id)))
@@ -179,6 +181,7 @@ def check_fact(
     *,
     extractor: Any,
     nearest: Callable[[str], list],
+    definitions: list[Any] | None = None,
 ) -> list[Answered]:
     if item.get("status") not in (None, "active") or str(item.get("scope") or "all") != "all":
         return []
@@ -194,7 +197,7 @@ def check_fact(
         questions.remove(question)
         found.append(Answered(str(question.question_id), str(item["id"]), verdict[1]))
         logger.info("brain: open question %s answered by %s: %s", question.question_id, item["id"], verdict[1])
-    _settle_definitions(item, extractor=extractor, nearest=nearest)
+    _settle_definitions(item, extractor=extractor, nearest=nearest, definitions=definitions)
     return found
 
 
@@ -203,6 +206,7 @@ class _OpenDefinition:
     question_id: str
     subject: str
     signal_ids: tuple[str, ...]
+    last_seen_at: datetime | None = None
 
 
 def _open_definitions() -> list[_OpenDefinition]:
@@ -219,28 +223,41 @@ def _open_definitions() -> list[_OpenDefinition]:
             question_id=str(rows[0]["signal_id"]),
             subject=str(rows[0]["subject"]).strip(),
             signal_ids=tuple(str(r["signal_id"]) for r in rows),
+            last_seen_at=max((r["placed_at"] for r in rows if r.get("placed_at")), default=None),
         )
         for rows in grouped.values()
     ]
 
 
-def _settle_definitions(item: dict, *, extractor: Any, nearest: Callable[[str], list]) -> int:
+def _settle_definitions(
+    item: dict, *, extractor: Any, nearest: Callable[[str], list], definitions: list[Any] | None = None
+) -> int:
     from src.repositories import memory_signal_placements_repo
 
     settled = 0
     try:
-        definitions = _open_definitions()
-        for definition in candidates(_fact_text(item), definitions):
+        listed = _open_definitions() if definitions is None else definitions
+        for definition in candidates(_fact_text(item), listed, one_term=True):
             others = [c for c in nearest(definition.subject) if c.id != item["id"]][:MAX_OTHER_FACTS]
             facts = [(str(item["id"]), _fact_text(item)), *((str(c.id), c.text) for c in others)]
             verdict = ask(extractor, definition, facts)
             if verdict is None or verdict[0] != str(item["id"]):
                 continue
             settled += memory_signal_placements_repo().settle(list(definition.signal_ids))
+            if definitions is not None:
+                definitions.remove(definition)
             logger.info("brain: definition %s settled by %s: %s", definition.subject, item["id"], verdict[1])
     except Exception:
         logger.warning("brain: settling definitions for %s failed", item.get("id"), exc_info=True)
     return settled
+
+
+def _swept_definitions() -> list[_OpenDefinition]:
+    try:
+        return _open_definitions()
+    except Exception:
+        logger.warning("brain: could not load open definitions for the sweep", exc_info=True)
+        return []
 
 
 def _open_questions() -> list[Any]:
@@ -298,36 +315,48 @@ def sweep(
     moment = now or datetime.now(UTC)
     loaded = datetime.now(UTC)
     questions = _open_questions()
-    if not questions:
+    definitions = _swept_definitions()
+    if not questions and not definitions:
         return []
     items_repo = memory_items_repo()
     rows = items_repo.revisions_since(moment - SWEEP_WINDOW, limit=500, reader=_reader())
     proposal_ids = [str(r["proposal_id"]) for r in rows if r.get("proposal_id")]
     proposals = {str(p["id"]): p for p in improvement_proposals_repo().by_ids(proposal_ids, reader=_reader())}
     waiting = [
-        (r, asked)
+        (r, asked, placed)
         for r in rows
         if r.get("proposal_id") and str(r["proposal_id"]) in proposals
-        for asked in [_asked_since(questions, _checked_at(proposals[str(r["proposal_id"])]))]
-        if asked
+        for checked in [_checked_at(proposals[str(r["proposal_id"])])]
+        for asked, placed in [(_asked_since(questions, checked), _asked_since(definitions, checked))]
+        if asked or placed
     ]
     if not waiting:
         return []
-    current = items_repo.current_many([str(r["item_id"]) for r, _ in waiting], reader=_reader())
+    current = items_repo.current_many([str(r["item_id"]) for r, _, _ in waiting], reader=_reader())
     found: list[Answered] = []
     judged = 0
-    for row, asked in waiting:
+    for row, asked, placed in waiting:
         if deadline is not None and time.monotonic() >= deadline:
             break
         item = current.get(str(row["item_id"]))
         still_open = {str(q.question_id) for q in questions}
         open_asked = [q for q in asked if str(q.question_id) in still_open]
+        open_placed = [d for d in placed if d in definitions]
         if item is not None and int(item.get("revision") or 0) == int(row["revision"]):
-            if candidates(_fact_text(item), open_asked):
+            text = _fact_text(item)
+            if candidates(text, open_asked) or candidates(text, open_placed, one_term=True):
                 if judged >= limit:
                     break
                 judged += 1
-                answered = check_fact(item, open_asked, extractor=judging.model(), nearest=judging.nearest)
+                answered = check_fact(
+                    item,
+                    open_asked,
+                    extractor=judging.model(),
+                    nearest=judging.nearest,
+                    definitions=open_placed,
+                )
+                settled = set(placed) - set(open_placed)
+                definitions[:] = [d for d in definitions if d not in settled]
                 found += answered
                 closed = {done.question_id for done in answered}
                 questions[:] = [q for q in questions if str(q.question_id) not in closed]

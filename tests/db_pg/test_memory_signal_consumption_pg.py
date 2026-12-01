@@ -270,3 +270,42 @@ def test_an_explicit_same_end_recapture_keeps_consumed_lessons_consumed_and_reco
         same_end_recapture=True,
     )
     assert _pending(repo) == []
+
+
+def test_a_reanalysis_keeps_where_each_remark_was_placed(repo):
+    from src.repositories import memory_signal_placements_repo
+
+    placements = memory_signal_placements_repo()
+    churn = {**_row(0, "Churn counts accounts lost in the month."), "signal_kind": "source_gap", "subject": "churn"}
+    orders = {**_row(1, "The orders table has no region column."), "signal_kind": "source_gap", "subject": "orders"}
+    _capture(repo, rows=[churn, orders])
+    old = {
+        r["subject"]: r["id"]
+        for r in repo.list_signals(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
+    }
+    placements.place(
+        old["churn"], place="definition", subject_kind=None, subject="churn", scope="all", states_rule=False, reason="r"
+    )
+    placements.settle([old["churn"]])
+    placements.place(
+        old["orders"],
+        place="brief",
+        subject_kind="existing_table",
+        subject="orders",
+        scope="all",
+        states_rule=False,
+        reason="r",
+        proposal_id="prop_orders",
+    )
+    removed = {**_row(2, "Fiscal year starts in July."), "subject": "fiscal year"}
+    _capture(repo, end=T0 + timedelta(minutes=5), rows=[churn, orders, removed])
+    new = {
+        r["subject"]: r["id"]
+        for r in repo.list_signals(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
+    }
+    assert set(new.values()).isdisjoint(old.values())
+    placed = placements.placed(list(new.values()))
+    assert placed[new["churn"]]["place"] == "definition"
+    assert placed[new["churn"]]["settled_at"] is not None
+    assert placed[new["orders"]]["proposal_id"] == "prop_orders"
+    assert new["fiscal year"] not in placed

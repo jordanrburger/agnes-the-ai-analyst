@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 BRIEF_PENDING = "brief_pending"
 SORTED_AS = "sorted_as"
+SEMANTIC_LAYER = "semantic_layer"
 SORT_ATTEMPTS = "sort_attempts"
 CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
@@ -203,16 +204,20 @@ class _Pass:
         if not signals and any(r.get("id") for r in rows):
             return
         first = signals[0] if signals else _stand_in(gap, rows[0])
-        if belongs_to_semantic_layer(first, self.run.semantic_coverage):
-            return
+        covered = belongs_to_semantic_layer(first, self.run.semantic_coverage)
         stored = self.placements.placed([first["id"]]).get(first["id"]) if signals else None
+        if covered and stored is not None and not self.agent.access_brief(stored, None):
+            return
         placement = _stored(stored) if stored is not None else self.run._sort(first)
         if placement is None:
             self._attempted(str(gap["id"]))
             return
+        if covered and not self.agent.access_brief(stored, placement):
+            self._leave_to_semantic_layer(str(gap["id"]))
+            return
         if stored is None:
             self.counts["gaps_sorted"] += 1
-        scope = _scope(gap.get("payload") or {})
+        scope = self._reach(_scope(gap.get("payload") or {}))
         if placement.place in CLOSING_PLACES:
             self._close(str(gap["id"]), placement, signals, scope, first)
             return
@@ -223,6 +228,16 @@ class _Pass:
         marked = self._mark(str(gap["id"]), marks, placement, signals, scope)
         if marked and signals and stored is None and placement.states_rule:
             self.run.handle({**first, "signal_kind": self.agent.RULE_KIND, self.agent.SORTED_KEY: True}, self.handled)
+
+    def _reach(self, scope: str) -> Callable[[Mapping[str, Any]], str | None]:
+        return lambda signal: scope if scope != ALL else self.run._placement_scope(signal)
+
+    def _leave_to_semantic_layer(self, gap_id: str) -> None:
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if proposal is None or not _open(proposal) or _sorted(proposal):
+                return
+            self.proposals.set_payload_value(gap_id, SORTED_AS, SEMANTIC_LAYER, conn=conn)
 
     def _attempted(self, gap_id: str) -> None:
         with memory_items_repo().transaction() as conn:
@@ -235,7 +250,7 @@ class _Pass:
         self,
         signals: Sequence[Mapping[str, Any]],
         placement: Placement,
-        scope: str | Callable[[Mapping[str, Any]], str],
+        scope: str | Callable[[Mapping[str, Any]], str | None],
         proposal_id: str | None,
         conn: Any,
     ) -> None:
@@ -258,7 +273,7 @@ class _Pass:
         marks: Mapping[str, Any],
         placement: Placement,
         signals: list[dict[str, Any]],
-        scope: str,
+        scope: Callable[[Mapping[str, Any]], str | None],
     ) -> bool:
         with memory_items_repo().transaction() as conn:
             proposal = self.proposals.lock(gap_id, conn=conn)
@@ -272,7 +287,12 @@ class _Pass:
         return True
 
     def _close(
-        self, gap_id: str, placement: Placement, signals: list[dict[str, Any]], scope: str, first: dict[str, Any]
+        self,
+        gap_id: str,
+        placement: Placement,
+        signals: list[dict[str, Any]],
+        scope: Callable[[Mapping[str, Any]], str | None],
+        first: dict[str, Any],
     ) -> None:
         request_id: str | None = None
         if placement.place == "data_request":
@@ -500,7 +520,7 @@ class _Pass:
                 return
         self.counts["questions_sorted"] += 1
         with memory_items_repo().transaction() as conn:
-            self._place_all(members, placement, lambda m: self.run._author_scope(m).scope, None, conn)
+            self._place_all(members, placement, self.run._placement_scope, None, conn)
         if placement.place == "question":
             keys = question_groups(self.run).members(group)
             join_question(self.run, {"id": first["id"], "subject": group.subject}, keys=keys)
@@ -516,6 +536,12 @@ class _Pass:
         proposal_id = join_brief(self.run, _signal(members[0]), placement)
         if proposal_id is None:
             return
+        rest = [self.agent._evidence(_signal(member)) for member in members[1:]]
+        if rest:
+            try:
+                self.proposals.add_evidence(proposal_id, rest)
+            except ValueError:
+                logger.info("memory-improvement: brief %s closed before the other askers were added", proposal_id)
         for member in members[1:]:
             self.placements.set_proposal(str(member["id"]), proposal_id)
         if placement.states_rule:

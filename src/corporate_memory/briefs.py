@@ -427,7 +427,7 @@ def _fallback(signal: dict, placement: Placement) -> BriefText:
     return BriefText(None, title, redact_contact_details(f"What is wrong or missing\n- {filed.statement}"))
 
 
-def _record(signal: dict, placement: Placement, scope: str, proposal_id: str) -> None:
+def _record(signal: dict, placement: Placement, scope: str | None, proposal_id: str) -> None:
     placements = memory_signal_placements_repo()
     placed = placements.place(
         str(signal["id"]),
@@ -473,5 +473,5 @@ def join_brief(run: Any, signal: dict, placement: Placement) -> str | None:
             brief = _call(run, agent, signal, placement, [])
         proposal_id = _create(run, agent, signal, placement, brief or _fallback(signal, placement), scope)
     run._touch(proposal_id)
-    _record(signal, placement, scope, proposal_id)
+    _record(signal, placement, run._placement_scope(signal), proposal_id)
     return proposal_id

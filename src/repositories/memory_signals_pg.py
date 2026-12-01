@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.models.memory_signals import MemorySignal, MemorySignalCapture
+from src.models.memory_signals import MemorySignal, MemorySignalCapture, MemorySignalPlacement
 from src.corporate_memory.scope import MemoryReader
 
 CAPTURE_COMPLETE = "complete"
@@ -94,6 +94,7 @@ class MemorySignalsPgRepository:
         self._engine = engine
         self._table = MemorySignal.__table__
         self._captures = MemorySignalCapture.__table__
+        self._placements = MemorySignalPlacement.__table__
 
     def _lock(self, conn: Connection, source: str, thread_id: str) -> None:
         conn.execute(
@@ -248,6 +249,22 @@ class MemorySignalsPgRepository:
         )
         return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
+    def _placed(self, conn: Connection, replaced: Any) -> dict[tuple[str, str], dict[str, Any]]:
+        table, placements = self._table, self._placements
+        stmt = (
+            sa.select(table.c.signal_kind.label("of_kind"), table.c.subject.label("of_subject"), placements)
+            .select_from(placements.join(table, table.c.id == placements.c.signal_id))
+            .where(replaced)
+            .order_by(
+                table.c.prompt_version.desc(), table.c.conversation_end.desc().nulls_last(), table.c.signal_ordinal
+            )
+        )
+        kept: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in conn.execute(stmt).mappings():
+            values = {name: row[name] for name in placements.c.keys() if name != "signal_id"}
+            kept.setdefault(signal_key(row["of_kind"], row["of_subject"]), values)
+        return kept
+
     def replace_for_conversation(
         self,
         *,
@@ -297,6 +314,7 @@ class MemorySignalsPgRepository:
                 conversation_end=conversation_end,
                 same_version=same_end_recapture,
             )
+            placed = self._placed(conn, same_conversation)
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
             inserted: list[dict[str, Any]] = []
@@ -315,6 +333,9 @@ class MemorySignalsPgRepository:
                 }
                 conn.execute(sa.insert(table).values(**values))
                 inserted.append(values)
+                kept = placed.get(signal_key(values.get("signal_kind"), values.get("subject")))
+                if kept is not None:
+                    conn.execute(sa.insert(MemorySignalPlacement).values(signal_id=values["id"], **kept))
             if on_superseded is not None and (superseded or reconcile_without_superseded):
                 on_superseded(conn, superseded, inserted)
             self._insert_agent_rows(

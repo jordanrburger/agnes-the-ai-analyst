@@ -132,7 +132,7 @@ def file_found_report(signal: Mapping[str, Any], what: str) -> tuple[str, str | 
     source = signal.get("source")
     user_id = signal.get("user_id")
     session_id = signal.get("thread_id")
-    question = _clean(signal.get("statement"), QUESTION_CHARS)
+    question = _clean(signal.get("statement"), QUESTION_CHARS) or _clean(signal.get("subject"), QUESTION_CHARS)
     label = _clean(what, WHAT_CHARS)
     if source not in (CHAT_SESSION, LAPTOP_SOURCE) or not user_id or not session_id or not question or not label:
         return INELIGIBLE, None

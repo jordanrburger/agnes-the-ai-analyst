@@ -72,6 +72,7 @@ from src.corporate_memory.policy import (
     CONFLICT_AWARE_KEY,
     DEFINED_TERMS_KEY,
     IMPROVEMENT_AGENT_ACTOR,
+    ORG_WIDE_HINT,
     OUTSIDE_LISTED_GROUPS_KEY,
     OWNER_ACTIONS,
     SCOPE_HELD_KEY,
@@ -280,6 +281,12 @@ def _reported_item(signal: dict) -> str | None:
 
 def _subject_id(signal: dict) -> str:
     return f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}"
+
+
+def access_brief(stored: dict | None, placement: Placement | None) -> bool:
+    if stored is not None:
+        return stored.get("place") == "brief" and stored.get("subject_kind") == ACCESS_SUBJECT
+    return placement is not None and placement.place == "brief" and placement.subject_kind == ACCESS_SUBJECT
 
 
 def _asks(signal: dict) -> bool:
@@ -556,6 +563,17 @@ class _Run:
             return author_scope(self._groups_of(signal.get("user_id")), self.knowledge_groups)
         return team_scope(self._team_groups_of(signal.get("user_id")))
 
+    def _placement_scope(self, signal: dict) -> str | None:
+        hint = signal.get("audience_hint")
+        if hint in (None, ORG_WIDE_HINT):
+            return self._author_scope(signal).scope
+        user_id = signal.get("user_id")
+        own = f"user:{user_id}" if user_id else None
+        if hint != TEAM_HINT:
+            return own
+        team = team_scope(self._team_groups_of(user_id))
+        return own if team.held_reason else team.scope
+
     def _receivable(self, signal: dict, *, any_choice: bool = True) -> Callable[[Candidate], bool] | None:
         if not self._scoped(signal):
             return None
@@ -774,6 +792,10 @@ class _Run:
             self.stats["skipped"] += 1
             return None
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
+            if sortable:
+                taken, touched = self._place(signal, handled, access_only=True)
+                if taken:
+                    return touched
             return self._semantic_layer_gap(signal, handled, key)
         if sortable:
             taken, touched = self._place(signal, handled)
@@ -858,7 +880,9 @@ class _Run:
             and not signal.get(SORTED_KEY)
         )
 
-    def _place(self, signal: dict, handled: set[tuple[str, str]]) -> tuple[bool, str | None]:
+    def _place(
+        self, signal: dict, handled: set[tuple[str, str]], *, access_only: bool = False
+    ) -> tuple[bool, str | None]:
         key = (_target_kind(signal), normalise(signal.get("statement") or ""))
         signal_id = str(signal["id"])
         try:
@@ -868,6 +892,8 @@ class _Run:
             raise
         except Exception:
             logger.exception("memory-improvement: sorting signal %s failed; it takes the usual path", signal_id)
+            return False, None
+        if access_only and not access_brief(stored, placement):
             return False, None
         if stored is not None:
             self.stats["already_placed"] += 1
@@ -909,7 +935,7 @@ class _Run:
             place=placement.place,
             subject_kind=placement.subject_kind,
             subject=placement.subject,
-            scope=self._author_scope(signal).scope,
+            scope=self._placement_scope(signal),
             states_rule=placement.states_rule,
             reason=placement.reason,
             proposal_id=proposal_id,

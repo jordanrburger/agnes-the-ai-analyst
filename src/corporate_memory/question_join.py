@@ -85,12 +85,19 @@ class QuestionGroups:
     def __init__(self, groups: Sequence[OpenQuestion]) -> None:
         self.groups = list(groups)
         self.keys: dict[str, list[str]] = {g.question_id: list(g.member_keys) for g in self.groups}
+        self.split = frozenset(w.question_key for g in self.groups for w in g.wordings if w.split)
 
     def members(self, group: OpenQuestion) -> list[str]:
         return list(self.keys.get(group.question_id, []))
 
     def others(self, own: set[str]) -> list[OpenQuestion]:
-        return [g for g in self.groups if self.keys[g.question_id] and not own & set(self.keys[g.question_id])]
+        return [
+            g
+            for g in self.groups
+            if self.keys[g.question_id]
+            and not own & set(self.keys[g.question_id])
+            and not self.split & set(self.keys[g.question_id])
+        ]
 
     def join(self, group: OpenQuestion, keys: Sequence[str]) -> None:
         joined = list(dict.fromkeys([*self.members(group), *keys]))
@@ -123,6 +130,8 @@ def join_question(run: Any, signal: dict, *, keys: Sequence[str] = ()) -> str | 
     key = normalised_key(raw)
     own = {key, *keys}
     groups = question_groups(run)
+    if own & groups.split:
+        return None
     candidates = question_shortlist(subject, groups.others(own))
     if not candidates:
         return None
