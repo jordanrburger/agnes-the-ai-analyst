@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   LEARNED_COPY,
   learnedChart,
@@ -24,6 +24,18 @@ function BrainLearnedRoute() {
   const { event, page } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
+
+  const shownPage = useRef(page)
+  useEffect(() => {
+    if (shownPage.current === page) return
+    shownPage.current = page
+    if (event)
+      void navigate({
+        search: (prev) => ({ ...prev, event: undefined }),
+        replace: true,
+        resetScroll: false,
+      })
+  }, [page, event, navigate])
 
   useEffect(() => {
     document.title = `${LEARNED_COPY.title} — ${bootstrap.instance.name}`

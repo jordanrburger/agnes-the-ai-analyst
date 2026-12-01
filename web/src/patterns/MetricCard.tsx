@@ -89,7 +89,7 @@ export function MetricCard({
       data-show-source={showSource ? '' : undefined}
       onClick={whole ? openFromCard : undefined}
     >
-      <h3 className="metric-tile__label" title={label}>
+      <h3 className="metric-tile__label" title={info ? undefined : label}>
         {onPress ? (
           <button
             type="button"
@@ -120,6 +120,8 @@ export function MetricCard({
           >
             {label}
           </AppLink>
+        ) : info ? (
+          <span title={label}>{label}</span>
         ) : (
           label
         )}

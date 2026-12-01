@@ -576,8 +576,18 @@
   gap: 2px;
 }
 
+.metric-tile__label:has(.metric-tile__info) > :not(.metric-tile__info),
+.landing-page .metric-tile__label:has(.metric-tile__info) > :not(.metric-tile__info) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .metric-tile__label > .metric-tile__info,
 .landing-page .metric-tile__label > .metric-tile__info {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   flex: none;
   overflow: visible;

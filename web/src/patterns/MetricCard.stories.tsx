@@ -27,7 +27,6 @@ export const Current: Story = { args: { current: true } }
 
 export const WithInfo: Story = {
   args: {
-    href: undefined,
     info: 'People who sent at least one message in the last 7 days, counted once each.',
   },
 }

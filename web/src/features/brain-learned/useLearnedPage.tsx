@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { BookCheck, CheckCheck, FileText, Users } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -21,6 +22,7 @@ import {
 import { LandingCard, LandingCardGrid, LandingSection } from '../../patterns/LandingPage'
 import { calendarDay } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
+import { SectionEmpty } from '../../patterns/SectionEmpty'
 import { toast } from '../../patterns/toast'
 import {
   LEARNED_QUERY_KEY,
@@ -40,10 +42,10 @@ export const LEARNED_COPY = {
   hot: 'What people are trying to settle',
   noHot: 'Nothing waits for a decision',
   noHotBody:
-    'When someone contradicts what the Brain says, or many people keep asking something it cannot answer, it shows up here first.',
+    'When a new statement disagrees with what the Brain says, or many people keep asking something it cannot answer, it shows up here first.',
   settled: 'Settled this week',
-  noSettled:
-    'Nothing settled yet this week. Decisions made here show up so people know they can ask about them.',
+  noSettled: 'Nothing settled yet',
+  noSettledBody: 'Decisions made here show up so people know they can ask about them.',
   grew: 'Where the Brain grew',
   taught: 'Who taught it',
   changes: 'Every change',
@@ -60,7 +62,7 @@ export const DEFINITIONS = {
   corrected:
     'Facts the Brain already had whose statement changed this week, because someone said otherwise.',
   waiting:
-    'Things only a person can settle: a new statement that contradicts what the Brain says, and, for admins, questions people keep asking that the Brain cannot answer.',
+    'Things only a person can settle: a new statement that disagrees with what the Brain says, and, for admins, questions people keep asking that the Brain cannot answer.',
   settled:
     'Contradictions and open questions someone decided this week. The Brain now gives the decided answer.',
 } as const
@@ -382,7 +384,9 @@ export function useLearnedPage(
           {lead ? (
             <HotLead hot={lead} now={now} open={open} />
           ) : (
-            <LandingCard title={LEARNED_COPY.noHot} empty={LEARNED_COPY.noHotBody} />
+            <SectionEmpty icon={<CheckCheck />} title={LEARNED_COPY.noHot}>
+              {LEARNED_COPY.noHotBody}
+            </SectionEmpty>
           )}
           {rest.length ? (
             <ActivityList label={LEARNED_COPY.hot} items={hotRows(rest, now, open)} />
@@ -407,7 +411,9 @@ export function useLearnedPage(
                 }))}
               />
             ) : (
-              LEARNED_COPY.noSettled
+              <SectionEmpty icon={<BookCheck />} title={LEARNED_COPY.noSettled}>
+                {LEARNED_COPY.noSettledBody}
+              </SectionEmpty>
             )}
           </LandingCard>
           <LandingCard title={LEARNED_COPY.grew} count={data.pages.length || undefined}>
@@ -423,7 +429,9 @@ export function useLearnedPage(
                 }))}
               />
             ) : (
-              'No Brain page grew this week.'
+              <SectionEmpty icon={<FileText />} title="No page grew yet">
+                Brain pages that gain facts this week show up here.
+              </SectionEmpty>
             )}
           </LandingCard>
           <LandingCard title={LEARNED_COPY.taught} count={data.week.people || undefined}>
@@ -439,7 +447,9 @@ export function useLearnedPage(
                 }))}
               />
             ) : (
-              'Nobody taught the Brain this week.'
+              <SectionEmpty icon={<Users />} title="Nobody taught it yet">
+                People whose conversations teach the Brain show up here.
+              </SectionEmpty>
             )}
           </LandingCard>
         </LandingCardGrid>
