@@ -178,6 +178,7 @@
   function dropRowsIfRefused(error) {
     if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
     disclosureEpoch += 1;
+    preparedShown = null;
     resetCache();
     fetchedAt = {};
     if (pass) { pass.delivered = Object.create(null); }
@@ -440,7 +441,9 @@
 
   function takePrepared() {
     if (!preparedWanted()) { return Promise.resolve(false); }
+    var asked = disclosureEpoch;
     return call("", { method: "GET", url: preparedUrl }).then(function (body) {
+      if (refusedSince(asked)) { return false; }
       var snapshots = body && body.snapshots && typeof body.snapshots === "object" ? body.snapshots : {};
       var names = Object.keys(snapshots);
       if (!body || !body.prepared_at || !names.length) { return false; }
@@ -453,9 +456,11 @@
   function openPrepared(loaded) {
     if (!preparedOpen) { return Promise.resolve(false); }
     var finish = preparedOpen;
+    var gate = preparedGate;
     preparedOpen = null;
     var step = loaded ? takePrepared() : Promise.resolve(false);
     return step.then(function (shown) {
+      if (preparedGate === gate) { preparedGate = null; }
       finish();
       if (shown) {
         announce();
@@ -1051,9 +1056,16 @@
     data: function (name) {
       if (preparedGate) {
         var gate = preparedGate;
+        var asked = disclosureEpoch;
         return gate.then(function () {
           if (preparedGate === gate) { preparedGate = null; }
-          return Agnes.data(name);
+          var late = refusedSince(asked);
+          if (late) { throw late; }
+          return Agnes.data(name).then(function (body) {
+            var refused = refusedSince(asked);
+            if (refused) { throw refused; }
+            return body;
+          });
         });
       }
       var epoch = disclosureEpoch;
