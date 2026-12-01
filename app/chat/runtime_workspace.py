@@ -122,8 +122,8 @@ def prepared_revision(repo, session) -> str:
         if len(prefix) != count or (prefix and prefix[-1].id != cursor):
             raise WorkspaceTransferError("Exported conversation history is no longer intact")
         stored = manifest["revision"]
-        renderings = (full_history_markdown(prefix), _pre_steering_history_markdown(prefix))
-        if not any(hashlib.sha256(text.encode()).hexdigest() == stored for text in renderings):
+        renderers = (full_history_markdown, _pre_steering_history_markdown)
+        if not any(hashlib.sha256(render(prefix).encode()).hexdigest() == stored for render in renderers):
             raise WorkspaceTransferError("Exported conversation history changed; prepare a fresh export")
         if any(message.role != "user" for message in messages[count:]):
             raise WorkspaceTransferError("Conversation continued after export; prepare a fresh export")
