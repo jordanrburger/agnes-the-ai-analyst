@@ -123,7 +123,6 @@ def _state(*, settled: bool, generation: int, queries: list) -> dict:
 def clock(monkeypatch) -> _Clock:
     clock = _Clock()
     monkeypatch.setattr(driver, "_now", lambda: clock.now)
-    monkeypatch.setattr(driver, "_wall_ms", lambda: clock.now * 1000)
     return clock
 
 
