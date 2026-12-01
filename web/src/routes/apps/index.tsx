@@ -34,6 +34,7 @@ import type { ArtifactRowData } from '../../features/artifacts-filters/types'
 import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { AppLink, IndexPage } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const DISABLED_MESSAGE = {
   title: 'Apps aren’t turned on here',
@@ -62,7 +63,7 @@ export const Route = createFileRoute('/apps/')({
 
 function AppsIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const client = useMemo(() => dataAppsApi(api), [api])

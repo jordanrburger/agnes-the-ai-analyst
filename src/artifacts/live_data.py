@@ -2656,6 +2656,12 @@ class LiveDataService:
             **({"inputs": inputs} if inputs is not None else {}),
         )
         if result.truncated:
+            reason = getattr(result, "truncated_reason", None)
+            limit = getattr(result, "truncated_limit", None)
+            if reason == "size_cap" and limit is not None:
+                raise row_cap.cut_by_bytes(query.name, limit)
+            if reason in ("limit", "row_ceiling") and limit is not None:
+                raise row_cap.exceeded(query.name, limit)
             row_cap.check(query.name, len(result.rows), True, min(cap, _catalog_row_ceiling()), max_result_bytes())
         # Normalized ONCE, here, so the size check, the stored object, the
         # viewer cache and the reader's JSON response all encode the same

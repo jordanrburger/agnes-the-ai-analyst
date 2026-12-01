@@ -17,6 +17,7 @@ import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import type { WorkflowListItem } from '../../features/workflows/types'
 import { SERVICE_WORKFLOWS_PAGE } from '../../features/workflows/paths'
 import { useLookNext } from '../../patterns/look'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/workflows/')({
   validateSearch: validateWorkflowsSearch,
@@ -51,7 +52,7 @@ const VIEW_EMPTY: Partial<Record<ViewId, { title: string; message: string }>> = 
 
 function WorkflowsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => workflowsApi(api), [api])
   const viewer = useMemo(

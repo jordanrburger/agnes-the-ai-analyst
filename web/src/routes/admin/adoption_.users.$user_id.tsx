@@ -9,6 +9,7 @@ import {
 } from '../../features/admin-adoption-user/sections'
 import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type AdoptionUserSearch = { window?: AdoptionWindow; skills_q?: string; tools_q?: string }
 
@@ -28,7 +29,7 @@ function displayName({ user }: AdoptionUserDetail): string {
 
 function AdminAdoptionUserRoute() {
   const { user_id } = Route.useParams()
-  const { window = '7d' } = Route.useSearch()
+  const { window = '7d' } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const { term: skillTerm, setTerm: setSkillTerm } = useUrlSearchTerm('skills_q')

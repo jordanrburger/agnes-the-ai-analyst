@@ -1025,10 +1025,10 @@ row past the query's effective cap. When that row exists, the run fails with
 `row_cap_exceeded` ("query '<name>' returns more than <cap> rows; live data is
 never shown in part") and no row of it reaches anyone; a result of exactly
 the cap succeeds, so a top-N list is `ORDER BY … LIMIT N` with N at most the
-cap. When the query path's own row ceiling (`AGNES_MAX_QUERY_ROWS`) is
+cap. When the query path's own row ceiling (`query.max_rows`) is
 lower than the cap, that ceiling is the cap the error names. When the byte
 budget cut the rows before the cap, the run fails with
-`result_too_large`, naming the byte limit. There is no count query and no
+`result_too_large`, naming the byte limit recorded during that run. There is no count query and no
 second run, and no per-query opt-in to partial rows. The rule
 (`src/artifacts/row_cap.py`) covers every run path: shared refresh, viewer
 runs, filtered and parameter runs, certified entries with MCP inputs and

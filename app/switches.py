@@ -4399,6 +4399,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_screenshots",
+        purpose="kill",
+        introduced="2026-12-01",
+        config_keys=("features", "data_app_screenshots"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The server takes an app screenshot of a hosted data app's first screen after each new deployment reaches "
+            "running and shows it on the app's card on /apps and in the Artifacts App filter, unless the author "
+            "uploaded a cover. The preview service in apps-runner takes it (setting "
+            "render.previews.enabled) through a short-lived, job-bound grant the app proxy accepts only on the "
+            "app's own subdomain; the app sees a neutral viewer, never a person. On by default. "
+            "Off: no new app screenshots are queued or taken, the app proxy refuses the grant, one in progress is "
+            "discarded, and cards show only author covers."
+        ),
+    ),
+    Switch(
         name="artifact_mcp_live_data",
         purpose="rollout",
         issue=2982,

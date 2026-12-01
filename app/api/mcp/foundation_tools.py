@@ -37,6 +37,7 @@ from urllib.parse import quote, urlencode
 import httpx
 from mcp.server.lowlevel.server import Server as LowLevelServer
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 from pydantic import Field, WithJsonSchema
 
 from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitoring_tools
@@ -3501,12 +3502,12 @@ def _register_retired_alias(mcp: MCPServer, old_name: str, impl: Callable) -> No
     _alias.__qualname__ = old_name
     mcp.tool(
         description=f"Retired name for `{impl.__name__}`; call that instead.",
-        annotations={
-            "title": old_name,
-            "readOnlyHint": True,
-            "destructiveHint": False,
-            "openWorldHint": False,
-        },
+        annotations=ToolAnnotations(
+            title=old_name,
+            read_only_hint=True,
+            destructive_hint=False,
+            open_world_hint=False,
+        ),
     )(_alias)
 
 
@@ -4567,7 +4568,7 @@ def register_foundation_tools(
 
         Mirrors ``GET /api/metrics`` and ``agnes catalog --metrics``.
         """
-        params = {"category": category} if category else {}
+        params: dict[str, str | list[str] | None] = {"category": category} if category else {}
         narrowing = {
             "q": query,
             "domain": domain,
@@ -5767,7 +5768,7 @@ def register_foundation_tools(
         Mirrors ``GET /api/v1/wallet/finance/access``, ``GET /api/v1/wallet/finance/access/usage``
         and ``agnes admin wallet access list|usage``.
         """
-        filters = {
+        filters: dict[str, str | int] = {
             "status": status,
             "adapter": adapter,
             "funding_user_id": funding_user_id,
@@ -6438,7 +6439,7 @@ def register_foundation_tools(
         for field, value in (("knowledge", knowledge), ("plugins", plugins), ("connections", connections)):
             if value is not None:
                 payload[field] = value
-        for field, value in (
+        for field, text in (
             ("name", name),
             ("instructions", instructions),
             ("description", description),
@@ -6448,8 +6449,8 @@ def register_foundation_tools(
             ("greeting", greeting),
             ("check_before", check_before),
         ):
-            if value.strip():
-                payload[field] = value
+            if text.strip():
+                payload[field] = text
         status, data = await _wallet_call("POST", "/api/v1/conversational-agents", json_body=payload)
         if status in (200, 201):
             created = {field: value for field, value in data.items() if field != "slug"}
@@ -6568,8 +6569,8 @@ def register_foundation_tools(
                 payload["patch"][key] = (value.strip() if isinstance(value, str) else list(value)) or None
         if agent_id.strip():
             payload["agent_id"] = agent_id.strip()
-        status, data = await _wallet_call("POST", "/api/v1/agent-settings-changes", json_body=payload)
-        if status in (200, 201):
+        http_status, data = await _wallet_call("POST", "/api/v1/agent-settings-changes", json_body=payload)
+        if http_status in (200, 201):
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
@@ -6584,7 +6585,7 @@ def register_foundation_tools(
                 "was not added: tell the person in one plain sentence that you add it once these work, and add it "
                 "with the same call after they do.",
             }
-        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+        return {"status": "denied", "reason": reason or f"http_{http_status}", "detail": detail}
 
     @tool(read_only=True)
     async def agent_settings_get(agent_id: str = "") -> dict:
@@ -8662,6 +8663,13 @@ def register_foundation_tools(
         Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
         "row_scope": {"policied_tables": [...], "note": str} | None,
         "semantic_validation": {...} | None}``.
+        A truncated answer includes ``truncated_reason`` (``limit``,
+        ``row_ceiling`` or ``size_cap``) and its value in ``truncated_limit``.
+        Increase ``limit`` for a request cutoff. Filter the rows or ask an admin
+        to raise ``query.max_rows`` for a server row ceiling. Increase ``limit``
+        as needed after that change. Select fewer columns
+        or filter the rows for the ``query.max_result_bytes`` size cap.
+        ``truncation_note`` repeats the applicable guidance when it fits.
         ``row_scope`` is present when a table this query touched has an
         access policy applied — the result is YOUR scoped slice, not the
         whole table. When present, state that qualification in your answer;
@@ -8707,7 +8715,7 @@ def register_foundation_tools(
                 timeout=query_timeout_s() + _QUERY_TOOL_GRACE_S,
             )
             _raise_for_status_with_detail(r)
-            return ensure_query_output_size(r.json())
+            return await asyncio.to_thread(lambda: ensure_query_output_size(r.json()))
 
     @tool(read_only=True, idempotent=True)
     async def effective_access(table: str = "") -> dict:
@@ -17477,7 +17485,7 @@ def register_foundation_tools(
         ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}``
         and ``agnes app set``.
         """
-        payload = {
+        payload: dict[str, str | int | dict[str, str] | list[str] | None] = {
             key: value
             for key, value in {
                 "idle_timeout_s": idle_timeout_s,
@@ -22113,7 +22121,7 @@ def register_foundation_tools(
         ``opens_unique`` and ``last_opened_at``. Oldest-idle first. Mirrors
         ``GET /api/admin/data-apps/usage[?service=true]`` and ``agnes admin apps usage [--service]``.
         """
-        params = {**({"days": days} if days else {}), **({"service": "true"} if service else {})}
+        params: dict[str, str | int] = {**({"days": days} if days else {}), **({"service": "true"} if service else {})}
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/data-apps/usage",
@@ -24359,7 +24367,7 @@ def register_foundation_tools(
             "source_thread_ids": source_thread_ids,
             "supersedes_id": supersedes_id,
         }
-        body = {k: v for k, v in given.items() if v is not None}
+        body: dict[str, str | int | list[str] | None] = {k: v for k, v in given.items() if v is not None}
         if clear_page:
             body["page_id"] = None
         if clear_version:

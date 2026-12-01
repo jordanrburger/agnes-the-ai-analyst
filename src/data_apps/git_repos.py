@@ -193,11 +193,14 @@ def read_blob(slug: str, ref: str, path: str, *, max_bytes: int) -> Optional[str
 
 
 def fast_forward_live(slug: str, sha: Optional[str] = None) -> str:
-    target = sha or resolve_ref(slug, "main") or resolve_ref(slug, "HEAD")
-    if not target:
-        raise ValueError(f"app repo {slug} has no commits to deploy")
-    if sha and not resolve_ref(slug, sha):
-        raise ValueError(f"commit {sha!r} not found in app repo {slug}")
+    if sha:
+        target = resolve_ref(slug, sha)
+        if not target:
+            raise ValueError(f"commit {sha!r} not found in app repo {slug}")
+    else:
+        target = resolve_ref(slug, "main") or resolve_ref(slug, "HEAD")
+        if not target:
+            raise ValueError(f"app repo {slug} has no commits to deploy")
     subprocess.run(["git", "-C", str(repo_path(slug)), "update-ref", LIVE_REF, target], check=True, capture_output=True)
     return target
 

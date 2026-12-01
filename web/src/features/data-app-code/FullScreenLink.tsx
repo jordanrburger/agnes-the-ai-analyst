@@ -1,5 +1,6 @@
 import { Maximize2, Minimize2 } from '@keboola/design/icons'
 import { AppLink, IconButton } from '../../patterns'
+import { stringifySearch } from '../../searchParams'
 import type { Viewing } from './compareOptions'
 
 export function viewParam(viewing: Viewing): string | undefined {
@@ -8,11 +9,7 @@ export function viewParam(viewing: Viewing): string | undefined {
 }
 
 function withQuery(base: string, path: string, view?: string): string {
-  const parts = [
-    path ? `file=${encodeURIComponent(path)}` : '',
-    view ? `view=${encodeURIComponent(view)}` : '',
-  ].filter(Boolean)
-  return parts.length > 0 ? `${base}?${parts.join('&')}` : base
+  return `${base}${stringifySearch({ file: path || undefined, view: view || undefined })}`
 }
 
 export function codePageHref(slug: string, path: string, view?: string): string {

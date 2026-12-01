@@ -29,8 +29,15 @@
 ## 1. Authentication
 
 All admin endpoints require a Personal Access Token (PAT) sent as a Bearer header.
-PATs are **per-instance** — a token issued on one deployment returns `HTTP 401 "User not found"`
-on any other instance.
+PATs are **per-instance**. A credential another instance cannot verify receives
+HTTP 401.
+
+When shared bearer authentication refuses a credential, the JSON response
+includes a human-readable `detail` string and a machine-readable `reason`.
+For example, a revoked personal access token returns
+`{"detail":"Token revoked","reason":"pat_revoked"}` even after its JWT expires.
+Other reasons include `pat_expired`, `invalid_token`, `wrong_token_type`,
+`deactivated`, `channel_session_token_required` and `mcp_oauth_token_inactive`.
 
 ```bash
 PAT=<your-personal-access-token>
@@ -10839,6 +10846,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/logs
 - /api/data-apps/{slug}/preview-grant
 - /api/data-apps/{slug}/readiness
+- /api/data-apps/{slug}/screenshot — `GET` (anyone who may open the app): the app screenshot taken of a hosted app's first screen after a deployment, a 1200x900 JPEG, served with `Cache-Control: private, no-cache` and an `ETag` (`304` on a matching `If-None-Match`). `404 screenshot_not_found` while the app has an uploaded cover, reads data as its viewer, has changed owner or Service account since the picture was taken, runs code deployed after it (a wake keeps the code), is in trash, the instance has no app subdomain, the `data_app_screenshots` switch is off, or no picture exists yet; always `404` on DuckDB app-state. The list and `GET /api/data-apps/{slug}` carry it in `cover_url` with `cover_source: "rendered"`; an uploaded cover gives `cover_source: "author"`, no picture gives `null` for both. Web UI only: `agnes app show` and `data_app_get` already return `cover_url`.
 - /api/data-apps/{slug}/secrets
 - /api/data-apps/{slug}/secrets/copy-from-live — `POST` (editor of a draft and of its live app): copies variables and secrets the live app has and the draft lacks, inside the vault. Body `{"variables": [..] | null, "secrets": [..] | null}` (`null` = every name the draft lacks); a name the draft already has is skipped and keeps its own value. Answers `{copied_variables, copied_secrets, skipped, redeploy_required}` - names only, never a value. `409 not_a_draft` on a live app, `422 unknown_name` for a name the live app lacks. CLI `agnes app secrets copy-from-live`; no MCP tool, because a vault write is never MCP-exposed.
 - /api/data-apps/{slug}/secrets/{name}
@@ -13843,11 +13851,20 @@ A policy that fails on a table the caller is not granted answers like any
 table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 `500 policy_error` carries `table` only when the caller is granted it.
 
-The rows of one answer are capped by `query.max_result_bytes` (approximate
-bytes, default 256 MiB) as well as by `limit`: once the next row would pass
-the cap, the answer holds the rows that fit and `truncated: true`, so
-`row_count` can be lower than `limit` on a truncated answer. The same cap
-applies to `POST /api/query/hybrid`.
+When a row is left out, the answer includes `truncated: true`,
+`truncated_reason` and the effective value in `truncated_limit`:
+
+| Reason | Value | How to return more |
+|--------|-------|--------------------|
+| `limit` | Request limit in rows (default 1000) | Increase the request's `limit`. |
+| `row_ceiling` | Server ceiling `query.max_rows` in rows (default 1000000), when the requested limit meets or exceeds it | Filter the rows or ask an admin to raise the ceiling. Increase the request limit as needed afterward. |
+| `size_cap` | Approximate size cap `query.max_result_bytes` in bytes (default 256 MiB) | Select fewer columns, filter the rows, or ask an admin to raise the cap. |
+
+The result reports the first limit that prevents another row from being
+returned. When the request limit equals the server ceiling, the reason is
+`row_ceiling`, since raising the request alone leaves the same cap. Both
+fields are `null` on a complete answer, even when its row count
+equals the effective limit. The byte cap also applies to `POST /api/query/hybrid`.
 
 A statement longer than `query.max_sql_bytes` (UTF-8 bytes, default 1 MiB)
 is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and

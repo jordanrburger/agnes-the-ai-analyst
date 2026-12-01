@@ -2808,10 +2808,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
-    from app.render import previews
+    from app.render import app_screenshots, previews
     from app.render.service import sweep
 
-    return {**sweep(), "previews": previews.sweep()}
+    return {**sweep(), "previews": previews.sweep(), "app_screenshots": app_screenshots.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):

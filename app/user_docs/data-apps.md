@@ -39,6 +39,23 @@ choose **Filter → Kind → App** to see only apps, the ones you own and the on
 shared with you. **Filter → Where it runs** separates apps **In Agnes**, which {{ brand }} runs,
 from **External** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
 can replace it with a cover image under **Cover image** on the app's page.
+
+After a new deployment of an app {{ brand }} runs reaches running, {{ brand }} opens the app and
+takes an app screenshot of its first screen for the card, unless the owner uploaded a cover image, which always wins.
+The app sees a neutral visitor, not a person: no name, email or groups. An app screenshot
+is taken only for apps that read data as their owner or a Service account, never for apps that read
+data as each viewer, and only on an instance where apps have their own web address. It stops showing
+when the app changes owner or the identity it reads data as, and when new code is deployed: until the new
+deployment's app screenshot is taken, the card shows the placeholder. Waking a sleeping app keeps the app
+screenshot, because the code is the same. {{ brand }} opens the app at most three times for the same deployed code
+when the app screenshot keeps failing, and a failed attempt never replaces an earlier app screenshot; a first
+screen that is not marked ready and on which the app itself answered one of its own requests with a server error
+counts as failed. If your app needs a signed-in person to draw anything, or opening it
+has a side effect, upload a cover image instead. An app can tell {{ brand }} its first screen is ready by setting
+`window.__agnesReady = true` once its first data has rendered, or by adding
+`<meta name="agnes-ready">` to the page (in Streamlit,
+`st.markdown('<meta name="agnes-ready">', unsafe_allow_html=True)`); otherwise {{ brand }} waits until the page stops
+loading. Content loaded from other sites does not show in the app screenshot.
 Clicking a running app opens it in a new tab. An app that isn't published yet,
 has failed or is stopped opens its detail page instead, and the row's **⋯**
 menu always reaches it (**Open settings** for owners, **Open details** for

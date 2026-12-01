@@ -516,7 +516,7 @@ data_source:
     warehouse_id: "${DATABRICKS_WAREHOUSE_ID}"
     catalog: "main"                             # default Unity Catalog catalog
     # max_bytes_per_materialize: 10737418240    # result-size cap, 0 disables
-    # statement_timeout_seconds: 900            # client-side deadline, 0 disables
+    # statement_timeout_seconds: 900            # positive client-side deadline, defaults to 900 seconds
     # max_bytes_per_remote_query: 1073741824    # `--remote` result cap, 0 disables
     # remote_query_timeout_seconds: 120         # `--remote` deadline
     # attach_enabled: false                     # EXPERIMENTAL Unity Catalog ATTACH

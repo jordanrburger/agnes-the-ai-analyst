@@ -32,6 +32,7 @@ import { CompletenessPanel } from '../../features/admin-extraction/CompletenessP
 import { fmtCost, fmtNum, fmtRate } from '../../features/admin-extraction/format'
 import type { FleetRow, ProviderCondition, Scope } from '../../features/admin-extraction/types'
 import { humanError } from '../../api/errorMessages'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const FLEET_KEY = ['admin-extraction', 'fleet'] as const
 const BREAKDOWN_KEY = ['admin-extraction', 'breakdown'] as const
@@ -93,7 +94,7 @@ function AdminExtractionRoute() {
   const client = useMemo(() => extractionApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const scope: Scope = search.scope === 'all' ? 'all' : 'active'
   const connection = search.connection ?? null
   const since = search.since ?? ''

@@ -185,6 +185,22 @@ class TestEnsureQueryOutputSize:
         payload = self._payload(rows=[[1, "x"]], warnings=2)
         assert ensure_query_output_size(payload) is payload
 
+    def test_truncation_note_cannot_displace_rows_or_cutoff_metadata(self, monkeypatch):
+        payload = {
+            "rows": [[1]],
+            "truncated": True,
+            "truncated_reason": "row_ceiling",
+            "truncated_limit": 1,
+        }
+        monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, "1000")
+        with_note = ensure_query_output_size(payload)
+        assert "query.max_rows (1 row)" in with_note["truncation_note"]
+        exact_fit = len(json.dumps(with_note))
+        monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, str(exact_fit))
+        assert ensure_query_output_size(payload) == with_note
+        monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, str(exact_fit - 1))
+        assert ensure_query_output_size(payload) == payload
+
     def test_only_the_advisory_is_shortened_when_that_is_enough(self, monkeypatch):
         monkeypatch.setenv(MAX_OUTPUT_CHARS_ENV, "4000")
         rows = [[i, "x" * 40] for i in range(60)]

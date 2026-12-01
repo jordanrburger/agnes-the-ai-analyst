@@ -8,6 +8,7 @@ import {
 } from '../../../features/wallet/merchants/search'
 import { useWalletShell } from '../../../features/wallet/shell/useWalletShell'
 import { IndexPage } from '../../../patterns'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/wallet/merchants/')({
   validateSearch: validateMerchantSearch,
@@ -16,7 +17,7 @@ export const Route = createFileRoute('/wallet/merchants/')({
 
 function WalletMerchantsRoute() {
   const { api } = Route.useRouteContext()
-  const search = validateMerchantSearch(Route.useSearch())
+  const search = validateMerchantSearch(useValidatedSearch(Route))
   const navigate = Route.useNavigate()
   const client = useMemo(() => merchantsApi(api), [api])
   const shell = useWalletShell('merchants')

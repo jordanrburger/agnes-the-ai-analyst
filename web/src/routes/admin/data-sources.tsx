@@ -19,6 +19,7 @@ import { useSourceActions } from '../../features/admin-data-sources/SourceAction
 import type { DataSource } from '../../features/admin-data-sources/types'
 import { humanError } from '../../api/errorMessages'
 import { brandNames } from '../../brand'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
@@ -74,7 +75,7 @@ export const Route = createFileRoute('/admin/data-sources')({
 function AdminDataSourcesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDataSourcesApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const overview = useQuery({

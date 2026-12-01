@@ -2325,6 +2325,10 @@ _EXEMPT: dict[str, str] = {
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
     ),
+    "/api/data-apps/{slug}/screenshot": (
+        "the card picture behind the apps list and the App cards on /artifacts, web UI only; CLI and MCP callers "
+        "read it through `cover_url`, which `app show` and `data_app_get` already return"
+    ),
     "/api/artifacts/thumbs": (
         "bundle of card thumbnails behind the Artifacts list and Space cards, web UI only; CLI and MCP callers "
         "read the cover through `cover_url`, which `artifact show` and `artifact_get` already return"

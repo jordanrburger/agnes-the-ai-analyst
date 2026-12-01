@@ -55528,6 +55528,21 @@
             "title": "Can Edit",
             "type": "boolean"
           },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "rendered"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
           "cover_url": {
             "anyOf": [
               {
@@ -57033,6 +57048,21 @@
           "can_edit": {
             "title": "Can Edit",
             "type": "boolean"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "rendered"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
           },
           "cover_url": {
             "anyOf": [
@@ -128691,6 +128721,33 @@
             "default": false,
             "title": "Truncated",
             "type": "boolean"
+          },
+          "truncated_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated Limit"
+          },
+          "truncated_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "limit",
+                  "row_ceiling",
+                  "size_cap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated Reason"
           }
         },
         "required": [
@@ -269666,6 +269723,70 @@
           }
         },
         "summary": "Restore Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/screenshot": {
+      "get": {
+        "description": "The app screenshot taken of a hosted app's first screen after a deployment: a 1200x900 JPEG.\n\nServed only to someone who may open the app, while the app has no uploaded cover, still runs the same deployed code and reads data as the same identity it had when the screenshot was taken, and the screenshot switch is on; otherwise 404. Revalidated on every use (``ETag``); ``cover_url`` carries it with an ``h`` query parameter that changes with the picture.",
+        "operationId": "get_data_app_screenshot_api_data_apps__slug__screenshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The caller's copy is current"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Screenshot",
         "tags": [
           "data-apps"
         ]
