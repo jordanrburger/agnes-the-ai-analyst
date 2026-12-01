@@ -1403,7 +1403,7 @@ jobs:
           esac
           python3 scripts/rc/require_config.py --var RC_LINEAR_PROJECT_ID --secret RC_LINEAR_API_KEY \
             --purpose "the Linear report"
-          started="$(gh run view "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json createdAt --jq .createdAt)"
+          started="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/1" --jq .run_started_at)"
           run_date="$(TZ=Europe/Prague date -d "${started}" +%F)"
           code=0
           python3 scripts/rc/linear_report.py --result semaphore/result.json \

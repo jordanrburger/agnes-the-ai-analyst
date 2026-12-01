@@ -1442,27 +1442,37 @@ candidate and "Daily regression" for the daily build.
   green, the end of the hold in the step summary; a time in the past lets it
   proceed). A release holds it because the release regression, exploratory
   QA and cleanup use qa-baseline, and QA and cleanup do so outside GitHub's
-  concurrency group. The hold expires by itself, so an abandoned release,
-  a hotfix or a trial never leaves the daily regression off; a release that
-  needs longer sets a later time, and two overlapping releases keep the later
-  of their two times. Before claiming qa-baseline, after setting the hold,
-  cancel any `rc-regression-daily.yml` run that is still in progress: it read
-  the variable when it started. Next it reads the
-  build behind `ghcr.io/<repo>:daily`: its digest, and the build tag and
-  commit baked into the image (`AGNES_BUILD_TAG`, `AGNES_COMMIT_SHA`). It
-  skips, saying so in its step summary and exiting green, when the newest
-  successful `rc-regression.yml` run on the same ref (among the last
-  `RC_RECENT_RUNS` successful dispatches) that was dispatched for
-  the daily target (run name ending in ` on daily`) already ran that build tag
-  (nothing new reached `:daily`), or when a `rc-regression.yml` run is queued
-  or running, because a queued daily run would replace a queued release run.
-  That busy check is best effort: GitHub keeps one pending run per
-  concurrency group, so a release dispatched in the seconds between the check
-  and the daily dispatch can still be replaced; the hold removes that window
-  during releases. Otherwise it waits up to `RC_DAILY_WAIT_ATTEMPTS` ×
-  `RC_DAILY_WAIT_DELAY_S` (about an hour) for the daily instance's
-  `/api/version` to name that build tag, fails when it never does, and
-  dispatches `rc-regression.yml` with `target=daily`.
+  concurrency group. The hold is never cleared by hand; it only expires, so
+  an abandoned release, a hotfix or a trial never leaves the daily regression
+  off, and one release finishing cannot end another release's hold. A release
+  sets the hold to three days ahead (keeping a later time already set),
+  re-runs that step before the hold ends when QA or cleanup takes longer, and
+  never clears it. The full procedure (fail fast on an unreadable variable,
+  cancel the dispatcher runs that started before the hold, wait until no
+  dispatcher and no `rc-regression.yml` run is unfinished) is in
+  keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3.
+  Next it reads the build the promotion put on `:daily` from the
+  `daily-promotion` artifact (`daily-promotion.json`: build tag, digest,
+  commit): `promote-daily.yml` writes it after a successful promotion from the
+  image config of the promoted digest (`AGNES_BUILD_TAG`, `AGNES_COMMIT_SHA`)
+  and keeps it for `DAILY_PROMOTION_RETENTION_DAYS`. The promotion trigger
+  reads the artifact of the promotion run that triggered it; a manual dispatch
+  reads the newest unexpired one. The dispatcher validates the three values
+  again and never talks to the registry. It skips, saying so in its step
+  summary and exiting green, when that build tag equals the tag of the most
+  recent successful daily run (`rc-regression.yml` dispatched with
+  `target=daily`, run name ending in ` on daily`, among the last
+  `RC_RECENT_RUNS` successful dispatches) on the same ref. It also skips when
+  a `rc-regression.yml` run is queued or running, because a queued daily run
+  would replace a queued release run; it checks that before the wait and
+  again right before the dispatch. The busy check is best effort: GitHub
+  keeps one pending run per concurrency group, so a release dispatched in the
+  seconds between the last check and the daily dispatch can still be
+  replaced; the hold removes that window during releases. Between the two
+  checks it waits up to `RC_DAILY_WAIT_ATTEMPTS` × `RC_DAILY_WAIT_DELAY_S`
+  (about an hour) for the daily instance's `/api/version` to name that build
+  tag, fails when it never does, and dispatches `rc-regression.yml` with
+  `target=daily`.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
   - **S0 readiness.** Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
@@ -1575,13 +1585,18 @@ candidate and "Daily regression" for the daily build.
   `RC_LINEAR_PROJECT_ID`, for both kinds; every text it writes names the kind
   ("Daily regression run …" or "Release regression run …", from `run_kind` in
   `result.json`). Each day has one parent issue in that project,
-  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the GitHub
-  run started), labelled QA and Bug; it is created only when the run files a
+  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the first
+  attempt of the GitHub run started, so a re-run files under the same day),
+  labelled QA and Bug; it is created only when the run files a
   new issue, so a day with only repeat findings creates no parent and its
   comments go to the existing issues. A finding of a filed class (`regression`, `pre_existing`,
   `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
   `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
-  check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Each issue
+  check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Findings of
+  filed classes with the same key (the same test failing in several
+  browsers, say) are one item: one issue or comment that lists every class,
+  node id, variant and message, titled after the most severe class (upgrade,
+  regression, pre-existing, new coverage). Each issue
   carries an `rc-fingerprint` of the finding key, so a later run comments on
   the open issue with the same fingerprint instead of filing it again, and
   files a new related issue when the earlier one was closed (the fingerprint
@@ -1595,9 +1610,15 @@ candidate and "Daily regression" for the daily build.
   its description or a comment is counted as already reported, so re-running
   the same GitHub run neither comments twice nor re-creates an issue it
   created that was closed since, and a shared summary issue does not hide a
-  finding the earlier attempt did not report. Limits: the lookup reads the
-  first 50 matching issues and their first 100 comments, and a relation to a
-  closed predecessor that failed to be written is not repaired on a re-run. The repository variable `RC_LINEAR_REPORT_MODE` picks the
+  finding the earlier attempt did not report. Issue URLs in the plan and the
+  summary are `https://linear.app/<workspace>/issue/<identifier>`, without
+  the title slug. In `dry-run` the summary and the log say "would create" and
+  "would comment". Known limits: a re-run of a run that failed half-way
+  through filing an over-cap run may file the rest individually; an over-cap
+  summary issue carries no relation to a closed predecessor (the summary
+  names it in the text); a relation to a closed predecessor that failed to be
+  written is not repaired on a re-run; the lookup reads the first 50 matching
+  issues and their first 100 comments each. The repository variable `RC_LINEAR_REPORT_MODE` picks the
   mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
   writes nothing, shows the plan) or `on`; an empty or other value fails the
   step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the semaphore artifact, the
@@ -1618,13 +1639,12 @@ Dispatch by hand only when the release skill is not driving the release:
 gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
 
-Run the daily regression now (it applies the same hold and skip rules as the automatic trigger). Set a release hold, and clear it early:
+Run the daily regression now (it applies the same hold and skip rules as the automatic trigger). Set a release hold; it is never cleared by hand and expires by itself (the full procedure, which keeps a later time already set, is in keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3):
 
 ```bash
 gh workflow run rc-regression-daily.yml --ref main
 gh variable set RC_DAILY_HOLD --body "$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) + d.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 gh run list --workflow rc-regression-daily.yml --status in_progress --json databaseId --jq '.[].databaseId' | xargs -r -n1 gh run cancel
-gh variable set RC_DAILY_HOLD --body none
 ```
 
 #### Adding a test to the suite

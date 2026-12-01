@@ -19,6 +19,8 @@ env:
   RC_VERSION_TIMEOUT_S: "20"
   RC_REGRESSION_WORKFLOW: rc-regression.yml
   RC_RECENT_RUNS: "50"
+  RC_GITHUB_TIMEOUT_S: "30"
+  RC_PROMOTION_ARTIFACT: daily-promotion
 
 jobs:
   dispatch:
@@ -29,7 +31,6 @@ jobs:
     permissions:
       actions: write
       contents: read
-      packages: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -66,26 +67,27 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Log in to GHCR
-        if: steps.hold.outputs.run == 'true'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Resolve the build behind :daily
+      - name: Read the build the promotion put on :daily
         id: build
         if: steps.hold.outputs.run == 'true'
+        env:
+          PROMOTION_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY}"
-          digest="$(docker buildx imagetools inspect "${image}:daily" --format '{{json .Manifest}}' | jq -er .digest)"
-          docker buildx imagetools inspect "${image}@${digest}" --format '{{json .Image}}' \
-            | jq -r 'if has("config") then . else .["linux/amd64"] end | .config.Env[]' > image-env.txt
-          tag="$(sed -n 's/^AGNES_BUILD_TAG=//p' image-env.txt)"
-          commit="$(sed -n 's/^AGNES_COMMIT_SHA=//p' image-env.txt)"
-          rm -f image-env.txt
+          run_id="${PROMOTION_RUN_ID}"
+          if [ -z "${run_id}" ]; then
+            answer="$(python3 scripts/rc/runs.py artifact --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}" \
+              --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --name "${RC_PROMOTION_ARTIFACT}")"
+            run_id="$(sed -n 's/^run_id=//p' <<< "${answer}")"
+          fi
+          if [ -z "${run_id}" ]; then
+            echo "::error::no unexpired ${RC_PROMOTION_ARTIFACT} artifact; run Promote :daily first"
+            exit 1
+          fi
+          gh run download "${run_id}" --name "${RC_PROMOTION_ARTIFACT}" --dir promotion
+          tag="$(jq -er .tag promotion/daily-promotion.json)"
+          digest="$(jq -er .digest promotion/daily-promotion.json)"
+          commit="$(jq -er .commit promotion/daily-promotion.json)"
           python3 scripts/rc/candidate_inputs.py --candidate-tag "${tag}" --candidate-digest "${digest}" \
             --candidate-commit "${commit}"
           {
@@ -93,7 +95,7 @@ jobs:
             echo "digest=${digest}"
             echo "commit=${commit}"
           } >> "${GITHUB_OUTPUT}"
-          echo ":daily is ${tag} (${digest}, commit ${commit})" >> "${GITHUB_STEP_SUMMARY}"
+          echo ":daily is ${tag} (${digest}, commit ${commit}), promoted in run ${run_id}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Skip a build the daily regression already ran on
         id: fresh
@@ -113,8 +115,25 @@ jobs:
             echo "run=true" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Wait for the daily instance to run the build
+      - name: Leave the shared instances to a regression already queued or running
+        id: idle_before
         if: steps.fresh.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          busy=0
+          for status in requested waiting pending queued in_progress; do
+            count="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --status "${status}" --json databaseId --jq length)"
+            busy=$((busy + count))
+          done
+          if [ "${busy}" -gt 0 ]; then
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "Skipped: ${busy} ${RC_REGRESSION_WORKFLOW} run(s) are queued or running; they share qa-baseline, and a queued daily run would replace a queued release run" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Wait for the daily instance to run the build
+        if: steps.fresh.outputs.run == 'true' && steps.idle_before.outputs.run == 'true'
         env:
           RC_DAILY_URL: ${{ vars.RC_DAILY_URL }}
           TAG: ${{ steps.build.outputs.tag }}
@@ -134,9 +153,9 @@ jobs:
           echo "::error::the daily instance did not reach ${TAG} after ${RC_DAILY_WAIT_ATTEMPTS} checks ${RC_DAILY_WAIT_DELAY_S}s apart"
           exit 1
 
-      - name: Leave the shared instances to a release regression
+      - name: Check the shared instances again right before the dispatch
         id: idle
-        if: steps.fresh.outputs.run == 'true'
+        if: steps.fresh.outputs.run == 'true' && steps.idle_before.outputs.run == 'true'
         run: |
           set -euo pipefail
           busy=0
@@ -152,7 +171,7 @@ jobs:
           fi
 
       - name: Dispatch the regression on the daily build
-        if: steps.fresh.outputs.run == 'true' && steps.idle.outputs.run == 'true'
+        if: steps.fresh.outputs.run == 'true' && steps.idle_before.outputs.run == 'true' && steps.idle.outputs.run == 'true'
         env:
           TAG: ${{ steps.build.outputs.tag }}
           DIGEST: ${{ steps.build.outputs.digest }}

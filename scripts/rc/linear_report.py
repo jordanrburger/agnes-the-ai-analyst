@@ -48,6 +48,8 @@ CREATE_OVER_CAP = "create_over_cap"
 ALREADY_REPORTED = "already_reported"
 SKIPPED_CLASS = "skipped_class"
 UPGRADE_KEY = "upgrade"
+SEVERITY = ("upgrade", "regression", "pre_existing", "new_coverage", "known_now_passing", "flaky")
+LINEAR_ISSUE_URL_RE = re.compile(r"https://linear\.app/[^/?#]+/issue/[^/?#]+")
 UPGRADE_KEY_PREFIX = "upgrade:"
 
 
@@ -98,6 +100,19 @@ class Action:
 DomainFor = Callable[[str], tuple[str, bool]]
 
 
+def issue_url(url: str) -> str:
+    match = LINEAR_ISSUE_URL_RE.match(url)
+    return match.group(0) if match else url
+
+
+def _issue(node: Mapping[str, Any]) -> Issue:
+    return Issue(id=node["id"], identifier=node["identifier"], url=issue_url(node["url"]))
+
+
+def _most_severe(classes: Sequence[str]) -> str:
+    return min(classes, key=lambda cls: SEVERITY.index(cls) if cls in SEVERITY else len(SEVERITY))
+
+
 def fingerprint(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
 
@@ -136,7 +151,14 @@ def _finding_marker(run: Run, fp: str) -> str:
     return f"{_run_marker(run)} {fp}"
 
 
-def _new_issue_body(finding: Mapping[str, Any], fp: str, run: Run, regressed_from: Issue | None) -> str:
+def _group_lines(group: Sequence[Mapping[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for finding in group:
+        lines += [*([""] if lines else []), *_finding_lines(finding)]
+    return lines
+
+
+def _new_issue_body(group: Sequence[Mapping[str, Any]], fp: str, run: Run, regressed_from: Issue | None) -> str:
     lines: list[str] = []
     if regressed_from is not None:
         lines += [
@@ -144,7 +166,7 @@ def _new_issue_body(finding: Mapping[str, Any], fp: str, run: Run, regressed_fro
             "and the same test fails again.",
             "",
         ]
-    lines += [_run_line(run), "", *_finding_lines(finding), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]
+    lines += [_run_line(run), "", *_group_lines(group), "", f"{FINGERPRINT_PREFIX}{fp}", _finding_marker(run, fp)]
     return "\n".join(lines)
 
 
@@ -152,7 +174,8 @@ def _comment_body(findings: Sequence[Mapping[str, Any]], run: Run) -> str:
     lines = [f"Seen again: {_run_line(run)}"]
     for finding in findings:
         lines += ["", *_finding_lines(finding)]
-    lines += ["", *(_finding_marker(run, fingerprint(finding["key"])) for finding in findings)]
+    fps = dict.fromkeys(fingerprint(finding["key"]) for finding in findings)
+    lines += ["", *(_finding_marker(run, fp) for fp in fps)]
     return "\n".join(lines)
 
 
@@ -173,10 +196,10 @@ def _newest(issues: Sequence[Issue]) -> Issue:
     return max(issues, key=lambda issue: issue.created_at)
 
 
-def _over_cap(creates: Sequence[tuple[Action, Mapping[str, Any]]], run: Run) -> list[Action]:
-    by_domain: dict[str, list[tuple[Action, Mapping[str, Any]]]] = {}
-    for action, finding in creates:
-        by_domain.setdefault(action.labels[-1], []).append((action, finding))
+def _over_cap(creates: Sequence[Action], run: Run) -> list[Action]:
+    by_domain: dict[str, list[Action]] = {}
+    for action in creates:
+        by_domain.setdefault(action.labels[-1], []).append(action)
     capped = []
     for domain, group in by_domain.items():
         lines = [
@@ -186,23 +209,23 @@ def _over_cap(creates: Sequence[tuple[Action, Mapping[str, Any]]], run: Run) -> 
             f"these {len(group)} belong to {domain}. Triage them here and split out the ones worth their own issue.",
             "",
         ]
-        for action, finding in group:
+        for action in group:
             regressed = f" (earlier fix regressed: {action.related_to.identifier})" if action.related_to else ""
             lines.append(
-                f"- {CLASS_LABEL.get(finding['class'], finding['class'])}: `{finding['key']}`{regressed} "
+                f"- {CLASS_LABEL.get(action.cls, action.cls)}: `{action.keys[0]}`{regressed} "
                 f"{FINGERPRINT_PREFIX}{action.fingerprints[0]}"
             )
-        lines += ["", *(_finding_marker(run, fp) for action, _ in group for fp in action.fingerprints)]
+        lines += ["", *(_finding_marker(run, fp) for action in group for fp in action.fingerprints)]
         capped.append(
             Action(
                 kind=CREATE_OVER_CAP,
                 cls="",
-                keys=[key for action, _ in group for key in action.keys],
-                fingerprints=[fp for action, _ in group for fp in action.fingerprints],
+                keys=[key for action in group for key in action.keys],
+                fingerprints=[fp for action in group for fp in action.fingerprints],
                 title=f"{len(group)} {domain} regression findings over the cap on {run.date}"[:TITLE_LIMIT],
                 body="\n".join(lines),
                 labels=[*run.child_labels, domain],
-                unmapped=[key for action, _ in group for key in action.unmapped],
+                unmapped=[key for action in group for key in action.unmapped],
             )
         )
     return capped
@@ -224,18 +247,18 @@ def plan(
     domain_for: DomainFor,
 ) -> list[Action]:
     actions: list[Action] = []
-    creates: list[tuple[Action, Mapping[str, Any]]] = []
-    comments: dict[str, tuple[Issue, list[Mapping[str, Any]], Action]] = {}
-    seen: set[str] = set()
+    creates: list[Action] = []
+    comments: dict[str, tuple[list[Mapping[str, Any]], Action]] = {}
+    groups: dict[str, list[Mapping[str, Any]]] = {}
     for finding in findings:
         cls, key = finding["class"], finding["key"]
-        fp = fingerprint(key)
         if cls not in run.classes:
-            actions.append(Action(kind=SKIPPED_CLASS, cls=cls, keys=[key], fingerprints=[fp]))
+            actions.append(Action(kind=SKIPPED_CLASS, cls=cls, keys=[key], fingerprints=[fingerprint(key)]))
             continue
-        if fp in seen:
-            continue
-        seen.add(fp)
+        groups.setdefault(fingerprint(key), []).append(finding)
+    for fp, group in groups.items():
+        key = group[0]["key"]
+        cls = _most_severe([finding["class"] for finding in group])
         domain, mapped = domain_for(key)
         unmapped = [] if mapped else [key]
         matches = list(matches_by_fp.get(fp, ()))
@@ -256,35 +279,33 @@ def plan(
         if open_matches:
             target = _newest(open_matches)
             if target.id in comments:
-                _, grouped, action = comments[target.id]
-                grouped.append(finding)
+                grouped, action = comments[target.id]
+                grouped.extend(group)
                 action.keys.append(key)
                 action.fingerprints.append(fp)
                 action.unmapped += unmapped
                 continue
             action = Action(kind=COMMENT, cls=cls, keys=[key], fingerprints=[fp], target=target, unmapped=unmapped)
-            comments[target.id] = (target, [finding], action)
+            comments[target.id] = (list(group), action)
             actions.append(action)
             continue
         related_to = _newest(matches) if matches else None
-        action = Action(
-            kind=CREATE,
-            cls=cls,
-            keys=[key],
-            fingerprints=[fp],
-            title=_title(cls, key),
-            body=_new_issue_body(finding, fp, run, related_to),
-            labels=[*run.child_labels, domain],
-            related_to=related_to,
-            unmapped=unmapped,
+        creates.append(
+            Action(
+                kind=CREATE,
+                cls=cls,
+                keys=[key],
+                fingerprints=[fp],
+                title=_title(cls, key),
+                body=_new_issue_body(group, fp, run, related_to),
+                labels=[*run.child_labels, domain],
+                related_to=related_to,
+                unmapped=unmapped,
+            )
         )
-        creates.append((action, finding))
-    for _, grouped, action in comments.values():
+    for grouped, action in comments.values():
         action.body = _comment_body(grouped, run)
-    if len(creates) > run.max_new:
-        actions += _over_cap(creates, run)
-    else:
-        actions += [action for action, _ in creates]
+    actions += _over_cap(creates, run) if len(creates) > run.max_new else creates
     return actions
 
 
@@ -414,7 +435,7 @@ def find_parent(client: Linear, team_key: str, project_id: str, title: str) -> I
     nodes = client.call(PARENT_QUERY, variables, "parentLookup").get("issues", {}).get("nodes", [])
     if not nodes:
         return None
-    return Issue(id=nodes[0]["id"], identifier=nodes[0]["identifier"], url=nodes[0]["url"])
+    return _issue(nodes[0])
 
 
 def find_matches(client: Linear, team_key: str, fp: str) -> list[Issue]:
@@ -424,7 +445,7 @@ def find_matches(client: Linear, team_key: str, fp: str) -> list[Issue]:
         Issue(
             id=node["id"],
             identifier=node["identifier"],
-            url=node["url"],
+            url=issue_url(node["url"]),
             created_at=node.get("createdAt") or "",
             closed=bool(node.get("archivedAt")) or (node.get("state") or {}).get("type") in CLOSED_STATE_TYPES,
             description=node.get("description") or "",
@@ -450,8 +471,7 @@ class Outcome:
 
 
 def _create_issue(client: Linear, issue_input: dict[str, Any]) -> Issue:
-    issue = client.mutate(ISSUE_CREATE, {"input": issue_input}, "issueCreate")["issue"]
-    return Issue(id=issue["id"], identifier=issue["identifier"], url=issue["url"])
+    return _issue(client.mutate(ISSUE_CREATE, {"input": issue_input}, "issueCreate")["issue"])
 
 
 def execute(
@@ -522,6 +542,7 @@ def _md_link(issue: Issue | None, fallback: str) -> str:
 
 def render_summary(actions: Sequence[Action], outcome: Outcome, run: Run, mode: str) -> str:
     would = "" if mode == "on" else "would be "
+    created_verb, commented_verb = ("created", "commented") if mode == "on" else ("would create", "would comment")
     lines = [f"## Linear report ({mode})", "", f"Run {run.url}, candidate `{run.candidate_tag}`, {run.date}.", ""]
     if outcome.parent is not None or outcome.parent_created:
         state = (
@@ -545,9 +566,11 @@ def render_summary(actions: Sequence[Action], outcome: Outcome, run: Run, mode: 
     ]
     for action, issue in outcome.created:
         regressed = f" (earlier fix regressed: {_md_link(action.related_to, '')})" if action.related_to else ""
-        lines.append(f"- created {_md_link(issue, action.title)}{regressed}")
+        lines.append(f"- {created_verb} {_md_link(issue, action.title)}{regressed}")
     for action in outcome.commented:
-        lines.append(f"- commented {_md_link(action.target, '')}: " + ", ".join(f"`{key}`" for key in action.keys))
+        lines.append(
+            f"- {commented_verb} {_md_link(action.target, '')}: " + ", ".join(f"`{key}`" for key in action.keys)
+        )
     if skipped:
         counts: dict[str, int] = {}
         for action in skipped:
@@ -682,7 +705,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as exc:
         print(f"::error::linear_report: cannot write an output ({type(exc).__name__})")
         return EXIT_USAGE
-    print(f"linear_report: {args.mode}, {len(outcome.created)} created, {len(outcome.commented)} commented")
+    created, commented = len(outcome.created), len(outcome.commented)
+    if args.mode == "on":
+        print(f"linear_report: on, {created} created, {commented} commented")
+    else:
+        print(f"linear_report: {args.mode}, would create {created}, would comment {commented}")
     return EXIT_OK
 
 

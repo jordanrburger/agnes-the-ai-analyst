@@ -33,10 +33,18 @@ concurrency:
   group: promote-daily-${{ github.repository }}
   cancel-in-progress: false
 
+env:
+  DAILY_PROMOTION_RETENTION_DAYS: "7"
+
 jobs:
   promote:
     runs-on: ubuntu-latest
     steps:
+      - name: Check out the workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
       - name: Validate source tag
         id: source
         env:
@@ -92,6 +100,7 @@ jobs:
           password: ${{ steps.gcp_auth.outputs.access_token }}
 
       - name: Re-point :daily
+        id: promote
         env:
           SOURCE: ${{ steps.source.outputs.tag }}
           REPO_SLUG: ${{ github.repository }}
@@ -169,6 +178,7 @@ jobs:
           if [ "$FAILED_PUBLISH" = "1" ] || [ "$MISMATCH" = "1" ]; then
             exit 1
           fi
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
           {
             echo "### :daily and :standard promoted"
@@ -176,3 +186,30 @@ jobs:
             echo "- digest: \`$DIGEST\`"
             echo "- tags: \`daily\`, \`standard\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record the promoted build
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          DIGEST: ${{ steps.promote.outputs.digest }}
+        run: |
+          set -euo pipefail
+          REPO="ghcr.io/${REPO_SLUG}"
+          docker buildx imagetools inspect "$REPO@$DIGEST" --format '{{json .Image}}' \
+            | jq -r 'if has("config") then . else .["linux/amd64"] end | .config.Env[]' > image-env.txt
+          TAG="$(sed -n 's/^AGNES_BUILD_TAG=//p' image-env.txt)"
+          COMMIT="$(sed -n 's/^AGNES_COMMIT_SHA=//p' image-env.txt)"
+          rm -f image-env.txt
+          python3 scripts/rc/candidate_inputs.py --candidate-tag "$TAG" --candidate-digest "$DIGEST" \
+            --candidate-commit "$COMMIT"
+          mkdir -p daily-promotion
+          jq -n --arg tag "$TAG" --arg digest "$DIGEST" --arg commit "$COMMIT" \
+            '{tag: $tag, digest: $digest, commit: $commit}' > daily-promotion/daily-promotion.json
+          echo "- build: \`$TAG\` (commit \`$COMMIT\`)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the promoted build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: daily-promotion
+          path: daily-promotion/daily-promotion.json
+          retention-days: ${{ env.DAILY_PROMOTION_RETENTION_DAYS }}
+          if-no-files-found: error
