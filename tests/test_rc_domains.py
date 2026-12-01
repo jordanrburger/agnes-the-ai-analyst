@@ -50,7 +50,11 @@ def test_unmapped_files_and_unreachable_entries_are_reported(tmp_path: Path):
         "tests/remote/codex/test_llm_tasks.py",
         "tests/remote/test_mix.py::test_agent_",
     }
-    assert len(domains_mod.check(domains, [])) == 1 + len(domains.prefixes)
+    empty = domains_mod.check(domains, [])
+    assert sorted(problem.rsplit(" ", 1)[-1] for problem in empty if problem.startswith("matches")) == sorted(
+        domains.prefixes
+    )
+    assert len(empty) == 1 + len(domains.prefixes)
 
 
 def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_path: Path):

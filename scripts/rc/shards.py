@@ -19,6 +19,7 @@ SUITE_DIR = "tests/remote"
 EXIT_OK = 0
 EXIT_BAD = 1
 EXIT_USAGE = 2
+PYTEST_NO_TESTS_COLLECTED = 5
 
 SHARD_KEYS = frozenset({"id", "paths", "markers", "exclusive"})
 
@@ -116,6 +117,8 @@ def collect_node_ids(root: Path = REPO_ROOT) -> list[str]:
         "no:cacheprovider",
     ]
     result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+    if result.returncode == PYTEST_NO_TESTS_COLLECTED:
+        return []
     if result.returncode != 0:
         raise ShardError(f"collecting {SUITE_DIR} failed (pytest exit {result.returncode})")
     return [line.strip() for line in result.stdout.splitlines() if "::" in line and not line.startswith(" ")]
