@@ -34,6 +34,7 @@ export function EditableText({
   tone,
   onSave,
   onEditingChange,
+  singleLine = false,
 }: {
   id: string
   label: string
@@ -43,6 +44,7 @@ export function EditableText({
   tone: 'lead' | 'body'
   onSave: (value: string) => Promise<unknown>
   onEditingChange?: (editing: boolean) => void
+  singleLine?: boolean
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
@@ -102,9 +104,14 @@ export function EditableText({
           minRows={lines.min}
           maxRows={lines.max}
           disabled={saving}
-          onValueChange={setDraft}
+          onValueChange={(next) => setDraft(singleLine ? next.replace(/\s*\n\s*/g, ' ') : next)}
           onValueBlur={commit}
           onKeyDown={(event) => {
+            if (singleLine && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              commit()
+              return
+            }
             if (event.key !== 'Escape') return
             cancelled.current = true
             close(true)

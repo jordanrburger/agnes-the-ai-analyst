@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0700_ensure_app_menu_sections",
+    "0708_drop_data_app_signals"
+  ],
+  "stamp": "0709_embedding_fill"
+}

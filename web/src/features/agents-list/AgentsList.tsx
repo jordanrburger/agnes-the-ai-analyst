@@ -19,6 +19,7 @@ import { AgentRow, onListKeys } from './AgentRow'
 import {
   AGENT_FACETS,
   agentTabs,
+  builderRetired,
   GROUPINGS,
   ORDERINGS,
   isRecipient,
@@ -150,7 +151,7 @@ export function AgentsList({
     ? [...scheduledAgents.active.map((i) => i.agent), ...scheduledAgents.paused]
     : arranged
   const focusId = shown.some((a) => a.id === openId) ? openId : shown[0]?.id
-  const pills = agentTabs(!nextLook).map((v) => ({
+  const pills = agentTabs(!nextLook && !builderRetired()).map((v) => ({
     value: v.value,
     label: v.label,
     count: v.value === 'needs_you' && needsYou > 0 ? needsYou : undefined,

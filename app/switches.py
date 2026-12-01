@@ -413,6 +413,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_builder_retired",
+        purpose="rollout",
+        issue=8799,
+        introduced="2026-11-30",
+        config_keys=("features", "agent_builder_retired"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "On, together with agent_chat_setup, agent conversations and agent profiles: + on the Agents page creates an agent at once, which asks for its "
+            "job and names itself after it; the agent panel sets the agent up (about, what it works with, when "
+            "it runs, where you reach it), the rest is changed by asking the agent, there are no agent templates, "
+            "and /agents/build links open the agent's chat. It has no effect while agent_chat_setup is off, "
+            "because chat setup is what replaces the builder. Off: the agent builder as before. Read on every "
+            "request."
+        ),
+    ),
+    Switch(
         name="person_initials_avatars",
         purpose="rollout",
         issue=7252,
@@ -5482,8 +5503,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
             "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
-            "artifact does not change. Only a copy that matches the section now is returned, so an artifact whose "
-            "copy into the index has not finished is not found by meaning. Applies once the index over search_vectors "
+            "artifact does not change. The index picks the candidates and the section table scores them. An artifact "
+            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it when "
+            "it falls through to the exact pass. Applies once the index over search_vectors "
             "is built, which the artifact index job does; until then the section index answers. Needs "
             "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
             "before. Read on every search."
@@ -6125,10 +6147,9 @@ SWITCHES: tuple[Switch, ...] = (
             "cookie that `POST /api/data-apps/{slug}/preview-grant` sets, with an Ask bar whose answers appear in a "
             "panel on the same page (the `data-app-ask` chat profile) for a person who can chat, and pinning an app, "
             "or one tab of an app, to the left menu, per person, at most 12 (`GET/POST /api/nav-pins` and `DELETE "
-            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app signals: an app "
-            "lists kinds of signal in `agnes-config/views.json` and publishes the ones that need a person (`PUT "
-            "/api/data-apps/{slug}/signals`), which show in the Inbox and under Needs you on Home for its owner and for "
-            "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). Off: all of them answer "
+            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app notifications: a hosted app, or its owner, "
+            "sends a message to the Inbox of its owner or of the admins with `PUT /api/data-apps/{slug}/notifications/{key}` "
+            "(closed with `DELETE`), using the app's own token or the token of a job it runs. Off: all of them answer "
             "`404 agent_data_app_access_disabled` and the page and menu items are not shown. It also lets an agent the app "
             "names on its write list (`append_agents`, separate from the read list) append rows to the app's own tables "
             "(`POST /api/data-apps/{slug}/tables/{table}/rows`) when the agent's owner and the person it runs for can "

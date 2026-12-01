@@ -397,6 +397,11 @@ def _semantic(
 
             memory = counted_sections
             _budget_ms(deadline)
+
+        def exact_cut() -> None:
+            log.info("artifacts: the exact candidate pass was cut, the nearest candidates answer")
+            outcome.partial = True
+
         with _timed(outcome, "candidates"):
             candidates = repo.semantic_candidates(
                 uid,
@@ -413,6 +418,7 @@ def _semantic(
                 index_model=(
                     search_mirror.serving_model(config.fingerprint, config.dimensions) if in_database else None
                 ),
+                on_exact_cut=exact_cut,
                 **filters,
             )
         by_id = {c["id"]: c for c in candidates}

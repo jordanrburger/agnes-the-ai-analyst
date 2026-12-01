@@ -1,12 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { parseEnv } from './env'
-import {
-  useAgentAccessQuery,
-  useJobsQuery,
-  useSecretsQuery,
-  useSignalsQuery,
-  useTablesQuery,
-} from './queries'
+import { useAgentAccessQuery, useJobsQuery, useSecretsQuery, useTablesQuery } from './queries'
 import { NO_SECTIONS, type SectionVisibility } from './sectionVisibility'
 import {
   FILES_UNAVAILABLE_SUMMARY,
@@ -16,7 +10,6 @@ import {
   filesSummary,
   jobsSummary,
   runtimeSummary,
-  signalsSummary,
   tablesSummary,
 } from './summaries'
 import type { DataAppDetail, DataAppJob } from './types'
@@ -24,7 +17,6 @@ import { useFilesQuery } from './useFilesQuery'
 
 export interface SectionSummaries {
   agents?: string
-  signals?: string
   settings?: string
   environment?: string
   jobs?: string
@@ -40,7 +32,6 @@ export const useSectionSummaries = (
 ): SectionSummaries => {
   const slug = app?.slug ?? ''
   const agents = useAgentAccessQuery(api, slug, visible.agents)
-  const signals = useSignalsQuery(api, slug, visible.signals)
   const secrets = useSecretsQuery(api, slug, visible.settings)
   const jobs = useJobsQuery(api, slug, visible.jobs)
   const tables = useTablesQuery(api, slug, visible.tables)
@@ -48,7 +39,6 @@ export const useSectionSummaries = (
   const jobList = visible.jobs ? (jobs.data?.data ?? []) : []
   return {
     agents: visible.agents && agents.data ? agentsSummary(agents.data) : undefined,
-    signals: visible.signals && signals.data ? signalsSummary(signals.data) : undefined,
     settings: visible.settings && app ? runtimeSummary(app) : undefined,
     environment:
       visible.settings && app && secrets.data

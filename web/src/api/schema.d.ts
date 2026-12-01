@@ -13775,6 +13775,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/notifications/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["send_data_app_notification_api_data_apps__slug__notifications__key__put"];
+        post?: never;
+        delete: operations["close_data_app_notification_api_data_apps__slug__notifications__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/preview-grant": {
         parameters: {
             query?: never;
@@ -13898,54 +13914,6 @@ export interface paths {
         put: operations["set_data_app_secret_api_data_apps__slug__secrets__name__put"];
         post?: never;
         delete: operations["unset_data_app_secret_api_data_apps__slug__secrets__name__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data-apps/{slug}/signals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_data_app_signals_api_data_apps__slug__signals_get"];
-        put: operations["publish_data_app_signals_api_data_apps__slug__signals_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data-apps/{slug}/signals/follow": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_data_app_signals_follow_api_data_apps__slug__signals_follow_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/data-apps/{slug}/signals/snapshots": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -36185,7 +36153,7 @@ export interface components {
                 };
             } | null;
             connections?: string[] | null;
-            created_via?: "builder" | null;
+            created_via?: ("builder" | "agents_plus") | null;
             description?: string | null;
             graph_mode?: string | null;
             greeting?: string | null;
@@ -45039,6 +45007,14 @@ export interface components {
             email_mode?: unknown;
             muted_kinds?: unknown;
         };
+        NotificationIn: {
+            body?: string | null;
+            needs_you: boolean;
+            severity: string;
+            tab?: string | null;
+            title: string;
+            to: string;
+        };
         NotificationItem: {
             body?: string | null;
             created_at: string;
@@ -45061,6 +45037,12 @@ export interface components {
         NotificationList: {
             items: components["schemas"]["NotificationItem"][];
             next_cursor?: string | null;
+        };
+        NotificationSent: {
+            app: string;
+            key: string;
+            recipients: number;
+            to: string;
         };
         NumberNote: {
             change?: string | null;
@@ -46377,6 +46359,7 @@ export interface components {
             total: number;
             view_counts?: components["schemas"]["PeopleViewCounts"] | null;
             view_unavailable?: "not_in_directory" | null;
+            views?: string[];
         };
         PeopleSearchRow: {
             absences?: components["schemas"]["AbsenceOut"][] | null;
@@ -46395,6 +46378,7 @@ export interface components {
             manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             matched_capability?: number | null;
             matched_responsibility?: number | null;
+            matched_views?: ("leads" | "agents" | "operations" | "coverage" | "away")[];
             name?: string | null;
             not_reported_by?: string | null;
             not_reported_since?: string | null;
@@ -48205,6 +48189,7 @@ export interface components {
             focus_id?: string | null;
             highlight_revealed: number;
             highlight_total: number;
+            highlights?: string[];
             nodes: components["schemas"]["ReportingLinesNode"][];
             outside_directory_count: number;
             root_ids: string[];
@@ -48231,6 +48216,7 @@ export interface components {
             fix_reason?: ("manager_not_listed" | "manager_cycle" | "deactivated" | "not_reported" | "no_manager" | "accountable_not_listed") | null;
             has_photo: boolean;
             highlight_below: number;
+            highlight_lenses?: ("my_unit" | "leads" | "agents" | "operations" | "coverage" | "access_group" | "away" | "needs_fixing")[];
             highlight_match: boolean;
             id: string;
             kind: "person" | "agent";
@@ -51765,14 +51751,6 @@ export interface components {
             requests: number;
             signal: string;
         };
-        SignalIn: {
-            body?: string | null;
-            id: string;
-            kind: string;
-            severity: string;
-            tab?: string | null;
-            title: string;
-        };
         SignalVolumeOut: {
             by_kind: {
                 [key: string]: number;
@@ -51780,39 +51758,6 @@ export interface components {
             by_origin: {
                 [key: string]: number;
             };
-        };
-        SignalsFollowBody: {
-            kinds?: string[] | null;
-        };
-        SignalsPublishBody: {
-            signals: components["schemas"]["SignalIn"][];
-        };
-        SignalsPublishOut: {
-            added: number;
-            app: string;
-            changed: number;
-            open: number;
-            resolved: number;
-        };
-        SignalsStateOut: {
-            app: string;
-            app_deployed: boolean;
-            app_state: string;
-            can_start: boolean;
-            declared: boolean;
-            following?: string[];
-            follows_all: boolean;
-            kinds?: {
-                [key: string]: unknown;
-            }[];
-            last_reported_at?: string | null;
-            last_reported_via?: string | null;
-            signals?: {
-                [key: string]: unknown;
-            }[];
-            source: string;
-        } & {
-            [key: string]: unknown;
         };
         SiteIn: {
             cookies?: components["schemas"]["CookieIn"][];
@@ -103790,6 +103735,96 @@ export interface operations {
             };
         };
     };
+    send_data_app_notification_api_data_apps__slug__notifications__key__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSent"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_data_app_notification_api_data_apps__slug__notifications__key__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_preview_grant_api_data_apps__slug__preview_grant_post: {
         parameters: {
             query?: never;
@@ -104222,186 +104257,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppSecretUnsetOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_data_app_signals_api_data_apps__slug__signals_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsStateOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    publish_data_app_signals_api_data_apps__slug__signals_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SignalsPublishBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsPublishOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_data_app_signals_follow_api_data_apps__slug__signals_follow_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SignalsFollowBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsStateOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_data_app_signals_api_data_apps__slug__signals_snapshots_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignalsPublishOut"];
                 };
             };
             401: {
@@ -107670,7 +107525,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
-                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away";
+                view?: ("everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage" | "away")[];
                 unit?: string;
                 include_agents?: boolean;
                 limit?: number;
@@ -107816,7 +107671,7 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away") | null;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group" | "away")[];
                 unit?: string;
                 access_group?: string[];
                 reveal?: boolean;
