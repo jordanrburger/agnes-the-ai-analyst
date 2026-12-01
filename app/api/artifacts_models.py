@@ -918,15 +918,27 @@ class ArtifactFrameState(_Out):
     reason: Literal["session_ended", "sharing_changed", "queries_changed", "password_changed"] | None = None
 
 
-class ArtifactDataStatus(_Out):
-    """Live-data state of one version for the caller, as the reader host would answer that caller's frame."""
+class ArtifactQueryTiming(_Out):
+    result_duration_ms: int | None = Field(
+        default=None,
+        description="How long the run that produced the result shown took, in milliseconds; null when not measured.",
+    )
+    last_attempt_duration_ms: int | None = Field(
+        default=None,
+        description="How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+    )
+    last_attempt_status: Literal["succeeded", "failed"] | None = Field(
+        default=None,
+        description="Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+    )
 
+
+class _ArtifactDataStatusFields(_Out):
     mode: Literal["none", "shared", "viewer"]
     version: int
     reader: Literal["self", "view_as", "non_interactive"] = Field(
         description="self: the person in their own browser session; anyone else gets no per-reader state."
     )
-    frame: ArtifactFrameState
     held: ArtifactDataHeld | None = None
     readers_note: str | None = Field(default=None, description="Managers only: which version readers see.")
     contact: ArtifactDataContact | None = None
@@ -957,6 +969,49 @@ class ArtifactDataStatus(_Out):
     not_computed: list[str] = Field(default_factory=list, description="Queries with no numbers yet.")
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
+
+
+class ArtifactDataStatus(_ArtifactDataStatusFields):
+    """Live-data state of one version for the caller, as the reader host would answer that caller's frame."""
+
+    frame: ArtifactFrameState
+
+
+class ArtifactLiveDataQueryStatus(ArtifactQueryTiming):
+    name: str
+    state: Literal["ready", "withheld", "failed", "refused", "not_run"] = Field(
+        description=(
+            "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a "
+            "result exists but is not shown; failed: the latest attempt left no result; refused: the caller's "
+            "access refuses it; not_run: never attempted."
+        )
+    )
+    row_count: int | None = None
+    refreshed_at: str | None = None
+    stale_seconds: int | None = Field(default=None, description="Age of the result shown, in seconds.")
+    last_attempt_at: str | None = None
+    error: ArtifactDataError | None = None
+    refusal_kind: str | None = None
+
+
+class ArtifactLiveDataStatus(_ArtifactDataStatusFields):
+    """Live-data state of one version for the calling person, token or agent, with each query's state and timing."""
+
+    scope: Literal["shared", "personal", "none"] = Field(
+        description=(
+            "shared: the artifact's one shared result; personal: the calling person's own results; none: nothing "
+            "this credential may observe."
+        )
+    )
+    reason: Literal["no_live_data", "held", "not_observable_to_this_credential", "never_run"] | None = Field(
+        default=None,
+        description=(
+            "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), "
+            "not_observable_to_this_credential (per-reader results belong to the person in their own browser "
+            "session), never_run (no query was attempted yet)."
+        ),
+    )
+    queries: list[ArtifactLiveDataQueryStatus] = []
 
 
 class ArtifactDataProgressFetch(_Out):
@@ -1163,7 +1218,7 @@ class ArtifactDataSettings(_Out):
     )
 
 
-class ArtifactDataQuery(_Out):
+class ArtifactDataQuery(ArtifactQueryTiming):
     name: str
     description: str | None = None
     max_rows: int | None = None
@@ -1279,7 +1334,7 @@ class ArtifactVerificationDetail(_Out):
     dependencies: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class ArtifactDataSnapshot(_Out):
+class ArtifactDataSnapshot(ArtifactQueryTiming):
     columns: list[Any] | None = None
     rows: list[Any] | None = None
     row_count: int | None = None
@@ -1403,7 +1458,7 @@ class ArtifactErrorConnection(_Out):
     label: str = Field(description="The connection's display name.")
 
 
-class ArtifactQueryResult(_Out):
+class ArtifactQueryResult(ArtifactQueryTiming):
     artifact_id: str | None = None
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
     share_id: str | None = None
@@ -1488,7 +1543,7 @@ class ArtifactFilteredRunRequest(BaseModel):
     )
 
 
-class ArtifactFilteredRun(_Out):
+class ArtifactFilteredRun(ArtifactQueryTiming):
     run_key: str
     status: str = Field(description="running, ready or failed.")
     name: str | None = None

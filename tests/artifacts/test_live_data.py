@@ -527,6 +527,49 @@ def test_a_failing_query_keeps_the_last_snapshot_and_records_the_error(svc, repo
     assert live.snapshot(pub, "revenue")["rows"] == [[1]]
 
 
+def _ticks(monkeypatch, *values: float) -> None:
+    from src.artifacts import query_timing
+
+    clock = iter(values)
+    monkeypatch.setattr(query_timing, "_clock", lambda: next(clock))
+
+
+def _timing(source: dict) -> tuple:
+    return (source["result_duration_ms"], source["last_attempt_duration_ms"], source["last_attempt_status"])
+
+
+def test_r8_a_failed_longer_shared_attempt_keeps_the_duration_of_the_result_shown(
+    svc, repos, live, runner, monkeypatch
+):
+    _ticks(monkeypatch, 0.0, 2.0, 10.0, 10.5, 100.0, 160.0, 200.0, 200.25)
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    first = repos["data"].get(pub["id"], "revenue")
+    assert _timing(first) == (2000, 2000, "succeeded")
+    assert _timing(repos["data"].get(pub["id"], "regions")) == (500, 500, "succeeded")
+    _age_snapshots(repos, pub["id"], seconds=7200)
+
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["object_key"] == first["object_key"]
+    assert _timing(row) == (2000, 60000, "failed")
+    assert _timing(repos["data"].get(pub["id"], "regions")) == (250, 250, "succeeded")
+    entry = {q["name"]: q for q in live.manifest_for(pub)["queries"]}["revenue"]
+    assert _timing(entry) == (2000, 60000, "failed")
+    assert _timing(live.snapshot(pub, "revenue", include_rows=False)) == (2000, 60000, "failed")
+
+
+def test_r8_a_failure_with_no_result_to_keep_has_no_result_duration(svc, repos, live, runner):
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["result_duration_ms"] is None
+    assert row["last_attempt_status"] == "failed" and isinstance(row["last_attempt_duration_ms"], int)
+
+
 def test_an_empty_result_is_a_success_not_an_error(svc, repos, live, runner):
     pub = _artifact(svc, repos, mode="shared")
     runner.default = FakeResult(columns=["n"], rows=[])
@@ -1331,6 +1374,25 @@ def test_a_failed_viewer_refresh_keeps_the_last_good_rows(svc, repos, live, runn
     again = live.refresh_viewer(pub, viewer=VIEWER)
     assert again["results"]["revenue"]["rows"] == [[20], [30]]
     assert again["results"]["revenue"]["refreshed_at"] == first_success
+
+
+def test_r8_a_failed_longer_viewer_attempt_keeps_the_duration_of_the_result_shown(
+    svc, repos, live, runner, cache, monkeypatch
+):
+    _ticks(monkeypatch, 0.0, 2.0, 100.0, 160.0)
+    pub = _artifact(svc, repos, mode="viewer", queries=[QUERIES[0]], refresh_min_interval_s=3600)
+    first = live.refresh_viewer(pub, viewer=VIEWER)["results"]["revenue"]
+    assert _timing(first) == (2000, 2000, "succeeded")
+    _age_viewer_cache(cache, seconds=7000)
+
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse is down")
+    failed = live.refresh_viewer(pub, viewer=VIEWER)["results"]["revenue"]
+
+    assert failed["rows"] == [[1]]
+    assert _timing(failed) == (2000, 60000, "failed")
+    assert _timing(live.snapshot(pub, "revenue", viewer=VIEWER)) == (2000, 60000, "failed")
+    entry = {q["name"]: q for q in live.manifest_for(pub, viewer=VIEWER)["queries"]}["revenue"]
+    assert _timing(entry) == (2000, 60000, "failed")
 
 
 def test_a_viewer_query_that_never_succeeded_stays_empty_on_failure(svc, repos, live, runner):

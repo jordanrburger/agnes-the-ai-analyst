@@ -3974,6 +3974,51 @@ def data(
         )
 
 
+@artifact_app.command("data-status", rich_help_panel=_SECTION_LIVE_DATA)
+def data_status(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int | None = typer.Option(None, "--version", help="Version number (default: the current one)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the full status as JSON"),
+):
+    """Show whether an artifact's live data loaded and how long each query took.
+
+    Lists each query's state, row count, refresh time and duration: the run
+    behind the numbers shown and the latest attempt, failed ones included.
+    It never runs a query. Results each reader computes for themselves are
+    shown only in that person's own browser, so a personal access token or
+    an agent sees scope none. The status lives on the server and is never
+    pulled locally; text output ends with source: server.
+    """
+    resp = api_get(f"{_BASE}/{artifact_id}/live-data-status", params={"version": version} if version else None)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2, default=str))
+        return
+    reason = f" reason={body['reason']}" if body.get("reason") else ""
+    typer.echo(f"v{body.get('version')} data_mode={body.get('mode')} scope={body.get('scope')}{reason}")
+    for q in body.get("queries") or []:
+        error = q.get("error") or {}
+        typer.echo(
+            f"  {q.get('name')} — {q.get('state')} rows={_or_dash(q.get('row_count'))}"
+            f" refreshed_at={q.get('refreshed_at') or 'never'}"
+            f" took={_ms(q.get('result_duration_ms'))}"
+            f" last_attempt={q.get('last_attempt_status') or '-'} ({_ms(q.get('last_attempt_duration_ms'))})"
+            + (f" error={error.get('code')}: {error.get('message')}" if error else "")
+            + (f" refused={q['refusal_kind']}" if q.get("refusal_kind") else "")
+        )
+    typer.echo("source: server")
+
+
+def _or_dash(value: Any) -> str:
+    return "-" if value is None else str(value)
+
+
+def _ms(value: Any) -> str:
+    return "-" if value is None else f"{value} ms"
+
+
 def _error_code_suffix(snapshot: dict) -> str:
     code = snapshot.get("error_code")
     return f" error={code}: {snapshot.get('last_error') or ''}" if code else ""

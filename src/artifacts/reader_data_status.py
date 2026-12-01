@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from src.artifacts import row_cap
+from src.artifacts import query_timing, row_cap
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.missing_columns import qualified
 
@@ -21,6 +21,14 @@ ERROR_MESSAGES: dict[str, str] = {
 _POLICY_PREFIX = "an access policy on this query's data could not be applied"
 _SOURCE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _ACTIVE_JOB_STATUSES = ("queued", "running")
+
+SCOPE_SHARED = "shared"
+SCOPE_PERSONAL = "personal"
+SCOPE_NONE = "none"
+REASON_NO_LIVE_DATA = "no_live_data"
+REASON_HELD = "held"
+REASON_NOT_OBSERVABLE = "not_observable_to_this_credential"
+REASON_NEVER_RUN = "never_run"
 
 FRAME_CONNECTED = "connected"
 FRAME_DISCONNECTED = "disconnected"
@@ -205,8 +213,61 @@ def _contact(artifact: dict) -> dict[str, Any]:
     }
 
 
+def _query_state(query: dict) -> str:
+    refusal = query.get("refusal")
+    if isinstance(refusal, dict) and refusal.get("kind"):
+        return "refused"
+    if query.get("refreshed_at"):
+        return "withheld" if query.get("row_count") is None and query.get("last_error") else "ready"
+    if query.get("last_error") or query.get("last_attempt_at"):
+        return "failed"
+    return "not_run"
+
+
+def query_states(manifest: dict) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for query in manifest.get("queries") or []:
+        refusal = query.get("refusal") if isinstance(query.get("refusal"), dict) else {}
+        out.append(
+            {
+                "name": _text(query.get("name")) or "",
+                "state": _query_state(query),
+                "row_count": query.get("row_count") if isinstance(query.get("row_count"), int) else None,
+                "refreshed_at": query.get("refreshed_at") or None,
+                "stale_seconds": query.get("stale_seconds") if isinstance(query.get("stale_seconds"), int) else None,
+                "last_attempt_at": query.get("last_attempt_at") or None,
+                **query_timing.of(query),
+                "error": safe_error(query.get("last_error"), query.get("error_code")),
+                "refusal_kind": _text(refusal.get("kind"), 64),
+            }
+        )
+    return out
+
+
+def scope_of(out: dict[str, Any], caller: Caller) -> tuple[str, str | None]:
+    mode = out.get("mode") or "none"
+    if mode == "none":
+        return SCOPE_NONE, REASON_NO_LIVE_DATA
+    if out.get("held"):
+        return SCOPE_NONE, REASON_HELD
+    if mode == "viewer" and not (caller.kind == READER_SELF and caller.person is not None):
+        return SCOPE_NONE, REASON_NOT_OBSERVABLE
+    scope = SCOPE_SHARED if mode == "shared" else SCOPE_PERSONAL
+    ran = any(q["state"] != "not_run" for q in out.get("queries") or [])
+    return scope, None if ran else REASON_NEVER_RUN
+
+
+def agent_status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
+    out = status_for(live, artifact, version, caller, reader=reader, with_queries=True)
+    out.setdefault("queries", [])
+    out["scope"], out["reason"] = scope_of(out, caller)
+    return out
+
+
 @read_once_per_request
-def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
+def status_for(
+    live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any, with_queries: bool = False
+) -> dict[str, Any]:
     from app.artifacts.access import at_least
     from app.observability.metrics import artifact_live_phase
     from src.artifacts.code_review import reader_view, readers_message
@@ -249,6 +310,8 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
     summary = summarise(manifest) if per_reader else summarise({"queries": []})
     out.update(summary)
     out["last_attempt"] = last_attempt(manifest, summary["last_attempt_at"]) if per_reader else None
+    if with_queries:
+        out["queries"] = query_states(manifest) if per_reader else []
     if mode == "shared":
         with artifact_live_phase("refresh_state"):
             out["refresh"] = {"state": shared_refresh_state(str(artifact["id"]))}

@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import row_cap
+from src.artifacts import query_timing, row_cap
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -515,6 +515,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
 
     ctx.progress = _recorder(ctx, lease)
     recorder = ctx.progress
+    started = query_timing.start()
     run = _without_memo(
         lambda: run_async(
             run_fetches(
@@ -533,7 +534,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
     )
     if recorder is not None:
         recorder.computing()
-    return _entries(ctx, run)
+    return {name: query_timing.stamped(entry, started, ctx.attempt) for name, entry in _entries(ctx, run).items()}
 
 
 def cache_key(artifact: dict, manifest: Any, viewer: dict, key_part: str) -> str:
@@ -619,7 +620,7 @@ class Batch:
         if ctx is None:
             return self.entries
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late())
 
         def recheck() -> Failure | None:
             failure = gate_failure(ctx.manifest, ctx.viewer, ctx.artifact)
@@ -635,10 +636,16 @@ class Batch:
 
         failure = fresh(recheck)
         if failure is not None:
-            return ctx.failed(failure)
+            return self._failed(ctx, failure)
         if _clock() >= ctx.deadline:
-            return ctx.failed(_late())
+            return self._failed(ctx, _late())
         return self.entries
+
+    def _failed(self, ctx: Context, failure: Failure) -> dict[str, dict]:
+        return {
+            name: {**entry, **query_timing.failed_attempt(self.entries.get(name))}
+            for name, entry in ctx.failed(failure).items()
+        }
 
     def commit(self, conn: Any, entries: dict[str, dict]) -> dict[str, dict]:
         ctx = self.ctx

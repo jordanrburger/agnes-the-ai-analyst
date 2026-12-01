@@ -5844,7 +5844,27 @@ link**; the created thread and reply carry `url`. A link grants no access.
   separate answer: a `view` code is minted with a signed frame ticket bound to
   the same credential binding, and `data-status` with that ticket says
   `connected`, `disconnected` (with the reason) or `unknown`; the viewer never
-  infers it. `GET /api/artifacts/{id}/data-progress` reads the reader's own
+  infers it. Scripts and agents read the same state, per query and without
+  the frame, from `GET /api/artifacts/{id}/live-data-status` (`agnes artifact
+  data-status`, MCP `artifact_data_status`), which needs only the `artifacts`
+  switch, not `artifact_viewer`: the same service and authority rule, plus
+  `scope` (`shared`, `personal`, `none`) and a `reason` that tells
+  `never_run` from `not_observable_to_this_credential` (a personal access
+  token or an agent on a per-reader artifact), `held` and `no_live_data`.
+  With `artifacts` off it answers 404. Each query carries two timings, on a
+  monotonic clock: `result_duration_ms`, the run that produced the result
+  shown, and `last_attempt_duration_ms` with `last_attempt_status`, the latest
+  attempt, failed ones included, so a failed 60 s retry never relabels a
+  2 s result it keeps. Shared mode stores them on the snapshot row
+  (`artifact_data_snapshots`, migration `0706`); per-reader mode keeps them
+  in the cached result entries it already writes, for plain SQL, certified
+  queries with MCP inputs and queries over fetches (a fetch-derived query
+  reports its whole run: the fetches and its SQL). A filtered or
+  parameterized run carries its own. A result computed before this has
+  `null`, never `0`; a cached result keeps its original duration, and
+  `stale_seconds` gives its age. `artifact_data`, `artifact_query` and the
+  run results carry the same three fields.
+  `GET /api/artifacts/{id}/data-progress` reads the reader's own
   fetch run. Both answer `Cache-Control: private, no-store` and never queue a
   security review; the refresh itself stays with the frame's own token.
   *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
@@ -7569,7 +7589,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`), `artifact_share_check` (who would get the live data; `artifact_share(skip_uncovered=True)` saves the rest) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
-| Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
+| Live data and readership | `artifact_data`, `artifact_data_status`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
 | Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |

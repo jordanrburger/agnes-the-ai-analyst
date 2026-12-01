@@ -1646,6 +1646,14 @@ When a password is set or changed on the link, pages that are already open
 stop getting live data at once, except for the owner and Editors; readers
 reload the page and enter the password to continue.
 
+To see whether each query of a report loaded and how long it took, run
+`agnes artifact data-status ARTIFACT` or ask an assistant. It lists every
+query with its state, its row count, when it last ran, how long the run
+behind the numbers shown took and how the latest attempt went, a failed one
+included. It never runs a query. Numbers each reader computes for
+themselves appear only in that person's own browser, so a personal access
+token or an assistant sees that they cannot be observed, not that nothing ran.
+
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 A query over a warehouse table that is queried live can be published in one

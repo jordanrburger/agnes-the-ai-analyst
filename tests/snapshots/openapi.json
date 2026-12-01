@@ -17554,6 +17554,34 @@
             ],
             "title": "Last Attempt At"
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "last_error": {
             "anyOf": [
               {
@@ -17661,6 +17689,18 @@
             ],
             "description": "Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.",
             "title": "Refusal"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
           },
           "revoked": {
             "anyOf": [
@@ -18007,6 +18047,34 @@
             "description": "What to change when error_code is set.",
             "title": "Hint"
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "last_error": {
             "anyOf": [
               {
@@ -18028,6 +18096,18 @@
               }
             ],
             "title": "Refreshed At"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
           },
           "row_count": {
             "anyOf": [
@@ -19810,6 +19890,34 @@
             "description": "The effective filters and resolved time range, or the resolved parameters (`params`).",
             "title": "Filters"
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "max_wait_s": {
             "anyOf": [
               {
@@ -19843,6 +19951,18 @@
               }
             ],
             "title": "Name"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
           },
           "result_id": {
             "anyOf": [
@@ -23230,6 +23350,421 @@
         "title": "ArtifactLiveCursorsChoice",
         "type": "object"
       },
+      "ArtifactLiveDataQueryStatus": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "refusal_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal Kind"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Age of the result shown, in seconds.",
+            "title": "Stale Seconds"
+          },
+          "state": {
+            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: never attempted.",
+            "enum": [
+              "ready",
+              "withheld",
+              "failed",
+              "refused",
+              "not_run"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "ArtifactLiveDataQueryStatus",
+        "type": "object"
+      },
+      "ArtifactLiveDataStatus": {
+        "description": "Live-data state of one version for the calling person, token or agent, with each query's state and timing.",
+        "properties": {
+          "as_of_due": {
+            "default": false,
+            "description": "The oldest numbers shown are older than one cadence or from an earlier UTC day.",
+            "title": "As Of Due",
+            "type": "boolean"
+          },
+          "can_refresh": {
+            "default": false,
+            "title": "Can Refresh",
+            "type": "boolean"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataContact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_updates": {
+            "description": "Queries that still show numbers although their last update failed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Updates",
+            "type": "array"
+          },
+          "has_fetches": {
+            "default": false,
+            "title": "Has Fetches",
+            "type": "boolean"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataHeld"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "last_attempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_columns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataMissingColumn"
+            },
+            "title": "Missing Columns",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "none",
+              "shared",
+              "viewer"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "next_allowed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Allowed At"
+          },
+          "not_computed": {
+            "description": "Queries with no numbers yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Computed",
+            "type": "array"
+          },
+          "oldest_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest numbers shown were fetched (their as_of, else their refresh).",
+            "title": "Oldest As Of"
+          },
+          "oldest_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Refreshed At"
+          },
+          "queries": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactLiveDataQueryStatus"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "reader": {
+            "description": "self: the person in their own browser session; anyone else gets no per-reader state.",
+            "enum": [
+              "self",
+              "view_as",
+              "non_interactive"
+            ],
+            "title": "Reader",
+            "type": "string"
+          },
+          "readers_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Managers only: which version readers see.",
+            "title": "Readers Note"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_live_data",
+                  "held",
+                  "not_observable_to_this_credential",
+                  "never_run"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (no query was attempted yet).",
+            "title": "Reason"
+          },
+          "refresh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataRefreshState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refresh_min_interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Min Interval S"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "refusals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataRefusal"
+            },
+            "title": "Refusals",
+            "type": "array"
+          },
+          "scope": {
+            "description": "shared: the artifact's one shared result; personal: the calling person's own results; none: nothing this credential may observe.",
+            "enum": [
+              "shared",
+              "personal",
+              "none"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "withheld": {
+            "description": "Queries whose numbers are not shown.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Withheld",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "version",
+          "reader",
+          "scope"
+        ],
+        "title": "ArtifactLiveDataStatus",
+        "type": "object"
+      },
       "ArtifactMentionablePeopleResponse": {
         "properties": {
           "data": {
@@ -25170,6 +25705,34 @@
             ],
             "description": "Viewer mode only: the caller's own source connection that refused the query (credential_missing or credential_expired)."
           },
+          "last_attempt_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+            "title": "Last Attempt Duration Ms"
+          },
+          "last_attempt_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+            "title": "Last Attempt Status"
+          },
           "mode": {
             "title": "Mode",
             "type": "string"
@@ -25201,6 +25764,18 @@
             ],
             "description": "Queries over fetches: why no numbers are shown (kind, source).",
             "title": "Refusal"
+          },
+          "result_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the run that produced the result shown took, in milliseconds; null when not measured.",
+            "title": "Result Duration Ms"
           },
           "row_count": {
             "title": "Row Count",
@@ -248877,6 +249452,91 @@
           }
         },
         "summary": "Get Links",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/live-data-status": {
+      "get": {
+        "description": "Live-data state of one version for the caller, with each query's state and timing: for scripts and agents.\n\nThe same service and the same authority rule as the viewer's\n``data-status``: per-reader (``viewer`` mode) results only for a person\nin their own browser session; a personal access token, an agent or\nview-as gets the shared state, or ``scope: none`` with ``reason:\nnot_observable_to_this_credential``. ``scope`` is ``shared``,\n``personal`` or ``none``; ``reason`` tells ``never_run`` from\n``not_observable_to_this_credential``, ``held`` and ``no_live_data``.\nEach query carries ``state``, ``row_count``, ``refreshed_at``,\n``stale_seconds``, ``result_duration_ms`` (the run behind the result\nshown), ``last_attempt_duration_ms`` and ``last_attempt_status``. A\nstatus read never runs a query. Never rows, SQL or error text. Behind the\n``artifacts`` switch only.",
+        "operationId": "get_live_data_status_api_artifacts__artifact_id__live_data_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version to report on; omit for the current one.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000000000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The version to report on; omit for the current one.",
+              "title": "Version"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactLiveDataStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Live Data Status",
         "tags": [
           "artifacts"
         ]

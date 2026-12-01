@@ -17,6 +17,7 @@ from src.artifacts import (
     error_text,
     fetch_live,
     provenance,
+    query_timing,
     reader_params,
     result_records,
     row_cap,
@@ -528,7 +529,9 @@ def _refresh_entry(run: Run, query: Any, timing: str | None = None) -> dict:
             return done
         if run.watch is not None and not run.watch.proceed():
             return _stopped(run)
+        started = query_timing.start()
         entry, lines, seconds = _execute(run, query)
+        entry = query_timing.stamped(entry, started, run.attempt)
         if entry.get("reason") == STOPPED:
             return entry
         if lines is None and run.watch is not None and not run.watch.proceed():
@@ -576,6 +579,8 @@ def _carried(prior: dict | None, failed: dict) -> dict:
         **_without_carry(prior),
         "error": failed.get("error"),
         "last_attempt_at": failed.get("last_attempt_at"),
+        "last_attempt_duration_ms": query_timing.of(failed)["last_attempt_duration_ms"],
+        "last_attempt_status": query_timing.FAILED,
         "state": failed.get("state"),
         "reason": failed.get("reason"),
         "source": failed.get("source"),
@@ -618,14 +623,19 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
                 reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
                 held = certified_entries.Hold(reason, state.message or certified_entries.LAPSE_TEXT[reason])
                 bound = Bound(entry["access_binding"], entry["input_binding"])
-                entry, lines, carry = _without_carry(run.lapsed(query, held, bound)), None, False
+                lapsed = {**run.lapsed(query, held, bound), **query_timing.failed_attempt(entry)}
+                entry, lines, carry = _without_carry(lapsed), None, False
         if lines is not None:
             refused = reserve(conn, ledger_key, catalog_key, key, _stored_bytes(entry, lines), ttl_s)
             if refused is not None:
                 kept = Bound(entry["access_binding"], entry["input_binding"])
                 evidence = {k: entry["evidence"][k] for k in ("kind", "certification_id", "definition_hash")}
                 failure = Failure("too_large", refused.code, refused.message)
-                entry = _without_carry(run.failed(failure, kept, {**evidence, "failed": True}))
+                failed = {
+                    **run.failed(failure, kept, {**evidence, "failed": True}),
+                    **query_timing.failed_attempt(entry),
+                }
+                entry = _without_carry(failed)
                 lines, carry = None, live.keeps_last_good()
         if lines is None:
             if (

@@ -68,6 +68,7 @@ from src.artifacts import (
     error_text,
     fetch_live,
     provenance,
+    query_timing,
     reader_params,
     result_records,
     row_cap,
@@ -482,6 +483,7 @@ class LiveDataService:
                 # When a refresh last TRIED this query — differs from
                 # `refreshed_at` exactly when the latest attempt failed.
                 "last_attempt_at": None,
+                **query_timing.of(None),
                 "auto_refresh_due": query.name in due,
             }
             entry.update(self._reader_capability(query))
@@ -504,6 +506,7 @@ class LiveDataService:
                     truncated=False if hidden else bool(row.get("truncated")),
                     last_error=(held.message if held is not None else None) if hidden else row.get("last_error"),
                     last_attempt_at=_iso(_aware(row.get("last_attempt_at"))),
+                    **query_timing.of(row),
                 )
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
@@ -518,6 +521,7 @@ class LiveDataService:
                     truncated=bool(result.get("truncated")),
                     last_error=result.get("error"),
                     last_attempt_at=result.get("last_attempt_at") or cached.get("refreshed_at"),
+                    **query_timing.of(result),
                 )
                 from src.artifacts import fetch_live
 
@@ -605,6 +609,7 @@ class LiveDataService:
                 "refreshed_at": _iso(refreshed),
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": row.get("generation") or 0,
+                **query_timing.of(row),
                 "last_error": _TIME_BOUND_TEXT,
                 "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
             }
@@ -638,6 +643,7 @@ class LiveDataService:
                 "refreshed_at": _iso(refreshed),
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": row.get("generation") or 0,
+                **query_timing.of(row),
                 "last_error": "snapshot_unavailable",
                 "verification": verified_metrics.evaluate(
                     query,
@@ -668,6 +674,7 @@ class LiveDataService:
             "refreshed_at": _iso(refreshed),
             "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
             "generation": row.get("generation") or 0,
+            **query_timing.of(row),
             "last_error": (
                 reason if held is not None else row.get("last_error") or reason if withheld else row.get("last_error")
             ),
@@ -879,8 +886,10 @@ class LiveDataService:
 
         writes: list[dict[str, Any]] = []
         results: dict[str, Any] = {}
+        took: dict[str, int] = {}
         clock = datetime.now(UTC)
         for query in queries:
+            started = query_timing.start()
             key = self._object_key(pid, query.name, generation=generation, run=run)
             prior = previous.get(query.name)
             resolution = None
@@ -896,6 +905,7 @@ class LiveDataService:
                             raise _EntryLapsed(resolution.lapse, message)
                         results[query.name] = {"error": message, "row_count": 0}
                         writes.append(self._lapsed_write(query, resolution.lapse, message))
+                        took[query.name] = query_timing.elapsed_ms(started)
                         continue
                     assert resolution.sql is not None
                     sql = resolution.sql
@@ -950,7 +960,9 @@ class LiveDataService:
                 elif prior is None and isinstance(exc, ArtifactError) and exc.code == "result_too_large":
                     write = {**write, "source_tables": read}
                 writes.append(write)
+                took[query.name] = query_timing.elapsed_ms(started)
                 continue
+            took[query.name] = query_timing.elapsed_ms(started)
             self.store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
             results[query.name] = {
                 "row_count": len(result.rows),
@@ -1020,6 +1032,7 @@ class LiveDataService:
                         # proved it is still the artifact's current one.
                         data_generation=settings_at_start[0],
                         **write,
+                        **_shared_timing(write, took.get(write["query_name"])),
                     )
         if superseded:
             moved = {"head_moved_to": current.get("head_version")} if head_moved else {}
@@ -1152,6 +1165,7 @@ class LiveDataService:
                 "refreshed_at": stamp,
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": 0,
+                **query_timing.of(result),
                 "last_error": (result.get("error") or verification["reason"]) if withheld else result.get("error"),
                 "result_id": result.get("result_id"),
                 "verification": verification,
@@ -1300,6 +1314,7 @@ class LiveDataService:
         expires_at = (started + timedelta(seconds=ttl_s)).isoformat()
         retained_s = self.viewer_retention_s(artifact)
         run = functools.partial(
+            _timed_viewer_entry,
             self._viewer_entry,
             artifact=artifact,
             manifest=manifest,
@@ -1810,7 +1825,11 @@ class LiveDataService:
                 if rid in stored:
                     held.add(rid)
                 else:
-                    retained[name] = _viewer_carry_forward(None, None, entry["error"], entry.get("last_attempt_at"))
+                    retained[name] = {
+                        **_viewer_carry_forward(None, None, entry["error"], entry.get("last_attempt_at")),
+                        **query_timing.of(entry),
+                        "result_duration_ms": None,
+                    }
         used = sum(_ledger_bytes(stored[rid]) for rid in held) + sum(map(_ledger_bytes, inline.values()))
         written: list[tuple[str, str, dict]] = []
         for name, entry in results.items():
@@ -1828,9 +1847,12 @@ class LiveDataService:
                     held.add(prior_id)
                     used += _ledger_bytes(stored[prior_id])
                     carry = True
-                retained[name] = _viewer_carry_forward(
-                    prior if carry else None, prior_refreshed_at, refusal.message, entry.get("last_attempt_at")
-                )
+                retained[name] = {
+                    **_viewer_carry_forward(
+                        prior if carry else None, prior_refreshed_at, refusal.message, entry.get("last_attempt_at")
+                    ),
+                    **query_timing.failed_attempt(entry),
+                }
                 continue
             used += len(raw)
             life = _life_s(entry, ttl_s)
@@ -2558,7 +2580,8 @@ class LiveDataService:
             prior = previous.get(query.name)
             servable = not state.has_inputs and certified_entries.servable((prior or {}).get("evidence"), state, conn)
             kept = prior if servable else None
-            checked[query.name] = self._viewer_superseded(query, held, kept, prior_refreshed_at, attempt)
+            superseded = self._viewer_superseded(query, held, kept, prior_refreshed_at, attempt)
+            checked[query.name] = {**superseded, **query_timing.failed_attempt(results[query.name])}
         return checked
 
     def _viewer_verification(
@@ -3909,6 +3932,7 @@ def _viewer_carry_forward(
             "error": message,
             "refreshed_at": None,
             "last_attempt_at": attempt,
+            "result_duration_ms": None,
         }
     if "refreshed_at" in prior:
         refreshed_at = prior.get("refreshed_at")
@@ -3932,7 +3956,23 @@ def _viewer_carry_forward(
         "evidence": prior.get("evidence"),
         "execution_scope": prior.get("execution_scope"),
         "binding": prior.get("binding"),
+        "result_duration_ms": query_timing.of(prior)["result_duration_ms"],
         **({"run_date": prior["run_date"]} if prior.get("run_date") else {}),
+    }
+
+
+def _timed_viewer_entry(run: Callable[..., dict[str, Any]], query: Any, *, attempt: str, **kwargs: Any) -> dict:
+    started = query_timing.start()
+    entry = run(query, attempt=attempt, **kwargs)
+    return query_timing.stamped(entry, started, attempt)
+
+
+def _shared_timing(write: dict, took: int | None) -> dict[str, Any]:
+    ok = bool(write.get("succeeded"))
+    return {
+        "result_duration_ms": took if ok else None,
+        "last_attempt_duration_ms": took,
+        "last_attempt_status": query_timing.SUCCEEDED if ok else query_timing.FAILED,
     }
 
 
