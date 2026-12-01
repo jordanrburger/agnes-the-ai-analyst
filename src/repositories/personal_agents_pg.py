@@ -38,6 +38,13 @@ _MOVE_TASKS = (
     "AND (o.subject_id = t.subject_id OR (o.state = 'running' AND t.state = 'running'))))"
 )
 
+_MOVE_CONVERSATIONS = (
+    "UPDATE chat_sessions AS s SET agent_id = CAST(:into AS VARCHAR), agent_thread = CASE "
+    "WHEN s.agent_thread = 'topic' AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.topic_session_id = s.id "
+    "AND t.agent_id = CAST(:into AS VARCHAR) "
+    f"AND t.state IN {_OPEN_TASK_STATES}) THEN s.agent_thread END WHERE s.agent_id = :from"
+)
+
 
 _NAME_LIMIT = 200
 
@@ -116,13 +123,11 @@ def _settle_home(conn: Connection, owner_email: str, moved: dict[str, str]) -> d
 
 def _move_in_flight(conn: Connection, moved: dict[str, str]) -> dict[str, int]:
     return {
-        "conversations": conn.execute(
-            sa.text("UPDATE chat_sessions SET agent_id = :into, agent_thread = NULL WHERE agent_id = :from"), moved
-        ).rowcount,
+        "agent_tasks": conn.execute(sa.text(_MOVE_TASKS), moved).rowcount,
+        "conversations": conn.execute(sa.text(_MOVE_CONVERSATIONS), moved).rowcount,
         "agent_runs": conn.execute(
             sa.text("UPDATE agent_runs SET agent_id = :into WHERE agent_id = :from"), moved
         ).rowcount,
-        "agent_tasks": conn.execute(sa.text(_MOVE_TASKS), moved).rowcount,
         "agent_tasks_cancelled": conn.execute(
             sa.text(
                 "UPDATE agent_tasks SET state = 'cancelled', end_code = 'agent_merged', "
@@ -219,11 +224,9 @@ class PersonalAgentsPgRepository:
         into = str(into_agent["id"])
         moved = {"from": from_agent_id, "into": into}
         counts: dict[str, int] = _settle_home(conn, owner_email, moved)
+        counts["agent_tasks"] = conn.execute(sa.text(_MOVE_TASKS), moved).rowcount
         counts["conversations"] = (
-            conn.execute(
-                sa.text("UPDATE chat_sessions SET agent_id = :into, agent_thread = NULL WHERE agent_id = :from"), moved
-            ).rowcount
-            + counts["home_conversation"]
+            conn.execute(sa.text(_MOVE_CONVERSATIONS), moved).rowcount + counts["home_conversation"]
         )
         home_id = conn.execute(
             sa.text(
@@ -293,7 +296,6 @@ class PersonalAgentsPgRepository:
             ),
             moved,
         ).rowcount
-        counts["agent_tasks"] = conn.execute(sa.text(_MOVE_TASKS), moved).rowcount
         counts["artifact_watch_channels"] = conn.execute(
             sa.text("UPDATE artifact_watch_channels SET agent_id = :into, agent_slug = :slug WHERE agent_id = :from"),
             {**moved, "slug": str(into_agent.get("slug") or "")},

@@ -537,3 +537,44 @@ def test_a_credential_of_the_former_chief_of_staff_still_opens_on_the_default(tm
 
     assert agent_credentials_repo().get_secret(default_id, "git", "github.com") == "ghp-secret"
     assert agent_credentials_repo().get_secret("ag-old-cos", "git", "github.com") is None
+
+
+def test_an_open_task_of_the_former_chief_of_staff_still_delivers_into_its_topic(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations")
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    import sqlalchemy as sa
+
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff
+    from src.db_pg import get_engine
+    from src.repositories import agent_conversation_repo
+
+    default_id = _retired_chief_of_staff()
+    conversations = agent_conversation_repo()
+    main, _ = conversations.ensure_main(user_email="owner@test.com", agent_id="ag-old-cos")
+    topic = conversations.create_topic(
+        session_id="topic-report",
+        main_session_id=main.id,
+        user_email="owner@test.com",
+        agent_id="ag-old-cos",
+        title="Report",
+        created_by="owner1",
+        limit=10,
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, "
+                "origin_prompt, state) VALUES ('t-report', 'ag-old-cos', 'owner1', 'report', 'Report', :topic, "
+                "'Prepare the report.', 'queued')"
+            ),
+            {"topic": topic.id},
+        )
+
+    assert ensure_chief_of_staff("owner1")["id"] == default_id
+
+    with get_engine().begin() as conn:
+        post = conversations.append_agent_post(conn, session_id=topic.id, content="Done.", client_msg_id="final-1")
+        task_agent = conn.execute(sa.text("SELECT agent_id FROM agent_tasks WHERE id = 't-report'")).scalar()
+    assert post.message.content == "Done."
+    assert task_agent == default_id
