@@ -194,10 +194,22 @@ class PersonalAgentsPgRepository:
             ).rowcount
             + counts["home_conversation"]
         )
+        home_id = conn.execute(
+            sa.text(
+                "SELECT id FROM chat_sessions WHERE user_email = :email AND agent_id = :into AND agent_thread = 'main' "
+                "ORDER BY created_at, id LIMIT 1"
+            ),
+            {"email": owner_email, "into": into},
+        ).scalar()
         for table in _UNIQUE_NAME_TABLES:
             _rename_clashes(conn, table, moved)
+            home = (
+                ", home_session_id = COALESCE(CAST(:home AS VARCHAR), home_session_id)"
+                if table == "agent_schedules"
+                else ""
+            )
             counts[table] = conn.execute(
-                sa.text(f"UPDATE {table} SET agent_id = :into WHERE agent_id = :from"), moved
+                sa.text(f"UPDATE {table} SET agent_id = :into{home} WHERE agent_id = :from"), {**moved, "home": home_id}
             ).rowcount
         for table in _PLAIN_TABLES:
             counts[table] = conn.execute(

@@ -128,7 +128,9 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     moved_plain = chat_session_repo().get_session(plain.id)
     assert (moved_plain.agent_id, moved_plain.agent_thread) == (default["id"], None)
     assert agent_schedules_repo().get_by_name(default["id"], "Morning brief")["id"] == "s-own"
-    assert agent_schedules_repo().get_by_name(default["id"], "Morning brief (Chief of Staff 2)")["id"] == "s-brief"
+    moved_brief = agent_schedules_repo().get_by_name(default["id"], "Morning brief (Chief of Staff 2)")
+    assert (moved_brief["id"], moved_brief["home_session_id"]) == ("s-brief", home.id)
+    assert agent_schedules_repo().get_by_name(default["id"], "Morning brief")["home_session_id"] is None
     notebook = memory_notes_repo().list(reader=MemoryReader.notebook_of_user("owner1"))
     active = sorted(n["content"] for n in notebook if n["status"] == "active")
     assert active == ["Dana runs the finance team.", "Q4 plan is due on Friday."]
