@@ -154,7 +154,9 @@ def test_install_prepared_accepts_export_hashed_with_the_pre_steering_transcript
         set_answer("Edited answer")
         code, refused = _run(capsys, "--install-prepared")
         assert code == 1 and refused["installed"] == 0
-        assert "history changed" in refused["failed"][0]["reason"]
+        assert [row["chat_id"] for row in refused["failed"]] == [chat.id]
+        assert transfer.prepared(chat.id)
+        assert not (transfer.workspace_dir(chat) / "outputs/report.csv").exists()
         assert sessions.get_session(chat.id).sandbox_id == "kai-engine:legacy"
 
         set_answer("Prior answer")
