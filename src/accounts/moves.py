@@ -146,7 +146,7 @@ def scan_unhandled_json(
     for table, column in json_cols:
         if table == "audit_log" or table in exclude or f"{table}.{column}" in exclude:
             continue
-        if time.monotonic() > deadline:
+        if time.monotonic() + SCAN_COLUMN_TIMEOUT_MS / 1000 > deadline:
             found[f"{table}.{column}"] = NOT_SCANNED
             continue
         cast = f"CAST({quote(conn, column)} AS text)"

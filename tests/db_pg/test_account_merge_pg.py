@@ -651,7 +651,7 @@ def test_a_chat_token_minted_just_after_the_merge_is_accepted_and_one_without_mi
     with env.engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE account_merges SET merged_at = to_timestamp(:at) WHERE merged_user_id = 'dup1'"),
-            {"at": (claims["iat_us"] - 1000) / 1_000_000},
+            {"at": (claims["iat"] * 1_000_000 + (claims["iat_us"] - claims["iat"] * 1_000_000) // 2) / 1_000_000},
         )
     legacy = jwt.encode(
         {key: value for key, value in claims.items() if key != "iat_us"}, get_signing_secret(), algorithm=ALGORITHM

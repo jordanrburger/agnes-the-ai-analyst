@@ -1277,9 +1277,10 @@ class AccountMergeResponse(BaseModel):
     identity_swaps: dict[str, str]
     user_fields: dict[str, str]
     unhandled_json: dict[str, int] = Field(
-        description="JSON columns that still mention the duplicate's id or a former address after the merge, by "
-        "`table.column`, with the number of rows that mention it; `-1` marks a column the scan could not finish "
-        "(each column is cut off after 5 seconds and the whole scan after 60 seconds), so it was not checked."
+        description="JSON columns that mention the duplicate's id or an address that goes away, counted just before "
+        "the merge (the merge does not rewrite JSON, so these mentions stay), by `table.column`, with the number of "
+        "rows; `-1` marks a column the scan did not check (each column is cut off after 5 seconds, and no column "
+        "starts once the next one could end past 60 seconds)."
     )
     access_kept: list[str] = Field(
         description="When the merged account was already deactivated before the merge: the access it held that stays "
