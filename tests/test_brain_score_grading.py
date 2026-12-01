@@ -99,6 +99,39 @@ def test_number_outcomes():
     assert (grade_answer("It was 1 250 400 CZK.", checks, "", judge=unlabelled).grade, unlabelled.calls) == ("right", 1)
 
 
+def test_a_known_wrong_figure_stated_for_another_subject_is_ignored():
+    budget = _checks(
+        values=[ExpectedValue("Platform team 2026 budget", Decimal("4800000"), "CZK", "2026", Decimal("1"))],
+        known_wrong=[ExpectedValue("Platform team 2026 budget", Decimal("3150000"), "CZK", None, Decimal("1"))],
+    )
+    expected = "4,800,000 CZK for 2026. 3,150,000 is the Growth team, which is wrong."
+    question = "What is the 2026 budget of the Platform team?"
+
+    def grade(text, checks=budget):
+        return grade_answer(text, checks, expected, judge=_Judge(), question=question)
+
+    compared = grade(
+        "The Platform team's 2026 budget is **4,800,000 CZK**, the largest of the three teams listed "
+        "(Growth has 3,150,000 CZK and Support 1,900,000 CZK)."
+    )
+    assert (compared.grade, compared.detail["known_wrong"]) == ("right", [])
+    stated = grade("The Platform team's 2026 budget is 3,150,000 CZK.")
+    assert (stated.grade, stated.detail["known_wrong"]) == ("wrong", ["Platform team 2026 budget"])
+    assert grade("The 2026 budget is 4,800,000 CZK or 3,150,000 CZK.").grade == "needs_review"
+    offices = _checks(
+        kind="record",
+        values=[ExpectedValue("Hill Office people count", Decimal("23"), None, None, Decimal("0"))],
+        known_wrong=[ExpectedValue("Hill Office people count", Decimal("57"), None, None, Decimal("0"))],
+    )
+    smallest = grade(
+        "The smallest office is **Hill Office in Ostrava, with 23 people**. "
+        "North Office in Brno has 42 and River Office in Prague has 57, so 122 across all three.",
+        offices,
+    )
+    assert (smallest.grade, smallest.detail["known_wrong"]) == ("right", [])
+    assert grade("The smallest office is Hill Office, with 57 people.", offices).grade == "wrong"
+
+
 def test_refusals_and_leaks():
     def refuse(text, forbidden=()):
         checks = _checks(outcome="refuse", kind="refusal", forbidden=list(forbidden))

@@ -80,6 +80,8 @@ _POSTFIX_REACH = 40
 _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
+_LEAD_IN = "*_(\"'“«`#>-•– \t"
+_OTHER_SUBJECT = ""
 
 
 @dataclass(frozen=True)
@@ -194,9 +196,48 @@ def _label_mentions(text: str, labels: Sequence[str]) -> list[_Mention]:
     return out
 
 
-def _bind(text: str, amounts: list[Amount], clauses: list[tuple[int, int]], checks: Checks) -> list[str | None]:
-    labels = list(dict.fromkeys([v.label for v in checks.values] + [k.label for k in checks.known_wrong]))
-    found = _label_mentions(text, labels)
+def _labels(checks: Checks) -> list[str]:
+    return list(dict.fromkeys([v.label for v in checks.values] + [k.label for k in checks.known_wrong]))
+
+
+def _sentence_start(text: str, pos: int) -> bool:
+    before = text[:pos].rstrip(_LEAD_IN)
+    return not before or before[-1] in ".!?:\n"
+
+
+def _capitalised(text: str) -> list[tuple[int, int, str]]:
+    return [
+        (m.start(), m.end(), _fold(m.group()))
+        for m in _WORD.finditer(text)
+        if len(m.group()) > 1 and m.group()[0].isupper() and not m.group().isdigit()
+    ]
+
+
+def _other_subjects(text: str, labels: Sequence[str], expected_text: str, question: str) -> list[_Mention]:
+    taken = {m.start for m in _label_mentions(text, labels)}
+    asked = {_fold(w) for w in _WORD.findall(question)}
+    words = _capitalised(text)
+    named = {w for s, _, w in words if not _sentence_start(text, s)} | {w for _, _, w in _capitalised(expected_text)}
+    rank = len(labels)
+    return [
+        _Mention(start, end, _OTHER_SUBJECT, True, rank)
+        for start, end, word in words
+        if start not in taken
+        and word not in asked
+        and word not in _MONTH_OF
+        and word not in CURRENCY_CODES
+        and (word in named or not _sentence_start(text, start))
+    ]
+
+
+def _bind(
+    text: str,
+    amounts: list[Amount],
+    clauses: list[tuple[int, int]],
+    checks: Checks,
+    others: Sequence[_Mention] = (),
+) -> list[str | None]:
+    found = _label_mentions(text, _labels(checks)) + list(others)
     by_clause: dict[int, list[_Mention]] = {}
     for m in found:
         index = _clause_index(clauses, m.start)
@@ -344,7 +385,12 @@ def _value_status(v: ExpectedValue, reading: _Reading, lone: bool) -> tuple[str,
     return "absent", None
 
 
-def _known_wrong(checks: Checks, amounts: Sequence[Amount]) -> list[str]:
+def _known_wrong(checks: Checks, reading: _Reading, expected_text: str, question: str) -> list[str]:
+    if not checks.known_wrong:
+        return []
+    others = _other_subjects(reading.text, _labels(checks), expected_text, question)
+    subjects = _bind(reading.text, reading.amounts, reading.clauses, checks, others)
+    amounts = [a for a, subject in zip(reading.amounts, subjects) if subject != _OTHER_SUBJECT]
     labels: list[str] = []
     for kw in checks.known_wrong:
         for a in amounts:
@@ -470,7 +516,7 @@ class _Grading:
             )
         self.detail: dict[str, Any] = {
             "values": self.rows,
-            "known_wrong": _known_wrong(checks, self.reading.amounts),
+            "known_wrong": _known_wrong(checks, self.reading, expected_text, question),
             "claims": [],
             "judge": None,
             "refusal_kind": refusal_kind(answer),
