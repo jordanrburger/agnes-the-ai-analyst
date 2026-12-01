@@ -480,3 +480,23 @@ def test_a_credential_record_from_a_rotated_out_signing_key_no_longer_holds(stac
 
     assert not grants.credential_live(record, job)
     assert not grants.credential_live({k: v for k, v in record.items() if k != "kid"}, job)
+
+
+def test_a_render_from_a_conversation_barred_from_personal_reads_gets_no_such_rows(
+    client, stack, render_jobs, chat_sessions, monkeypatch
+):
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    monkeypatch.setattr("app.api.artifacts_reader._runs_with_own_sign_in", lambda manifest: True)
+    monkeypatch.setattr(stack["live"], "_has_fetches", lambda artifact: True)
+    chat_sessions.sessions["chat-render-1"].origin = "slack_thread"
+    _alone, alone_page = _render_page(client, stack, render_jobs)
+    assert client.post(f"/p/{share}/data/refresh", headers=_token(alone_page)).status_code == 200
+    stack["runner"].calls.clear()
+
+    _job, page = _render_page(client, stack, render_jobs, extra={"reader_session_id": "chat-render-1"})
+
+    refreshed = client.post(f"/p/{share}/data/refresh", headers=_token(page))
+    assert refreshed.status_code != 200
+    assert "snapshots" not in refreshed.json()
+    assert stack["runner"].calls == []

@@ -1074,6 +1074,36 @@ Object.assign(scenarios, {
     return {steady: steady === before, moved: after > before};
   },
 
+  async filter_options_on_a_withheld_snapshot_are_a_failed_query() {
+    const withheld = [200, {columns: [], row_count: null, last_error: 'snapshot_unavailable'}];
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'regions'}]}]], 'GET /regions': [withheld]};
+    const defined = loadComponents();
+    await settle();
+    const filter = new defined['agnes-filter']();
+    filter.setAttribute('options-query', 'regions');
+    filter.setAttribute('dimension', 'region');
+    filter.connectedCallback();
+    await settle();
+    return window.Agnes.settled().queries.map(q => [q.name, q.state, q.reason]);
+  },
+
+  async a_request_that_lands_moves_the_generation() {
+    let release = null;
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'GET /a': [['defer', new Promise(r => { release = r; })]],
+    };
+    const Agnes = load();
+    await settle();
+    Agnes.data('a');
+    await settle();
+    const pending = Agnes.settled();
+    release([200, {columns: ['n'], rows: [[1]]}]);
+    await settle();
+    const landed = Agnes.settled();
+    return {pending: pending.queries[0].state, landed: landed.queries[0].state, moved: landed.generation > pending.generation};
+  },
+
   async settled_reports_a_refused_credential() {
     const refused = [403, {error: 'principal_not_supported'}];
     routes = {'GET /': [refused], 'GET /a': [refused], 'POST /token': [refused]};
@@ -3185,3 +3215,14 @@ def test_a_later_direct_run_of_a_query_supersedes_a_slow_earlier_one():
 
 def test_a_local_change_of_what_a_card_shows_moves_the_generation():
     assert _run("a_local_change_of_what_a_card_shows_moves_the_generation") == {"steady": True, "moved": True}
+
+
+def test_filter_options_read_from_a_withheld_snapshot_are_reported_as_failed():
+    assert _run("filter_options_on_a_withheld_snapshot_are_a_failed_query") == [
+        ["regions", "failed", "snapshot_unavailable"]
+    ]
+
+
+def test_a_request_that_lands_after_it_was_observed_moves_the_generation():
+    assert _run("a_request_that_lands_moves_the_generation") == {"pending": "pending", "landed": "ready", "moved": True}
+

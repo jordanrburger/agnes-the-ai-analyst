@@ -1052,6 +1052,7 @@
       record.state = outcome.state;
       record.reason = outcome.reason;
       record.rows = outcome.rows;
+      if (byName[variant] === record) { requestLog.generation += 1; }
     };
     promise.then(function (body) { done(bodyOutcome(body)); }, function (error) {
       done({ state: requestOutcome(error), reason: requestReason(error), rows: null });

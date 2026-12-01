@@ -1527,7 +1527,19 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
-    return _data_context(artifact, claims, request.method, renewal, path=request.url.path)
+    ctx = _data_context(artifact, claims, request.method, renewal, path=request.url.path)
+    _carry_render_conversation(request, ctx)
+    return ctx
+
+
+def _carry_render_conversation(request: Request, ctx: DataContext) -> None:
+    from src.artifacts.audience import READER_SESSION_KEY
+
+    if not render_bound(ctx.claims) or not isinstance(ctx.user, dict):
+        return
+    session_id = ctx.user.get(READER_SESSION_KEY)
+    if session_id:
+        request.state.chat_session_id = str(session_id)
 
 
 def reverify_data_context(ctx: DataContext) -> DataContext:

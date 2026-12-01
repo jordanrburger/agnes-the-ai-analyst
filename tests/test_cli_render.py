@@ -53,3 +53,36 @@ def test_text_output_lists_each_viewports_query_findings_and_unrequested_queries
     assert "alpha failed: boom" in out and "beta failed: boom" in out
     assert out.count("lazy not_requested") == 2
     assert "ok ready" not in out
+
+
+def test_page_supplied_query_text_reaches_the_terminal_without_control_sequences(capsys):
+    render._echo_live_data(
+        {
+            "state": "failed",
+            "reason": "\x1b]0;owned\x07boom",
+            "queries": [{"name": "\x1b[2J\x1b[31msales\x9b", "state": "failed", "reason": "bad\rline"}],
+        },
+        "  ",
+    )
+
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x9b" not in out and "\r" not in out and "\x07" not in out
+    assert "sales failed: badline" in out
+
+
+def test_page_supplied_query_names_are_stored_without_control_characters():
+    from app.render import live_data
+
+    raw = {
+        "runtime": True,
+        "observed": {
+            "has_data": True,
+            "settled": True,
+            "manifest": {"state": "ready"},
+            "queries": [{"name": "\x1b[31msales", "state": "failed", "reason": "x\x9by"}],
+        },
+    }
+
+    (query,) = live_data.summarize(raw, applicable=True)["queries"]
+
+    assert query["name"] == "[31msales" and query["reason"] == "xy"

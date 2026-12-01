@@ -299503,7 +299503,7 @@
     },
     "/api/render-jobs/{job_id}": {
       "get": {
-        "description": "One render job of the caller: status, findings per viewport, screenshot links.",
+        "description": "One render job of the caller: status, findings per viewport, screenshot links.\n\n``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with\nreason runner_without_live_data (a render runner older than the server), which is reported but not counted.",
         "operationId": "get_render_job_api_render_jobs__job_id__get",
         "parameters": [
           {

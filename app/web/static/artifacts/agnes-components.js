@@ -505,7 +505,7 @@
     return "";
   }
 
-  function fetchQuery(name, selection) {
+  function fetchQuery(name, selection, unbound) {
     if (!name) { return Promise.resolve(normalise(null)); }
     selection = effective(name, selection);
     var canon = canonical(selection);
@@ -522,7 +522,8 @@
             resolve(failure(null, true));
             return;
           }
-          var request = canon ? window.Agnes.run(name, runOptions(name, selection), BINDING_MARK) : window.Agnes.data(name, BINDING_MARK);
+          var mark = unbound ? undefined : BINDING_MARK;
+          var request = canon ? window.Agnes.run(name, runOptions(name, selection), mark) : window.Agnes.data(name, mark);
           request.then(
             function (body) { resolve(normalise(body)); },
             function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : unavailable(error)); }
@@ -1561,7 +1562,7 @@
   function paramSource(el, shape) {
     var optionsQuery = attr(el, "options-query");
     if (optionsQuery) {
-      return fetchQuery(optionsQuery, null).then(function (result) {
+      return fetchQuery(optionsQuery, null, true).then(function (result) {
         var index = result.columns.indexOf(attr(el, "options-column"));
         if (!result.ok || index < 0) { return { note: "Options unavailable" }; }
         if (result.truncated || result.rows.length > PARAM_OPTIONS_LIMIT) { return { note: "Too many options" }; }
@@ -2773,7 +2774,7 @@
       }
       this.build([], "Loading options");
       whenReady().then(function (available) {
-        return available ? fetchQuery(optionsQuery, null) : normalise(null);
+        return available ? fetchQuery(optionsQuery, null, true) : normalise(null);
       }).then(function (result) {
         if (!self.isConnected) { return; }
         var found = optionValues(result, attr(self, "options-column"));

@@ -20858,7 +20858,10 @@ def register_foundation_tools(
         refused, failed, timed_out or unobservable, a summary, and per
         viewport and query its state, reason and row count); anything but
         ready or not_applicable is errors_found, so never call such a page
-        done. live_data is the page's own account of itself (author code can
+        done. One exception: unobservable with reason runner_without_live_data
+        (a render runner older than this server) is reported but not counted,
+        so the outcome can be rendered although live data was not checked;
+        say so when you see it. live_data is the page's own account of itself (author code can
         change it): it catches data that did not load, it never proves the
         numbers are right. status failed with an error
         means the render itself did not run (browser unavailable, timeout,

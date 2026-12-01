@@ -28,15 +28,22 @@ def _detail(resp) -> str:
     return str(detail or f"HTTP {resp.status_code}")
 
 
+_TERMINAL_CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|[\x00-\x1f\x7f-\x9f]")
+
+
+def _plain(value: Any) -> str:
+    return _TERMINAL_CONTROL.sub("", str(value))
+
+
 def _echo_live_data(live: Any, indent: str) -> None:
     if not isinstance(live, dict) or live.get("state") == "not_applicable":
         return
-    reason = f": {live['reason']}" if live.get("reason") else ""
-    typer.echo(f"{indent}live data: {live.get('state')}{reason}")
+    reason = f": {_plain(live['reason'])}" if live.get("reason") else ""
+    typer.echo(f"{indent}live data: {_plain(live.get('state'))}{reason}")
     for query in live.get("queries") or []:
         if query.get("state") != "ready":
-            why = f": {query['reason']}" if query.get("reason") else ""
-            typer.echo(f"{indent}  - {query.get('name')} {query.get('state')}{why}")
+            why = f": {_plain(query['reason'])}" if query.get("reason") else ""
+            typer.echo(f"{indent}  - {_plain(query.get('name'))} {_plain(query.get('state'))}{why}")
 
 
 def render_command(
@@ -60,6 +67,9 @@ def render_command(
     instance's sandbox egress rules.
 
     A render helps find defects (console errors, failed requests, overflow); it does not prove a page looks right.
+
+    Live data that did not load is a finding, except "unobservable: runner_without_live_data" (a render runner older
+    than the server), which is shown but not counted.
     """
     body: dict[str, Any] = {"full_page": full_page}
     from src.artifacts.refs import ArtifactRefError, parse_argument_ref
@@ -138,7 +148,8 @@ def render_command(
         _echo_live_data(item.get("live_data"), "    ")
     live = job.get("live_data") if isinstance(job.get("live_data"), dict) else None
     if live and live.get("state") != "not_applicable":
-        typer.echo(f"  live data: {live.get('state')}" + (f" ({live['summary']})" if live.get("summary") else ""))
+        summary = f" ({_plain(live['summary'])})" if live.get("summary") else ""
+        typer.echo(f"  live data: {_plain(live.get('state'))}{summary}")
     for path_saved in saved:
         typer.echo(f"  saved {path_saved}")
     typer.echo(job.get("notice") or "")

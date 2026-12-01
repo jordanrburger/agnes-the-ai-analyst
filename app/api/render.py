@@ -140,7 +140,11 @@ def create_render_job(body: RenderJobCreate, request: Request, user: Any = Depen
 
 @router.get("/{job_id}", response_model=RenderJobOut)
 def get_render_job(job_id: str, user: Any = Depends(get_current_user)) -> dict:
-    """One render job of the caller: status, findings per viewport, screenshot links."""
+    """One render job of the caller: status, findings per viewport, screenshot links.
+
+    ``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with
+    reason runner_without_live_data (a render runner older than the server), which is reported but not counted.
+    """
     from app.render import service
 
     try:

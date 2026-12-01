@@ -31,14 +31,20 @@ class _Page:
         self.frozen = False
         self.evaluate_cost = 0.0
         self.shots = 0
+        self.gotos = 0
+        self.emit: list = []
+        self.handlers: dict = {}
         self.url = "https://hub.agnes.example.com/p/s/v/1/embed"
         self.started = clock.now
 
-    def on(self, *_args) -> None:
-        return None
+    def on(self, name, handler) -> None:
+        self.handlers[name] = handler
 
     async def goto(self, url, *, wait_until, timeout):
         self.clock.now += 1
+        self.gotos += 1
+        for name, event in self.emit:
+            self.handlers[name](event)
         return SimpleNamespace(status=200)
 
     async def wait_for_load_state(self, *_args, timeout=0, **_kwargs) -> None:
@@ -79,11 +85,13 @@ class _Browser:
         self.init_scripts: list[str] = []
         self.frozen = False
         self.evaluate_cost = 0.0
+        self.emit: list = []
 
     async def new_context(self, **_kwargs):
         page = _Page(self.clock, self.observers.pop(0), hang=self.hang)
         page.frozen = self.frozen
         page.evaluate_cost = self.evaluate_cost
+        page.emit = list(self.emit)
         self.pages.append(page)
 
         async def add_init_script(script):
@@ -310,3 +318,64 @@ def test_a_ready_marker_that_never_appears_still_leaves_time_for_the_screenshot(
 
     assert result["ready_marker"] == "absent"
     assert result["png_b64"]
+
+
+def test_every_viewport_is_opened_and_captured_when_the_reserve_exceeds_a_short_job(clock):
+    browser = _Browser(clock, [lambda elapsed: None, lambda elapsed: None])
+
+    results = asyncio.run(driver.render_all(browser, _spec(2), clock.now + 5, []))
+
+    assert [r.get("skipped") for r in results] == [None, None]
+    assert all(r["png_b64"] for r in results)
+    assert [page.gotos for page in browser.pages] == [1, 1]
+
+
+@pytest.mark.parametrize("outcome", ["ready", "failed"])
+def test_a_first_read_that_asks_for_a_refresh_is_a_finding_only_when_the_query_did_not_load(clock, outcome):
+    data_url = "https://hub.agnes.example.com/p/s/data/sales"
+    query = [{"name": "sales", "state": outcome, "rows": 1 if outcome == "ready" else None, "generation": 1}]
+    browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=query)])
+    browser.emit = [
+        ("response", SimpleNamespace(status=409, url=data_url, request=SimpleNamespace(method="GET"))),
+        (
+            "console",
+            SimpleNamespace(
+                type="error",
+                text="Failed to load resource: the server responded with a status of 409 ()",
+                location={"url": data_url},
+            ),
+        ),
+        (
+            "response",
+            SimpleNamespace(
+                status=409, url="https://hub.agnes.example.com/p/s/data/refresh", request=SimpleNamespace(method="POST")
+            ),
+        ),
+    ]
+
+    (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
+
+    reported = [item["url"] for item in result["failed_requests"]]
+    assert "https://hub.agnes.example.com/p/s/data/refresh" in reported
+    assert (data_url in reported) is (outcome == "failed")
+    assert bool(result["console_errors"]) is (outcome == "failed")
+
+
+def test_a_query_that_lands_during_capture_is_reported_as_loaded_not_timed_out(clock):
+    pending = [{"name": "a", "state": "pending", "rows": None, "generation": 1}]
+    loaded = [{"name": "a", "state": "ready", "rows": 3, "generation": 2}]
+    deadline = clock.now + 60
+    until = deadline - 10
+
+    def observe(elapsed: float) -> dict:
+        if clock.now < until:
+            return _state(settled=False, generation=1, queries=pending)
+        return _state(settled=True, generation=2, queries=loaded)
+
+    browser = _Browser(clock, [observe])
+
+    (result,) = asyncio.run(driver.render_all(browser, _spec(1), deadline, []))
+
+    live = result["live_data"]
+    assert live["timed_out"] is False and "unstable" not in live
+    assert live_data.summarize(live, applicable=True)["state"] == "ready"

@@ -8,7 +8,7 @@ import re
 import socket
 import sys
 import time
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 CHROMIUM = "/usr/bin/chromium"
 MAX_ITEMS = 50
@@ -48,6 +48,9 @@ _ARGS = [
     "--no-default-browser-check",
     "--disable-features=DnsOverHttps,MediaRouter,OptimizationHints",
 ]
+_DATA_READ_PATH = re.compile(r"^/p/[^/]+/data/([^/]+)$")
+_RESERVE_SHARE = 0.5
+_DATA_ROUTE_NAMES = frozenset({"refresh", "token", "auto-refresh"})
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*")
 _BEARER = re.compile(r"(bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 
@@ -230,8 +233,10 @@ async def capture(
         png = await _shoot(page, shot_args, deadline, page_errors)
         after = await _generation(page, deadline, page_errors)
         expected = (live.get("observed") or {}).get("generation")
-        if not png or before is None or after is None or before == after == expected:
+        if not png or before is None or after is None:
             return png, live
+        if before == after == expected:
+            return png, {k: v for k, v in live.items() if k != "unstable"}
         if attempt == 0:
             live = await wait_for_data(page, until, deadline, page_errors)
             if not live.get("runtime"):
@@ -246,8 +251,22 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
     failed: list[dict] = []
     own_host = (urlsplit(str(target["url"])).hostname or "").lower()
     own_host_server_error = False
-    reserve = float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S)
-    later = reserve * max(0, int(remaining) - 1)
+    handled: list[tuple[str, str, object]] = []
+    count = max(1, int(remaining))
+    share = max(0.0, deadline - _now()) / count
+    reserve = min(float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S), share * _RESERVE_SHARE)
+    later = reserve * (count - 1)
+
+    def refresh_request(url: object, status: int, method: str = "GET") -> str | None:
+        if status != 409 or method != "GET":
+            return None
+        parts = urlsplit(str(url))
+        if (parts.hostname or "").lower() != own_host:
+            return None
+        match = _DATA_READ_PATH.match(parts.path)
+        name = unquote(match.group(1)) if match else None
+        return None if name in _DATA_ROUTE_NAMES else name
+
     context = await browser.new_context(
         viewport={"width": int(target["width"]), "height": int(target["height"])},
         color_scheme=spec.get("color_scheme") or "light",
@@ -262,15 +281,27 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
         page = await context.new_page()
 
         def on_console(msg) -> None:
-            if msg.type == "error":
-                _push(console_errors, _clip(msg.text, secrets))
+            if msg.type != "error":
+                return
+            location = getattr(msg, "location", None)
+            url = location.get("url") if isinstance(location, dict) else None
+            query = refresh_request(url, 409) if url and "409" in str(msg.text) else None
+            if query is not None:
+                handled.append(("console", query, _clip(msg.text, secrets)))
+                return
+            _push(console_errors, _clip(msg.text, secrets))
 
         def on_response(resp) -> None:
             nonlocal own_host_server_error
             if resp.status >= 500 and (urlsplit(str(resp.url)).hostname or "").lower() == own_host:
                 own_host_server_error = True
-            if resp.status >= 400:
-                _push(failed, {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)})
+            method = str(getattr(getattr(resp, "request", None), "method", "") or "GET")
+            query = refresh_request(resp.url, int(resp.status), method)
+            entry = {"url": scrub(redact(resp.url), secrets), "status": int(resp.status)}
+            if query is not None:
+                handled.append(("response", query, entry))
+            elif resp.status >= 400:
+                _push(failed, entry)
 
         def on_failed(req) -> None:
             _push(failed, {"url": scrub(redact(req.url), secrets), "error": _clip(req.failure or "failed", secrets)})
@@ -286,16 +317,20 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
         budget_ms = min(max(1000, wait_ms), _left_ms(deadline, later + SAFETY_S + MIN_SCREENSHOT_MS / 1000))
         ready, timed_out, status = False, False, None
         if budget_ms < MIN_SCREENSHOT_MS:
-            timed_out = True
-        else:
-            try:
-                response = await page.goto(target["url"], wait_until="load", timeout=budget_ms)
-                status = response.status if response is not None else None
-                ready = True
-            except Exception as exc:  # noqa: BLE001
-                timed_out = "Timeout" in type(exc).__name__
-                if not timed_out:
-                    _push(page_errors, _clip(f"navigation failed: {exc}", secrets))
+            return {
+                "label": target["label"],
+                "width": target["width"],
+                "height": target["height"],
+                "skipped": "deadline",
+            }
+        try:
+            response = await page.goto(target["url"], wait_until="load", timeout=budget_ms)
+            status = response.status if response is not None else None
+            ready = True
+        except Exception as exc:  # noqa: BLE001
+            timed_out = "Timeout" in type(exc).__name__
+            if not timed_out:
+                _push(page_errors, _clip(f"navigation failed: {exc}", secrets))
         marker = None
         if ready:
             if spec.get("ready_marker"):
@@ -326,6 +361,15 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
             height = min(int(metrics.get("document_height") or target["height"]), MAX_FULL_PAGE_HEIGHT)
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
         png, live = await capture(page, shot_args, deadline, until, live, page_errors)
+        states = {
+            str(q.get("name")): q.get("state")
+            for q in (live.get("observed") or {}).get("queries") or []
+            if isinstance(q, dict)
+        }
+        for kind, query, item in handled:
+            if states.get(query) == "ready":
+                continue
+            _push(failed if kind == "response" else console_errors, item)
         return {
             "label": target["label"],
             "width": target["width"],
@@ -354,7 +398,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
 async def render_all(browser, spec: dict, deadline: float, results: list) -> list:
     targets = list(spec["targets"])
     for index, target in enumerate(targets):
-        if _now() > deadline - 3:
+        if _now() > deadline - 2:
             results.append(
                 {
                     "label": target["label"],

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 QUERY_STATES = frozenset({"ready", "failed", "refused", "timed_out", "pending", "not_requested"})
@@ -19,10 +20,13 @@ RUNNER_WITHOUT_LIVE_DATA = "runner_without_live_data"
 MAX_TEXT = 64
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
 def _text(value: Any) -> str | None:
     if value is None:
         return None
-    return str(value)[:MAX_TEXT] or None
+    return _CONTROL.sub("", str(value))[:MAX_TEXT] or None
 
 
 def _dict(value: Any) -> dict[str, Any]:

@@ -765,7 +765,9 @@ the screenshots and read the findings.
   `ready` (or `not_applicable`) means the numbers loaded; `timed_out` with
   `still_running` is a slow query, not a broken one. Never call a page done
   while its live data is `partial`, `unstable`, `refused`, `failed`,
-  `timed_out` or `unobservable`. Read each viewport's `live_data` too: one
+  `timed_out` or `unobservable`; `unobservable` with reason
+  `runner_without_live_data` leaves the outcome `rendered` although live data
+  was not checked, so say that. Read each viewport's `live_data` too: one
   screen size can fail where another loaded. `live_data` is the page's own
   account of itself: it catches data that did not load, it never proves the
   numbers are right.
