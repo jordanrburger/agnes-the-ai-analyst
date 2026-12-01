@@ -1,8 +1,9 @@
 name: Daily regression dispatch
 
 on:
-  schedule:
-    - cron: "30 3 * * *"
+  workflow_run:
+    workflows: ["Promote :daily"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +23,7 @@ env:
 jobs:
   dispatch:
     name: Dispatch the daily regression
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -32,13 +34,32 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: Respect the release hold
+        id: hold
+        env:
+          RC_DAILY_HOLD: ${{ vars.RC_DAILY_HOLD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RC_DAILY_HOLD}" ]; then
+            echo "::error::the repository variable RC_DAILY_HOLD is not set; set it to none, or to a reason while a release uses qa-baseline"
+            exit 1
+          fi
+          if [ "${RC_DAILY_HOLD}" = "none" ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "Skipped: RC_DAILY_HOLD is '${RC_DAILY_HOLD}'" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
       - name: Check out the workflow's scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.hold.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: Log in to GHCR
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        if: steps.hold.outputs.run == 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -46,6 +67,7 @@ jobs:
 
       - name: Resolve the build behind :daily
         id: build
+        if: steps.hold.outputs.run == 'true'
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY}"
@@ -66,11 +88,12 @@ jobs:
 
       - name: Skip a build the daily regression already ran on
         id: fresh
+        if: steps.hold.outputs.run == 'true'
         env:
           TAG: ${{ steps.build.outputs.tag }}
         run: |
           set -euo pipefail
-          last="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --event workflow_dispatch --limit "${RC_RECENT_RUNS}" \
+          last="$(gh run list --workflow "${RC_REGRESSION_WORKFLOW}" --event workflow_dispatch --branch "${GITHUB_REF_NAME}" --limit "${RC_RECENT_RUNS}" \
             --json displayTitle,conclusion \
             --jq '[.[] | select((.displayTitle | endswith(" on daily")) and .conclusion == "success") | .displayTitle][0] // ""')"
           last_tag="$(sed -n 's/^Release regression \(.*\) on daily$/\1/p' <<< "${last}")"

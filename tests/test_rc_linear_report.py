@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -28,6 +29,7 @@ RUN = lr.Run(
     classes=("regression", "pre_existing", "new_coverage", "upgrade"),
     child_labels=("QA", "Bug"),
     max_new=2,
+    kind="daily",
 )
 KEY = "tests/remote/test_cli.py::test_new"
 FP = hashlib.sha256(KEY.encode()).hexdigest()[:12]
@@ -41,14 +43,16 @@ def _finding(cls: str = "regression", key: str = KEY) -> dict:
     return {"class": cls, "key": key, "node_ids": [key + "[chromium]"], "variants": ["chromium"], "message": "boom"}
 
 
-def _issue(identifier: str, *, closed: bool = False, created_at: str = "2026-11-01", comments=()) -> object:
+def _issue(
+    identifier: str, *, closed: bool = False, created_at: str = "2026-11-01", comments=(), description: str = ""
+) -> object:
     return lr.Issue(
         id=f"id-{identifier}",
         identifier=identifier,
         url=f"https://linear.app/x/issue/{identifier}",
         created_at=created_at,
         closed=closed,
-        description=f"rc-fingerprint: {FP}",
+        description=f"rc-fingerprint: {FP}\n{description}",
         comments=tuple(comments),
     )
 
@@ -62,7 +66,17 @@ def test_fingerprint_is_the_short_sha256_of_the_key_only():
     ("finding", "matches", "expected"),
     [
         (_finding(), [_issue("TEAG-1")], [("comment", "TEAG-1", None, [])]),
-        (_finding(), [_issue("TEAG-1", comments=[f"seen in {RUN.url}"])], [("already_reported", "TEAG-1", None, [])]),
+        (
+            _finding(),
+            [_issue("TEAG-1", comments=[f"seen\nrc-run: {RUN.url}"])],
+            [("already_reported", "TEAG-1", None, [])],
+        ),
+        (
+            _finding(),
+            [_issue("TEAG-1", closed=True, description=f"rc-run: {RUN.url}")],
+            [("already_reported", "TEAG-1", None, [])],
+        ),
+        (_finding(), [_issue("TEAG-1", comments=[f"rc-run: {RUN.url}0"])], [("comment", "TEAG-1", None, [])]),
         (
             _finding(),
             [_issue("TEAG-1", closed=True), _issue("TEAG-2", closed=True, created_at="2026-11-20")],
@@ -72,7 +86,16 @@ def test_fingerprint_is_the_short_sha256_of_the_key_only():
         (_finding("flaky"), [], [("skipped_class", None, None, [])]),
         (_finding("known_now_passing"), [], [("skipped_class", None, None, [])]),
     ],
-    ids=["open-comment", "open-already-reported", "closed-new-related", "new", "flaky", "known-now-passing"],
+    ids=[
+        "open-comment",
+        "open-already-reported",
+        "closed-already-reported",
+        "other-run-marker",
+        "closed-new-related",
+        "new",
+        "flaky",
+        "known-now-passing",
+    ],
 )
 def test_plan_decides_per_finding(finding, matches, expected):
     actions = lr.plan([finding], {FP: matches}, RUN, _domain_for)
@@ -87,6 +110,9 @@ def test_plan_decides_per_finding(finding, matches, expected):
     ]
     assert got == expected
     for action in actions:
+        if action.kind in ("create", "comment"):
+            assert f"rc-run: {RUN.url}" in action.body.splitlines()
+            assert f"Daily regression run {RUN.url}" in action.body
         if action.kind == "create":
             assert f"rc-fingerprint: {FP}" in action.body
             assert action.title == f"Regression: {KEY}"
@@ -113,3 +139,11 @@ def test_upgrade_checks_take_the_upgrade_domain_and_tests_keep_theirs():
     assert domain_for("upgrade") == ("domain:operation", True)
     assert domain_for("upgrade:migrations") == ("domain:operation", True)
     assert domain_for("tests/remote/test_cli.py::test_x") == ("domain:cli", True)
+
+
+def test_plan_json_carries_no_linear_text():
+    secret = "customer secret from a Linear comment"
+    matches = [_issue("TEAG-1", comments=[secret], description=secret)]
+    entries = json.loads(lr._plan_json(lr.plan([_finding()], {FP: matches}, RUN, _domain_for)))
+    assert secret not in json.dumps(entries)
+    assert entries[0]["target"] == {"identifier": "TEAG-1", "url": "https://linear.app/x/issue/TEAG-1"}

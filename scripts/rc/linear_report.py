@@ -12,7 +12,7 @@ import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -24,6 +24,8 @@ EXIT_USAGE = 2
 LINEAR_URL = "https://api.linear.app/graphql"
 FINGERPRINT_LENGTH = 12
 FINGERPRINT_PREFIX = "rc-fingerprint: "
+RUN_MARKER_PREFIX = "rc-run: "
+RUN_TITLE = {"release": "Release regression", "daily": "Daily regression"}
 TITLE_LIMIT = 200
 CLOSED_STATE_TYPES = ("completed", "canceled")
 MODES = ("dry-run", "on")
@@ -65,6 +67,7 @@ class Run:
     classes: tuple[str, ...]
     child_labels: tuple[str, ...]
     max_new: int
+    kind: str
 
 
 @dataclass(frozen=True)
@@ -122,7 +125,11 @@ def _finding_lines(finding: Mapping[str, Any]) -> list[str]:
 
 
 def _run_line(run: Run) -> str:
-    return f"Release regression run {run.url} (candidate `{run.candidate_tag}`, {run.date})."
+    return f"{RUN_TITLE[run.kind]} run {run.url} (candidate `{run.candidate_tag}`, {run.date})."
+
+
+def _run_marker(run: Run) -> str:
+    return f"{RUN_MARKER_PREFIX}{run.url}"
 
 
 def _new_issue_body(finding: Mapping[str, Any], fp: str, run: Run, regressed_from: Issue | None) -> str:
@@ -133,7 +140,7 @@ def _new_issue_body(finding: Mapping[str, Any], fp: str, run: Run, regressed_fro
             "and the same test fails again.",
             "",
         ]
-    lines += [_run_line(run), "", *_finding_lines(finding), "", f"{FINGERPRINT_PREFIX}{fp}"]
+    lines += [_run_line(run), "", *_finding_lines(finding), "", f"{FINGERPRINT_PREFIX}{fp}", _run_marker(run)]
     return "\n".join(lines)
 
 
@@ -141,6 +148,7 @@ def _comment_body(findings: Sequence[Mapping[str, Any]], run: Run) -> str:
     lines = [f"Seen again: {_run_line(run)}"]
     for finding in findings:
         lines += ["", *_finding_lines(finding)]
+    lines += ["", _run_marker(run)]
     return "\n".join(lines)
 
 
@@ -148,8 +156,13 @@ def _title(cls: str, key: str) -> str:
     return f"{CLASS_LABEL.get(cls, cls)}: {key}"[:TITLE_LIMIT]
 
 
+def _carries_marker(text: str, marker: str) -> bool:
+    return any(line.strip() == marker for line in text.splitlines())
+
+
 def _reported_in_run(issue: Issue, run: Run) -> bool:
-    return run.url in issue.description or any(run.url in body for body in issue.comments)
+    marker = _run_marker(run)
+    return any(_carries_marker(text, marker) for text in (issue.description, *issue.comments))
 
 
 def _newest(issues: Sequence[Issue]) -> Issue:
@@ -175,6 +188,7 @@ def _over_cap(creates: Sequence[tuple[Action, Mapping[str, Any]]], run: Run) -> 
                 f"- {CLASS_LABEL.get(finding['class'], finding['class'])}: `{finding['key']}`{regressed} "
                 f"{FINGERPRINT_PREFIX}{action.fingerprints[0]}"
             )
+        lines += ["", _run_marker(run)]
         capped.append(
             Action(
                 kind=CREATE_OVER_CAP,
@@ -221,16 +235,22 @@ def plan(
         domain, mapped = domain_for(key)
         unmapped = [] if mapped else [key]
         matches = list(matches_by_fp.get(fp, ()))
+        reported = [issue for issue in matches if _reported_in_run(issue, run)]
+        if reported:
+            actions.append(
+                Action(
+                    kind=ALREADY_REPORTED,
+                    cls=cls,
+                    keys=[key],
+                    fingerprints=[fp],
+                    target=_newest(reported),
+                    unmapped=unmapped,
+                )
+            )
+            continue
         open_matches = [issue for issue in matches if not issue.closed]
         if open_matches:
             target = _newest(open_matches)
-            if _reported_in_run(target, run):
-                actions.append(
-                    Action(
-                        kind=ALREADY_REPORTED, cls=cls, keys=[key], fingerprints=[fp], target=target, unmapped=unmapped
-                    )
-                )
-                continue
             if target.id in comments:
                 _, grouped, action = comments[target.id]
                 grouped.append(finding)
@@ -271,13 +291,20 @@ def _open(request: urllib.request.Request, timeout_s: float) -> Any:
     return urllib.request.urlopen(request, timeout=timeout_s)
 
 
+def _error_code(errors: Any) -> str:
+    first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+    extensions = first.get("extensions")
+    code = extensions.get("code") if isinstance(extensions, dict) else None
+    return f" ({code})" if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", code) else ""
+
+
 class Linear:
     def __init__(self, token: str, timeout_s: float, opener: Opener = _open) -> None:
         self._token = token
         self._timeout_s = timeout_s
         self._opener = opener
 
-    def call(self, query: str, variables: Mapping[str, Any]) -> dict[str, Any]:
+    def call(self, query: str, variables: Mapping[str, Any], operation: str) -> dict[str, Any]:
         request = urllib.request.Request(
             LINEAR_URL,
             data=json.dumps({"query": query, "variables": dict(variables)}).encode("utf-8"),
@@ -288,17 +315,17 @@ class Linear:
             with self._opener(request, self._timeout_s) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            raise LinearError(f"Linear answered {exc.code}") from None
+            raise LinearError(f"Linear answered {exc.code} to {operation}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise LinearError(f"Linear could not be reached ({type(exc).__name__})") from None
+            raise LinearError(f"Linear could not be reached for {operation} ({type(exc).__name__})") from None
         except ValueError:
-            raise LinearError("Linear answered with something that is not JSON") from None
+            raise LinearError(f"Linear answered {operation} with something that is not JSON") from None
         if payload.get("errors"):
-            raise LinearError("Linear refused the request: " + str(payload["errors"][0].get("message", "")))
+            raise LinearError(f"Linear refused {operation}{_error_code(payload['errors'])}")
         return payload.get("data") or {}
 
     def mutate(self, query: str, variables: Mapping[str, Any], name: str) -> dict[str, Any]:
-        result = self.call(query, variables).get(name) or {}
+        result = self.call(query, variables, name).get(name) or {}
         if not result.get("success"):
             raise LinearError(f"Linear did not accept {name}")
         return result
@@ -318,8 +345,11 @@ query($key: String!, $first: Int!, $after: String) {
 """
 
 PARENT_QUERY = """
-query($key: String!, $title: String!) {
-  issues(first: 1, filter: {team: {key: {eq: $key}}, title: {eq: $title}}) { nodes { id identifier url } }
+query($key: String!, $project: ID!, $title: String!) {
+  issues(
+    first: 1
+    filter: {team: {key: {eq: $key}}, project: {id: {eq: $project}}, title: {eq: $title}}
+  ) { nodes { id identifier url } }
 }
 """
 
@@ -349,7 +379,7 @@ mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input)
 
 
 def team_id(client: Linear, team_key: str) -> str:
-    nodes = client.call(TEAM_QUERY, {"key": team_key}).get("teams", {}).get("nodes", [])
+    nodes = client.call(TEAM_QUERY, {"key": team_key}, "teams").get("teams", {}).get("nodes", [])
     if not nodes:
         raise LinearError(f"the Linear team {team_key} does not exist or the key cannot see it")
     return str(nodes[0]["id"])
@@ -360,7 +390,9 @@ def label_ids(client: Linear, team_key: str, names: Sequence[str]) -> dict[str, 
     workspace_labels: dict[str, str] = {}
     after: str | None = None
     while True:
-        page = client.call(LABELS_QUERY, {"key": team_key, "first": LABEL_PAGE_SIZE, "after": after})["issueLabels"]
+        page = client.call(LABELS_QUERY, {"key": team_key, "first": LABEL_PAGE_SIZE, "after": after}, "issueLabels")[
+            "issueLabels"
+        ]
         for node in page["nodes"]:
             (team_labels if node.get("team") else workspace_labels)[node["name"]] = node["id"]
         if not page["pageInfo"]["hasNextPage"]:
@@ -373,8 +405,9 @@ def label_ids(client: Linear, team_key: str, names: Sequence[str]) -> dict[str, 
     return {name: known[name] for name in names}
 
 
-def find_parent(client: Linear, team_key: str, title: str) -> Issue | None:
-    nodes = client.call(PARENT_QUERY, {"key": team_key, "title": title}).get("issues", {}).get("nodes", [])
+def find_parent(client: Linear, team_key: str, project_id: str, title: str) -> Issue | None:
+    variables = {"key": team_key, "project": project_id, "title": title}
+    nodes = client.call(PARENT_QUERY, variables, "parentLookup").get("issues", {}).get("nodes", [])
     if not nodes:
         return None
     return Issue(id=nodes[0]["id"], identifier=nodes[0]["identifier"], url=nodes[0]["url"])
@@ -382,7 +415,7 @@ def find_parent(client: Linear, team_key: str, title: str) -> Issue | None:
 
 def find_matches(client: Linear, team_key: str, fp: str) -> list[Issue]:
     variables = {"key": team_key, "text": FINGERPRINT_PREFIX + fp, "first": PAGE_SIZE, "comments": COMMENT_PAGE_SIZE}
-    nodes = client.call(MATCHES_QUERY, variables).get("issues", {}).get("nodes", [])
+    nodes = client.call(MATCHES_QUERY, variables, "fingerprintLookup").get("issues", {}).get("nodes", [])
     return [
         Issue(
             id=node["id"],
@@ -431,7 +464,7 @@ def execute(
     labels = label_ids(client, target.team_key, names)
     team = team_id(client, target.team_key)
     if creating:
-        outcome.parent = find_parent(client, target.team_key, parent_title(run.date))
+        outcome.parent = find_parent(client, target.team_key, target.project_id, parent_title(run.date))
         if outcome.parent is None and apply:
             outcome.parent = _create_issue(
                 client,
@@ -439,7 +472,7 @@ def execute(
                     "teamId": team,
                     "projectId": target.project_id,
                     "title": parent_title(run.date),
-                    "description": f"Findings of the {_run_line(run)}",
+                    "description": f"Findings of the {_run_line(run)}\n\n{_run_marker(run)}",
                     "labelIds": [labels[name] for name in target.parent_labels],
                 },
             )
@@ -521,8 +554,26 @@ def render_summary(actions: Sequence[Action], outcome: Outcome, run: Run, mode: 
     return "\n".join(lines) + "\n"
 
 
+def _issue_ref(issue: Issue | None) -> dict[str, str] | None:
+    return None if issue is None else {"identifier": issue.identifier, "url": issue.url}
+
+
 def _plan_json(actions: Sequence[Action]) -> str:
-    return json.dumps([asdict(action) for action in actions], indent=2) + "\n"
+    entries = [
+        {
+            "kind": action.kind,
+            "class": action.cls,
+            "keys": action.keys,
+            "fingerprints": action.fingerprints,
+            "title": action.title,
+            "labels": action.labels,
+            "unmapped": action.unmapped,
+            "target": _issue_ref(action.target),
+            "related_to": _issue_ref(action.related_to),
+        }
+        for action in actions
+    ]
+    return json.dumps(entries, indent=2) + "\n"
 
 
 def _load(name: str, filename: str) -> ModuleType:
@@ -589,6 +640,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = json.loads(args.result.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise UsageError(f"{args.result} is unreadable ({type(exc).__name__})") from None
+        run_kind = result.get("run_kind") if isinstance(result, dict) else None
+        if run_kind not in RUN_TITLE:
+            raise UsageError(f"{args.result} has no run_kind of {' or '.join(sorted(RUN_TITLE))}")
     except UsageError as exc:
         print(f"::error::linear_report: {exc}")
         return EXIT_USAGE
@@ -601,6 +655,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         classes=args.classes,
         child_labels=args.child_labels,
         max_new=args.max_new,
+        kind=run_kind,
     )
     findings = result.get("findings") or []
     client = Linear(token, args.timeout_s)

@@ -1411,7 +1411,7 @@ by the `target` input:
   skill in keboola/agnes-fleet dispatches it once the fleet has deployed the
   candidate to rc-qa.
 - **The daily build** (`target: daily`): `rc-regression-daily.yml` dispatches
-  it every day against the daily instance (qa-butter, repository variable
+  it after each successful `Promote :daily` against the daily instance (qa-butter, repository variable
   `RC_DAILY_URL`), which follows `:daily` and auto-upgrades every five minutes.
 
 One dispatch runs everything, including the comparison with qa-baseline (the
@@ -1431,17 +1431,31 @@ candidate and "Daily regression" for the daily build.
   keeps one queued run per group: a second dispatch while one is running and
   another is queued replaces the queued one. The run name ends in
   `on <target>`.
-- **Daily dispatch.** `rc-regression-daily.yml` runs at 03:30 UTC, after
-  `promote-daily.yml` moves `:daily` at 03:00, and on `workflow_dispatch`. It
-  reads the build behind `ghcr.io/<repo>:daily`: its digest, and the build tag
-  and commit baked into the image (`AGNES_BUILD_TAG`, `AGNES_COMMIT_SHA`). It
+- **Daily dispatch.** `rc-regression-daily.yml` runs when a `Promote :daily`
+  run (`promote-daily.yml`) completes with success (a failed or cancelled
+  promotion dispatches nothing), and on `workflow_dispatch`; both run on
+  `main` and dispatch `rc-regression.yml` on the same ref. It first reads the
+  repository variable `RC_DAILY_HOLD`: empty fails the run with an error
+  naming it, `none` lets it proceed, and any other value skips it
+  ("Skipped: RC_DAILY_HOLD is '<value>'" in the step summary, exit green). The
+  release operator sets it to a reason (for example the release tag) when
+  dispatching the release regression and keeps it through exploratory QA and
+  cleanup, because those use qa-baseline outside GitHub's concurrency group,
+  and sets it back to `none` once the release is closed. Next it reads the
+  build behind `ghcr.io/<repo>:daily`: its digest, and the build tag and
+  commit baked into the image (`AGNES_BUILD_TAG`, `AGNES_COMMIT_SHA`). It
   skips, saying so in its step summary and exiting green, when the newest
-  daily-target run that succeeded already ran that build tag (nothing new reached `:daily`),
-  or when a `rc-regression.yml` run is queued or running, because a queued
-  daily run would replace a queued release run. Otherwise it waits up to
-  `RC_DAILY_WAIT_ATTEMPTS` × `RC_DAILY_WAIT_DELAY_S` (about an hour) for the
-  daily instance's `/api/version` to name that build tag, fails when it never
-  does, and dispatches `rc-regression.yml` with `target=daily`.
+  successful `rc-regression.yml` run on the same ref that was dispatched for
+  the daily target (run name ending in ` on daily`) already ran that build tag
+  (nothing new reached `:daily`), or when a `rc-regression.yml` run is queued
+  or running, because a queued daily run would replace a queued release run.
+  That busy check is best effort: GitHub keeps one pending run per
+  concurrency group, so a release dispatched in the seconds between the check
+  and the daily dispatch can still be replaced; the hold removes that window
+  during releases. Otherwise it waits up to `RC_DAILY_WAIT_ATTEMPTS` ×
+  `RC_DAILY_WAIT_DELAY_S` (about an hour) for the daily instance's
+  `/api/version` to name that build tag, fails when it never does, and
+  dispatches `rc-regression.yml` with `target=daily`.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
   - **S0 readiness.** Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
@@ -1546,26 +1560,39 @@ candidate and "Daily regression" for the daily build.
   `rc-regression-semaphore` artifact, `rc-last-green` on GREEN (release
   candidates only: a daily run never writes it), test telemetry
   (`service:agnes-rc-regression`, `suite:rc-regression`, `env` the target),
-  and Linear. keboola/agnes-fleet draws the telemetry on a Datadog dashboard.
+  and Linear. keboola/agnes-fleet draws the telemetry on a Datadog dashboard,
+  which shows release runs only (`env:rc-qa`); daily runs are tagged with
+  their own target and are not on it.
 - **Linear report.** After the verdict is posted, `scripts/rc/linear_report.py`
   files the findings of `result.json` in Linear team TEAG, project
-  `RC_LINEAR_PROJECT_ID`, for both kinds. Each day has one parent issue,
-  "Regression tests findings YYYY-MM-DD" (Europe/Prague date), labelled QA and
-  Bug. A finding of a filed class (`regression`, `pre_existing`,
+  `RC_LINEAR_PROJECT_ID`, for both kinds; every text it writes names the kind
+  ("Daily regression run …" or "Release regression run …", from `run_kind` in
+  `result.json`). Each day has one parent issue in that project,
+  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the GitHub
+  run started), labelled QA and Bug; it is created only when the run files a
+  new issue, so a day with only repeat findings creates no parent and its
+  comments go to the existing issues. A finding of a filed class (`regression`, `pre_existing`,
   `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
   `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
   check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Each issue
   carries an `rc-fingerprint` of the finding key, so a later run comments on
   the open issue with the same fingerprint instead of filing it again, and
-  files a new related issue when the earlier one was closed. At most
-  `RC_LINEAR_MAX_NEW` new issues are created per run; the rest are listed in
-  the step summary. The repository variable `RC_LINEAR_REPORT_MODE` picks the
+  files a new related issue when the earlier one was closed (the fingerprint
+  lookup covers the whole team, so an issue moved to another project still
+  counts). Once the new issues of a run would exceed `RC_LINEAR_MAX_NEW`,
+  every new finding of that run goes instead into one summary issue per
+  `domain:*` label, which lists each finding with its fingerprint. Every
+  issue, comment and parent it writes carries a line `rc-run: <run url>`; a
+  finding whose matched issue (open or closed) already has that exact line in
+  its description or a comment is counted as already reported, so re-running
+  the same GitHub run neither comments twice nor re-creates an issue it
+  created that was closed since. The repository variable `RC_LINEAR_REPORT_MODE` picks the
   mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
   writes nothing, shows the plan) or `on`; an empty or other value fails the
-  step. The plan is kept as `linear-plan.json` in the semaphore artifact, the
+  step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the semaphore artifact, the
   summary is appended to the step summary once the secret scanner passes it,
   and a failed report fails the semaphore job.
-- **Configuration.** Variables `RC_QA_URL`, `RC_DAILY_URL`, `RC_BASELINE_URL`,
+- **Configuration.** Variables `RC_QA_URL`, `RC_DAILY_URL`, `RC_DAILY_HOLD`, `RC_BASELINE_URL`,
   `RC_LINEAR_REPORT_MODE`, `RC_LINEAR_PROJECT_ID`; secrets `RC_QA_ADMIN_PAT`,
   `RC_DAILY_ADMIN_PAT`, `RC_BASELINE_ADMIN_PAT`, `RC_SEMAPHORE_SLACK_WEBHOOK`,
   `RC_LINEAR_API_KEY` (read in `dry-run` too), and the test telemetry URLs.
@@ -1580,7 +1607,7 @@ Dispatch by hand only when the release skill is not driving the release:
 gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
 
-Run the daily regression now (it applies the same skip rules as the schedule):
+Run the daily regression now (it applies the same hold and skip rules as the automatic trigger):
 
 ```bash
 gh workflow run rc-regression-daily.yml --ref main
