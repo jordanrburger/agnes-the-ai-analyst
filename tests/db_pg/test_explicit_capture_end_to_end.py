@@ -130,11 +130,11 @@ def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance
     )
 
     engine, queued = instance
-    stated, asked = "Our fiscal year starts in July.", "Remember that for the whole company."
+    earlier, said = "Something else entirely.", "Remember for the whole company: our fiscal year starts in July."
     chat = chat_session_repo().create_session(user_email="u1@example.com", surface=Surface.WEB)
-    chat_message_repo().append_message(session_id=chat.id, role="user", content=stated, turn_id="t0")
+    chat_message_repo().append_message(session_id=chat.id, role="user", content=earlier, turn_id="t0")
     chat_message_repo().append_message(session_id=chat.id, role="assistant", content="Noted.", turn_id="t0")
-    chat_message_repo().append_message(session_id=chat.id, role="user", content=asked, turn_id="t1")
+    chat_message_repo().append_message(session_id=chat.id, role="user", content=said, turn_id="t1")
     note = _remember("Our fiscal year starts in July.")
     assert _signals(engine) == 0
     stored = memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1"))
@@ -150,7 +150,7 @@ def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance
     assert proposal["status"] == "verified"
     assert (evaluation["status"], evaluation["finished_at"] is not None) == ("verified", True)
     assert [(e["source"], e["thread_id"], e["user_id"]) for e in proposal["evidence"]] == [("chat", "s1", "u1")]
-    assert proposal["evidence"][0]["evidence_quote"] == f"{stated}\n{asked}"
+    assert proposal["evidence"][0]["evidence_quote"] == said
     assert proposal["support_distinct_users"] == 1
 
 

@@ -77,13 +77,6 @@ def _enqueue() -> bool:
 
 INVALID_ORGANIZATION_NOTE = "invalid_organization_note"
 QUOTE_MAX_CHARS = 2000
-QUOTE_WINDOW = 40
-
-
-def _said(content: str) -> str:
-    from app.chat.artifact_selection import question_of
-
-    return question_of(content).strip()
 
 
 def persons_words(note: Mapping[str, Any]) -> str:
@@ -91,24 +84,12 @@ def persons_words(note: Mapping[str, Any]) -> str:
     if not session_id or not turn_id:
         return ""
     try:
+        from app.chat.artifact_selection import question_of
         from src.repositories import chat_message_repo
 
-        messages = chat_message_repo()
-        asked = next(
-            (
-                m
-                for m in messages.list_messages_for_turn(str(session_id), str(turn_id))
-                if m.role == "user" and m.content
-            ),
-            None,
-        )
-        if asked is None:
-            return ""
-        recent = [m for m in messages.list_recent_messages(str(session_id), limit=QUOTE_WINDOW) if m.role == "user"]
-        at = next((i for i, m in enumerate(recent) if m.id == asked.id), None)
-        before = recent[at + 1] if at is not None and at + 1 < len(recent) and recent[at + 1].content else None
-        words = [_said(m.content) for m in (before, asked) if m is not None]
-        return "\n".join(w for w in words if w)[-QUOTE_MAX_CHARS:]
+        turn = chat_message_repo().list_messages_for_turn(str(session_id), str(turn_id))
+        asked = next((m for m in turn if m.role == "user" and m.content), None)
+        return question_of(asked.content).strip()[:QUOTE_MAX_CHARS] if asked is not None else ""
     except Exception:
         logger.warning(
             "explicit capture: the person's words for note %s could not be read", note.get("id"), exc_info=True
