@@ -686,3 +686,21 @@ def test_a_revoked_viewer_metric_is_withheld_in_the_manifest_as_in_the_snapshot(
     assert query_states(manifest)[0]["state"] == "withheld"
     snapshot = live.snapshot(pub, "mrr_by_country", viewer=VIEWER)
     assert snapshot["rows"] == [] and [snapshot[k] for k in TIMING] == [None, None, None]
+
+
+def test_a_capped_metric_whose_approval_is_revoked_shows_no_timing_in_either_view(
+    svc, repos, metrics, live, runner, limits
+):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    limits["max_rows_per_query"] = 1
+    runner.default = FakeResult(truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "mrr_by_country")["last_attempt_status"] == "failed"
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    entry = live.manifest_for(pub)["queries"][0]
+    assert snapshot["error_code"] == "row_cap_exceeded" and snapshot["rows"] == []
+    assert [snapshot[k] for k in TIMING] == [entry[k] for k in TIMING] == [None, None, None]
+    assert entry["withheld"] is True

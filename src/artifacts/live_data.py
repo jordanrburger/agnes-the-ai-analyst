@@ -581,6 +581,8 @@ class LiveDataService:
     def _withholding_reason(query: Any, row: dict, now: datetime) -> str | None:
         if query is None or (query.metric is None and query.certified is None):
             return None
+        if query.metric is not None and row.get("truncated"):
+            return verified_metrics.lapse_reason(query, *verified_metrics.load_pinned(query))
         verification = verified_metrics.evaluate(query, mode="shared", row=row, has_object=True, now=now)
         if not verified_metrics.withholds_rows(verification):
             return None
