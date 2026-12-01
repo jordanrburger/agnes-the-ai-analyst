@@ -197,7 +197,7 @@ class PersonalAgentsPgRepository:
         home_id = conn.execute(
             sa.text(
                 "SELECT id FROM chat_sessions WHERE user_email = :email AND agent_id = :into AND agent_thread = 'main' "
-                "ORDER BY created_at, id LIMIT 1"
+                "ORDER BY started_at, id LIMIT 1"
             ),
             {"email": owner_email, "into": into},
         ).scalar()
