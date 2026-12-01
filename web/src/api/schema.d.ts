@@ -35022,6 +35022,7 @@ export interface components {
             size_label?: string | null;
             source_url?: string | null;
             tables?: components["schemas"]["CollectionFileTable"][];
+            typing_note?: string | null;
             via_collection: boolean;
             visibility: string;
         };
@@ -35067,6 +35068,7 @@ export interface components {
             reason?: string | null;
             size_bytes?: number | null;
             size_label: string;
+            typing_note?: string | null;
         };
         CollectionPageResponse: {
             can_edit: boolean;
