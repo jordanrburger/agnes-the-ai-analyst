@@ -1784,6 +1784,7 @@ CLI: `agnes brain-score sets|questions|personas ...`. No MCP tool for authoring.
 - /api/admin/brain-score/runs/{run_id}/cancel
 - /api/admin/brain-score/attempts/{attempt_id}
 - /api/admin/brain-score/attempts/{attempt_id}/drift
+- /api/admin/brain-score/attempts/{attempt_id}/review
 - /api/admin/brain-score/compare
 
 Admin only, with the same kill switch, errors and typed 501 as authoring. A
@@ -1838,6 +1839,14 @@ a person's own credential.
   sent, 409 `cannot_rewrite_expected` when the old figure is not in it
   exactly once; the last two leave the drift open. The run's breakdown and
   score are recomputed.
+- `POST /attempts/{attempt_id}/review` answers `{proposal_id}`. It sends the
+  attempt's diagnosis to Brain review as an improvement proposal and needs a
+  person's own credential. The proposal holds the suggested fix and the
+  explanation with every figure replaced by `[figure]`, at the persona's own
+  scope (`user:<persona>`), admin-only and held for a person to widen, with one
+  `reviewer` evidence row whose `thread_id` is the attempt. A second call
+  returns the same id. 404 `no_diagnosis`, 403 `content_hidden` without the
+  view-as right, 409 `review_in_progress`.
 - `GET /compare?run=&against=` answers `{comparable, run, against,
   changes}`. `against` defaults to the previous finished run of the set. Two
   runs compare only when both finished with a score on the same plan;

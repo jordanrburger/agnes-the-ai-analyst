@@ -298,6 +298,9 @@ def test_attempt_and_compare_omit_content_for_an_admin_without_view_as(scored_se
     assert not CONTENT & set(hidden)
     assert hidden["content_hidden"] is True
     assert hidden["answer_grade"] == "right"
+    refused = c.post(f"/api/admin/brain-score/attempts/{attempt_id}/review", headers=h)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "content_hidden"
     compare = c.get(f"/api/admin/brain-score/compare?run={second}&against={first}", headers=h).json()
     assert compare["comparable"] is True
     assert [ch["to"] for ch in compare["changes"]] == ["right"]

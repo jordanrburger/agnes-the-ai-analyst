@@ -69,6 +69,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/brain-score/sets/{set_id}/runs": "brain_score.run.start",
     "POST /api/admin/brain-score/runs/{run_id}/cancel": "brain_score.run.cancel",
     "POST /api/admin/brain-score/attempts/{attempt_id}/drift": "brain_score.drift.decide",
+    "POST /api/admin/brain-score/attempts/{attempt_id}/review": "brain_score.review.send",
     "POST /api/v1/monitoring/sets": "monitoring.set_saved",
     "PUT /api/v1/monitoring/sets/{set_id}": "monitoring.set_saved",
     "DELETE /api/v1/monitoring/sets/{set_id}": "monitoring.set_deleted",

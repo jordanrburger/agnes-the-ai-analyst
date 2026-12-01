@@ -18,7 +18,7 @@ from app.api.brain_score import (
 from app.auth.access import require_admin
 from app.auth.dependencies import require_human_credential
 from src.audit_helpers import log_safe
-from src.brain_score import run_service
+from src.brain_score import review, run_service
 from src.brain_score.service import MAX_PERSONAS
 
 router = APIRouter(
@@ -156,6 +156,10 @@ class BrainScoreDriftDecisionOut(BaseModel):
     answer_grade: str | None
 
 
+class BrainScoreReviewOut(BaseModel):
+    proposal_id: str
+
+
 class BrainScoreCompareChangeOut(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     question_id: str
@@ -280,6 +284,22 @@ def decide_drift(
             attempt_id, user=admin, action=body.action, expectation_version=body.expectation_version
         )
     )
+
+
+@router.post("/attempts/{attempt_id}/review", response_model=BrainScoreReviewOut)
+def send_to_review(
+    attempt_id: str,
+    admin: dict = Depends(require_admin),
+    _human: dict = Depends(require_human_credential),
+):
+    """Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.
+
+    The proposal is held at the persona's own scope for a person to widen, is decided by admins only, and points at
+    the attempt through a reviewer evidence row. A second call returns the same `proposal_id`. `404 no_diagnosis`,
+    `403 content_hidden` without the view-as right, `409 review_in_progress` while another call is sending it.
+    Needs a person's own credential.
+    """
+    return {"proposal_id": _served(lambda: review.send_to_review(attempt_id, user=admin))}
 
 
 @router.get("/compare", response_model=BrainScoreCompareOut, response_model_exclude_unset=True)

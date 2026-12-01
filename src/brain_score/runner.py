@@ -136,6 +136,7 @@ class _Run:
 class _Hold:
     usd: Decimal = Decimal(0)
     lost: bool = False
+    chat_id: str | None = None
 
 
 class _ClaimLost(Exception):
@@ -244,6 +245,7 @@ def _answered(ctx: _Run, slot: dict, binding: ScoringBinding, question: str, hol
 
     def remember(chat_id: str) -> None:
         created.append(chat_id)
+        hold.chat_id = chat_id
         repo.record_attempt(slot["id"], chat_id=chat_id)
 
     def should_stop() -> bool:
@@ -403,9 +405,8 @@ def _fail_attempt(ctx: _Run, slot: dict) -> None:
         logger.exception("brain score: recording the failed attempt %s failed", slot["id"])
 
 
-def _release_own(ctx: _Run, slot: dict, chat_id: str | None = None) -> None:
+def _release_own(ctx: _Run, slot: dict, chat_id: str | None) -> None:
     try:
-        chat_id = chat_id or (brain_score_repo().get_attempt(slot["id"]) or {}).get("chat_id")
         if chat_id:
             ctx.executor.kill(chat_id)
         brain_score_repo().release_slot(slot["id"], claimed_at=slot["started_at"], spent=session_cost_usd(chat_id))
@@ -437,7 +438,7 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
     except Exception:
         logger.exception("brain score: attempt %s failed", slot["id"])
         if ctx.lease_lost():
-            _release_own(ctx, slot)
+            _release_own(ctx, slot, hold.chat_id)
             return
         ctx.stop.set("incomplete", ATTEMPT_FAILED)
         _fail_attempt(ctx, slot)

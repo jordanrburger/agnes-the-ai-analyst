@@ -34938,6 +34938,19 @@
         "title": "BrainScoreReorderIn",
         "type": "object"
       },
+      "BrainScoreReviewOut": {
+        "properties": {
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id"
+        ],
+        "title": "BrainScoreReviewOut",
+        "type": "object"
+      },
       "BrainScoreRunCancelOut": {
         "properties": {
           "cancelled": {
@@ -198167,6 +198180,71 @@
           }
         },
         "summary": "Decide Drift",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/attempts/{attempt_id}/review": {
+      "post": {
+        "description": "Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.\n\nThe proposal is held at the persona's own scope for a person to widen, is decided by admins only, and points at\nthe attempt through a reviewer evidence row. A second call returns the same `proposal_id`. `404 no_diagnosis`,\n`403 content_hidden` without the view-as right, `409 review_in_progress` while another call is sending it.\nNeeds a person's own credential.",
+        "operationId": "send_to_review_api_admin_brain_score_attempts__attempt_id__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "title": "Attempt Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send To Review",
         "tags": [
           "brain-score"
         ]
