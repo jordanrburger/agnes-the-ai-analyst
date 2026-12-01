@@ -1,7 +1,8 @@
 {
   "apply": [
     "0700_ensure_app_menu_sections",
-    "0708_drop_data_app_signals"
+    "0708_drop_data_app_signals",
+    "0709_artifact_prepared_numbers"
   ],
-  "stamp": "0709_account_merges"
+  "stamp": "0710_account_merges"
 }

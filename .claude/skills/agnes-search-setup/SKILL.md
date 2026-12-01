@@ -44,7 +44,10 @@ person asks what leaves the instance.
    change: every stored text is embedded again, and a collection chunk matches by
    words only until its new vector exists. On a CPU, `bge-m3` embeds about 15
    times slower than `bge-small`; an instance with millions of chunks needs a GPU
-   server or keeps the model it has.
+   server or keeps the model it has. For the **Keboola GPU** preset, follow
+   [Keboola GPU](../../../docs/admin/better-search-setup.md#keboola-gpu): the
+   rollout switch and `search.keboola_gpu` come first and are the server
+   operator's to set.
 3. **Prepare the model server host.** For an endpoint: `host:port` goes on
    `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` (the `llm_base_url_host_allowlist` input of
    the `customer-instance` module for a fleet instance, the instance's `.env`

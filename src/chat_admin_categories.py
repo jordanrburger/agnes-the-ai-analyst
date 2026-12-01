@@ -578,6 +578,8 @@ _ROUTINE = frozenset(
         "artifact-visits-close",
         "artifacts-code-review",
         "artifacts-expiry-reminders",
+        "artifacts-prepare",
+        "artifacts-prepare-pair",
         "artifacts-filtered-run",
         "artifacts-import",
         "artifacts-index",

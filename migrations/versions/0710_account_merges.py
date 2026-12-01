@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0709_account_merges"
-down_revision: str | Sequence[str] | None = "0708_drop_data_app_signals"
+revision: str = "0710_account_merges"
+down_revision: str | Sequence[str] | None = "0709_artifact_prepared_numbers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

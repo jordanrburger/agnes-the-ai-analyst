@@ -322,6 +322,12 @@ def _execute(run: ViewerRun, watch: _Watch) -> None:
         run.finish("failed", error=run.refusal or error_answer(exc))
     else:
         status = "stopped" if run.expired() else "done"
+        if status == "done":
+            from src.artifacts import prepared_numbers
+
+            prepared_numbers.keep_after_open(
+                watch.live, watch.ctx.artifact, watch.ctx.user, watch.ctx.claims, watch.request
+            )
         run.finish(status, names=list((answer or {}).get("results") or {}), meta=answer)
     finally:
         _release(run)

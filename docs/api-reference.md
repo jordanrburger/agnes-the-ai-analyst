@@ -7638,6 +7638,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/data-progress — `GET ?version=N` (read level) → `{state: "idle"}`, or the reader host's progress record of the caller's own fetch run `{state: "running", phase, started_at, fetches: [{name, source, pages_received, pages_expected, state}]}` when the caller is a person in their own browser session, the artifact is in `viewer` mode with fetches, version N's data is not held and the fetch gates pass. `Cache-Control: private, no-store`; 180 requests/minute per caller and artifact; `404 artifact_viewer_disabled` while the switch is off. Viewer only; no CLI or MCP.
 - /api/artifacts/{artifact_id}/presence — `GET ?version=N[&page_id=<page id>]` (read level) → `{enabled, visibility, count, people: [{u, name, colour}], head_version}`: who is reading that version (or Page) now, from the live-cursor rooms. `head_version` is the newest version the caller may read (what a reader is shown while a newer version waits for its security check), answered whether live cursors are on or not: the viewer polls this route every 30 seconds while its tab is visible (every 10 with live cursors on) to say a new version was published, and in screen mode (`?refresh=auto`) to switch to it. Only readers who chose to be shown are listed, at most 50, deduplicated by `u` (an HMAC of the room and the person); `visibility` is the caller's own choice (`unset`, `visible`, `hidden`). `enabled` is `false` with nobody listed unless the caller is a person in their own browser session, the `artifact_live_cursors` switch is on, the artifact has its reader menu and `live_cursors` on and the version or Page is live. Audited `artifact.presence.read` (one row per person, artifact and page per 15 minutes). `Cache-Control: private, no-store`; 30 requests/minute; `404 artifact_viewer_disabled` while the switch is off. In a role-split deployment the proxy sends it to the gateway process, which holds the rooms. No CLI or MCP: presence is for interactive readers only.
 - /api/me/artifact-live-cursors — `PUT {visibility: "visible" | "hidden"}` → `{visibility}`: the caller's choice whether other readers see their cursor and name, the same for every artifact; their open live-cursor sockets apply it at once. Only a person in their own browser session: a personal access token, an agent, a shared session or an admin's view-as get `403 interactive_session_required`. `404 live_cursors_disabled` while the `artifact_live_cursors` switch is off, `404 artifact_viewer_disabled` while `artifact_viewer` is off; 60 requests/minute. Audited `user.artifact_live_cursors.update`. In a role-split deployment the proxy sends it to the gateway process. No CLI or MCP: consent to being shown is given by the person in a browser.
+- /api/me/prepared-numbers — `GET` → `{enabled, items: [{artifact_id, title, state, prepared_at, last_open_at, last_error_code, switched_on_at}]}`: the reports this instance keeps ready for the caller with their own sign-in ("Reports kept ready with this sign-in"); never a number. `DELETE` switches all of them off and deletes what was kept → `204`. `state` is `active`, `paused_signin`, `paused_failures`, `paused_budget`, `paused_capacity`, `paused_inactive` or `needs_reconsent`. Only a person in their own browser session: a personal access token, an agent, a chat session (also a session driven by one) or an admin's view-as get `403 interactive_session_required`; Order of refusals: `404 prepared_numbers_disabled` while the switch is off; then on `PUT` and `DELETE` the page's `X-CSRF-Token` (`403 csrf_check_failed`); then the session: on `DELETE` (one report or all) a credential that is not the person's own browser session gets `403 interactive_session_required`. `404 prepared_numbers_disabled` while the `artifact_prepared_numbers` switch is off. `DELETE` audited `artifact.prepared_numbers.consent_off`. No CLI or MCP: consent is given by the person in a browser.
+- /api/me/prepared-numbers/{artifact_id} — `GET` the caller's state for one report `{available, reason, consent, state, prepared_at, expires_at, last_error_code}`; `PUT` switches *Keep my numbers ready* on (or confirms it again after the report's computation, data mode or sign-in changed) and answers the state; `DELETE` switches it off and deletes the kept numbers and their key (`204`). Read level on the report through a grant, not a public link alone (`404 artifact_not_found`); a caller who is not the person in their own browser session gets the same `404 artifact_not_found` here as for a missing report (an admin's view-as browser gets `403 view_as_read_only` on `PUT` and `DELETE` first, from the read-only view-as guard that answers every write); `409 not_per_reader` unless the report is in `viewer` data mode, `409 vault_key_unstable` when `AGNES_VAULT_KEY` is not set. `DELETE` keeps the session rule above. Audited `artifact.prepared_numbers.consent_on` / `consent_off`.
 - /api/artifacts/{artifact_id}/comments — the one way someone who is not an Editor contributes (migration `0156`). `POST {body, selector?, version?, title?}` (read level): with `selector` (`{exact, prefix?, suffix?}`, `version` required) a **passage** comment, anchored and re-verified against that version's text (`422 anchor_not_found`), body ≤10 000 chars; without it a **document** comment, Markdown ≤200 KB (`413 too_large`), optional `title` ≤200 chars, about the head unless `version` names another. Open to `may_comment` — Commenters and Editors always, every reader while `comments_open` is on, never an anonymous caller (`403 insufficient_level`); refused in the trash; spends the hourly comment counter (`429 quota_exceeded`). `GET [?status=open|addressed|dismissed&kind=passage|document&origin=comment|form&version=N]` returns `{data, scope: "all"|"own", counts, may_comment, may_moderate, page_passages, guest_visibility}` (`page_passages`: passage comments can be made on the artifact's Pages too) — `scope: "own"` (only the caller's threads) when `comments_visible` is off and the caller is not an Editor; `guest_visibility` is `all` or `own` while invited guests can sign in (behind `artifact_guests`), what those guests can read, and `null` otherwise. Each thread: `id, kind, origin, version_number, selector, title, body, author_user_id, author_name, status, addressed_in_version, status_note, status_by, status_at, created_at, replies, mine, url`. Every thread and every reply carries `url` — the review page opened on it (`/p/<share_id>/review#rv-thread-<id>`, `#rv-reply-<id>` for a reply), `null` when the instance has no reader host. The CREATED thread (the `POST` response only) also carries `artifact_title`, so a caller confirms the write by title and link, never by a bare id. Fires the `comment` webhook event.
 - /api/artifacts/{artifact_id}/comments/{thread_id} — `GET` one (`404` when it is someone else's hidden thread). `PATCH {status, addressed_in_version?, note?}`: an Editor sets `addressed` (needs `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN comment (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. `DELETE` — its author or an Editor. Each fires the `comment` event.
 - /api/artifacts/{artifact_id}/comments/{thread_id}/replies — `POST {body, mentions?}` (whoever may comment and may see the thread); the created reply carries `artifact_title` and `url` (its own review-page link, `#rv-reply-<id>`) like a created thread does.
@@ -7949,6 +7951,33 @@ host, all of them for **signed-in readers only**:
 - `POST /p/{share_id}/data/{name}/runs` — run a verified-metric entry with the reader's filters, body `{filters?, time_range?}`; `200` with the result when cached (or `viewer` mode), `202 {run_key, status, result_url, max_wait_s}` when queued or already in flight. `GET /p/{share_id}/data/{name}/runs/{run_key}` — that run's state and, when ready, its rows and verification projection. Same rules as `POST /api/artifacts/{id}/data/{name}/runs`; a view-as session on a `shared` report is refused.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `GET /p/{share_id}/prepared` — the reader's own prepared numbers of a
+  `viewer`-mode report (switch `artifact_prepared_numbers`):
+  `{prepared_at, expires_at, snapshots, refused}`, each snapshot shaped like
+  `GET /p/{share_id}/data/{name}`, or `{prepared_at: null}` when nothing valid
+  is kept. Only a data token minted under the reader's own reader-host
+  session cookie (or the artifact viewer's own `purpose=view` frame code) answers (`403 prepared_numbers_reader_only` for a personal
+  access token, an agent, a chat session or a view-as; a public link has no
+  token); every check a kept result takes runs first (held version, access,
+  certification, table and tool permissions, the binding to share generation,
+  query set and sign-in). `404 prepared_numbers_disabled` while the switch is
+  off. Audited `artifact.prepared_numbers.read`. Also records an open.
+- `GET /p/{share_id}/prepared/state` — `{available, reason, consent, state,
+  prepared_at, expires_at, last_error_code, consent_url}` for the reader;
+  never a number. `available: false, reason: "reader_only"` for anyone but
+  the reader in their own browser session; a reader whose only access is a
+  public link gets `available: false, reason: "not_granted"`, or, with an
+  earlier consent, `consent_url` pointing to `/me/prepared-numbers` on the main
+  origin to stop it. The `/data` manifest's `prepared` flag follows the same rule
+  (`manage_url` instead of the consent page).
+- `GET|POST /p/{share_id}/prepared/consent` — the trusted page (HTML written
+  by the server, outside the author's sandbox, reader-host session and CSRF token)
+  where the reader switches *Keep my numbers ready* on or off. A data token
+  can neither switch it on nor off, since author code in the document holds it. `404` for a
+  view-as, a chat session, a report not in `viewer` mode, a reader whose only
+  access is a public link, or the switch off.
+  `POST choice=on` answers the refusal on the page when the server has no
+  stable vault key (`vault_key_unstable`).
 - `GET /p/{share_id}/fetch-progress` — how far the caller's own MCP fetch
   run has got (`viewer` mode with fetches): `{state: "idle"}` or `{state:
   "running", phase, started_at, fetches: [{name, source, pages_received,
@@ -12889,7 +12918,9 @@ are alike when they share at least two content words and those make up at
 least 60% of the shorter one's content words, after common question words are
 dropped and simple plural and tense endings stripped, and a wording with a
 negation (not, no, never, without) is never alike one without. A row names
-only questions alike one of its own wordings, at most six, closest first. Nothing is merged until an admin merges it; empty
+only questions alike one of its own wordings, at most six, closest first,
+then open groups close in meaning (their stored bge-m3 embeddings, built in or
+through the embedding endpoint, at cosine 0.75 or more, same negation rule) to fill the six. Nothing is merged until an admin merges it; empty
 otherwise. History carries across signals prompt versions: each conversation
 counts with the signals of the newest prompt version that captured it, and
 `versions` maps a prompt version to the signals it contributes. `topics` lists
@@ -12999,7 +13030,8 @@ rather than asks, such as "no definition exists for …"; those are left out of
 the open count and the curated list) and `linked_gaps` (`{gap_id, title}` of
 the open source gaps asked in the same conversations or worded alike).
 `suggested_merges` then names every other open group in the same cluster of
-alike wordings, most people first. A suggested domain is shown to admins only:
+alike wordings, most people first, followed by the open groups close in
+meaning. A suggested domain is shown to admins only:
 `GET /api/memory/curated-questions` lists a group only once an admin set or
 confirmed its domain, or, while question asks are on (`memory_question_routing`),
 once its suggested domain clears the confidence bar (`domain_confident`: it
@@ -13069,7 +13101,9 @@ dismissed}}`. `domain` is `{domain_id, name}`, set by the improvement run or
 an admin, or suggested from the wording when neither set one
 (`domain_suggested`). `linked_questions` lists `{question_id, subject}` of the
 open knowledge questions the gap would answer, and on an open gap
-`suggested_merges` lists `{gap_id, title}` of the other open gaps worded alike.
+`suggested_merges` lists `{gap_id, title}` of the other open gaps worded alike,
+then of those close in meaning (stored bge-m3 embeddings at cosine 0.75 or
+more, at most six).
 `PUT /api/memory/source-gaps/{gap_id}/domain` (`{"domain_id"}`, `null` clears
 it) sets an open gap's domain and returns the gap (`422 unknown_domain`, `404
 gap_not_found`, `409 gap_not_open`). `POST /api/memory/source-gaps/merge`
