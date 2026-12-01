@@ -78,25 +78,52 @@ def same_question(
 
 
 def normalised_key(subject: str) -> str:
-    return re.sub(r"\s+", " ", subject.strip()).lower()
+    return re.sub(r"\s+", " ", subject.strip(" ")).lower()
 
 
-def pin_into(group: OpenQuestion, *keys: str) -> None:
+class QuestionGroups:
+    def __init__(self, groups: Sequence[OpenQuestion]) -> None:
+        self.groups = list(groups)
+        self.keys: dict[str, list[str]] = {g.question_id: list(g.member_keys) for g in self.groups}
+
+    def members(self, group: OpenQuestion) -> list[str]:
+        return list(self.keys.get(group.question_id, []))
+
+    def others(self, own: set[str]) -> list[OpenQuestion]:
+        return [g for g in self.groups if self.keys[g.question_id] and not own & set(self.keys[g.question_id])]
+
+    def join(self, group: OpenQuestion, keys: Sequence[str]) -> None:
+        joined = list(dict.fromkeys([*self.members(group), *keys]))
+        moved = set(keys)
+        for question_id, held in self.keys.items():
+            self.keys[question_id] = [k for k in held if k not in moved]
+        self.keys[group.question_id] = joined
+
+
+def question_groups(run: Any) -> QuestionGroups:
+    if run.question_groups is None:
+        run.question_groups = QuestionGroups(open_groups())
+    return run.question_groups
+
+
+def pin_into(group: OpenQuestion, *keys: str, members: Sequence[str] | None = None) -> None:
+    held = group.member_keys if members is None else members
     memory_open_questions_repo().pin(
-        list(dict.fromkeys([*group.member_keys, *keys])), _pin_id(group), updated_by=IMPROVEMENT_AGENT_ACTOR
+        list(dict.fromkeys([*held, *keys])), _pin_id(group), updated_by=IMPROVEMENT_AGENT_ACTOR
     )
 
 
 def join_question(run: Any, signal: dict, *, keys: Sequence[str] = ()) -> str | None:
     from src.corporate_memory import improvement_agent as agent
 
-    subject = " ".join(str(signal.get("subject") or "").split())
+    raw = str(signal.get("subject") or "")
+    subject = " ".join(raw.split())
     if not subject:
         return None
-    key = normalised_key(subject)
+    key = normalised_key(raw)
     own = {key, *keys}
-    groups = [g for g in open_groups() if not own & set(g.member_keys)]
-    candidates = question_shortlist(subject, groups)
+    groups = question_groups(run)
+    candidates = question_shortlist(subject, groups.others(own))
     if not candidates:
         return None
     remaining = run.deadline - time.monotonic()
@@ -109,6 +136,7 @@ def join_question(run: Any, signal: dict, *, keys: Sequence[str] = ()) -> str | 
     if picked is None:
         return None
     group = next(g for g in candidates if g.question_id == picked)
-    pin_into(group, key, *keys)
+    pin_into(group, key, *keys, members=groups.members(group))
+    groups.join(group, [key, *keys])
     run.stats["questions_joined"] = run.stats.get("questions_joined", 0) + 1
     return picked

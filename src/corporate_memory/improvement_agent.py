@@ -9,12 +9,12 @@ from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
-from app.worker.kinds_session_data_requests import file_found_report
+from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_report
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.autopilot import APPROVED, REJECTED, Judging, autopilot_on, settle_quietly
 from src.corporate_memory.backlog_regroup import regroup_backlog
-from src.corporate_memory.briefs import join_brief
+from src.corporate_memory.briefs import ACCESS_SUBJECT, join_brief
 from src.corporate_memory.check_recovery import same_as_item
 from src.corporate_memory.conflict_owner import (
     RESOLVE_CONFLICT,
@@ -65,7 +65,7 @@ from src.corporate_memory.knowledge_scope import (
 )
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.promotion import settle_promotions_quietly
-from src.corporate_memory.question_join import join_question
+from src.corporate_memory.question_join import QuestionGroups, join_question
 from src.corporate_memory.remark_sort import Placement, sort_remark
 from src.corporate_memory.policy import (
     AUTO_ACTIONS,
@@ -149,7 +149,7 @@ PROPOSAL_NOT_OPEN = "proposal_not_open"
 MATCHES_REJECTED = "matches_rejected"
 REOPEN_MIN_NEW_USERS = 2
 ROUTED_AS_MEMORY_KEY = "routed_as_memory"
-ACCESS_SUBJECT = "access"
+OFFERED_FOR_KEY = "offered_for"
 SORTED_KINDS = frozenset({SOURCE_GAP, "knowledge_missing"})
 SORTED_KEY = "_sorted"
 RULE_KIND = "user_taught"
@@ -302,6 +302,7 @@ class _Run:
         self.embed = embed
         self.index = CandidateIndex(load_candidates(), embed=embed)
         self.brief_index: CandidateIndex | None = None
+        self.question_groups: QuestionGroups | None = None
         self.rejected = {
             kind: CandidateIndex(load_rejected_candidates(target_kind=kind), embed=embed)
             for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
@@ -518,6 +519,8 @@ class _Run:
             return
         touched = self._last_touched
         self._write(_fix_gap(decision, gap_signal), gap_signal)
+        if self._last_touched is not None and self._last_touched != touched:
+            self.proposals.set_payload_value(self._last_touched, OFFERED_FOR_KEY, proposal_id)
         self._last_touched = touched
         self.proposals.set_payload_value(proposal_id, OWNER_OFFERED_KEY, terms)
 
@@ -876,7 +879,9 @@ class _Run:
                 join_question(self, signal)
         elif placement is not None:
             self.stats["signals"] += 1
-            touched = self._route(signal, placement)
+            taken, touched = self._route(signal, placement)
+            if not taken:
+                return False, None
             states_rule = placement.place == "brief" and placement.states_rule
             if placement.place == "question" and not _asks(signal):
                 return False, None
@@ -909,21 +914,24 @@ class _Run:
             proposal_id=proposal_id,
         )
 
-    def _route(self, signal: dict, placement: Placement) -> str | None:
+    def _route(self, signal: dict, placement: Placement) -> tuple[bool, str | None]:
         touched: str | None = None
         if placement.place == "brief":
             touched = join_brief(self, signal, placement)
         elif placement.place == "data_request":
-            request_id = file_found_report(signal, placement.subject or str(signal.get("subject") or ""))
-            if request_id is None:
-                logger.info("memory-improvement: signal %s asks for data; no Data Request was filed", signal["id"])
+            outcome, request_id = file_found_report(signal, placement.subject or str(signal.get("subject") or ""))
+            if outcome not in FILED_OUTCOMES:
+                logger.info(
+                    "memory-improvement: signal %s asks for data; no Data Request was filed (%s)", signal["id"], outcome
+                )
+                return False, None
             self._store(signal, placement, request_id)
         else:
             self._store(signal, placement)
             if placement.place == "question" and _asks(signal):
                 join_question(self, signal)
         self.stats[f"placed_{placement.place}"] += 1
-        return touched
+        return True, touched
 
     def _same_as_item(self, decision: Decision) -> bool:
         return same_as_item(decision.action, decision.target_id, decision.statement)

@@ -20,6 +20,8 @@ WINDOW_DAYS = 7
 PER_RUN = 20
 PER_DAY = 50
 PER_USER_PER_WEEK = 3
+INELIGIBLE = "ineligible"
+FILED_OUTCOMES = frozenset({"opened", "joined", "already_reported", "decided_since"})
 QUESTION_CHARS = 500
 WHAT_CHARS = 120
 LAPTOP_SOURCE = "analyst"
@@ -126,14 +128,14 @@ def file_report(
     return outcome, filed
 
 
-def file_found_report(signal: Mapping[str, Any], what: str) -> str | None:
+def file_found_report(signal: Mapping[str, Any], what: str) -> tuple[str, str | None]:
     source = signal.get("source")
     user_id = signal.get("user_id")
     session_id = signal.get("thread_id")
     question = _clean(signal.get("statement"), QUESTION_CHARS)
     label = _clean(what, WHAT_CHARS)
     if source not in (CHAT_SESSION, LAPTOP_SOURCE) or not user_id or not session_id or not question or not label:
-        return None
+        return INELIGIBLE, None
     report = _report(
         user_id=str(user_id),
         session_kind=CHAT_SESSION if source == CHAT_SESSION else LAPTOP_SOURCE,
@@ -142,18 +144,18 @@ def file_found_report(signal: Mapping[str, Any], what: str) -> str | None:
         what=label,
     )
     ended_at = signal.get("conversation_end")
-    _outcome, filed = file_report(
+    outcome, filed = file_report(
         cant_answer_reports_repo(),
         report,
         ended_at=ended_at if isinstance(ended_at, datetime) else None,
         now=datetime.now(UTC),
     )
     if filed is None:
-        return None
+        return outcome, None
     from app.services.admin_queue_notify import refresh_waiting_counts
 
     refresh_waiting_counts()
-    return str(filed["destination_id"])
+    return outcome, str(filed["destination_id"])
 
 
 def _enabled() -> bool:

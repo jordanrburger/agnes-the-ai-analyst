@@ -51,6 +51,7 @@ RETIRED = "retired"
 BASE_TITLE = "base_title"
 DISPUTED = "disputed"
 UNSETTLED = "unsettled"
+ASKED = "asked"
 LISTED_ITEM_TITLES = 10
 
 
@@ -280,14 +281,17 @@ class PageBuilder:
             }
             for topic_id, page in sorted(topics.items())
         ]
-        shape = [[row["topic_id"], row["title"]] for row in structure]
-        asked = _hash({"topics": shape, "waiting": sorted(str(d["signal_id"]) for d in waiting)})
+        shape = _hash({"topics": [[row["topic_id"], row["title"]] for row in structure]})
         state = self.repo.page_state(STATE_KEY)
-        if state is not None and str(state["statements_hash"]) == asked:
+        asked: set[str] = set()
+        if state is not None and str(state["statements_hash"]) == shape:
+            asked = {str(i) for i in (self.repo.page_record(STATE_KEY, 0) or {}).get(ASKED) or []}
+        fresh = [d for d in waiting if str(d["signal_id"]) not in asked]
+        if not fresh:
             return
-        found = assign_definitions(self._assigner(), waiting, structure)
+        found = assign_definitions(self._assigner(), fresh, structure)
         moved: dict[str | None, list[str]] = {}
-        for row in waiting:
+        for row in fresh:
             signal_id = str(row["signal_id"])
             if signal_id not in found:
                 continue
@@ -295,11 +299,12 @@ class PageBuilder:
             moved.setdefault(found[signal_id], []).append(signal_id)
         for topic_id, signal_ids in moved.items():
             placements.set_topic(signal_ids, topic_id)
-        if len(found) < len(waiting):
-            return
-        still = sorted(str(d["signal_id"]) for d in waiting if str(d.get("topic_id") or "") not in topics)
+        waiting_ids = {str(d["signal_id"]) for d in waiting}
         self.repo.save_page_state(
-            STATE_KEY, statements_hash=_hash({"topics": shape, "waiting": still}), published_revision=0
+            STATE_KEY,
+            statements_hash=shape,
+            published_revision=0,
+            record={ASKED: sorted((asked | set(found)) & waiting_ids)},
         )
 
     def _assigner(self) -> Any:

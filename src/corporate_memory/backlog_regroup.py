@@ -5,29 +5,31 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from app.worker.kinds_session_data_requests import file_found_report
+from app.worker.kinds_session_data_requests import FILED_OUTCOMES, file_found_report
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
-from src.corporate_memory.briefs import BRIEF_KIND, BRIEF_SUBJECT, BriefText, write_brief
+from src.corporate_memory.briefs import BRIEF_KIND, BRIEF_SUBJECT, BriefText, routed, write_brief
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING
-from src.corporate_memory.open_questions import open_groups
 from src.corporate_memory.policy import IMPROVEMENT_AGENT_ACTOR
-from src.corporate_memory.question_join import join_question
+from src.corporate_memory.question_join import join_question, question_groups
 from src.corporate_memory.remark_sort import Placement
 from src.corporate_memory.review import ReviewError, decide
 from src.corporate_memory.scope import ALL, MemoryReader
 from src.corporate_memory.source_gap_routing import SourceGapError, merge_gaps
-from src.corporate_memory.source_gaps import SOURCE_GAP
+from src.corporate_memory.source_gaps import SOURCE_GAP, belongs_to_semantic_layer
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo, memory_signal_placements_repo
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES, STATUS_EVALUATING, TARGET_KIND_SOURCE_GAP
+from src.repositories.memory_signal_placements_pg import MAX_SORT_ATTEMPTS
 from src.repositories.memory_signals_pg import ORIGIN_SESSION_ANALYSIS
+from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 logger = logging.getLogger(__name__)
 
 BRIEF_PENDING = "brief_pending"
 SORTED_AS = "sorted_as"
+SORT_ATTEMPTS = "sort_attempts"
 CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
 COUNTS = ("gaps_sorted", "briefs_written", "gaps_merged", "gaps_closed", "questions_sorted")
@@ -109,6 +111,11 @@ def _sorted(proposal: Mapping[str, Any]) -> bool:
     return bool(payload.get(BRIEF_SUBJECT) or payload.get(SORTED_AS))
 
 
+def _attempts(proposal: Mapping[str, Any]) -> int:
+    value = (proposal.get("payload") or {}).get(SORT_ATTEMPTS)
+    return value if isinstance(value, int) else 0
+
+
 def _remark(row: Mapping[str, Any], title: str) -> dict[str, Any]:
     return {
         "id": str(row.get("id") or row["evidence_id"]),
@@ -156,7 +163,10 @@ class _Pass:
             (
                 p
                 for p in self.proposals.open_for_target_kind(TARGET_KIND_SOURCE_GAP, reader=reader)
-                if _open(p) and not _sorted(p)
+                if _open(p)
+                and not _sorted(p)
+                and _attempts(p) < MAX_SORT_ATTEMPTS
+                and not (p.get("payload") or {}).get(self.agent.OFFERED_FOR_KEY)
             ),
             key=lambda p: (str(p.get("created_at") or ""), str(p["id"])),
         )
@@ -171,9 +181,12 @@ class _Pass:
         if not signals and any(r.get("id") for r in rows):
             return
         first = signals[0] if signals else _stand_in(gap, rows[0])
+        if belongs_to_semantic_layer(first, self.run.semantic_coverage):
+            return
         stored = self.placements.placed([first["id"]]).get(first["id"]) if signals else None
         placement = _stored(stored) if stored is not None else self.run._sort(first)
         if placement is None:
+            self._attempted(str(gap["id"]))
             return
         if stored is None:
             self.counts["gaps_sorted"] += 1
@@ -188,6 +201,13 @@ class _Pass:
         marked = self._mark(str(gap["id"]), marks, placement, signals, scope)
         if marked and signals and stored is None and placement.states_rule:
             self.run.handle({**first, "signal_kind": self.agent.RULE_KIND, self.agent.SORTED_KEY: True}, self.handled)
+
+    def _attempted(self, gap_id: str) -> None:
+        with memory_items_repo().transaction() as conn:
+            proposal = self.proposals.lock(gap_id, conn=conn)
+            if proposal is None or not _open(proposal) or _sorted(proposal):
+                return
+            self.proposals.set_payload_value(gap_id, SORT_ATTEMPTS, _attempts(proposal) + 1, conn=conn)
 
     def _place_all(
         self,
@@ -232,6 +252,19 @@ class _Pass:
     def _close(
         self, gap_id: str, placement: Placement, signals: list[dict[str, Any]], scope: str, first: dict[str, Any]
     ) -> None:
+        request_id: str | None = None
+        if placement.place == "data_request":
+            outcome, request_id = file_found_report(first, placement.subject or str(first.get("subject") or ""))
+            if outcome not in FILED_OUTCOMES:
+                logger.info(
+                    "memory-improvement: backlog gap %s stays open; no Data Request was filed (%s)", gap_id, outcome
+                )
+                if not signals:
+                    self._attempted(gap_id)
+                    return
+                with memory_items_repo().transaction() as conn:
+                    self._place_all(signals, placement, scope, None, conn)
+                return
         try:
             with memory_items_repo().transaction() as conn:
                 decide(
@@ -247,11 +280,8 @@ class _Pass:
             logger.info("memory-improvement: backlog gap %s was not closed: %s", gap_id, exc.code)
             with memory_items_repo().transaction() as conn:
                 self._place_all(signals, placement, scope, None, conn)
-            return
-        self.counts["gaps_closed"] += 1
-        if placement.place != "data_request":
-            return
-        request_id = file_found_report(first, placement.subject or str(first.get("subject") or ""))
+        else:
+            self.counts["gaps_closed"] += 1
         if request_id is not None and signals:
             self.placements.set_proposal(str(first["id"]), request_id)
 
@@ -345,9 +375,7 @@ class _Pass:
                 BRIEF_KIND: placement.subject_kind,
             }
             route = self.agent._gap_route(STATEMENT_FINDING, merged_entities, placement.subject_kind)
-            rewritten["gap_kind"] = route["gap_kind"]
-            for key, value in route.items():
-                rewritten.setdefault(key, value)
+            rewritten = routed(rewritten, route, placement.subject_kind)
             findings = [f.to_dict() for f in scan_for_agent_directives(brief.statement)]
             return bool(
                 self.proposals.rewrite_payload(gap_id, payload=rewritten, directive_findings=findings, conn=conn)
@@ -355,12 +383,13 @@ class _Pass:
 
     def _questions(self) -> None:
         unplaced: dict[str, list[dict[str, Any]]] = {}
-        for row in self.placements.unplaced_questions():
+        for row in self.placements.unplaced_questions(SIGNALS_PROMPT_VERSION):
             unplaced.setdefault(str(row["k"]), []).append(row)
         if not unplaced:
             return
-        for group in open_groups():
-            members = [row for key in group.member_keys for row in unplaced.get(key, [])]
+        groups = question_groups(self.run)
+        for group in list(groups.groups):
+            members = [row for key in groups.members(group) for row in unplaced.pop(key, [])]
             if members:
                 self._guarded(f"question {group.question_id}", self._sort_group, group, members)
 
@@ -368,14 +397,26 @@ class _Pass:
         first = {**_signal(members[0]), "subject": group.subject}
         placement = self.run._sort(first)
         if placement is None:
+            self.placements.note_unsorted([str(m["id"]) for m in members])
             return
+        request_id: str | None = None
+        if placement.place == "data_request":
+            outcome, request_id = file_found_report(members[0], placement.subject or group.subject)
+            if outcome not in FILED_OUTCOMES:
+                logger.info(
+                    "memory-improvement: question %s stays open; no Data Request was filed (%s)",
+                    group.question_id,
+                    outcome,
+                )
+                self.placements.note_unsorted([str(m["id"]) for m in members])
+                return
         self.counts["questions_sorted"] += 1
         with memory_items_repo().transaction() as conn:
             self._place_all(members, placement, lambda m: self.run._author_scope(m).scope, None, conn)
         if placement.place == "question":
-            join_question(self.run, {"id": first["id"], "subject": group.subject}, keys=group.member_keys)
+            keys = question_groups(self.run).members(group)
+            join_question(self.run, {"id": first["id"], "subject": group.subject}, keys=keys)
         elif placement.place == "data_request":
-            request_id = file_found_report(members[0], placement.subject or group.subject)
             if request_id is not None:
                 self.placements.set_proposal(str(first["id"]), request_id)
         elif placement.place == "brief":
@@ -405,6 +446,10 @@ def regroup_backlog(run: Any, *, budget_s: float) -> dict[str, int]:
         _Pass(run, agent, counts).go()
     except agent._Stop:
         run.stats["stopped_early"] = True
+    except ACCOUNT_LEVEL_LLM_ERRORS:
+        raise
+    except Exception:
+        logger.exception("memory-improvement: the backlog pass stopped; the rest of the run goes on")
     finally:
         run.deadline = kept
     return counts

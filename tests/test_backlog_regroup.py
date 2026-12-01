@@ -3,10 +3,11 @@ import time
 
 from src.corporate_memory.backlog_regroup import regroup_backlog
 
-from src.corporate_memory import backlog_regroup
+from src.corporate_memory import backlog_regroup, question_join
 from src.corporate_memory.briefs import BriefText
 from src.corporate_memory.improvement_agent import MIN_CALL_SECONDS, _Stop
 from src.corporate_memory.remark_sort import Placement
+from src.corporate_memory.source_gaps import SemanticCoverage
 
 STEP_SECONDS = 100.0
 PLACEMENTS = {
@@ -93,7 +94,7 @@ class FakePlacements:
     def set_proposal(self, signal_id, proposal_id, conn=None):
         self.rows[signal_id]["proposal_id"] = proposal_id
 
-    def unplaced_questions(self):
+    def unplaced_questions(self, prompt_version):
         return []
 
 
@@ -109,6 +110,8 @@ class FakeRun:
         self.deadline = time.monotonic() + 3600
         self.extractor = object()
         self.stats = {"stopped_early": False}
+        self.semantic_coverage = SemanticCoverage()
+        self.question_groups = None
 
     def _sort(self, signal):
         if self.deadline - self.world.now() < MIN_CALL_SECONDS:
@@ -136,7 +139,7 @@ class FakeWorld:
         monkeypatch.setattr(backlog_regroup, "decide", self.decide)
         monkeypatch.setattr(backlog_regroup, "merge_gaps", self.merge)
         monkeypatch.setattr(backlog_regroup, "write_brief", self.write)
-        monkeypatch.setattr(backlog_regroup, "open_groups", lambda: [])
+        monkeypatch.setattr(question_join, "open_groups", lambda: [])
 
     def now(self):
         return self.started + self.elapsed

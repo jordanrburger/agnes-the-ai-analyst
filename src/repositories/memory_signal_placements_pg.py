@@ -10,10 +10,12 @@ from sqlalchemy.engine import Connection, Engine
 from src.models.memory_signals import MemorySignalPlacement
 from src.repositories.memory_open_questions_pg import question_key_sql
 from src.repositories.improvement_proposals_pg import NORMALIZED_SQL
-from src.repositories.session_taxonomy_pg import not_private_sql
+from src.repositories.session_taxonomy_pg import not_private_sql, session_content_visible_sql
 
 PLACES = ("definition", "brief", "question", "drop", "data_request")
 SUBJECT_KINDS = ("existing_table", "new_table", "access")
+MAX_SORT_ATTEMPTS = 3
+UNSORTED_REASONS = tuple(f"unsorted {n}" for n in range(1, MAX_SORT_ATTEMPTS + 1))
 
 
 class MemorySignalPlacementsPgRepository:
@@ -34,25 +36,45 @@ class MemorySignalPlacementsPgRepository:
         proposal_id: str | None = None,
         conn: Connection | None = None,
     ) -> bool:
+        values = {
+            "place": place,
+            "subject_kind": subject_kind,
+            "subject": subject,
+            "scope": scope,
+            "states_rule": states_rule,
+            "reason": reason,
+            "proposal_id": proposal_id,
+        }
         stmt = (
             pg_insert(self._t)
-            .values(
-                signal_id=signal_id,
-                place=place,
-                subject_kind=subject_kind,
-                subject=subject,
-                scope=scope,
-                states_rule=states_rule,
-                reason=reason,
-                proposal_id=proposal_id,
+            .values(signal_id=signal_id, **values)
+            .on_conflict_do_update(
+                index_elements=["signal_id"],
+                set_={**values, "placed_at": sa.func.now()},
+                where=sa.and_(self._t.c.place == "question", self._t.c.reason.in_(UNSORTED_REASONS)),
             )
-            .on_conflict_do_nothing(index_elements=["signal_id"])
             .returning(self._t.c.signal_id)
         )
         if conn is not None:
             return conn.execute(stmt).first() is not None
         with self._engine.begin() as own:
             return own.execute(stmt).first() is not None
+
+    def note_unsorted(self, signal_ids: Sequence[str]) -> None:
+        if not signal_ids:
+            return
+        reason = self._t.c.reason
+        following = sa.case(dict(zip(UNSORTED_REASONS, UNSORTED_REASONS[1:])), value=reason, else_=UNSORTED_REASONS[-1])
+        stmt = pg_insert(MemorySignalPlacement).values(
+            [{"signal_id": signal_id, "place": "question", "reason": UNSORTED_REASONS[0]} for signal_id in signal_ids]
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["signal_id"],
+            set_={"reason": following},
+            where=sa.and_(self._t.c.place == "question", reason.in_(UNSORTED_REASONS[:-1])),
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
 
     def placed(self, signal_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         if not signal_ids:
@@ -76,6 +98,7 @@ class MemorySignalPlacementsPgRepository:
             "AND m.withdrawn_at IS NULL AND m.owner_user_id IS NULL "
             "ORDER BY m.prompt_version DESC, m.signal_ordinal, m.id LIMIT 1) ms ON TRUE "
             "WHERE e.proposal_id = ANY(:ids) AND e.withdrawn_at IS NULL "
+            f"AND {not_private_sql('e')} AND {session_content_visible_sql('e')} "
             "ORDER BY e.proposal_id, e.created_at, e.id"
         )
         found: dict[str, list[dict[str, Any]]] = {}
@@ -84,19 +107,24 @@ class MemorySignalPlacementsPgRepository:
                 found.setdefault(str(row["proposal_id"]), []).append(dict(row))
         return found
 
-    def unplaced_questions(self) -> list[dict[str, Any]]:
+    def unplaced_questions(self, prompt_version: int) -> list[dict[str, Any]]:
         stmt = sa.text(
             "SELECT ms.id, ms.source, ms.thread_id, ms.signal_ordinal, ms.conversation_end, ms.user_id, "
-            "ms.signal_kind, ms.subject, ms.statement, ms.entities, ms.origin, "
+            "ms.signal_kind, ms.subject, ms.statement, ms.audience_hint, ms.entities, ms.origin, "
             f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
             "WHERE ms.signal_kind = 'knowledge_missing' AND ms.origin = 'session_analysis' "
-            "AND ms.withdrawn_at IS NULL AND ms.owner_user_id IS NULL "
-            "AND NOT EXISTS (SELECT 1 FROM memory_signal_placements p WHERE p.signal_id = ms.id) "
+            "AND ms.withdrawn_at IS NULL AND ms.owner_user_id IS NULL AND ms.prompt_version <= :pv "
+            "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
+            "WHERE c.source = ms.source AND c.thread_id = ms.thread_id AND c.status = 'complete' "
+            "AND c.prompt_version <= :pv), ms.prompt_version) "
+            "AND NOT EXISTS (SELECT 1 FROM memory_signal_placements p WHERE p.signal_id = ms.id "
+            "AND NOT (p.place = 'question' AND p.reason = ANY(:retry))) "
             f"AND {not_private_sql('ms')} "
             "ORDER BY ms.created_at, ms.id"
         )
+        params = {"pv": prompt_version, "retry": list(UNSORTED_REASONS[:-1])}
         with self._engine.connect() as conn:
-            return [dict(row) for row in conn.execute(stmt).mappings()]
+            return [dict(row) for row in conn.execute(stmt, params).mappings()]
 
     def set_proposal(self, signal_id: str, proposal_id: str, conn: Connection | None = None) -> None:
         stmt = sa.update(self._t).where(self._t.c.signal_id == signal_id).values(proposal_id=proposal_id)
