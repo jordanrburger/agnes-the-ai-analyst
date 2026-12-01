@@ -11,7 +11,9 @@ export function ReachChips({
   recipient,
   owner,
   connectionMarks = false,
+  lead,
 }: {
+  lead?: string
   groups: ReturnType<typeof reachGroups>
   missing: number
   recipient: boolean
@@ -21,6 +23,7 @@ export function ReachChips({
   const actsAs = recipient ? owner : null
   return (
     <div className="agent-panel-about__stack">
+      {lead ? <span className="agent-panel-about__state">{lead}</span> : null}
       {groups.length > 0 ? (
         <ul className="agent-detail__chips">
           {groups.flatMap((g) => [

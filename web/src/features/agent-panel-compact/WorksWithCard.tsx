@@ -11,6 +11,23 @@ import { reconnectCount } from './model'
 import { PanelCard } from './PanelCard'
 import type { ReactNode } from 'react'
 
+type ReachGroups = ReturnType<typeof reachGroups>
+
+function withoutCollectionTables(groups: ReachGroups): ReachGroups {
+  const collections = groups
+    .flatMap((g) => g.items)
+    .filter((item) => item.type === 'collection' && item.id)
+    .map((item) => `collection_${item.id}_`)
+  if (!collections.length) return groups
+  return groups.map((g) => ({
+    ...g,
+    items: g.items.filter(
+      (item) =>
+        item.type !== 'table' || !collections.some((prefix) => (item.id ?? '').startsWith(prefix)),
+    ),
+  }))
+}
+
 export function WorksWithCard({
   agent,
   client,
@@ -35,7 +52,8 @@ export function WorksWithCard({
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
   const areas = reach.data?.areas ?? []
-  const groups = reachGroups(areas, areas.length > 0 && areas.every((a) => a.open_ended))
+  const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
+  const groups = withoutCollectionTables(reachGroups(areas, everywhere))
   const missing = reach.data?.missing ?? 0
   const add =
     onAdd && onAddData ? (
@@ -83,6 +101,7 @@ export function WorksWithCard({
         <StateView state="empty" message="No connections yet." />
       ) : (
         <ReachChips
+          lead={everywhere && !recipient ? 'Everything you can reach, including:' : undefined}
           groups={groups}
           missing={missing}
           recipient={recipient}
