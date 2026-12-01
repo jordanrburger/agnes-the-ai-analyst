@@ -335,7 +335,8 @@ def test_every_viewport_is_opened_and_captured_when_the_reserve_exceeds_a_short_
     assert [page.gotos for page in browser.pages] == [1, 1]
 
 
-def test_only_the_runtimes_own_data_requests_are_left_to_live_data(clock):
+@pytest.mark.parametrize("artifact_render", [True, False])
+def test_only_the_runtimes_own_data_requests_of_an_artifact_render_are_left_to_live_data(clock, artifact_render):
     failed_query = [{"name": "sales", "state": "failed", "reason": "boom", "rows": None, "generation": 1}]
     browser = _Browser(clock, [lambda elapsed: _state(settled=True, generation=1, queries=failed_query)])
     runtime = {"x-agnes-runtime": "1"}
@@ -359,15 +360,27 @@ def test_only_the_runtimes_own_data_requests_are_left_to_live_data(clock):
         response(404, "https://hub/p/s/v/1/asset.png"),
     ]
 
-    (result,) = asyncio.run(driver.render_all(browser, _spec(1), clock.now + 60, []))
+    spec = {**_spec(1), "live_data": artifact_render}
+
+    (result,) = asyncio.run(driver.render_all(browser, spec, clock.now + 60, []))
 
     reported = sorted(item["url"] for item in result["failed_requests"])
-    assert reported == [
+    expected = [
         "https://hub/p/other/data/sales",
         "https://hub/p/s/data/author-fetch",
         "https://hub/p/s/v/1/asset.png",
     ]
-    assert len(result["console_errors"]) == 1
+    if not artifact_render:
+        expected = sorted(
+            [
+                *expected,
+                "https://hub/p/s/data/sales",
+                "https://hub/p/s/data/refresh",
+                "https://hub/p/s/data/x/../../data/a%2Fb",
+            ]
+        )
+    assert reported == expected
+    assert len(result["console_errors"]) == (1 if artifact_render else 2)
     summary = live_data.summarize(result["live_data"], applicable=True)
     assert summary["state"] == "failed" and summary["queries"][0]["reason"] == "boom"
 
@@ -417,3 +430,15 @@ def test_a_short_render_captures_every_viewport_main_would_and_never_blames_miss
         summary = live_data.summarize(result["live_data"], applicable=True)
         assert summary["state"] != "unobservable"
         assert summary["state"] == "ready" or summary.get("reason") == "no_time_to_check"
+
+
+def test_waiting_for_slow_data_never_starves_a_later_viewport(clock):
+    pending = [{"name": "a", "state": "pending", "rows": None, "generation": 1}]
+    browser = _Browser(clock, [lambda elapsed: _state(settled=False, generation=1, queries=pending)] * 3)
+    deadline = clock.now + 15
+
+    results = asyncio.run(driver.render_all(browser, _spec(3), deadline, []))
+
+    assert [result.get("skipped") for result in results] == [None, None, None]
+    assert all(result["png_b64"] for result in results)
+    assert all(result["live_data"]["timed_out"] for result in results)

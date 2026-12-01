@@ -270,3 +270,4 @@ def test_the_runner_gets_the_jobs_absolute_deadline_and_the_capture_reserve(jobs
 
     assert sent[0]["deadline_at"] == datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp()
     assert sent[0]["capture_reserve_s"] == 10
+    assert sent[0]["live_data"] is False

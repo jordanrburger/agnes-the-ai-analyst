@@ -191,6 +191,8 @@ def test_the_runner_forwards_the_capture_reserve_and_the_job_deadline():
 
     assert spec["capture_reserve_s"] == 30
     assert spec["deadline_at"] == deadline
+    assert render_api._validate(_payload(live_data=True))["spec"]["live_data"] is True
+    assert render_api._validate(_payload(live_data="yes"))["spec"]["live_data"] is False
     assert render_api._validate(_payload())["spec"]["capture_reserve_s"] == 10
 
 

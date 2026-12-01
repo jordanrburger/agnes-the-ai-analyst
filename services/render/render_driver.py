@@ -266,7 +266,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
     def runtime_request(request: object) -> bool:
         headers = getattr(request, "headers", None)
         marked = isinstance(headers, dict) and headers.get("x-agnes-runtime") == "1"
-        return marked and live_data_route(getattr(request, "url", None))
+        return spec.get("live_data") is True and marked and live_data_route(getattr(request, "url", None))
 
     def live_data_route(url: object) -> bool:
         if data_root is None or not url:
@@ -347,7 +347,7 @@ async def render_one(browser, target: dict, spec: dict, deadline: float, remaini
                 except Exception:  # noqa: BLE001
                     pass
             await page.wait_for_timeout(SETTLE_MS)
-        until = deadline - reserve * count
+        until = min(deadline - reserve * count, _now() + (deadline - _now()) / count - reserve)
         live: dict = {"runtime": False}
         if ready:
             live = await wait_for_data(page, until, deadline, page_errors)

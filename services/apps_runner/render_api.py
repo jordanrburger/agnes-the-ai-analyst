@@ -194,6 +194,7 @@ def _validate(payload: dict) -> dict[str, Any]:
             "full_page": bool(payload.get("full_page")),
             "deadline_s": max(1, timeout_s - 5),
             "capture_reserve_s": reserve_s,
+            "live_data": payload.get("live_data") is True,
             **({"deadline_at": float(deadline_at)} if deadline_at is not None else {}),
         },
     }

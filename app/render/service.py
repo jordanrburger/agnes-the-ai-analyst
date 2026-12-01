@@ -323,6 +323,7 @@ def execute(job: dict[str, Any]) -> str:
                 "color_scheme": config.get("color_scheme") or "light",
                 "full_page": bool(config.get("full_page")),
                 "capture_reserve_s": cfg.capture_reserve_seconds,
+                "live_data": applicable,
                 "deadline_at": _deadline_epoch(job),
                 "capacity": cfg.max_concurrent,
                 "limits": {
