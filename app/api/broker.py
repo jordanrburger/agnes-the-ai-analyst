@@ -73,6 +73,8 @@ from app.auth.admin_routes import route_requires_session_token as _route_require
 from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.auth.scoring_identity import REFUSAL_CODE as SCORING_REFUSAL_CODE
+from app.auth.scoring_identity import session_id_is_scoring, session_is_scoring
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
 from src.observability import otel as _otel
@@ -1189,6 +1191,8 @@ async def data_apps_git_broker(
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
+    if await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=SCORING_REFUSAL_CODE)
 
     from app.api.data_apps import mint_git_token
 
@@ -1338,6 +1342,8 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
+    if await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=SCORING_REFUSAL_CODE)
     body = await request.json()
     raw_path = body.get("path")
 
@@ -1993,9 +1999,11 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     if request.method == "POST":
         if model_session is not None:
             outside_session = outside_text.session_is_outside_text(model_session)
+            scoring_session = session_is_scoring(model_session)
         else:
             outside_session = await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id"))
-        if outside_session and outside_text.refused_provider_request(
+            scoring_session = await asyncio.to_thread(session_id_is_scoring, row.get("session_id"))
+        if (outside_session or scoring_session) and outside_text.refused_provider_request(
             request.method,
             normalized_upstream_path,
             vertex=vertex_target is not None,
@@ -2004,12 +2012,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         ):
             await asyncio.to_thread(
                 log_safe,
-                action="broker_outside_text_write_rejected",
+                action="brain_score.request_refused" if scoring_session else "broker_outside_text_write_rejected",
                 params={"method": request.method, "path": request.url.path, "session_id": row.get("session_id")},
                 result="denied",
                 client_kind="broker",
             )
-            raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
+            raise HTTPException(
+                status_code=403, detail=SCORING_REFUSAL_CODE if scoring_session else outside_text.REFUSAL_CODE
+            )
     if not vertex_mode and parse_vertex_path(normalized_upstream_path) is not None:
         raise HTTPException(
             status_code=409,

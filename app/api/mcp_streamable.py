@@ -45,7 +45,7 @@ import logging
 import os
 import re
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any
 from urllib.parse import unquote, unquote_to_bytes, urlencode
 
@@ -1106,6 +1106,72 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")
     mcp.middleware.append(_mark_always_loaded_tools)
+
+    def _read_only_hint(name: str) -> bool:
+        tool = mcp._tool_manager.get_tool(name)
+        if tool is not None:
+            return getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
+        from app.api.mcp.tools_generator import passthrough_catalog
+
+        row = passthrough_catalog(lambda n: mcp._tool_manager.get_tool(n) is not None).serveable.get(name)
+        return row is not None and row.get("mutating") is False
+
+    def _scoring_tool_refusal(binding: Any, session_id: Any, name: str) -> str | None:
+        from app.auth.scoring_identity import (
+            REFUSAL_CODE,
+            REFUSAL_DETAIL,
+            ScoringAuthorityLost,
+            checked_binding,
+            tool_allowed,
+        )
+        from src.audit_helpers import log_safe
+        from src.repositories import chat_session_repo
+
+        try:
+            session = chat_session_repo().get_session(session_id) if isinstance(session_id, str) else None
+            checked_binding(session, binding)
+        except ScoringAuthorityLost:
+            return "scoring_authority_lost: This Brain Score attempt is no longer authorized."
+        if tool_allowed(name, _read_only_hint(name)):
+            return None
+        log_safe(
+            action="brain_score.request_refused",
+            user_id=binding.initiator_user_id,
+            params={
+                "run": binding.run_id,
+                "attempt": binding.attempt_id,
+                "persona": binding.acting_user_id,
+                "tool": name[:200],
+            },
+            result="denied",
+        )
+        return f"{REFUSAL_CODE}: {REFUSAL_DETAIL}"
+
+    async def _refuse_scoring_writes(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+        if getattr(ctx, "method", None) != "tools/call":
+            return await call_next(ctx)
+        access = get_access_token()
+        if access is None or not access.token:
+            return await call_next(ctx)
+        from app.auth.jwt import verify_token
+        from app.auth.scoring_identity import binding_from_claims
+
+        claims = verify_token(access.token) or {}
+        binding = binding_from_claims(claims)
+        if binding is None:
+            return await call_next(ctx)
+        params = ctx.params if isinstance(ctx.params, Mapping) else {}
+        name = params.get("name")
+        refusal = await asyncio.to_thread(
+            _scoring_tool_refusal, binding, claims.get("chat_session_id"), name if isinstance(name, str) else ""
+        )
+        if refusal is None:
+            return await call_next(ctx)
+        from mcp.types import CallToolResult, TextContent
+
+        return CallToolResult(content=[TextContent(type="text", text=refusal)], is_error=True)
+
+    mcp.middleware.append(_refuse_scoring_writes)
 
 
 def _requested_surface(ctx: Any) -> str | None:

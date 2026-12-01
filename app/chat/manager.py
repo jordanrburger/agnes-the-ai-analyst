@@ -1598,6 +1598,7 @@ class LiveSession:
     approval_origin_messages: dict[str, str] = field(default_factory=dict)
     sp_links_user: bool = True
     channel_seat: bool = False
+    scoring: bool = False
     provider_kind: str = "docker"
 
     def __post_init__(self) -> None:
@@ -5668,6 +5669,7 @@ class ChatManager:
                 # `_delegation_depth_of`.
                 delegation_depth=self._delegation_depth_of(session),
                 channel_seat=channel_seat,
+                scoring=getattr(session, "brain_score_attempt_id", None) is not None,
                 sp_links_user=not channel_seat,
                 copilot_preparation_allowed=True,
             )
@@ -7011,6 +7013,7 @@ class ChatManager:
             companion_fingerprint="" if is_artifact_bound(session) else None,
             delegation_depth=self._delegation_depth_of(session),
             expected_runner_protocol=5 if session.relay_protocol_version == 5 else None,
+            scoring=getattr(session, "brain_score_attempt_id", None) is not None,
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line.
         live.turn_id = self._last_turn_marker(session.id)
@@ -7284,6 +7287,7 @@ class ChatManager:
             artifact_bound=is_artifact_bound(session),
             delegation_depth=self._delegation_depth_of(session),
             channel_seat=bool(getattr(session, "channel_thread_id", None)),
+            scoring=getattr(session, "brain_score_attempt_id", None) is not None,
             sp_links_user=not getattr(session, "channel_thread_id", None),
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line — a
@@ -8160,6 +8164,8 @@ class ChatManager:
         scopes["mcp"] = "mcp"
         if is_action_mode_session(live):
             return scopes
+        if getattr(live, "scoring", False):
+            return {**scopes, "foundation_mcp": "foundation_mcp"}
         scopes["data_apps"] = "data_apps"
         scopes["foundation_mcp"] = "foundation_mcp"
         agent_id = getattr(live, "agent_id", None)

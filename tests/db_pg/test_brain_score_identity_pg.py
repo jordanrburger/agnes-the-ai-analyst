@@ -198,6 +198,43 @@ def scoring_world(state_backend, seeded_app_both, monkeypatch):
             return f"refused: {refused}"
         return f"admitted as {call.forward_user_id}"
 
+    def call_foundation_tool(name: str, arguments: dict, session: str | None = None) -> object:
+        import asyncio
+
+        from app.api import mcp_streamable
+
+        token = sandbox_foundation._mint_mcp_access_token(session or session_id)
+        monkeypatch.setattr(mcp_streamable, "get_access_token", lambda: SimpleNamespace(token=token))
+        server = client.app.state.mcp_streamable_instance
+        (refuse,) = [m for m in server.middleware if getattr(m, "__name__", "") == "_refuse_scoring_writes"]
+
+        async def reached(ctx):
+            return "reached"
+
+        ctx = SimpleNamespace(method="tools/call", params={"name": name, "arguments": arguments})
+        return asyncio.run(refuse(ctx, reached))
+
+    def ticket_headers(scope: str, session: str | None = None) -> dict:
+        from src.repositories import ticket_repo
+
+        return {"Authorization": f"Bearer {ticket_repo().mint(session or session_id, scope, ttl_seconds=60)}"}
+
+    def live(scoring: bool = True) -> object:
+        from datetime import UTC, datetime
+
+        from app.chat.manager import LiveSession, SessionState
+
+        now = datetime.now(UTC)
+        return LiveSession(
+            chat_id=session_id,
+            user_email=BRAIN_SCORE_RUNNER_USER_EMAIL,
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=now,
+            last_activity=now,
+            scoring=scoring,
+        )
+
     return SimpleNamespace(
         client=client,
         runner=runner,
@@ -210,6 +247,9 @@ def scoring_world(state_backend, seeded_app_both, monkeypatch):
         policy_identity=policy_identity,
         call_passthrough=call_passthrough,
         authorize_streamable=authorize_streamable,
+        call_foundation_tool=call_foundation_tool,
+        ticket_headers=ticket_headers,
+        live=live,
     )
 
 
@@ -435,3 +475,58 @@ def test_the_sse_door_and_the_oauth_connect_get_refuse_a_scoring_token(scoring_w
         "/api/mcp/sources/src_crm/oauth/authorize", headers=scoring_world.chat_headers(), follow_redirects=False
     )
     assert connect.status_code == 403
+
+
+def test_rest_write_is_refused_under_the_claim(scoring_world):
+    from app.auth.scoring_identity import REFUSAL_CODE
+
+    client = scoring_world.client
+    refused = client.post("/api/artifacts", headers=scoring_world.chat_headers(), json={"title": "x"})
+    assert refused.status_code == 403 and refused.json()["error"] == REFUSAL_CODE
+    assert refused.headers["cache-control"] == "no-store"
+    assert REFUSAL_CODE not in client.post("/api/artifacts", headers=scoring_world.analyst_headers, json={}).text
+    allowed = client.post("/api/query", headers=scoring_world.chat_headers(), json={"sql": "SELECT 1"})
+    assert allowed.status_code == 200, allowed.text
+    handoff = {"share": "s1", "n": "nonce"}
+    minted = client.get("/artifacts/handoff", headers=scoring_world.chat_headers(), params=handoff)
+    assert minted.status_code == 403 and minted.json()["error"] == REFUSAL_CODE
+    plain = client.get("/artifacts/handoff", headers=scoring_world.analyst_headers, params=handoff)
+    assert REFUSAL_CODE not in plain.text
+
+
+def test_write_mcp_tool_is_refused_under_the_claim(scoring_world):
+    from app.auth.scoring_identity import REFUSAL_CODE
+
+    result = scoring_world.call_foundation_tool("remember", {"text": "x"})
+    assert result.is_error and REFUSAL_CODE in result.content[0].text
+    assert scoring_world.call_foundation_tool("catalog", {}) == "reached"
+
+
+def test_download_link_tool_is_refused_under_the_claim(scoring_world):
+    from app.auth.scoring_identity import REFUSAL_CODE
+
+    result = scoring_world.call_foundation_tool(
+        "agent_session_file_download", {"session_id": scoring_world.session_id, "path": "outputs/a.csv"}
+    )
+    assert result.is_error and REFUSAL_CODE in result.content[0].text
+    card = scoring_world.client.get(
+        "/api/v1/chat-connections/card", headers=scoring_world.chat_headers(), params={"service": "Gmail"}
+    )
+    assert card.status_code == 403 and card.json()["error"] == REFUSAL_CODE
+
+
+def test_data_app_ticket_and_direct_broker_paths_are_refused(scoring_world):
+    from app.auth.scoring_identity import REFUSAL_CODE
+    from app.chat.manager import ChatManager
+
+    assert set(ChatManager._native_ticket_scopes(scoring_world.live())) == {"main", "mcp", "foundation_mcp"}
+    assert "data_apps" in ChatManager._native_ticket_scopes(scoring_world.live(scoring=False))
+    client = scoring_world.client
+    replay = {"method": "GET", "path": "/api/data-apps"}
+    r = client.post("/api/broker/data-apps", headers=scoring_world.ticket_headers("data_apps"), json=replay)
+    assert r.status_code == 403 and r.json()["detail"] == REFUSAL_CODE
+    r = client.get("/api/broker/data-apps.git/app1/info/refs", headers=scoring_world.ticket_headers("data_apps"))
+    assert r.status_code == 403 and r.json()["detail"] == REFUSAL_CODE
+    write = {"method": "POST", "path": "/api/artifacts", "body": {"title": "x"}}
+    r = client.post("/api/broker/agnes-api", headers=scoring_world.ticket_headers("main"), json=write)
+    assert r.status_code == 403 and r.json()["error"] == REFUSAL_CODE

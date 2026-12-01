@@ -11,6 +11,7 @@ SCORING_CLAIM = "brain_score"
 SCORING_VIA = "brain_score"
 SCORING_ORIGIN = "brain_score"
 REFUSAL_CODE = "brain_score_read_only"
+REFUSAL_DETAIL = "This conversation is a Brain Score attempt and is read-only."
 
 
 @dataclass(frozen=True)
@@ -148,12 +149,27 @@ def _persona_row(binding: ScoringBinding) -> dict:
     return persona
 
 
+def session_is_scoring(session: Any) -> bool:
+    return (
+        binding_of_session(session) is not None
+        or is_scoring_runner(getattr(session, "user_email", None))
+        or getattr(session, "origin", None) == SCORING_ORIGIN
+    )
+
+
+def session_id_is_scoring(session_id: str | None) -> bool:
+    if not session_id:
+        return False
+    from src.repositories import chat_session_repo
+
+    try:
+        return session_is_scoring(chat_session_repo().get_session(session_id))
+    except Exception:
+        return True
+
+
 def scoring_mint_identity(session: Any) -> tuple[dict, dict] | None:
-    if (
-        binding_of_session(session) is None
-        and not is_scoring_runner(getattr(session, "user_email", None))
-        and getattr(session, "origin", None) != SCORING_ORIGIN
-    ):
+    if not session_is_scoring(session):
         return None
     from fastapi import HTTPException
 
@@ -235,15 +251,29 @@ SCORING_READ_POSTS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^/api/mcp/http/?$"),
 )
 
-SCORING_REFUSED_GETS: tuple[re.Pattern[str], ...] = (re.compile(r"^/api/v1/chat-connections/card$"),)
+SCORING_REFUSED_GETS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^/api/v1/chat-connections/card$"),
+    re.compile(r"^/api/v1/package-access/card$"),
+    re.compile(r"^/api/v1/agent-settings-changes/secret-card$"),
+    re.compile(r"^/api/workflows/[^/]+/run-card$"),
+    re.compile(r"^/api/source-credentials/[^/]+/connect$"),
+    re.compile(r"^/api/mcp/sources/[^/]+/oauth/authorize$"),
+    re.compile(r"^/api/v1/sessions/[^/]+/artifacts/[^/]+$"),
+    re.compile(r"^/artifacts/handoff$"),
+    re.compile(r"^(/_pub)?/_handoff$"),
+)
 
 SCORING_REFUSED_READ_TOOLS: frozenset[str] = frozenset(
     {
         "agent_job_file_download",
         "agent_session_file_download",
+        "agent_secret_offer",
         "agnes_data_app_credentials",
-        "connection_offer",
         "artifact_utm_link",
+        "connection_offer",
+        "my_secret_test",
+        "package_access_offer",
+        "workflow_run_offer",
     }
 )
 
