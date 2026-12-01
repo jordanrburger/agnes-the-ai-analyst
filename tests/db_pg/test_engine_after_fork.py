@@ -7,7 +7,9 @@ import sqlalchemy as sa
 
 
 def test_a_forked_child_queries_on_its_own_connection_and_leaves_the_parents_open(pg_engine_at_head, monkeypatch):
-    monkeypatch.setenv("AGNES_DB_URL", pg_engine_at_head.url.render_as_string(hide_password=False))
+    url = pg_engine_at_head.url.render_as_string(hide_password=False)
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("AGNES_DB_URL", url)
     from src import db_pg
 
     db_pg.dispose()
