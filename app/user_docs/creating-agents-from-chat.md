@@ -33,7 +33,7 @@ A schedule waits until the agent's connections work. When the job needs a
 service you have not signed in to, or one you have no access to yet, the answer
 shows a card to sign in or ask for access, and the agent gets its schedule once
 you have: ask again, or pick the suggested next step. A schedule that could not
-reach its services would only spend tokens every day, so Agnes does not add one,
+reach its services would only spend tokens every day, so {{ brand }} does not add one,
 and applying its card later is refused the same way while a connection still
 does not work.
 When something you asked for cannot be given to it, such as data you cannot

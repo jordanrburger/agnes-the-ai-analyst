@@ -11,6 +11,7 @@ import { headerActions } from '../../../features/memory-domain/headerActions'
 import { asideSections, mainSections } from '../../../features/memory-domain/sections'
 import type { MemoryDomain } from '../../../features/memory-domain/types'
 import { itemsCount, LIBRARY_BACK } from '../../../features/memory-domain/words'
+import { brandNames } from '../../../brand'
 
 const FALLBACK_BACK = { href: '/library?section=memory_domain', label: 'All memory' }
 
@@ -28,7 +29,7 @@ function MemoryDomainRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => memoryDomainApi(api), [api])
   const queryClient = useQueryClient()
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const queryKey = ['memory-domain', slug]
   const query = useQuery({ queryKey, queryFn: () => client.get(slug, source ?? 'direct') })
 

@@ -472,5 +472,5 @@ writing any of it.
   sending from a scheduled job.
 - `references/agent-views.md` — the `agnes-config/views.json` template and rules
   (views, metrics, charts, tabs, actions, UI targets).
-- `references/app-roles.md` — roles inside the app: Agnes passes the signed `X-Agnes-Viewer` header, the app maps
+- `references/app-roles.md` — roles inside the app: the server passes the signed `X-Agnes-Viewer` header, the app maps
   the viewer to its own roles and checks them on the server.

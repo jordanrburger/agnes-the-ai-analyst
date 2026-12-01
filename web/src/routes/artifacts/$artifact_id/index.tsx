@@ -13,6 +13,7 @@ import {
 } from '../../../features/artifact-viewer/useArtifactViewer'
 import { searchFlag } from '../../../searchParams'
 import { termParams } from '../../../patterns/listState'
+import { brandNames } from '../../../brand'
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
   validateSearch: (raw: Record<string, unknown>): ArtifactDetailSearch => ({
@@ -64,7 +65,7 @@ function ArtifactRoute() {
     api,
     artifact_id,
     search,
-    bootstrap.instance.brand_short || 'Agnes',
+    brandNames(bootstrap.instance).short,
     bootstrap.instance.name,
     bootstrap.flags?.guards.agent_profiles !== false,
     bootstrap.artifacts?.sheets === true,
