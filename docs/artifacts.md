@@ -1071,9 +1071,11 @@ rule as a shared refresh: a report the backing account may no longer serve
 is not checked and gets the generic `not_started` warning. The check also
 runs only when the publisher may read the report's live data by exactly the
 rule of the data routes: the route passes the same reader the data route
-would (`browser_reader`, so a browser approval counts and a chat session is
-judged by its session's readers) to `require_audience`, on the request
-thread before anything runs. A new artifact is checked only for a plain
+would (`browser_reader`, so a chat session is judged by its session's
+readers) to `require_audience`, on the request thread before anything runs.
+A publisher whose access rests on a data approval is not checked, because an
+approval covers only the tables of the current version, not those of the
+candidate queries. A new artifact is checked only for a plain
 signed-in person publishing as themselves. Agents, chat sessions and anyone
 else get `not_started`, so the publish response never tells whether a
 result they may not read is over the cap. In `viewer` mode nothing is run,

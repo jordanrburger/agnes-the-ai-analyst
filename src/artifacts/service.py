@@ -1876,7 +1876,7 @@ class ArtifactsService:
                 audience.require_audience(artifact, reader=data_reader)
             except ArtifactError:
                 return False
-            return True
+            return not (audience.data_approvals_enabled() and audience.needs_approval(artifact, data_reader))
         if isinstance(data_reader, dict) and data_reader.get(audience.READER_SESSION_KEY) is not None:
             return False
         actor_id = self._user_id(actor, required=False)

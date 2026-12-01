@@ -3212,20 +3212,41 @@ def test_a_chat_session_publisher_is_judged_by_its_session_readers(svc, repos, r
     assert [(w["query"], w["reason_code"]) for w in written["warnings"]] == [("revenue", "not_started")]
 
 
-def test_a_browser_reader_with_an_approval_gets_the_row_check(svc, repos, runner, limits, reader_gate):
+def test_a_browser_reader_covered_by_the_account_audience_gets_the_row_check(
+    svc, repos, runner, limits, reader_gate, monkeypatch
+):
     from src.artifacts.session_readers import BrowserReader
 
+    monkeypatch.setattr("src.artifacts.audience.data_approvals_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.audience.needs_approval", lambda artifact, reader: False)
     pub = _artifact(svc, repos, mode="shared")
     limits["max_rows_per_query"] = 1
     runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
     browser = BrowserReader({"id": "u1"})
-    reader_gate.refuse = lambda reader: not isinstance(reader, BrowserReader)
 
     with pytest.raises(ArtifactError) as exc:
         _publish(svc, pub, [{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}], data_reader=browser)
 
     assert exc.value.code == "row_cap_exceeded"
     assert reader_gate.asked == [browser]
+
+
+def test_a_reader_who_relies_on_a_data_approval_gets_no_row_check(svc, repos, runner, limits, reader_gate, monkeypatch):
+    from src.artifacts.session_readers import BrowserReader
+
+    monkeypatch.setattr("src.artifacts.audience.data_approvals_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.audience.needs_approval", lambda artifact, reader: True)
+    pub = _artifact(svc, repos, mode="shared")
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT id FROM payroll"] = FakeResult(truncated=True)
+    runner.calls.clear()
+
+    written = _publish(
+        svc, pub, [{"name": "probe", "sql": "SELECT id FROM payroll"}], data_reader=BrowserReader({"id": "u1"})
+    )
+
+    assert runner.calls == []
+    assert [(w["query"], w["reason_code"]) for w in written["warnings"]] == [("probe", "not_started")]
 
 
 def test_a_publish_with_no_data_reader_gets_no_row_check(svc, repos, runner, limits, reader_gate):
