@@ -28,7 +28,7 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _PLACEHOLDER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SPEC_KEYS = frozenset({"name", "type", "required", "default", "allowed", "min", "max", "format"})
-_YEAR_MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+_YEAR_MONTH = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 PARAM_FORMATS: dict[str, tuple[re.Pattern[str], str]] = {
     "year_month": (_YEAR_MONTH, "a year and month YYYY-MM with the month 01 to 12, such as 2026-01"),
 }
@@ -223,7 +223,8 @@ def normalize_parameters(
             if param_type not in _FORMAT_TYPES:
                 raise CertifiedQueryError(
                     "invalid_parameter_spec",
-                    f"parameter '{name}' format applies only to {' and '.join(_FORMAT_TYPES)} parameters",
+                    f"parameter '{name}' format applies only to "
+                    f"{' and '.join(t for t in _FORMAT_TYPES if t in types)} parameters",
                 )
         element_type = param_type[:-2] if is_list(param_type) else param_type
         if allowed_raw is not None and (minimum_raw is not None or maximum_raw is not None):

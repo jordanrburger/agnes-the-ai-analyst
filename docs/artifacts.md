@@ -1400,19 +1400,25 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   Every reader string value on an artifact SQL entry (list member or scalar,
   defaults and `allowed` included) with a backslash or a control character
   is refused, because the two engines also read backslashes differently.
-- **Formats.** A `string` or `string[]` parameter may declare `format`, a
-  name from `certified_query.PARAM_FORMATS`; the only one is `year_month`
-  (`^\d{4}-(0[1-9]|1[0-2])$`, so `2026-13`, `2026-1` and `26-01` fail).
-  There is no author-supplied regex, so a declaration cannot make the
-  validator slow. An unknown name, or a format on any other type, is refused
-  at publish (`invalid_parameter_spec`, listing the accepted names); the
-  default and every `allowed` value are checked at publish, and every
-  submitted value (each list member) in `resolve_values` before the query is
-  bound, as `422 invalid_parameter_value`. Certified queries share the
-  normalizer and accept `format` too; `ParamSpec.as_dict` adds the key only
-  when it is set, so existing certified definition hashes do not change. The
-  manifest projection carries `format`, and `<agnes-filter>` refuses a value
-  that does not match with the server's own message before sending it.
+- **Formats.** A `string` or `string[]` parameter of a `sql` entry may
+  declare `format`, a name from `certified_query.PARAM_FORMATS`; the only
+  one is `year_month` (`^[0-9]{4}-(0[1-9]|1[0-2])$`, ASCII digits only, so
+  `2026-13`, `2026-1`, `26-01` and non-ASCII digits fail). There is no
+  author-supplied regex, so a declaration cannot make the validator slow.
+  At publish an unknown name, a format on any other type, or a default or
+  `allowed` value that does not match is refused as `422 invalid_queries`
+  with the reason in that query's `findings[].error` (for example "parameter
+  'm' format must be one of year_month"). A reader or agent run with a value
+  that does not match, list members included, is refused by `resolve_values`
+  before the query is bound, as `422 invalid_parameter_value`. Certified
+  queries share the normalizer and accept `format` on `string` parameters
+  (they take no list types); there `POST /api/certified-queries` answers
+  `422 invalid_parameter_spec` for an unknown name or wrong type and `422
+  invalid_parameter_value` for a default that does not match.
+  `ParamSpec.as_dict` adds the key only when it is set, so existing certified
+  definition hashes do not change. The manifest projection carries `format`,
+  and `<agnes-filter>` refuses a value that does not match with the server's
+  own message before sending it.
 - **`<agnes-filter param>`.** Drives one declared parameter on the components
   in `for` or, with `scope="report"`, every registered component whose query
   declares it (components connected later inherit it). Its targets must agree

@@ -19,7 +19,7 @@
   };
   var ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
   var PARAM_FORMATS = {
-    year_month: { pattern: /^\d{4}-(0[1-9]|1[0-2])$/, usage: "a year and month YYYY-MM with the month 01 to 12, such as 2026-01" }
+    year_month: { pattern: /^[0-9]{4}-(0[1-9]|1[0-2])$/, usage: "a year and month YYYY-MM with the month 01 to 12, such as 2026-01" }
   };
   var LIMIT_CODES = {
     budget_exhausted: true,

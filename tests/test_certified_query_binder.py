@@ -473,7 +473,20 @@ def test_r10_year_month_accepts_a_four_digit_year_and_month_01_to_12(value):
     assert bind(YEAR_MONTH_SQL, specs, {"m": value}).values == {"m": value}
 
 
-@pytest.mark.parametrize("value", ["2026-13", "2026-1", "26-01", "2026-00", "2026-01-01", "2026-01\n", " 2026-01"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-13",
+        "2026-1",
+        "26-01",
+        "2026-00",
+        "2026-01-01",
+        "2026-01\n",
+        " 2026-01",
+        "\u0662\u0660\u0662\u0666-01",
+        "\uff12\uff10\uff12\uff16-01",
+    ],
+)
 def test_r10_year_month_refuses_every_other_shape(value):
     specs = normalize_parameters([{"name": "m", "type": "string", "format": "year_month"}])
     with pytest.raises(CertifiedQueryError) as caught:

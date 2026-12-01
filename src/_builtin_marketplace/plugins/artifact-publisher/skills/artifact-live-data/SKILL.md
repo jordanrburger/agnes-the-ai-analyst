@@ -225,10 +225,13 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
   a negative N looks forward (`{"months_ago": -1}` is next month's first day).
 - A `string` or `string[]` parameter may add `"format": "year_month"` when it
   takes a month written `YYYY-MM` (month 01 to 12, such as `2026-01`). The
-  default, every `allowed` value and every value a reader sends must match;
-  `2026-13`, `2026-1` and `26-01` are refused with `invalid_parameter_value`.
-  `year_month` is the only format; any other name, or a format on a
-  non-string parameter, refuses the publish. There are no custom patterns.
+  default, every `allowed` value and every value a reader sends must match.
+  `year_month` is the only format and there are no custom patterns. A
+  publish with another name, a format on a non-string parameter, or a default
+  or `allowed` value that does not match is refused with `422
+  invalid_queries` and the reason in `findings`, such as "parameter 'm'
+  format must be one of year_month". A run with `2026-13`, `2026-1` or
+  `26-01` is refused with `invalid_parameter_value`.
 - A query declares at most 20 parameters by default; an admin can raise
   `artifacts.limits.max_parameters_per_query` up to 100. Over the cap the
   publish is refused with `422 invalid_queries` and the finding "at most N
