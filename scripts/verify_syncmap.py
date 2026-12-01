@@ -1300,95 +1300,141 @@ def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple
 
 _LIKE_PREFIXES = ("src/", "app/", "services/", "connectors/", "cli/")
 _SQL_LIKE_RE = re.compile(r"(?<![:\w(])i?like\b(?!\s+(?:any|all)\b)", re.IGNORECASE)
-_SQL_OPERAND_END_RE = re.compile(
+_SQL_STOP_WORD_RE = re.compile(
     r"(?<![:\w(])(?:i?like|and|or|then|when|else|end|where|order|group|limit|offset|having|union|returning)\b",
     re.IGNORECASE,
 )
 _SPHINX_ROLE_RE = re.compile(r"(?::\w+)+:`[^`]*`")
-_SQL_QUOTED_RE = re.compile(r"'(?:[^']|'')*'")
+_SQL_MASKED_RE = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
 _SQL_NAMED_BIND_RE = re.compile(r"(?<![\w:]):(?:[A-Za-z_]\w*|\{)|%s|%\(\w+\)s")
-_SQL_POSITIONAL_BIND_RE = re.compile(r"\?")
-_SQL_CONTEXT_RE = re.compile(r"\b(?:select|where|from|join|update|delete)\b", re.IGNORECASE)
-_SQL_ESCAPE_RE = re.compile(r"\bESCAPE\s+'", re.IGNORECASE)
-_SQL_LEADING_ESCAPE_RE = re.compile(r"^\s*ESCAPE\s+'", re.IGNORECASE)
+_SQL_LEADING_POSITIONAL_RE = re.compile(r"^\s+(?:\w+\(\s*)*\?|\?\s*\|\||\|\|\s*\?")
+_SQL_ESCAPE_RE = re.compile(r"(?<![:\w(])ESCAPE\b", re.IGNORECASE)
 _PY_STRING_RE = re.compile(r"^[A-Za-z]*(\"\"\"|'''|\"|')(?P<body>.*)\1$", re.DOTALL)
 _ORM_LIKE_METHODS = frozenset({"like", "ilike"})
+_JOINING_TOKENS = frozenset({"NL", "COMMENT"})
 LIKE_RULE_DOC = (
     ".claude/skills/agnes-conventions/references/security.md#17-a-like-pattern-from-a-value-escapes-its-wildcards"
 )
 
 
-def _string_literals(source: str) -> list[tuple[int, str]]:
-    literals: list[tuple[int, str]] = []
-    fstring_start: tuple[int, int] | None = None
+def _blank_except_newlines(match: re.Match) -> str:
+    return "".join("\n" if char == "\n" else " " for char in match.group())
+
+
+def _string_expressions(source: str) -> list[list[tuple[int, str]]]:
+    expressions: list[list[tuple[int, str]]] = []
+    current: list[tuple[int, str]] = []
+    fstring_starts: list[tuple[int, int]] = []
     lines = source.splitlines(keepends=True)
     try:
         for token in tokenize.generate_tokens(io.StringIO(source).readline):
             name = tokenize.tok_name[token.type]
+            if fstring_starts and name != "FSTRING_START" and name != "FSTRING_END":
+                continue
             if name == "STRING":
                 match = _PY_STRING_RE.match(token.string)
-                literals.append((token.start[0], match.group("body") if match else token.string))
+                current.append((token.start[0], match.group("body") if match else token.string))
             elif name == "FSTRING_START":
-                fstring_start = token.end
-            elif name == "FSTRING_END" and fstring_start is not None:
-                (start_row, start_col), (end_row, end_col) = fstring_start, token.start
+                fstring_starts.append(token.end)
+            elif name == "FSTRING_END":
+                start = fstring_starts.pop()
+                if fstring_starts:
+                    continue
+                (start_row, start_col), (end_row, end_col) = start, token.start
                 if start_row == end_row:
                     body = lines[start_row - 1][start_col:end_col]
                 else:
                     body = lines[start_row - 1][start_col:] + "".join(lines[start_row : end_row - 1])
                     body += lines[end_row - 1][:end_col]
-                literals.append((start_row, body))
-                fstring_start = None
+                current.append((start_row, body))
+            elif name not in _JOINING_TOKENS and current:
+                expressions.append(current)
+                current = []
     except (tokenize.TokenError, IndentationError, SyntaxError):
         return []
-    return literals
+    if current:
+        expressions.append(current)
+    return expressions
 
 
-def _sql_like_without_escape(text: str, following: str) -> list[int]:
-    text = _SPHINX_ROLE_RE.sub("", text)
-    masked = _SQL_QUOTED_RE.sub(lambda quoted: "'" + " " * (len(quoted.group()) - 2) + "'", text)
-    positional = _SQL_CONTEXT_RE.search(masked) is not None
-    offsets: list[int] = []
+def _expression_text(parts: list[tuple[int, str]]) -> tuple[str, list[int]]:
+    text = ""
+    line_of: list[int] = []
+    for start, body in parts:
+        if text:
+            text += " "
+            line_of.append(line_of[-1])
+        row = start
+        for char in body:
+            text += char
+            line_of.append(row)
+            if char == "\n":
+                row += 1
+    return text, line_of
+
+
+def _operand_end(rest: str) -> int:
+    depth = 0
+    for index, char in enumerate(rest):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+        elif depth == 0 and _SQL_STOP_WORD_RE.match(rest, index):
+            return index
+    return len(rest)
+
+
+def _sql_like_spans(text: str) -> list[tuple[int, int]]:
+    masked = _SPHINX_ROLE_RE.sub(_blank_except_newlines, text)
+    masked = _SQL_MASKED_RE.sub(_blank_except_newlines, masked)
+    spans: list[tuple[int, int]] = []
     for match in _SQL_LIKE_RE.finditer(masked):
         rest = masked[match.end() :]
-        stop = _SQL_OPERAND_END_RE.search(rest)
-        operand = rest[: stop.start()] if stop else rest
+        operand = rest[: _operand_end(rest)]
         bound = _SQL_NAMED_BIND_RE.search(operand) or (
-            (match.group().isupper() or positional) and _SQL_POSITIONAL_BIND_RE.search(operand)
+            "?" in operand if match.group().isupper() else _SQL_LEADING_POSITIONAL_RE.search(operand)
         )
-        if not bound or _SQL_ESCAPE_RE.search(operand):
-            continue
-        if stop is None and _SQL_LEADING_ESCAPE_RE.match(following):
-            continue
-        offsets.append(masked.count("\n", 0, match.start()))
-    return offsets
+        if bound and not _SQL_ESCAPE_RE.search(operand):
+            spans.append((match.start(), match.end() + len(operand)))
+    return spans
 
 
-def _sql_like_lines(source: str) -> set[int]:
-    literals = _string_literals(source)
-    lines: set[int] = set()
-    for index, (start, body) in enumerate(literals):
-        following = ""
-        if index + 1 < len(literals) and literals[index + 1][0] - start <= 1:
-            following = literals[index + 1][1]
-        lines.update(start + offset for offset in _sql_like_without_escape(body, following))
-    return lines
+def _sql_like_lines(source: str, added_linenos: set[int]) -> set[int]:
+    hits: set[int] = set()
+    for parts in _string_expressions(source):
+        text, line_of = _expression_text(parts)
+        for start, end in _sql_like_spans(text):
+            rows = sorted({line_of[index] for index in range(start, max(start + 1, end)) if index < len(line_of)})
+            added = [row for row in rows if row in added_linenos]
+            if added:
+                hits.add(added[0])
+    return hits
+
+
+def _call_argument(node: ast.Call, position: int, keyword: str) -> ast.expr | None:
+    for item in node.keywords:
+        if item.arg == keyword:
+            return item.value
+    return node.args[position] if len(node.args) > position else None
 
 
 def _orm_like_spans(tree: ast.Module) -> list[tuple[int, int | None]]:
     spans: list[tuple[int, int | None]] = []
     for node in ast.walk(tree):
         if not (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in _ORM_LIKE_METHODS
-            and node.args
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _ORM_LIKE_METHODS
         ):
             continue
-        pattern = node.args[0]
-        if isinstance(pattern, ast.Constant) and isinstance(pattern.value, str):
+        pattern = _call_argument(node, 0, "other")
+        if pattern is None or (isinstance(pattern, ast.Constant) and isinstance(pattern.value, (str, bytes))):
             continue
-        if any(keyword.arg == "escape" for keyword in node.keywords):
+        escape = _call_argument(node, 1, "escape")
+        if escape is not None and not (isinstance(escape, ast.Constant) and escape.value is None):
             continue
         spans.append((node.lineno, node.end_lineno))
     return spans
@@ -1408,7 +1454,7 @@ def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str
             continue
         source = _source_for(lines, sources.get(path))
         added_linenos = {n for n, _ in lines}
-        hits = {n for n in _sql_like_lines(source) if n in added_linenos}
+        hits = _sql_like_lines(source, added_linenos)
         tree = _parse(source)
         if tree is not None:
             hits |= {n for start, end in _orm_like_spans(tree) if (n := _first_added_line(start, end, added_linenos))}
@@ -1422,7 +1468,7 @@ def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str
                     message=(
                         "A LIKE or ILIKE whose pattern comes from a bound value has no ESCAPE, so a `%` or `_` "
                         "in the value may match anything (an admin filter for `query_local` also matched "
-                        "`query.local`). For a case-sensitive prefix use `starts_with(column, :prefix)`; otherwise "
+                        "`query.local`). For a case-sensitive prefix use `starts_with(column, prefix)`; otherwise "
                         "escape `\\`, `%` and `_` in the literal value and add `ESCAPE '\\'` (`escape=\"\\\\\"` in "
                         "SQLAlchemy). A pattern a person types on purpose keeps its wildcards and still gets the "
                         "ESCAPE clause."

@@ -317,8 +317,8 @@ Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-err
 A bound parameter keeps a value out of the SQL text, but inside a `LIKE` or
 `ILIKE` pattern its `%` and `_` are still wildcards: an admin activity filter
 for the prefix `query_local` also matched `query.local`. A case-sensitive
-prefix or exact match uses `starts_with(column, :prefix)` (Postgres and DuckDB)
-or `=`; a case-insensitive prefix keeps `ILIKE` with the escaped prefix and an
+prefix or exact match uses `starts_with(column, prefix)` (Postgres and DuckDB,
+with each driver's own parameter marker) or `=`; a case-insensitive prefix keeps `ILIKE` with the escaped prefix and an
 appended `%`. A pattern
 built around a value (`'%' || value || '%'`) escapes `\`, `%` and `_` in the
 literal part it inserts and adds `ESCAPE '\'` to the clause (`escape="\\"`
@@ -327,15 +327,18 @@ pattern a person types keeps their wildcards and still gets the `ESCAPE`
 clause.
 
 Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns once for each
-added line that holds an offending predicate. In Python string literals (not
-comments), a `LIKE`/`ILIKE` predicate whose operand holds a bound value
-(`:name`, an f-string `:{key}`, `%s`, `%(name)s`, or `?` in SQL) and that has
-no `ESCAPE '...'` clause of its own warns; a predicate that ends its string may
-take the clause from the string that continues it. An SQLAlchemy
-`.like()`/`.ilike()` call whose pattern is not a string constant and that has
-no `escape=` warns too. It is a heuristic, so it is a warning, not a block;
-review checks that literal input is escaped and that a documented user pattern
-keeps its wildcards.
+added line that holds an offending predicate. It reads SQL only from Python
+string expressions (adjacent literals joined, as Python joins them), masks
+quoted SQL text and SQL comments, and checks each `LIKE`/`ILIKE` predicate up
+to the next `AND`/`OR`/`LIKE`/clause keyword, top-level comma or closing
+parenthesis: a bound value (`:name`, an f-string `:{key}`, `%s`, `%(name)s`,
+or `?`) without an `ESCAPE` clause of its own warns. An SQLAlchemy
+`.like()`/`.ilike()` call whose pattern is not a string or bytes constant and
+that passes no escape character (as `escape=` or second argument) warns too.
+It is a heuristic, so it is a warning, not a block: it does not follow a
+pattern built in another variable, inside a `CASE` expression, or from strings
+joined with `+`; review checks those, and that literal input is escaped while
+a documented user pattern keeps its wildcards.
 
 ---
 
