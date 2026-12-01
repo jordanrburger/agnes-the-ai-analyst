@@ -76,7 +76,7 @@ def _signalled_on(conn: Connection, changed: int, mode: str) -> int:
     return changed
 
 
-KEPT_WHILE_OPEN_KINDS = ("agent_flag",)
+KEPT_WHILE_OPEN_KINDS = ("agent_flag", "app_notice_needs_you")
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
 

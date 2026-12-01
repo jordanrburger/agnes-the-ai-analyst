@@ -114,14 +114,29 @@ def _item(row: Mapping[str, Any], key: str, fields: Mapping[str, Any]) -> dict[s
 
 
 def send(row: Mapping[str, Any], key: str, fields: Mapping[str, Any]) -> int:
-    from app.notifications import publish_notification, record_in_inbox
+    from app.notifications import publish_notification
 
     users = recipients(row, fields["to"])
     item = _item(row, key, fields)
     for user_id in users:
-        publish_notification(user_id, item)
-        record_in_inbox(user_id, item, reopen=True)
+        publish_notification(user_id, item, reopen=True)
+    _close_for_others(row, key, users)
     return len(users)
+
+
+def _close_for_others(row: Mapping[str, Any], key: str, users: list[str]) -> None:
+    from app.notifications import resolve_target_notifications
+    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+    try:
+        repo = notifications_inbox_repo()
+    except RequiresPostgresBackend:
+        return
+    tid = target_id(row["id"], key)
+    for kind in KINDS:
+        for holder, _ in repo.open_target_pairs(kind, TARGET_TYPE, target_id=tid):
+            if holder not in users:
+                resolve_target_notifications(kind, TARGET_TYPE, tid, CLOSED_BY_APP, user_id=holder)
 
 
 def close(row: Mapping[str, Any], key: str) -> None:

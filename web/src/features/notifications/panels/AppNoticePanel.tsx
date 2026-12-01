@@ -91,6 +91,27 @@ export function AppNoticePanel({
   if (app.isPending) return <StateView state="loading" message="Loading the notification…" />
   if (app.isError) {
     const status = app.error instanceof ApiError ? app.error.status : 0
+    if (status === 404 && handled) {
+      return (
+        <OutcomeView
+          mark={mark}
+          title={item.title}
+          description={
+            <>
+              {appName || slug} · sent <Timestamp value={item.created_at} now={now} />
+            </>
+          }
+          footnote="This item is closed. It stays here as a record."
+        >
+          <div className="tw:flex tw:flex-col tw:items-center tw:gap-3">
+            <span>{item.resolution ?? 'The app closed this.'}</span>
+            {detail ? (
+              <p className="tw:m-0 tw:max-w-prose tw:whitespace-pre-wrap">{detail}</p>
+            ) : null}
+          </div>
+        </OutcomeView>
+      )
+    }
     if (status === 403 || status === 404) return <Unavailable />
     return (
       <StateView
