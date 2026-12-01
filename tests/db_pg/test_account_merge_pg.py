@@ -522,9 +522,21 @@ def test_merge_moves_the_duplicates_knowledge_repository_when_the_survivor_has_n
     from src.knowledge_repository.storage import repo_path
 
     _knowledge_repository("dup1")
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO knowledge_repository_leases (user_id, holder_kind, holder_ref, token_hash, generation, "
+                "acquired_at, expires_at) VALUES ('dup1', 'laptop', 'mac', 'h', 3, now(), now() + interval '1 hour')"
+            )
+        )
 
     report = _merge()
 
+    with env.engine.connect() as conn:
+        lease = conn.execute(
+            sa.text("SELECT user_id, holder_kind, token_hash, generation FROM knowledge_repository_leases")
+        ).one()
+    assert tuple(lease) == ("analyst1", None, None, 4)
     assert _repository_owners(env) == ["analyst1"]
     assert (repo_path("analyst1") / "HEAD").read_text() == "dup1"
     assert not repo_path("dup1").exists()

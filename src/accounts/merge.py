@@ -544,6 +544,40 @@ def _has_knowledge_repository(conn: Connection, user_id: str) -> bool:
     return row.first() is not None
 
 
+def _transfer_knowledge_repository(conn: Connection, merged_id: str, survivor_id: str) -> int:
+    columns = list(
+        conn.execute(
+            sa.text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'knowledge_repositories' "
+                "ORDER BY ordinal_position"
+            )
+        ).scalars()
+    )
+    names = ", ".join(quote(conn, column) for column in columns)
+    values = ", ".join(":survivor" if column == "user_id" else quote(conn, column) for column in columns)
+    ids = {"merged": merged_id, "survivor": survivor_id}
+    conn.execute(
+        sa.text(
+            f"INSERT INTO knowledge_repositories ({names}) SELECT {values} FROM knowledge_repositories "
+            "WHERE user_id = :merged"
+        ),
+        ids,
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE knowledge_repository_leases SET user_id = :survivor, holder_kind = NULL, holder_ref = NULL, "
+            "holder_label = NULL, token_hash = NULL, acquired_at = NULL, expires_at = NULL, "
+            "generation = generation + 1 WHERE user_id = :merged"
+        ),
+        ids,
+    )
+    conn.execute(
+        sa.text("UPDATE knowledge_repository_share_stops SET user_id = :survivor WHERE user_id = :merged"), ids
+    )
+    return conn.execute(sa.text("DELETE FROM knowledge_repositories WHERE user_id = :merged"), ids).rowcount
+
+
 def _knowledge_repository_followed(merged_id: str, survivor_id: str) -> bool:
     with pg_engine().connect() as conn:
         return _has_knowledge_repository(conn, survivor_id) and not _has_knowledge_repository(conn, merged_id)
@@ -590,7 +624,10 @@ def _merge_rows(
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     own_workflows = _own_workflows(conn, merged_id) if inactive else []
     offers_cancelled = _cancel_transfer_offers(conn, merged_id) if inactive else []
-    repository_kept = _has_knowledge_repository(conn, merged_id) and _has_knowledge_repository(conn, survivor_id)
+    merged_repository = _has_knowledge_repository(conn, merged_id)
+    repository_kept = merged_repository and _has_knowledge_repository(conn, survivor_id)
+    if merged_repository and not repository_kept:
+        _transfer_knowledge_repository(conn, merged_id, survivor_id)
     repository_refs = {
         f"{ref.table}.{ref.column}"
         for ref in id_refs(conn)
