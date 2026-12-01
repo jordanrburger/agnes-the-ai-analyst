@@ -294,6 +294,10 @@ export function storedIssueItems(data: SettingsResponse): SettingItem[] {
       tier: 'advanced',
       kind: 'readonly',
       value: problem === 'unknown' ? 'Unknown setting' : 'Invalid saved value',
+      help:
+        problem === 'unknown'
+          ? 'Remove this key to clear it from saved settings.'
+          : `Agnes can't use this saved value${setting ? ` for ${setting.label}` : ''}. Removing it brings back the server's value or the default.`,
       defaultValue: null,
       source: 'changed',
       effect: setting?.effect ?? 'live',
@@ -433,12 +437,22 @@ export function areaNotices(
           s.area === area && JSON.stringify([s.section, ...s.path]) === JSON.stringify(issue.path),
       ),
   )
+  const invalidLabel =
+    invalid &&
+    data.settings.find(
+      (s) => JSON.stringify([s.section, ...s.path]) === JSON.stringify(invalid.path),
+    )?.label
   const first = data.stored_issues?.[0]
   if (stored && first && (area === 'server' || invalid)) {
     notes.push({
       id: stored.id,
       tone: 'warn',
-      title: area === 'server' ? stored.text : 'This area has an invalid saved setting.',
+      title:
+        area === 'server'
+          ? stored.text
+          : invalidLabel
+            ? `The saved value of “${invalidLabel}” is invalid.`
+            : 'This area has an invalid saved setting.',
       action:
         area === 'server'
           ? { label: stored.action, onClick: () => revealSetting(storedIssueKey(first.path)) }

@@ -323,7 +323,9 @@ def compute_pending_restart(
             for item in _diff_items(row):
                 path = item["path"]
                 if item.get("ignored_setting"):
-                    ignored_paths.add(path)
+                    if all("." not in part for part in item["path_parts"]):
+                        ignored_paths.add(path)
+                    continue
                 if path in ignored_paths:
                     continue
                 section, *rest = path.split(".")

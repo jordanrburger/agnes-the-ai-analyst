@@ -17,6 +17,7 @@ import {
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
 import {
+  Fragment,
   useEffect,
   useId,
   useMemo,
@@ -881,6 +882,15 @@ function Control(props: ControlProps) {
   )
 }
 
+function pathLabel(label: string): ReactNode {
+  return label.split(/(?<=[._])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ))
+}
+
 export interface RowProps {
   item: SettingItem
   entry: DraftEntry | undefined
@@ -956,7 +966,7 @@ export function ConfigRow({
             id={`${id}-label`}
             title={removeOnly ? item.label : item.key}
           >
-            {item.label}
+            {removeOnly ? pathLabel(item.label) : item.label}
           </span>
         ) : (
           <label className="settings__label" htmlFor={id} title={item.key}>
@@ -1132,7 +1142,9 @@ export function Review({
             const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
             return (
               <div key={c.item.key} className="settings__change">
-                <p className="settings__label">{c.item.label}</p>
+                <p className="settings__label">
+                  {c.item.removeOnly ? pathLabel(c.item.label) : c.item.label}
+                </p>
                 <p className="settings__diff">
                   <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
                 </p>

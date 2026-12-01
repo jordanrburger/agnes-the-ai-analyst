@@ -2677,8 +2677,11 @@ _OVERLAY_SETTING_LEAVES = {
         "agent_memory_max_chars",
         "agent_memory_writes_per_hour",
         "agent_memory_max_pending",
+        "agent_memory_pending_ttl_days",
         "llm.auth",
         "llm.model",
+        "llm.vertex.project_id",
+        "llm.vertex.region",
         "slack.transport",
     ),
     "collections": ("search_max_chunks",),
@@ -2784,7 +2787,7 @@ def _config_schema(section: str) -> dict[str, Any]:
     def fields_tree(fields: dict[str, Any]) -> dict[str, Any]:
         return {key: fields_tree(spec["fields"]) if "fields" in spec else spec["kind"] for key, spec in fields.items()}
 
-    from app.instance_config import THEME_CSS_VAR_MAP
+    from app.instance_config import SESSION_ANALYSIS_CLUSTERING_BOUNDS, THEME_CSS_VAR_MAP
 
     tree = fields_tree(_KNOWN_FIELDS.get(section, {}))
 
@@ -2801,6 +2804,13 @@ def _config_schema(section: str) -> dict[str, Any]:
         declare(tuple(path.split(".")), "map")
     if section == "theme":
         tree.update(dict.fromkeys(THEME_CSS_VAR_MAP, "string"))
+    if section == "session_analysis":
+        for key in SESSION_ANALYSIS_CLUSTERING_BOUNDS:
+            declare(("clustering", key), "int")
+    if section == "group_sources":
+        for source, keys in _GROUP_SOURCES_KEYS.items():
+            for key in keys:
+                declare((source, key), "leaf")
     for switch in SWITCHES:
         if len(switch.config_keys) > 1 and switch.config_keys[0] == section:
             declare(tuple(switch.config_keys[1:]), switch.kind)
@@ -2908,9 +2918,10 @@ def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, 
         if unknown:
             parent_path, (names, schema) = next(iter(unknown.items()))
             known = ", ".join(sorted(schema))
+            location = f" in {section}" if len(parent_path) == 1 else ""
             raise HTTPException(
                 status_code=422,
-                detail=f"unknown setting(s) in {'.'.join(parent_path)}: {', '.join(names)}. Known: {known}",
+                detail=f"unknown setting(s){location}: {', '.join(names)}. Known: {known}",
             )
     if not removals:
         return sections, removals
@@ -14998,7 +15009,13 @@ def _redact(value: Any, key_hint: str = "") -> Any:
     return value
 
 
-def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any]]:
+def _diff_dicts(
+    before: dict,
+    after: dict,
+    *,
+    removed_unknown: tuple[tuple[str, ...], ...] = (),
+    invalid_before: tuple[tuple[str, ...], ...] = (),
+) -> list[dict[str, Any]]:
     """Flat list of changed fields between two dicts.
 
     Output: [{"path": "email.smtp_host", "before": "...", "after": "..."}].
@@ -15016,57 +15033,30 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
     first time.
     """
     changes: list[dict[str, Any]] = []
-    keys = set(before.keys()) | set(after.keys())
-    for key in sorted(keys):
-        new_path = f"{path}.{key}" if path else key
-        b_val = before.get(key)
-        a_val = after.get(key)
-        b_is_dict = isinstance(b_val, dict)
-        a_is_dict = isinstance(a_val, dict)
-        # Dict-vs-dict (or dict-vs-None) → recurse for per-field paths.
-        if b_is_dict and a_is_dict:
-            changes.extend(_diff_dicts(b_val, a_val, new_path))
-        elif b_is_dict and a_val is None:
-            changes.extend(_diff_dicts(b_val, {}, new_path))
-        elif a_is_dict and b_val is None:
-            changes.extend(_diff_dicts({}, a_val, new_path))
-        # Dict↔scalar shape change is recorded as a single replacement at
-        # the parent path. Recursing with `{}` would lose the scalar side
-        # entirely (admin sets `keboola: {…}` to `keboola: "disabled"` —
-        # auditor would see members removed but never the new value).
-        # The dict side may itself contain secret-keyed children (e.g.
-        # `keboola: {token_env: ${KEBOOLA_TOKEN}}` resolved to cleartext);
-        # `_redact` masks those children even when the parent key isn't
-        # secret-named, so the audit log doesn't leak ${ENV_VAR}-resolved
-        # values when a section is replaced wholesale.
-        elif b_is_dict != a_is_dict:
-            if _is_secret_key(key):
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _mask(b_val),
-                        "after": _mask(a_val),
-                    }
-                )
-            else:
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _redact(b_val, key) if b_is_dict else b_val,
-                        "after": _redact(a_val, key) if a_is_dict else a_val,
-                    }
-                )
-        elif b_val != a_val:
-            if _is_secret_key(key):
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _mask(b_val),
-                        "after": _mask(a_val),
-                    }
-                )
-            else:
-                changes.append({"path": new_path, "before": b_val, "after": a_val})
+    for path in _changed_leaf_paths(before, after):
+        key = path[-1]
+        previous = (_config_path_parent(before, path) or {}).get(key)
+        current = (_config_path_parent(after, path) or {}).get(key)
+        ignored = any(path[: len(parent)] == parent for parent in removed_unknown)
+        invalid = any(path[: len(parent)] == parent for parent in invalid_before)
+        secret = _is_secret_key(key)
+        change = {
+            "path": ".".join(path),
+            "before": _mask(previous)
+            if ignored or invalid or secret
+            else _redact(previous, key)
+            if isinstance(previous, dict)
+            else previous,
+            "after": _mask(current)
+            if ignored or secret
+            else _redact(current, key)
+            if isinstance(current, dict)
+            else current,
+        }
+        if ignored:
+            change["ignored_setting"] = True
+            change["path_parts"] = list(path)
+        changes.append(change)
     return changes
 
 
@@ -16623,7 +16613,7 @@ def update_server_config(
 
     leased = _bigquery_project_lease_needed(
         lambda: _effective_config_after(config_path, scrubbed_sections),
-        touches_bigquery=_sections_touch_bigquery(scrubbed_sections),
+        touches_bigquery=_sections_touch_bigquery(request.sections),
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
@@ -16661,11 +16651,22 @@ def update_server_config(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
-        prospective = _effective_config_after(config_path, scrubbed_sections)
+        write_sections = copy.deepcopy(scrubbed_sections) if unknown_removals else scrubbed_sections
+        removed_unknown = []
+        for path in unknown_removals:
+            parent = _config_path_parent(overlay_before, path)
+            if parent is None or path[-1] not in parent:
+                continue
+            node = write_sections
+            for key in path[:-1]:
+                node = node.setdefault(key, {})
+            node[path[-1]] = None
+            removed_unknown.append(path)
+        prospective = _effective_config_after(config_path, write_sections)
         _validate_copilot_activation(before, prospective)
         _guard_connection_repoint(
             before,
-            scrubbed_sections,
+            write_sections,
             request.confirm_connection_change,
             prospective=prospective,
         )
@@ -16698,21 +16699,7 @@ def update_server_config(
         # static-evolution and the env-var-placeholder properties intact.
         reset_cache()
         _validate_group_sources_section(scrubbed_sections)
-        write_sections = copy.deepcopy(scrubbed_sections) if unknown_removals else scrubbed_sections
-        removed_unknown = []
-        for path in unknown_removals:
-            parent = _config_path_parent(overlay_before, path)
-            if parent is None or path[-1] not in parent:
-                continue
-            node = write_sections
-            for key in path[:-1]:
-                node = node.setdefault(key, {})
-            node[path[-1]] = None
-            removed_unknown.append(path)
-        _write_overlay_sections(
-            config_path,
-            write_sections,
-        )
+        _write_overlay_sections(config_path, write_sections)
         logger.info("server-config: wrote %d section(s) to %s", len(request.sections), config_path)
 
         # Invalidate cached instance config so subsequent reads pick up the
@@ -16759,19 +16746,14 @@ def update_server_config(
     # security-relevant changes from the audit log. We log even if no
     # fields changed so the operator's intent (touched the page, hit
     # save) is auditable.
-    diff = _diff_dicts(before, after)
-    ignored = {".".join(path) for path in removed_unknown}
-    invalid_before = {
-        ".".join(issue.path) for issue in _stored_config_issues(overlay_before) if issue.problem == "invalid"
-    }
-    for change in diff:
-        path = change["path"]
-        if any(path == key or path.startswith(f"{key}.") for key in ignored):
-            change["before"] = _mask(change["before"])
-            change["after"] = _mask(change["after"])
-            change["ignored_setting"] = True
-        elif any(path == key or path.startswith(f"{key}.") for key in invalid_before):
-            change["before"] = _mask(change["before"])
+    diff = _diff_dicts(
+        before,
+        after,
+        removed_unknown=tuple(removed_unknown),
+        invalid_before=tuple(
+            tuple(issue.path) for issue in _stored_config_issues(overlay_before) if issue.problem == "invalid"
+        ),
+    )
     audit_repo().log(
         user_id=user.get("id"),
         action="instance_config.update",

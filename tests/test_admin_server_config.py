@@ -857,6 +857,25 @@ class TestPostServerConfigAuditLog:
         assert pwd_diff is not None
         assert pwd_diff["after"] == "***"
 
+    def test_diff_distinguishes_literal_dots_from_nested_settings(self):
+        from app.api.admin import _diff_dicts
+
+        diff = _diff_dicts(
+            {"chat": {"llm.model": "legacy", "llm": {"model": "previous"}}},
+            {"chat": {"llm": {"model": "current"}}},
+            removed_unknown=(("chat", "llm.model"),),
+        )
+        assert diff == [
+            {"path": "chat.llm.model", "before": "previous", "after": "current"},
+            {
+                "path": "chat.llm.model",
+                "before": "***",
+                "after": "<empty>",
+                "ignored_setting": True,
+                "path_parts": ["chat", "llm.model"],
+            },
+        ]
+
     def test_diff_records_dict_to_scalar_replacement(self):
         """Regression: when one side is a dict and the other is a non-None
         scalar, _diff_dicts used to recurse with the missing side coerced
