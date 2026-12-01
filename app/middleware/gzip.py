@@ -79,6 +79,7 @@ class _ContentTypeGZipResponder(GZipResponder):
             self.content_type_is_excluded = (
                 self.content_type_is_excluded
                 or partial_content
+                or 500 <= message["status"] < 600
                 or not is_compressible_content_type(headers.get("content-type", ""))
             )
             if _streams_events(headers):
