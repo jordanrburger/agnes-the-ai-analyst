@@ -5248,7 +5248,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Company memory",
         "tier": "advanced",
         "help": "A page in the Brain Space that shows what changed in company memory and why: facts learned, changed "
-        "and removed, contradictions to settle, each with Agnes's reason. People who may retire memory can undo a "
+        "and removed, contradictions to settle, each with the reason it was decided. People who may retire memory can undo a "
         "fact there. Needs Brain pages. Off by default.",
         "control": "toggle",
     },

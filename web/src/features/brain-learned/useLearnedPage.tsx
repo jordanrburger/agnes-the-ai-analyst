@@ -46,7 +46,7 @@ export const LEARNED_COPY = {
   improvements: 'Improvements',
   noQuestions: 'No question asked by more than one person',
   noQuestionsBody:
-    'When several people ask Agnes the same thing and the Brain has no answer, the question shows up here first.',
+    'When several people ask the same thing and the Brain has no answer, the question shows up here first.',
   noContradictionsBody:
     'When a new statement disagrees with what the Brain says, it shows up here with who said each version.',
   settled: 'Settled this week',
@@ -56,7 +56,7 @@ export const LEARNED_COPY = {
   taught: 'Who taught it',
   changes: 'Every change',
   noChanges: 'Nothing changed in the last 30 days.',
-  noRefused: 'Agnes refused nothing in the last 30 days.',
+  noRefused: 'Nothing was refused in the last 30 days.',
   undo: 'Undo',
 } as const
 
@@ -69,11 +69,11 @@ export const DEFINITIONS = {
   corrected:
     'Facts the Brain already had whose statement changed this week, because someone said otherwise.',
   contradictions:
-    'A new statement that disagrees with what the Brain says. If one person disagrees, it waits for people. When more people independently say the new version than stood behind the old one, Agnes applies it.',
+    'A new statement that disagrees with what the Brain says. If one person disagrees, it waits for people. When more people independently say the new version than stood behind the old one, the Brain applies it.',
   questionsShared:
     'Questions two or more people asked that the Brain could not answer. These are usually the decisions the business is wrestling with right now.',
   questionsSingle:
-    'Questions one person asked that the Brain could not answer. Agnes closes them on its own once a stored fact answers them.',
+    'Questions one person asked that the Brain could not answer. They close on their own once a stored fact answers them.',
   missingData:
     'Facts that point at data the Brain cannot reach yet, such as a table or system that is not connected.',
   settled:
@@ -134,13 +134,13 @@ function Sources({ event }: { event: LearnedEvent }) {
   )
 }
 
-function eventFacts(event: LearnedEvent): Fact[] {
+function eventFacts(event: LearnedEvent, brand: string): Fact[] {
   const facts: Fact[] = []
   if (event.before) facts.push({ label: 'It used to say', value: event.before })
   if (event.decided_by) facts.push({ label: 'Decided by', value: event.decided_by })
   if (event.reason)
     facts.push({
-      label: event.decided_by === 'Agnes' ? "Agnes's reason" : 'Reason',
+      label: event.decided_by === brand ? `${brand}'s reason` : 'Reason',
       value: event.reason,
     })
   if (event.page) facts.push({ label: 'Brain page', value: <PageLink page={event.page} /> })
@@ -150,14 +150,16 @@ function eventFacts(event: LearnedEvent): Fact[] {
 
 function EventPanel({
   event,
+  brand,
   onUndo,
 }: {
   event: LearnedEvent
+  brand: string
   onUndo: (event: LearnedEvent) => void
 }) {
   return (
     <>
-      <FactList layout="stacked" label={`About “${event.fact}”`} facts={eventFacts(event)} />
+      <FactList layout="stacked" label={`About “${event.fact}”`} facts={eventFacts(event, brand)} />
       {event.can_undo ? (
         <Button variant="secondary" onClick={() => onUndo(event)}>
           {LEARNED_COPY.undo}
@@ -176,6 +178,7 @@ function eventFeed(
     empty,
     now,
     page,
+    brand,
   }: {
     selected: string | null
     onSelect: (id: string | null) => void
@@ -183,6 +186,7 @@ function eventFeed(
     empty: string
     now: Date
     page: number
+    brand: string
   },
 ) {
   const last = Math.max(1, Math.ceil(events.length / PAGE_SIZE))
@@ -201,7 +205,9 @@ function eventFeed(
         title={eventTitle}
         tag={eventTag}
         selectedId={current?.id ?? null}
-        selectedPanel={current ? <EventPanel event={current} onUndo={onUndo} /> : undefined}
+        selectedPanel={
+          current ? <EventPanel event={current} brand={brand} onUndo={onUndo} /> : undefined
+        }
         onActivate={(event) => onSelect(event.id === selected ? null : event.id)}
         emptyMessage={empty}
         now={now}
@@ -335,9 +341,10 @@ function weekCards(data: Learned) {
   )
 }
 
-export function learnedLead(data: Learned): string {
+export function learnedLead(data: Learned, brand: string): string {
   const follow = storyFollow(data)
-  return follow ? `${storyLine(data)} ${follow}` : storyLine(data)
+  const line = storyLine(data, brand)
+  return follow ? `${line} ${follow}` : line
 }
 
 function dayLabel(day: string): string {
@@ -368,11 +375,13 @@ export function useLearnedPage(
   {
     selected,
     page,
+    brand,
     onSelect,
     navigate,
   }: {
     selected: string | null
     page: number
+    brand: string
     onSelect: (id: string | null) => void
     navigate: (href: string) => void
   },
@@ -388,7 +397,7 @@ export function useLearnedPage(
   const undo = useMutation({
     mutationFn: (event: LearnedEvent) => client.undo(event.item_id ?? ''),
     onSuccess: () => {
-      toast.success('Undone. Agnes no longer uses this fact.')
+      toast.success('Undone. The Brain no longer uses this fact.')
       setUndoing(null)
     },
     onError: (error: Error) => toast.error(humanError(error)),
@@ -404,7 +413,7 @@ export function useLearnedPage(
     <ConfirmAction
       open={undoing !== null}
       title={`Undo “${undoing?.fact ?? ''}”?`}
-      body="Agnes stops using this fact for everyone and it leaves the Brain pages. Its history stays in the Brain's records."
+      body="Answers stop using this fact for everyone and it leaves the Brain pages. Its history stays in the Brain's records."
       confirmLabel={LEARNED_COPY.undo}
       busyLabel="Undoing…"
       busy={undo.isPending}
@@ -416,7 +425,7 @@ export function useLearnedPage(
 
   const blocks = (data: Learned): ReactNode => {
     const now = new Date()
-    const feedProps = { selected, onSelect, onUndo: setUndoing, now, page }
+    const feedProps = { selected, onSelect, onUndo: setUndoing, now, page, brand }
     const changes = eventFeed(
       data.events.filter((event) => event.kind !== 'refused'),
       { ...feedProps, empty: LEARNED_COPY.noChanges },
@@ -540,7 +549,7 @@ export function useLearnedPage(
                 { id: 'changes', title: 'All changes', content: changes },
                 {
                   id: 'refused',
-                  title: 'What Agnes refused',
+                  title: `What ${brand} refused`,
                   content: eventFeed(
                     data.events.filter((event) => event.kind === 'refused'),
                     { ...feedProps, empty: LEARNED_COPY.noRefused },

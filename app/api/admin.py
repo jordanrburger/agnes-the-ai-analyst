@@ -13211,7 +13211,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "brain_learned_page", False),
             "hint": (
                 "What the Brain learned: a page in the Brain Space that shows what changed in company memory and "
-                "why, with Undo for people who may retire memory and Agnes's refusals for admins. Needs Brain "
+                "why, with Undo for people who may retire memory and the refusals for admins. Needs Brain "
                 "pages on. OFF by default. Takes effect on the next page load."
             ),
         },

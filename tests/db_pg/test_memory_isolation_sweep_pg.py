@@ -459,6 +459,7 @@ def _argument(name, world, conn):
         "capture_id": f"artcomment:{SECRET}",
         "capture_ids": [f"artcomment:{SECRET}"],
         "filters": ItemFilter(),
+        "status": "pending",
     }
     return values[name]
 

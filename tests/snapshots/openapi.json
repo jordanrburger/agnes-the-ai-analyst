@@ -33395,7 +33395,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who decided: `Agnes` for the autopilot, else a person's name.",
+            "description": "Who decided: the instance brand for the autopilot, else a person's name.",
             "title": "Decided By"
           },
           "fact": {
@@ -33419,7 +33419,7 @@
             "title": "Item Id"
           },
           "kind": {
-            "description": "`learned` (a new fact), `changed` (its statement changed), `removed` (retired), `refused` (a proposal Agnes or a person rejected; admins only) or `settled` (a contradiction people settled).",
+            "description": "`learned` (a new fact), `changed` (its statement changed), `removed` (retired), `refused` (a proposal the autopilot or a person rejected; admins only) or `settled` (a contradiction people settled).",
             "enum": [
               "learned",
               "changed",

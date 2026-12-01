@@ -110,12 +110,13 @@ def _may_retire(viewer: Viewer, item: Mapping[str, Any]) -> bool:
 
 
 def _decider(viewer: Viewer, actor: Any) -> str | None:
-    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, AUTOPILOT_NAME
+    from app.instance_config import get_instance_brand_short
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
 
     if not actor:
         return None
     if str(actor) == AUTOPILOT_ACTOR:
-        return AUTOPILOT_NAME
+        return get_instance_brand_short()
     person = viewer.people.get(actor)
     return str(person.get("name") or person.get("email") or "").strip() or None
 

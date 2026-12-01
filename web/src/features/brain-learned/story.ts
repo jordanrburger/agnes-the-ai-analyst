@@ -7,7 +7,7 @@ export function joinWords(parts: string[]): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
-export function storyLine(data: Learned): string {
+export function storyLine(data: Learned, brand: string): string {
   const { week } = data
   const parts: string[] = []
   if (week.learned) parts.push(`learned ${pluralize(week.learned, 'fact')}`)
@@ -15,8 +15,8 @@ export function storyLine(data: Learned): string {
   if (week.removed) parts.push(`dropped ${week.removed}`)
   if (parts.length === 0) return 'The Brain learned nothing new this week.'
   const from = week.people ? ` from ${pluralize(week.people, 'person', 'people')}` : ''
-  const refused = week.refused ? ` Agnes refused ${pluralize(week.refused, 'statement')}.` : ''
-  return `This week Agnes ${parts[0]}${from}${parts.length > 1 ? `, ${joinWords(parts.slice(1))}` : ''}.${refused}`
+  const refused = week.refused ? ` ${brand} refused ${pluralize(week.refused, 'statement')}.` : ''
+  return `This week ${brand} ${parts[0]}${from}${parts.length > 1 ? `, ${joinWords(parts.slice(1))}` : ''}.${refused}`
 }
 
 export function storyFollow(data: Learned): string | null {

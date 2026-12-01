@@ -12657,7 +12657,7 @@ access token.
   caller may open the request); each event is `{id, kind, at, fact, item_id,
   reason, decided_by, sources, page, can_undo}` with `kind` one of `learned`,
   `changed`, `removed`, `refused` (admins only) or `settled`. `reason` is the
-  decision note, `decided_by` is `Agnes` for the autopilot, `sources` are
+  decision note, `decided_by` is the instance brand for the autopilot, `sources` are
   `{name, conversation_url}` with the same conversation rule as the source
   card below (a sensitive conversation is never linked), `page` the Brain page
   `{url, title}` the caller may read, and `can_undo` true when the caller may

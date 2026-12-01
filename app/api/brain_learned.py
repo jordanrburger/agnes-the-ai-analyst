@@ -31,13 +31,13 @@ class BrainLearnedEventOut(BaseModel):
     id: str
     kind: EventKind = Field(
         description="`learned` (a new fact), `changed` (its statement changed), `removed` (retired), `refused` "
-        "(a proposal Agnes or a person rejected; admins only) or `settled` (a contradiction people settled)."
+        "(a proposal the autopilot or a person rejected; admins only) or `settled` (a contradiction people settled)."
     )
     at: datetime
     fact: str = Field(description="The fact in one line: the stored statement, or the refused or settled one.")
     item_id: str | None
     reason: str | None = Field(None, description="Why: the decision note, the retire note or the decision's rationale.")
-    decided_by: str | None = Field(None, description="Who decided: `Agnes` for the autopilot, else a person's name.")
+    decided_by: str | None = Field(None, description="Who decided: the instance brand for the autopilot, else a person's name.")
     sources: list[BrainLearnedSourceOut] = Field(description="Who it came from.")
     page: BrainLearnedPageOut | None = Field(None, description="The Brain page it is on, when the caller may read it.")
     before: str | None = Field(None, description="For a changed fact, its statement before the change.")

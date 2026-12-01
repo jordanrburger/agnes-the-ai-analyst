@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
+import { brandNames } from '../../brand'
 import {
   LEARNED_COPY,
   learnedChart,
@@ -24,6 +25,7 @@ function BrainLearnedRoute() {
   const { event, page } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
+  const brand = brandNames(bootstrap.instance).short
 
   const shownPage = useRef(page)
   useEffect(() => {
@@ -44,6 +46,7 @@ function BrainLearnedRoute() {
   const { query, blocks, dialog } = useLearnedPage(api, {
     selected: event ?? null,
     page: page ?? 1,
+    brand,
     onSelect: (id) =>
       void navigate({
         search: (prev) => ({ ...prev, event: id ?? undefined }),
@@ -57,7 +60,7 @@ function BrainLearnedRoute() {
     <LandingPage
       title={LEARNED_COPY.title}
       eyebrow={LEARNED_COPY.eyebrow}
-      lead={data ? learnedLead(data) : undefined}
+      lead={data ? learnedLead(data, brand) : undefined}
       hero={data ? learnedChart(data) : undefined}
       still
     >
