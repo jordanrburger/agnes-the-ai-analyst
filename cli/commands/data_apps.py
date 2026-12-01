@@ -126,6 +126,7 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
 from cli.error_render import plain_sentence
+from cli.lib.numbers import FiniteFloat, NonFiniteJSONNumber, loads_finite_json, require_finite
 from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
@@ -1107,7 +1108,7 @@ def fetch_app(
     slug: str = typer.Argument(..., help="App slug"),
     path: str = typer.Argument("/", help="Path on the app, e.g. /provenance.json"),
     output: str | None = typer.Option(None, "--output", "-o", help="Write the body to a file instead of stdout"),
-    timeout: float = typer.Option(30.0, "--timeout", help="Seconds to wait for the app"),
+    timeout: float = typer.Option(30.0, "--timeout", parser=FiniteFloat(), help="Seconds to wait for the app"),
 ):
     """Fetch a page from a hosted data app, signed in as you.
 
@@ -1619,6 +1620,9 @@ def _echo_agent_access(body: dict) -> None:
     if "allowed_agents" in body:
         names = "every agent" if allowed is None else ", ".join(a.get("slug") or a["id"] for a in allowed) or "none"
         typer.echo(f"Agents: {names}")
+    if "append_agents" in body:
+        writers = ", ".join(a.get("slug") or a["id"] for a in body["append_agents"]) or "none"
+        typer.echo(f"May write to its tables: {writers}")
     for problem in body.get("problems") or []:
         typer.echo(f"  {problem.get('code')}: {problem.get('detail')}")
     if body.get("next_step"):
@@ -1718,14 +1722,24 @@ def agent_access(
         [], "--agent", help="Let only this agent (slug or id) read the app; repeat for several"
     ),
     all_agents: bool = typer.Option(False, "--all-agents", help="Let every agent read the app"),
+    append_agent: list[str] = typer.Option(
+        [],
+        "--append-agent",
+        help="Let this agent (slug or id) append rows to the app's own tables; repeat for several. Reading never grants writing",
+    ),
+    no_append_agents: bool = typer.Option(
+        False, "--no-append-agents", help="Let no agent append rows to the app's own tables"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show or change whether agents may read an app.
 
     Without a flag it shows the status: off, needs_description, needs_sync or ready. Owner or Admin only for
-    --on, --off, --sync, --agent and --all-agents. --sync stores the deployed agnes-config/views.json as the
+    --on, --off, --sync, --agent, --all-agents, --append-agent and --no-append-agents. --sync stores the deployed agnes-config/views.json as the
     description agents see; run it after each deploy that changes the file. --agent (repeatable) limits reading
-    to those agents; --all-agents lifts the limit.
+    to those agents; --all-agents lifts the limit. Writing is a separate choice: --append-agent (repeatable)
+    names the agents that may append rows to the app's own tables, --no-append-agents removes them all; an
+    agent on the read list alone never writes.
 
     Server-only: the state lives on the server, so there is no --scope. Text output ends with `source: server`.
     """
@@ -1735,6 +1749,9 @@ def agent_access(
     if agent and all_agents:
         typer.echo("Error: use only one of --agent and --all-agents", err=True)
         raise typer.Exit(2)
+    if append_agent and no_append_agents:
+        typer.echo("Error: use only one of --append-agent and --no-append-agents", err=True)
+        raise typer.Exit(2)
     body = None
     change: dict = {}
     if on or off:
@@ -1743,6 +1760,10 @@ def agent_access(
         change["allowed_agents"] = None
     elif agent:
         change["allowed_agents"] = _resolve_agent_ids(agent)
+    if append_agent:
+        change["append_agents"] = list(dict.fromkeys(append_agent))
+    elif no_append_agents:
+        change["append_agents"] = []
     if change:
         resp = api_put(f"/api/data-apps/{slug}/agent-access", json=change)
         if resp.status_code != 200:
@@ -3233,7 +3254,7 @@ def _params_words(schema: dict | None) -> str:
     )
 
 
-def _param_value(field: dict | None, raw: str) -> object:
+def _param_value(field: dict | None, raw: str, hint: str) -> object:
     kind = (field or {}).get("type")
     if kind == "boolean":
         word = raw.strip().lower()
@@ -3242,9 +3263,14 @@ def _param_value(field: dict | None, raw: str) -> object:
         if kind == "integer":
             return int(raw)
         if kind == "number":
-            return float(raw) if any(c in raw for c in ".eE") else int(raw)
+            try:
+                return int(raw)
+            except ValueError:
+                return require_finite(float(raw), raw, hint)
         if kind in ("array", "object"):
-            return json_lib.loads(raw)
+            return loads_finite_json(raw)
+    except NonFiniteJSONNumber as exc:
+        raise typer.BadParameter(str(exc), param_hint=hint) from None
     except ValueError:
         return raw
     return raw
@@ -3262,7 +3288,10 @@ def _read_params(text: str) -> dict:
     else:
         raw = text
     try:
-        value = json_lib.loads(raw)
+        value = loads_finite_json(raw)
+    except NonFiniteJSONNumber as exc:
+        typer.echo(f"Error: --params holds a number that is not finite: {exc}", err=True)
+        raise typer.Exit(2) from exc
     except ValueError as exc:
         typer.echo(f"Error: --params is not valid JSON: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -3288,7 +3317,7 @@ def _run_params(slug: str, job: str, pairs: list[str], params_text: str | None) 
             if not sep or not name.strip():
                 typer.echo(f"Error: --param takes NAME=VALUE, got {pair!r}.", err=True)
                 raise typer.Exit(2)
-            values[name.strip()] = _param_value(fields.get(name.strip()), value)
+            values[name.strip()] = _param_value(fields.get(name.strip()), value, f"--param {name.strip()}")
     return values
 
 

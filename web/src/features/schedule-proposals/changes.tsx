@@ -80,12 +80,18 @@ function ScheduleTools({ row }: { row: ScheduleProposal }) {
   const heading = toolsHeading(row)
   if (row.tools.length === 0 || heading === null) return null
   const reads = row.tools.filter((tool) => !tool.mutating)
-  const writes = row.tools.filter((tool) => tool.mutating)
+  const apps = row.tools.filter((tool) => tool.key.startsWith('app_append:'))
+  const writes = row.tools.filter((tool) => tool.mutating && !apps.includes(tool))
   return (
     <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
       <span className="tw:font-semibold">{heading}</span>
       {reads.length > 0 && <p className="tw:m-0">Reads with {bySource(reads)}</p>}
       {writes.length > 0 && <p className="tw:m-0">Can change data with {bySource(writes)}</p>}
+      {apps.length > 0 && (
+        <p className="tw:m-0">
+          Can add rows to the tables of {apps.map((tool) => tool.name).join(', ')}
+        </p>
+      )}
     </div>
   )
 }

@@ -1,7 +1,7 @@
 """passthrough tool names: only letters, digits, '_' and '-'
 
 Revision ID: 0697_passthrough_tool_names
-Revises: 0696_user_agent_admin_tools
+Revises: 0692_session_claude_account
 Create Date: 2026-11-30
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0697_passthrough_tool_names"
-down_revision: str | Sequence[str] | None = "0696_user_agent_admin_tools"
+down_revision: str | Sequence[str] | None = "0692_session_claude_account"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

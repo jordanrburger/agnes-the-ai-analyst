@@ -85,6 +85,11 @@ new model is set to get that model's chunks per second.
    file; for an on-prem install it is the same variable in the instance's `.env`,
    and the containers are recreated as described above. When you switch from one
    server to another, keep both hosts on the list until the switch is done.
+   A new instance created from the module with the `search_models` input already
+   has the addresses and models of step 2 in its first `instance.yaml`: store the
+   key (step 3), then check (step 4). Do it before the first upload: until the key
+   is stored, new documents match by words, the embedding backfill job fails, and
+   their vectors are built afterwards.
 2. Write the models into a file and check it:
 
    ```yaml

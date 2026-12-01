@@ -989,6 +989,127 @@ def chat_upload_file(
     return r.json()
 
 
+def _artifact_file_text(file_path: str, what: str) -> str:
+    path = Path(file_path)
+    if not path.is_file():
+        raise ValueError(f"{what} not found: '{file_path}'. Write the file in the sandbox first and pass its path.")
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{what} '{file_path}' is not UTF-8 text.") from exc
+    except OSError as exc:
+        raise ValueError(f"{what} '{file_path}' could not be read: {exc.strerror or exc}") from exc
+
+
+def _artifact_page_body(html_path: str, markdown_path: str) -> dict[str, Any]:
+    if bool(html_path) == bool(markdown_path):
+        raise ValueError("Send exactly one of html_path or markdown_path.")
+    if html_path:
+        return {"html": _artifact_file_text(html_path, "HTML file")}
+    return {"markdown": _artifact_file_text(markdown_path, "Markdown file")}
+
+
+def _artifact_summary_fields(body: dict[str, Any], summary: str, keywords: str) -> None:
+    if summary:
+        body["summary"] = summary
+    tags = [k for k in (part.strip() for part in keywords.split(",")) if k]
+    if tags:
+        body["keywords"] = tags
+
+
+@tool(read_only=False, idempotent=False)
+def artifact_create_from_file(
+    title: str,
+    html_path: str = "",
+    markdown_path: str = "",
+    visibility: str = "",
+    audience: str = "",
+    design_system: str = "",
+    summary: str = "",
+    keywords: str = "",
+) -> dict:
+    """Publish a new artifact (a document or report) from a file in this sandbox.
+
+    Use this instead of running ``agnes artifact create`` in Bash when nobody is
+    watching the run (a schedule, a trigger): a Bash command always stops on an approval
+    card nothing can answer, while this tool can be approved in advance for unattended
+    runs. The file is read here, inside the sandbox, so a large page (megabytes of
+    HTML) never has to pass through your arguments: write it to a file first, then pass
+    the path. The artifact is private to its owner unless ``visibility`` or ``audience``
+    say otherwise, and widening who can open it still asks for a person's approval.
+
+    Args:
+        title: The artifact's title.
+        html_path: Path of the HTML source file (send this or ``markdown_path``).
+        markdown_path: Path of the Markdown source file.
+        visibility: ``instance`` or ``public``; empty keeps the default.
+        audience: ``everyone`` or ``shared``; empty keeps the default.
+        design_system: ``<id or slug>@<version>``; empty keeps the default.
+        summary: One or two sentences about this version.
+        keywords: Comma-separated public tags.
+
+    Returns the created artifact (``id``, ``url``, ``state``, version number).
+    Mirrors ``POST /api/artifacts`` and ``agnes artifact create``.
+    """
+    body = _artifact_page_body(html_path, markdown_path)
+    body["title"] = title
+    for key, value in (("visibility", visibility), ("instance_audience", audience), ("design_system", design_system)):
+        if value:
+            body[key] = value
+    _artifact_summary_fields(body, summary, keywords)
+    try:
+        return api_post_json("/api/artifacts", body)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"artifact_create_from_file({title})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=False)
+def artifact_update_from_file(
+    artifact_id: str,
+    base_version: int,
+    html_path: str = "",
+    markdown_path: str = "",
+    title: str = "",
+    note: str = "",
+    summary: str = "",
+    keywords: str = "",
+) -> dict:
+    """Publish a new version of an artifact you can edit, from a file in this sandbox.
+
+    Use this instead of running ``agnes artifact update`` in Bash when nobody is
+    watching the run: a Bash command always stops on an approval card nothing can
+    answer, while this tool can be approved in advance for unattended runs. The file is
+    read here, inside the sandbox, so a large page never has to pass through your
+    arguments. The version is refused with ``409 base_not_head`` when ``base_version`` is
+    no longer the latest, so an edit never overwrites a publish that landed meanwhile.
+
+    Args:
+        artifact_id: The artifact's id.
+        base_version: The version this edit was made against.
+        html_path: Path of the HTML source file (send this or ``markdown_path``).
+        markdown_path: Path of the Markdown source file.
+        title: Renames the artifact with this version; empty keeps the title.
+        note: A note about this version.
+        summary: One or two sentences about this version.
+        keywords: Comma-separated public tags.
+
+    Returns the new version (``number``, ``state``, ``url``).
+    Mirrors ``POST /api/artifacts/{id}/versions`` and ``agnes artifact update``.
+    """
+    body = _artifact_page_body(html_path, markdown_path)
+    body["base_version"] = base_version
+    body["require_head"] = True
+    if title:
+        body["title"] = title
+    if note:
+        body["note"] = note
+    _artifact_summary_fields(body, summary, keywords)
+    try:
+        return api_post_json(f"/api/artifacts/{encode_segment(artifact_id)}/versions", body)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"artifact_update_from_file({artifact_id})", exc)) from exc
+
+
 # Destructive because a pull PRUNES: tables the caller has lost access to are
 # removed locally and their snapshot views blocked. Server-driven revocation
 # rather than a requested delete, but the hint describes what the tool may do
@@ -1860,9 +1981,13 @@ def data_app_notification_close(slug: str, key: str) -> dict:
 
 @tool(read_only=False, idempotent=True)
 def data_app_agent_access_set(
-    slug: str, enabled: bool | None = None, allowed_agents: list[str] | None = None, all_agents: bool = False
+    slug: str,
+    enabled: bool | None = None,
+    allowed_agents: list[str] | None = None,
+    all_agents: bool = False,
+    append_agents: list[str] | None = None,
 ) -> dict:
-    """Turn agent access to a hosted data app on or off, or choose which agents may use it.
+    """Turn agent access to a hosted data app on or off, or choose which agents may use it and which may write to its tables.
 
     App owner or Admin only, from their own chat or token; an agent running with its own
     narrowed scope is refused. Only a deployed hosted app qualifies, never a draft or a
@@ -1874,6 +1999,8 @@ def data_app_agent_access_set(
         enabled:        True turns agent access on, False off; omit to leave it as it is.
         allowed_agents: Agents that may use the app: ids, or slugs of agents you own; omit to leave the list as it is.
         all_agents:     True lets every agent use the app again (clears the list).
+        append_agents:  Agents that may append rows to the app's own tables: ids, or slugs of agents you own; an empty
+                        list lets none; omit to leave it as it is. Separate from allowed_agents: reading never grants writing.
 
     Returns the app's agent access state, as ``data_app_agent_info``. Mirrors
     ``PUT /api/data-apps/{slug}/agent-access`` and ``agnes app agent-access``.
@@ -1885,6 +2012,8 @@ def data_app_agent_access_set(
         payload["allowed_agents"] = None
     elif allowed_agents is not None:
         payload["allowed_agents"] = allowed_agents
+    if append_agents is not None:
+        payload["append_agents"] = append_agents
     try:
         return api_put_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/agent-access", payload)
     except V2ClientError as exc:
@@ -2454,8 +2583,12 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
     """Append a batch of rows to a declared app-owned table.
 
     Every value must be a scalar (string, number, boolean, or null) — never a
-    nested object/array. Owner/Admin, or the app's own ``data-app:<slug>``
-    service token.
+    nested object/array. An app editor (owner, collaborator, Admin), or the
+    app's own ``data-app:<slug>`` service token. An agent running with its own
+    scope may append when agent access to data apps is on, the app is deployed and
+    names it on its write list (``append_agents`` of ``data_app_agent_access_set``;
+    being allowed to read the app does not count), and both the agent's owner and
+    the person it runs for can edit the app; otherwise it gets ``403 forbidden``.
 
     Args:
         slug:  The app's slug.
@@ -2464,7 +2597,7 @@ def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_k
         idempotency_key: Optional client-chosen key (per table) that makes the
             call safe to retry — the same key replays the earlier write
             (``"replayed": true``) instead of appending again.
-        At most 1000 rows per call; split larger batches. A declared ``primary_key``
+        At most 1000 rows per call by default; split larger batches. A declared ``primary_key``
         is metadata only: it is not enforced, so duplicate keys are accepted.
 
     Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors

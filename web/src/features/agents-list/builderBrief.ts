@@ -10,14 +10,3 @@ export function writeBuilderBrief(text: string): void {
     return
   }
 }
-
-export function writeBuilderPrefill(text: string): boolean {
-  try {
-    const brief = text.trim()
-    if (brief) sessionStorage.setItem(BUILDER_PREFILL_KEY, brief)
-    else sessionStorage.removeItem(BUILDER_PREFILL_KEY)
-    return true
-  } catch {
-    return false
-  }
-}

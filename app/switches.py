@@ -6085,8 +6085,11 @@ SWITCHES: tuple[Switch, ...] = (
             "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app notifications: a hosted app, or its owner, "
             "sends a message to the Inbox of its owner or of the admins with `PUT /api/data-apps/{slug}/notifications/{key}` "
             "(closed with `DELETE`), using the app's own token or the token of a job it runs. Off: all of them answer "
-            "`404 agent_data_app_access_disabled` and the page and menu items are not shown. Postgres only. Read on "
-            "every request."
+            "`404 agent_data_app_access_disabled` and the page and menu items are not shown. It also lets an agent the app "
+            "names on its write list (`append_agents`, separate from the read list) append rows to the app's own tables "
+            "(`POST /api/data-apps/{slug}/tables/{table}/rows`) when the agent's owner and the person it runs for can "
+            "edit the app; off, an agent's append answers `403 forbidden` and a schedule that appends to an app is "
+            "refused when it is proposed. Postgres only. Read on every request."
         ),
     ),
     Switch(

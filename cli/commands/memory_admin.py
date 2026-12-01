@@ -12,6 +12,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
 from cli.commands.admin_memory_notes import notes_app
+from cli.lib.numbers import FiniteFloat
 from cli.query_hints import open_question_not_found_hint, source_gap_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
@@ -1227,7 +1228,9 @@ def memory_use_report(
 
 @memory_admin_app.command("use-judge", rich_help_panel=_SECTION_REPORTS)
 def memory_use_judge(
-    max_usd: float = typer.Option(..., "--max-usd", min=0.01, max=50, help="Stop before passing this spend"),
+    max_usd: float = typer.Option(
+        ..., "--max-usd", parser=FiniteFloat(minimum=0.01, maximum=50), help="Stop before passing this spend, from 0.01 to 50 US dollars"
+    ),
     days: int = typer.Option(30, "--days", min=1, max=90),
     confirm: bool = typer.Option(False, "--confirm", help="Start the paid run; without it this is a dry run"),
     as_json: bool = typer.Option(False, "--json"),

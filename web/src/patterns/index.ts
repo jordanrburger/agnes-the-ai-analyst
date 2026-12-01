@@ -582,6 +582,7 @@ export {
   ChatAnswerFoot,
   ChatCardEyebrow,
   ChatAnswerActions,
+  ChatTimeMark,
   ChatAnswerFrame,
   ChatDataTable,
   ChatFootPanel,
