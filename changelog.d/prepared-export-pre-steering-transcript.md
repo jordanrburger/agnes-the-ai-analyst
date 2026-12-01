@@ -1,6 +1,6 @@
 ### Fixed
-- **Chat workspace exports prepared before 2026-11-04 install again.**
-  `python scripts/ops/prepare_chat_runtime.py --background --install-prepared` refused an export whose stored digest
-  matched only the conversation transcript as it was worded before 2026-11-04, with "Exported conversation history
-  changed; prepare a fresh export". Such an export now passes the history check when its recorded history boundary
-  still matches the conversation. Every other integrity check is unchanged.
+- **Chat workspace exports prepared before 2026-11-04 install again.** For exports with a recorded history boundary,
+  `python scripts/ops/prepare_chat_runtime.py --background --install-prepared` now accepts a transcript digest that
+  matches only the pre-2026-11-04 rendering, instead of refusing it with "Exported conversation history changed;
+  prepare a fresh export". All other checks still apply, including the refusal when a non-user message followed the
+  export.
