@@ -1419,20 +1419,26 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
 
         with monkeypatch.context() as enough:
             enough.setattr(artifacts_pg, "_semantic_candidates_sql", slow_exact)
-            enough.setattr(artifacts_pg, "_ANN_ENOUGH_ARTIFACTS", 2)
+            enough.setattr(semantic_search, "ANN_ENOUGH", 2)
             enough.setattr(semantic_search, "deadline_ms", lambda: 2000)
             body = c.get("/api/artifacts", params={"q": "alpha", "sort": "relevance"}, headers=me).json()
             assert (body["search_mode"], body["partial"]) == ("semantic", False)
             assert {row["id"] for row in body["data"]} == {source, secret, shared, far}
-            found = artifacts_repo().semantic_candidates(
-                "analyst1",
-                query_vector="[1,0,0,0]",
-                fingerprint=config.fingerprint,
-                dimensions=config.dimensions,
-                index_model=config.fingerprint,
-                include_everyone=False,
-            )
-            assert {entry["id"] for entry in found} == {source, secret, shared, far}
+            cut_again = []
+            with bounded_statements(1500):
+                found = artifacts_repo().semantic_candidates(
+                    "analyst1",
+                    query_vector="[1,0,0,0]",
+                    fingerprint=config.fingerprint,
+                    dimensions=config.dimensions,
+                    index_model=config.fingerprint,
+                    limit=2,
+                    ann_enough=30,
+                    on_exact_cut=lambda: cut_again.append(1),
+                    include_everyone=False,
+                )
+            assert len(found) == 2
+            assert cut_again == []
 
         with engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM search_documents WHERE owner_ref = :id"), {"id": shared})

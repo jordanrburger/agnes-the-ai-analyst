@@ -3416,7 +3416,7 @@ ms: wall clock, and thread CPU as `<stage>_cpu`. The stages are `before`, `setup
 `GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
 relevance then: embeds the query (`search.embeddings.timeout_ms`) while the 100 best word
 matches of the query are fetched (ids, titles and summaries only, under the list's own
-visibility predicate and filters), takes the 100 artifacts whose best section is closest
+visibility predicate and filters), takes up to 100 artifacts whose best section is closest
 to the query among the artifacts the caller may list, under the same predicate
 (`_list_view_where`, restricted agent and shared-session scope included), and fuses both
 lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for words). When the HNSW
@@ -3426,8 +3426,9 @@ access predicate is applied to that small set, and every section of the survivin
 artifacts is scored exactly; when fewer than 30 readable artifacts survive, it retries
 with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
 `hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
-predicate, so no unreadable artifact ever reaches re-ranking or the answer. When the
-nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
+predicate, so no unreadable artifact ever reaches re-ranking or the answer. The
+candidates are what the nearest pass found, at least 30 when it stops there, so
+paging can end before 200 results. When the nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
 deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
 scan runs directly. The one search index only picks the nearest sections: every score comes
 from the section table. The nearest pass of Nearby and Similar sections still leaves out an
