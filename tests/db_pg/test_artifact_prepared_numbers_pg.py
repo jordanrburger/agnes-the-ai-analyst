@@ -34,7 +34,10 @@ def prepared(stack, pg_engine_at_head, monkeypatch):
     from src.artifacts import prepared_numbers
     from src.repositories.artifact_prepared_numbers_pg import ArtifactPreparedNumbersPgRepository
 
+    from src import repositories
+
     repo = ArtifactPreparedNumbersPgRepository(pg_engine_at_head)
+    monkeypatch.setitem(repositories._ARG_PROVIDERS, repositories.PG, lambda: pg_engine_at_head)
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr("src.repositories.artifact_prepared_numbers_repo", lambda: repo)
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
