@@ -2189,8 +2189,21 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 @media (pointer: fine) {
   .agents-simple .agents-topics .list-row:not([data-size='hero']) .list-row__main {
     min-height: 0;
-    padding-block: 5px;
+    padding-block: 3px;
   }
+}
+
+.agents-simple .agents-topics .list-row .list-row__title {
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+}
+
+.agents-simple
+  .agents-topics
+  .list-row:is([data-selected], [data-strong='true'], :hover)
+  .list-row__title {
+  color: var(--ds-text-primary);
 }
 
 .agents-simple .list-row:not([data-size='hero']) .list-row__end {

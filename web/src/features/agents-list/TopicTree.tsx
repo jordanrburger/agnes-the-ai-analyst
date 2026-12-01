@@ -66,7 +66,7 @@ function TopicRow({
         <OverflowMenu
           label={`More actions for ${title}`}
           variant="invisible"
-          size="icon-sm"
+          size="icon-xs"
           items={[
             { label: 'Rename…', onSelect: () => actions.onRename(topic) },
             done

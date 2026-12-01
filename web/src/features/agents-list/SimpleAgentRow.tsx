@@ -23,9 +23,11 @@ export function AgentStatusSlot({ agent }: { agent: AgentIndexRow }) {
 export function RowMenuAction({
   name,
   rowMenu,
+  compact = false,
 }: {
   name: string
   rowMenu: ReturnType<typeof useRowMenu>
+  compact?: boolean
 }) {
   if (rowMenu.items.length === 0) return null
   const label = `More for ${name}`
@@ -38,7 +40,7 @@ export function RowMenuAction({
       trigger={
         <IconButton
           variant="invisible"
-          size="icon"
+          size={compact ? 'icon-xs' : 'icon'}
           label={label}
           tooltip="More actions"
           tabIndex={-1}
@@ -56,7 +58,15 @@ export interface TopicToggle {
   onToggle: () => void
 }
 
-function TopicArrow({ name, toggle }: { name: string; toggle: TopicToggle }) {
+function TopicArrow({
+  name,
+  toggle,
+  compact,
+}: {
+  name: string
+  toggle: TopicToggle
+  compact: boolean
+}) {
   const label = toggle.expanded
     ? `Hide topics of ${name}`
     : `Show ${pluralize(toggle.count, 'topic')} of ${name}`
@@ -64,7 +74,7 @@ function TopicArrow({ name, toggle }: { name: string; toggle: TopicToggle }) {
     <span className="agents-topic-toggle">
       <IconButton
         variant="invisible"
-        size="icon-sm"
+        size={compact ? 'icon-xs' : 'icon-sm'}
         label={label}
         tooltip={toggle.expanded ? 'Hide topics' : pluralize(toggle.count, 'topic')}
         aria-expanded={toggle.expanded}
@@ -135,8 +145,8 @@ export function SimpleAgentRow({
       action={
         hasMenu || topicToggle ? (
           <>
-            {topicToggle ? <TopicArrow name={name} toggle={topicToggle} /> : null}
-            <RowMenuAction name={name} rowMenu={rowMenu} />
+            {topicToggle ? <TopicArrow name={name} toggle={topicToggle} compact={compact} /> : null}
+            <RowMenuAction name={name} rowMenu={rowMenu} compact={compact} />
           </>
         ) : undefined
       }
