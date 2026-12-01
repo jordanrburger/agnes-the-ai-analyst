@@ -38389,6 +38389,7 @@ export interface components {
             from_version?: number | null;
             kind?: "composed" | null;
             markup_unchanged: boolean;
+            metadata_changed?: ("title" | "summary" | "keywords")[] | null;
             notice: string;
             parts: components["schemas"]["EditParts"] | components["schemas"]["ComposedEditParts"];
             pinned_head?: number | null;
@@ -38446,6 +38447,11 @@ export interface components {
                 old: string;
                 op: "patch_part";
                 part: "design" | "behaviour";
+            } | {
+                keywords?: string[] | string;
+                op: "set_meta";
+                summary?: string;
+                title?: string;
             })[];
             take?: {
                 behaviour?: number;

@@ -316,6 +316,17 @@ def _server_accepts(item: dict) -> bool:
         {"op": "replace_text", "old": "x", "new": "a\u0000b"},
         {"op": "set_text", "block_id": "b1", "text": "\ud800"},
         {"op": "set_text", "block_id": "b1", "text": "emoji \U0001f600 ok"},
+        {"op": "set_meta"},
+        {"op": "set_meta", "title": ""},
+        {"op": "set_meta", "title": "   "},
+        {"op": "set_meta", "summary": ""},
+        {"op": "set_meta", "summary": None},
+        {"op": "set_meta", "keywords": ""},
+        {"op": "set_meta", "keywords": []},
+        {"op": "set_meta", "keywords": [1]},
+        {"op": "set_meta", "keywords": ["k" * 41]},
+        {"op": "set_meta", "title": "x", "design_system": "ds_1@1"},
+        {"op": "set_meta", "data_mode": "shared"},
     ]
     + [*EXAMPLES.values(), SPAN_EXAMPLE],
 )

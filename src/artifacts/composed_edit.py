@@ -301,6 +301,7 @@ class ComposedEdit:
         take: dict[str, int] | None,
         base_version: int,
         from_version: int,
+        meta_changed: bool = False,
     ) -> tuple[Built, dict[str, Any], int]:
         parts = source.parts
         taken = self._taken(artifact_id, take) if take else {}
@@ -310,7 +311,7 @@ class ComposedEdit:
         resolved = model.resolve_design(parts.design, self.artifacts.design_systems, self.artifacts.store)
         warnings = compatibility(parts, taken, resolved.css)
         built = self.composed.prepare(artifact_id, parts, title)
-        if built.parts.hashes() == source.parts.hashes():
+        if built.parts.hashes() == source.parts.hashes() and not meta_changed:
             raise _invalid("The edit changes nothing")
         details = self._details(artifact_id, source, built, base_version, from_version, take, warnings)
         return built, details, text_changes
@@ -331,15 +332,21 @@ class ComposedEdit:
         key: str,
         token: str,
         digest: str,
+        meta: dict[str, Any] | None = None,
+        changes: list[str] | None = None,
     ) -> dict:
         from src import request_memo
 
+        changes = changes or []
+        title = meta["title"] if meta is not None and "title" in changes else base_row["title"]
         built, details, text_changes = self.plan(
-            artifact_id, base_row["title"], source, ops, take, base_version, from_version
+            artifact_id, title, source, ops, take, base_version, from_version, meta_changed=bool(changes)
         )
+        if meta is not None:
+            details["metadata_changed"] = changes
         request_memo.clear()
         written = self._publish(
-            actor, artifact_id, base_row, live, built, note, key, token, digest, details, text_changes
+            actor, artifact_id, base_row, live, built, note, key, token, digest, details, text_changes, meta, changes
         )
         record = self.editor_repo().get(artifact_id, token)
         if record is None or int(record["revision"]) != int(written["number"]):
@@ -405,6 +412,8 @@ class ComposedEdit:
         digest: str,
         details: dict[str, Any],
         text_changes: int,
+        meta: dict[str, Any] | None = None,
+        changes: list[str] | None = None,
     ) -> dict:
         import sqlalchemy as sa
 
@@ -415,6 +424,7 @@ class ComposedEdit:
             _refuse_final,
             enabled,
             fresh_actor,
+            meta_publish,
         )
         from src.artifacts.content_access import ArtifactContentAccess
         from src.artifacts.errors import InvalidState, NotFound
@@ -469,16 +479,17 @@ class ComposedEdit:
 
         changed = [role for role in ("design", "behaviour", "content") if details["parts"][role]["changed"]]
         changed += [f"data:{name}" for name in details["data_changed"]]
-        kept = row.get("summary") if row.get("summary_source") == "author" else None
+        changed += changes or []
+        values = meta_publish(meta, changes or [], row)
         return self.composed.publish(
             actor=actor,
             artifact_id=artifact_id,
             built=built,
             base_version=live,
-            title=None,
+            title=values["title"],
             note=note if note is not None else f"Part edit: {', '.join(changed) or 'no part changed'}",
-            summary=kept,
-            keywords=list(row.get("keywords") or []),
+            summary=values["summary"],
+            keywords=values["keywords"],
             publish_token=token,
             in_version_txn=guard,
             revision_title=row["title"],

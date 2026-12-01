@@ -8920,6 +8920,21 @@ runs every example and a set of edge payloads through both and requires the same
 that refuses NUL characters and lone surrogates, which the server cannot store; dataset values (`value`, `json`) are
 any JSON and are checked by the server alone.
 
+- **Metadata in the same edit.** `{"op": "set_meta", "title"?, "summary"?, "keywords"?}` (at most one per edit,
+  single HTML and composed alike) sets the published version's title, summary and keywords in the same version as
+  the other operations, through the same `submit_version` call, `base_version` precondition, idempotency key and
+  receipt; alone it publishes a version whose page is the `from_version` page. Only these three fields exist:
+  access, data identity, data mode and design system have no field, and an unknown field is `422 invalid_edit`.
+  The values come from the newest version (the base), never from `from_version`: a left-out field keeps the
+  newest version's value (the author summary as today, the keywords), an empty `summary` or `keywords` clears it
+  (with no summary the version is queued for a generated one, as any version published without one), and an empty
+  or blank `title` is `422 invalid_edit`. A new title renames the artifact when the new version becomes the head
+  and needs Editor access like any title change; a content-grant agent may set the summary and keywords. The
+  receipt's `metadata_changed` lists the fields whose value differs from the artifact's title and the newest
+  version's summary and keywords; a `set_meta` that changes nothing with no other operation is `422 invalid_edit`.
+  `to: working_copy` refuses it. Like every edit it needs the `artifact_content_and_design_separation` switch;
+  versions already published keep their metadata when the switch is turned off.
+
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
   version: the trimmed decoded text of each text node the scanner

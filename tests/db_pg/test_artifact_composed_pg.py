@@ -590,3 +590,37 @@ def test_a_staged_blob_removed_before_finalize_is_restored(state_backend, seeded
 
     loaded = ComposedArtifacts(_service()).load(aid, 2)
     assert loaded is not None and "Eleven weeks." in loaded.parts.content
+
+
+def test_r11_set_meta_on_a_composed_version_lands_in_the_same_version_as_the_part_edit(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _service().set_version_summary(actor=OWNER, artifact_id=aid, number=1, summary="Plan", keywords=["pilot"])
+
+    both = _edit(
+        aid,
+        [
+            {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 7},
+            {"op": "set_meta", "title": "Delivery plan v2", "summary": "Longer build"},
+        ],
+        key="m-1",
+    )
+    alone = _edit(aid, [{"op": "set_meta", "keywords": ["pilot", "build"]}], key="m-2")
+
+    receipt = both["receipt"]
+    assert (both["published_version"], receipt["kind"], receipt["data_changed"]) == (2, "composed", ["phases"])
+    assert receipt["metadata_changed"] == ["title", "summary"]
+    version = _service().repo.get_version(aid, 2)
+    assert (version["title"], version["summary"], list(version["keywords"])) == (
+        "Delivery plan v2",
+        "Longer build",
+        ["pilot"],
+    )
+    assert _service().repo.get(aid)["title"] == "Delivery plan v2"
+    assert (alone["published_version"], alone["receipt"]["metadata_changed"]) == (3, ["keywords"])
+    assert alone["receipt"]["design_unchanged"] and not alone["receipt"]["data_changed"]
+    assert _service().repo.get_version(aid, 3)["summary"] == "Longer build"
+    with pytest.raises(ArtifactError) as nothing:
+        _edit(aid, [{"op": "set_meta", "keywords": ["pilot", "build"]}], key="m-3")
+    assert (nothing.value.code, _live(aid)) == ("invalid_edit", 3)
