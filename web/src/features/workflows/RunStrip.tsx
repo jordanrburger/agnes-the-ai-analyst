@@ -28,8 +28,7 @@ export function stopTitle(run: WorkflowRun, now: Date, among?: readonly Workflow
   const when = (item: WorkflowRun) => momentText(startOf(item), now, { withDay: true })
   const name = `${modeLabel(run).toLowerCase()} of ${when(run)}`
   const twin = among?.some(
-    (other) =>
-      other.id !== run.id && other.mode === run.mode && when(other) === when(run),
+    (other) => other.id !== run.id && other.mode === run.mode && when(other) === when(run),
   )
   return `Stop the ${twin ? `${name} (${shortRunId(run.id)})` : name}?`
 }

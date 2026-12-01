@@ -382,13 +382,13 @@ function StepDetail({
           {error ?? 'An approval in this round was refused, so the next round replaced it.'}
         </Note>
       )}
-      {error && !sentBack && !causeShown && (
+      {(error || stopped) && !sentBack && !causeShown && (
         <Note
           tone={stopped ? 'neutral' : 'danger'}
           heading={stopped ? 'This step was stopped' : 'This step failed'}
           details={supportCode(stepErrorCode(step))}
         >
-          {error}
+          {error ?? 'The run was stopped while this step ran.'}
         </Note>
       )}
       {simulated && !planned && (

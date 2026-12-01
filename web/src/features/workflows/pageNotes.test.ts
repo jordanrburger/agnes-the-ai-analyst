@@ -97,6 +97,7 @@ describe('page notes', () => {
       failedRunAsk(
         { count: 3, runId: 'wfr_1' },
         {
+          heading: null,
           step: 'Long',
           code: 'budget_exhausted',
           reason: "'Long' stopped at its budget: spent $0.08 of $0.08",

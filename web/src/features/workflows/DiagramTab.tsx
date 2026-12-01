@@ -363,10 +363,10 @@ export function DiagramTab({
       mayEdit && !onHead && head !== null ? (
         <IconButton
           variant="secondary"
-          label={`Show version ${head} and change it`}
+          label={narrow ? `Show version ${head}` : `Show version ${head} and change it`}
           onClick={() => choose(head, true)}
         >
-          Edit the newest version
+          {narrow ? 'Show the newest version' : 'Edit the newest version'}
         </IconButton>
       ) : undefined
     return (

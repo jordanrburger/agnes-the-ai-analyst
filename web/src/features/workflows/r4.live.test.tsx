@@ -118,13 +118,13 @@ describe('a free-text approval step', () => {
     test_run: false,
   } as unknown as WorkflowTask
 
-  it('shows the note field open, with Approve and Reject beside it', () => {
+  it('shows the note field open, with OK and Not OK beside it', () => {
     render(
       <TaskAnswerForm task={task} busy={false} problem={undefined} onAnswer={() => undefined} />,
     )
     expect(screen.getByLabelText('Note (optional)')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'OK' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Not OK' })).toBeInTheDocument()
     expect(screen.queryByText('Add a note')).toBeNull()
   })
 })

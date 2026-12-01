@@ -399,7 +399,10 @@ export function OverflowMenu({
         align={align}
         className={described(safe)}
         collisionPadding={EDGE}
-        style={{ maxHeight: 'var(--radix-dropdown-menu-content-available-height)', overflowY: 'auto' }}
+        style={{
+          maxHeight: 'var(--radix-dropdown-menu-content-available-height)',
+          overflowY: 'auto',
+        }}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
           if (keepFocus.current || openDialogShown()) event.preventDefault()

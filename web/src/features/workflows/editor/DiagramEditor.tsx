@@ -472,12 +472,26 @@ export function useDiagramEditor({
     if (target?.kind === 'step' && definition && !steps.has(target.name)) setTarget(null)
   }, [target, definition, steps])
   const settled = model !== null
+  const backToSettings = useRef(false)
+  const openKind = useRef(target?.kind)
+  useEffect(() => {
+    if (openKind.current === 'settings' && target === null && backToSettings.current) {
+      backToSettings.current = false
+      const { pathname, searchStr } = router.state.location
+      const params = new URLSearchParams(searchStr)
+      params.set('tab', 'settings')
+      void router.navigate({ href: `${pathname}?${params.toString()}` })
+    }
+    openKind.current = target?.kind
+  }, [target, router])
   useEffect(() => {
     if (!wantsSettings || !settled) return
     setTarget({ kind: 'settings' })
     const { pathname, searchStr } = router.state.location
     const params = new URLSearchParams(searchStr)
+    if (params.get('from') === 'settings') backToSettings.current = true
     params.delete('panel')
+    params.delete('from')
     const rest = params.toString()
     void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
   }, [wantsSettings, settled, router])

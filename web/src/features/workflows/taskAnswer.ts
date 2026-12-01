@@ -162,7 +162,7 @@ export function decisionAnswer(
 ): Record<string, unknown> {
   const text = note.trim()
   if (decision.kind === 'named') {
-    const word = value === true ? 'Approved' : 'Rejected'
+    const word = value === true ? 'OK' : 'Not OK'
     return { [decision.field]: text ? `${word}: ${text}` : word }
   }
   return decision.note && text

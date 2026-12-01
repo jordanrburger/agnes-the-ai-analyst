@@ -112,6 +112,10 @@ class ApprovalDetail(ApprovalItem):
     workflow_title: str | None = Field(
         default=None, description="The workflow's title, shown even to a reader without access to the workflow."
     )
+    step_title: str | None = Field(default=None, description="The step's title in the workflow, when it has one.")
+    decision_reason: str | None = Field(
+        default=None, description="Why the approval was refused, when it was refused with a reason."
+    )
     workflow_url: str | None = Field(
         default=None, description="Where the reader may open the workflow; null when they have no access to it."
     )

@@ -13167,6 +13167,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "decision_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the approval was refused, when it was refused with a reason.",
+            "title": "Decision Reason"
+          },
           "destination_titles": {
             "anyOf": [
               {
@@ -13270,6 +13282,18 @@
               }
             ],
             "title": "Step"
+          },
+          "step_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step's title in the workflow, when it has one.",
+            "title": "Step Title"
           },
           "workflow_title": {
             "anyOf": [

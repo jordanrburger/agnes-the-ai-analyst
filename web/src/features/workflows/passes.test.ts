@@ -69,7 +69,7 @@ describe('computePasses', () => {
     const between = rows.filter((row) => row.from.title === 'Draft' && row.to.title === 'Check')
     expect(between).toHaveLength(2)
     expect(between[0]!.to.step?.iteration).toBe(1)
-    expect(between[0]!.what).toBe('body, risk_count')
+    expect(between[0]!.what).toBe('Draft')
     const last = rows.find((row) => row.to.title === 'Notify')
     expect(last?.from.title).toBe('Rounds')
     expect(last?.what).toBe('Rounds')

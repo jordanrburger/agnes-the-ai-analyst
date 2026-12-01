@@ -34,7 +34,7 @@ const openSteps = async () => {
 }
 const openRun = async (name: RegExp) => {
   const list = await runList()
-  fireEvent.click(within(list).getAllByRole('button', { name })[0]!)
+  fireEvent.click(within(list).getAllByRole('link', { name })[0]!)
   const router = harness.latestRouter!
   await waitFor(() => expect((router.state.location.search as { run?: string }).run).toBeTruthy())
   expect(router.state.location.search).toMatchObject({ tab: 'runs' })
@@ -111,7 +111,7 @@ describe('Workflow runs', () => {
     })
     const list = await runList()
     expect(within(list).getByText(/Waiting for someone to approve an action\./)).toBeInTheDocument()
-    expect(within(list).getByText(/An approval was refused or ran out\./)).toBeInTheDocument()
+    expect(within(list).getByText(/Rejected/)).toBeInTheDocument()
     expect(within(list).getByText(/A step failed\./)).toBeInTheDocument()
     expect(screen.queryByText(/sk-secret/)).toBeNull()
   })
@@ -165,12 +165,13 @@ describe('Workflow runs', () => {
   it('labels live and test runs and opens one to show how a test run went', async () => {
     renderAt(RUNS)
     const list = await runList()
-    expect(within(list).getAllByRole('button')).toHaveLength(4)
+    expect(within(list).getAllByRole('link')).toHaveLength(2)
     expect(within(list).getAllByRole('button', { name: /^More for/ })).toHaveLength(2)
-    expect(
-      within(list).getByRole('button', { name: /^(?!More for).*Schedule/ }),
-    ).toBeInTheDocument()
-    fireEvent.click(within(list).getByRole('button', { name: /^(?!More for).*Test/ }))
+    expect(within(list).getByRole('link', { name: /Schedule/ })).toHaveAttribute(
+      'href',
+      expect.stringContaining('run='),
+    )
+    fireEvent.click(within(list).getByRole('link', { name: /Test/ }))
     await waitFor(() =>
       expect(harness.latestRouter!.state.location.search).toMatchObject({
         tab: 'runs',
@@ -408,9 +409,8 @@ describe('Workflow runs', () => {
         }),
     })
     await openRun(/Schedule/)
-    expect(
-      (await screen.findAllByText(/Dana refused the approval of 'Notify': wrong recipient/)).length,
-    ).toBeGreaterThan(0)
+    expect((await screen.findAllByText(/Dana refused 'Notify'/)).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/wrong recipient/).length).toBeGreaterThan(0)
     expect(screen.queryByText(/approval denied for step notify/)).toBeNull()
     expect(screen.queryByText('What is happening')).toBeNull()
   })

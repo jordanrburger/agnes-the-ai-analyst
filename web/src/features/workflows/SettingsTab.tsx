@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
-import { AppLink, FactList, type Fact } from '../../patterns'
+import { AppLink, FactList, useNarrow, type Fact } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { formatUsd } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
@@ -91,12 +91,14 @@ function Summary({
   facts,
   empty,
   changeHref,
+  noChange,
 }: {
   id: string
   title: string
   facts: Fact[]
   empty?: string
   changeHref: string | null
+  noChange?: string
 }) {
   return (
     <SectionCard
@@ -109,6 +111,8 @@ function Summary({
               Change…
             </AppLink>
           </Button>
+        ) : noChange ? (
+          <span className="tw:text-sm tw:text-muted-foreground">{noChange}</span>
         ) : undefined
       }
     >
@@ -151,10 +155,19 @@ export function SettingsTab({
     | null
     | undefined
   const names = useBoundNames(api, definition)
+  const narrow = useNarrow()
+  const trashed = show.artifact_status === 'trashed'
   const changeHref =
-    canEdit && show.artifact_status !== 'trashed'
-      ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings`
+    canEdit && !trashed && !narrow
+      ? `${workflowPage(id, show.instance)}?tab=diagram&panel=settings&from=settings`
       : null
+  const noChange = changeHref
+    ? undefined
+    : trashed
+      ? 'This workflow is in the trash, so it cannot be changed.'
+      : !canEdit
+        ? 'You cannot change these settings.'
+        : 'Changing needs a wider screen.'
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
@@ -165,12 +178,14 @@ export function SettingsTab({
             title="About"
             facts={aboutFacts(show, definition)}
             changeHref={changeHref}
+            noChange={noChange}
           />
           <Summary
             id="workflow-limits"
             title="Limits"
             facts={limitFacts(definition, show.instance === true)}
             changeHref={changeHref}
+            noChange={noChange}
           />
           <Summary
             id="workflow-used-values"
@@ -178,6 +193,7 @@ export function SettingsTab({
             facts={bindingFacts(definition, names)}
             empty="This workflow uses no values."
             changeHref={changeHref}
+            noChange={noChange}
           />
         </>
       )}

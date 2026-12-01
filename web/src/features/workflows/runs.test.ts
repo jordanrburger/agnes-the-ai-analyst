@@ -109,7 +109,7 @@ describe('run causes', () => {
   it('swaps a step id in an error for its title', () => {
     const titles = new Map([['send_it', 'Send it']])
     expect(plainRunError('approval denied for step send_it', titles)).toBe(
-      "approval denied for 'Send it'",
+      "Approval denied for 'Send it'",
     )
   })
 })

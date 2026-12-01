@@ -155,44 +155,45 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
       {item.detail ? <span className="activity-row__detail">{item.detail}</span> : null}
     </span>
   )
-  const lead = item.onOpen && item.href ? (
-    <Button variant="invisible" className="activity-row__toggle" asChild>
-      <AppLink href={item.href}>
+  const lead =
+    item.onOpen && item.href ? (
+      <Button variant="invisible" className="activity-row__toggle" asChild>
+        <AppLink href={item.href}>
+          <span aria-hidden />
+          {parties}
+          {name}
+        </AppLink>
+      </Button>
+    ) : item.onOpen ? (
+      <Button variant="invisible" className="activity-row__toggle" onClick={item.onOpen}>
         <span aria-hidden />
         {parties}
         {name}
-      </AppLink>
-    </Button>
-  ) : item.onOpen ? (
-    <Button variant="invisible" className="activity-row__toggle" onClick={item.onOpen}>
-      <span aria-hidden />
-      {parties}
-      {name}
-    </Button>
-  ) : item.onToggle ? (
-    <Button
-      variant="invisible"
-      className="activity-row__toggle"
-      aria-expanded={Boolean(item.open)}
-      aria-controls={panelId}
-      onClick={item.onToggle}
-    >
-      <ChevronRightIcon
-        aria-hidden
-        size={14}
-        className="activity-row__chev"
-        data-open={item.open ? '' : undefined}
-      />
-      {parties}
-      {name}
-    </Button>
-  ) : (
-    <span className="activity-row__toggle activity-row__toggle--static">
-      <span aria-hidden />
-      {parties}
-      {name}
-    </span>
-  )
+      </Button>
+    ) : item.onToggle ? (
+      <Button
+        variant="invisible"
+        className="activity-row__toggle"
+        aria-expanded={Boolean(item.open)}
+        aria-controls={panelId}
+        onClick={item.onToggle}
+      >
+        <ChevronRightIcon
+          aria-hidden
+          size={14}
+          className="activity-row__chev"
+          data-open={item.open ? '' : undefined}
+        />
+        {parties}
+        {name}
+      </Button>
+    ) : (
+      <span className="activity-row__toggle activity-row__toggle--static">
+        <span aria-hidden />
+        {parties}
+        {name}
+      </span>
+    )
   return (
     <>
       <div

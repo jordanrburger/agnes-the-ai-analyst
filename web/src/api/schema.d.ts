@@ -30378,6 +30378,7 @@ export interface components {
             } | null;
             contract?: string | null;
             created_at: string;
+            decision_reason?: string | null;
             destination_titles?: {
                 [key: string]: string;
             } | null;
@@ -30395,6 +30396,7 @@ export interface components {
             stage: number;
             state: string;
             step?: string | null;
+            step_title?: string | null;
             workflow_title?: string | null;
             workflow_url?: string | null;
         };

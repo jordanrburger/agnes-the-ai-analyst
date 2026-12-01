@@ -226,9 +226,7 @@ export function computePasses(input: {
     const toKey = model.info.get(crossing.to)?.stepKey
     if (!toKey) continue
     const senders = crossing.from === start || !fromKey ? [] : (byKey.get(fromKey) ?? [])
-    const fields =
-      crossing.from === start || !fromKey ? [] : fieldNames(findBody(definition, fromKey))
-    const what = fields.length > 0 ? fields.join(', ') : titleOf(crossing.from)
+    const what = titleOf(crossing.from)
     for (const receiver of byKey.get(toKey) ?? []) {
       if (NOT_REACHED.has(receiver.state)) continue
       let sender: RunStep | null = null

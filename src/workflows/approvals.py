@@ -1192,7 +1192,26 @@ def view_approval(approval_id: str, user_id: str) -> dict[str, Any]:
         view["content"] = None
         view["origins"] = None
     artifact = artifacts_repo().get(str(context["artifact_id"])) if context.get("artifact_id") else None
-    return {**view, "state": state, "workflow_title": (artifact or {}).get("title")}
+    return {
+        **view,
+        "state": state,
+        "workflow_title": (artifact or {}).get("title"),
+        "step_title": _approval_step_title(context),
+        "decision_reason": (row.get("decision_reason") or None) if state in {"denied", "rejected"} else None,
+    }
+
+
+def _approval_step_title(context: Mapping[str, Any]) -> str | None:
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.workflows.definition_view import step_body
+
+    run_id, path = context.get("run_id"), context.get("step_path")
+    if not run_id or not path:
+        return None
+    run = workflow_runs_repo().get(str(run_id)) or {}
+    pinned = workflow_engine_repo().definition_for(run["activation_id"]) if run.get("activation_id") else None
+    definition = (pinned or {}).get("definition") or {}
+    return step_title(step_body(definition, str(path).rsplit("/", 1)[-1]))
 
 
 def decision_fingerprint(*parts: Any) -> str:

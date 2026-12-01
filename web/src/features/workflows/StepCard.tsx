@@ -159,7 +159,7 @@ function Outcome({ step, title, sentBack }: { step: RunStep; title: string; sent
         {error ?? 'An approval in this round was refused, so the next round replaced it.'}
       </Note>
     )
-  if (!error) return null
+  if (!error && !stopped) return null
   return (
     <Note
       tone={refusal ? 'warn' : stopped ? 'neutral' : 'danger'}
@@ -174,7 +174,7 @@ function Outcome({ step, title, sentBack }: { step: RunStep; title: string; sent
       }
       details={supportCode(stepErrorCode(step))}
     >
-      {error}
+      {error ?? 'The run was stopped while this step ran.'}
     </Note>
   )
 }

@@ -168,7 +168,10 @@ const GROUP_TITLE_MAX = 420
 
 function groupMinWidth(node: FlowNodeSpec): number {
   const text = node.title.length + (node.detail ? node.detail.length + 2 : 0)
-  return Math.min(GROUP_TITLE_MAX, Math.max(COMPACT_GROUP_MIN, Math.ceil(text * GROUP_TITLE_CHAR) + 72))
+  return Math.min(
+    GROUP_TITLE_MAX,
+    Math.max(COMPACT_GROUP_MIN, Math.ceil(text * GROUP_TITLE_CHAR) + 72),
+  )
 }
 const EMPTY_GROUP = { width: 200, height: 84 }
 

@@ -161,13 +161,18 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
     const key = model.info.get(node.id)?.stepKey
     if (!key || model.info.get(node.id)?.gate) return node
     const mine = steps.filter((step) => step.step_path === key)
+    const waiting = mine.find((step) => step.waits_for?.name)?.waits_for
+    const named =
+      waiting?.name && node.detail?.startsWith('Waits for ')
+        ? { ...node, detail: `Waits for ${waiting.you ? 'you' : waiting.name}` }
+        : node
     const notes = [
       mine.length > 1 ? `ran ${mine.length} times` : null,
       mine.some((step) => step.decision?.simulated === true) ? 'simulated' : null,
     ].filter(Boolean)
     return notes.length > 0
-      ? { ...node, detail: [node.detail, ...notes].filter(Boolean).join(' · ') }
-      : node
+      ? { ...named, detail: [named.detail, ...notes].filter(Boolean).join(' · ') }
+      : named
   })
 }
 
@@ -315,7 +320,10 @@ export function RunOverlayDiagram({
           : []
     return withRunStart(drawn, model?.nodes[0]?.id, { trigger_kind: triggerKind })
   }, [model, drawing, folded, rootSteps, triggerKind])
-  const shownEdges = drawing?.edges ?? folded?.edges ?? model?.edges ?? []
+  const shownEdges = useMemo(
+    () => drawing?.edges ?? folded?.edges ?? model?.edges ?? [],
+    [drawing, folded, model],
+  )
   const reached = useMemo(() => new Set(shownEdges.map((edge) => edge.to)), [shownEdges])
   const shownNodes = useMemo(
     () => nodes.filter((node) => !/~after(\W|$)/.test(node.id) || reached.has(node.id)),

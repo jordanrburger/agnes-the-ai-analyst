@@ -1430,6 +1430,7 @@ function Canvas({
     ],
   )
   const { fitView, setViewport, getViewport } = useReactFlow()
+  const fitRef = useRef<() => Promise<unknown>>(() => Promise.resolve())
   const fitLanes = () => {
     const inset = layout.lanes ? (layout.labelWidth ?? 0) : 0
     const roots = layout.nodes.filter((node) => !node.parent)
@@ -1442,6 +1443,7 @@ function Canvas({
       duration: 0,
     })
   }
+  fitRef.current = fitLanes
   const revealRef = useRef(() => {})
   revealRef.current = () => {
     if (!selectedId || focusCurrent) return
@@ -1471,9 +1473,7 @@ function Canvas({
           1,
           FIT_PADDING,
         ).zoom < MIN_ZOOM))
-  const focusId = focusCurrent
-    ? (selectedId ?? startAt ?? nodes[0]?.id)
-    : (startAt ?? nodes[0]?.id)
+  const focusId = focusCurrent ? (selectedId ?? startAt ?? nodes[0]?.id) : (startAt ?? nodes[0]?.id)
   const pinned = compact && !narrow
   const floating = pinned && fitsPinned(layout, width)
   const heightRef = useRef(height)
@@ -1497,8 +1497,7 @@ function Canvas({
         { duration: 0 },
       )
     } else if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
-    else
-      void fitLanes().then(() => revealRef.current())
+    else void fitRef.current().then(() => revealRef.current())
   }, [fitView, setViewport, layout, settledHeight, narrow, width, focusId, focusCurrent, pinned])
   useEffect(() => {
     revealRef.current()

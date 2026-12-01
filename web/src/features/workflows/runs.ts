@@ -200,9 +200,8 @@ export function versionOf(run: Pick<WorkflowRun, 'definition_version'>): string 
 }
 
 export function runRowNote(
-  run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null; error?: string | null },
+  run: Pick<WorkflowRun, 'state'> & { failure_reason?: string | null },
 ): string | null {
-  if (run.state === 'rejected') return run.error ? `Rejected: ${plainRunError(run.error)}` : 'Rejected'
   if (run.state === 'failed') return run.failure_reason || 'Open the run to see why.'
   return runNote(run)
 }

@@ -12857,3 +12857,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   content: '';
   pointer-events: none;
 }
+
+body:has(#voice-mode-button) {
+  --voice-mode-room: 4.5rem;
+}

@@ -389,6 +389,7 @@ export function DesignerBubble({
   return (
     <div
       ref={box}
+      style={fullScreen || side ? undefined : { marginBottom: 'var(--voice-mode-room, 0px)' }}
       className={
         fullScreen
           ? `${FRAME} tw:inset-0`

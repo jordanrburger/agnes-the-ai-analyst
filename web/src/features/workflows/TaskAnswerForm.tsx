@@ -122,8 +122,8 @@ function DecisionForm({
   const options: { value: boolean | string; label: string }[] =
     decision.kind !== 'choice'
       ? [
-          { value: true, label: 'Approve' },
-          { value: false, label: 'Reject' },
+          { value: true, label: decision.kind === 'named' ? 'OK' : 'Approve' },
+          { value: false, label: decision.kind === 'named' ? 'Not OK' : 'Reject' },
         ]
       : decision.choices.map((choice, index) => ({ value: choice, label: labels[index] ?? choice }))
   return (
@@ -161,6 +161,11 @@ function DecisionForm({
           </ButtonInline>
         )}
       </div>
+      {decision.kind === 'named' && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          Your answer goes to the next step. It does not stop the run.
+        </p>
+      )}
     </>
   )
 }

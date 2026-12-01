@@ -35,7 +35,9 @@ function Closed({ approval }: { approval: WorkflowApprovalDetail }) {
   if (approval.state === 'denied' || approval.state === 'rejected') {
     return (
       <Note tone="neutral" heading="Rejected">
-        It was not sent.
+        {approval.decision_reason
+          ? `${approval.decision_reason} It was not sent.`
+          : 'It was not sent.'}
       </Note>
     )
   }
@@ -90,7 +92,7 @@ function WorkflowApprovalRoute() {
           {
             label: 'Step',
             value: approval.step ? (
-              <span title={approval.step}>{humanize(approval.step)}</span>
+              <span title={approval.step}>{approval.step_title ?? humanize(approval.step)}</span>
             ) : (
               '—'
             ),
