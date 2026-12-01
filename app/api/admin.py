@@ -4707,7 +4707,9 @@ def _group_source_value_matches(source: str, key: str, value: Any, expected: Any
     return False
 
 
-def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
+def _validate_group_sources_section(
+    sections: dict[str, dict[str, Any]], *, overlay_before: dict[str, Any] | None = None
+) -> None:
     if "group_sources" not in sections:
         return
     section = sections["group_sources"]
@@ -4720,6 +4722,13 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
         if source not in section:
             continue
         values = section[source]
+        if values is None:
+            if overlay_before is None:
+                continue
+            stored = overlay_before.get("group_sources")
+            previous = stored.get(source) if isinstance(stored, dict) else None
+            if previous is not None and not isinstance(previous, dict):
+                continue
         if not isinstance(values, dict):
             raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
         unknown = sorted(set(values) - allowed)
@@ -15842,7 +15851,7 @@ async def get_server_config(
 
 
 @router.get("/server-config/overlay")
-async def get_server_config_overlay(
+def get_server_config_overlay(
     user: dict = Depends(require_admin),
 ):
     """Return the raw, editable-section-only instance.yaml OVERLAY.
@@ -16698,7 +16707,7 @@ def update_server_config(
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
         reset_cache()
-        _validate_group_sources_section(scrubbed_sections)
+        _validate_group_sources_section(scrubbed_sections, overlay_before=overlay_before)
         _write_overlay_sections(config_path, write_sections)
         logger.info("server-config: wrote %d section(s) to %s", len(request.sections), config_path)
 

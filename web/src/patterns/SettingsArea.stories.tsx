@@ -64,6 +64,35 @@ export const Access: Story = {
   args: { area: 'access' },
 }
 
+export const RepairStoredValue: Story = {
+  args: {
+    area: 'access',
+    query: {
+      isPending: false,
+      isError: false,
+      data: {
+        items: WORKSPACE_ITEMS.map((item) =>
+          item.key === 'access.methods'
+            ? {
+                ...item,
+                warning: 'The saved value is invalid. The choices shown are the ones in use.',
+                repairLabel: 'Keep these sign-in methods',
+              }
+            : item,
+        ),
+      },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Keep these sign-in methods' }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Review and save' }))
+    const page = within(canvasElement.ownerDocument.body)
+    const review = await page.findByRole('dialog', { name: 'Review 1 change' })
+    await expect(review).toHaveTextContent('Invalid saved value → Google')
+  },
+}
+
 export const RemoveStoredSetting: Story = {
   args: {
     notices: (_, revealSetting) => [

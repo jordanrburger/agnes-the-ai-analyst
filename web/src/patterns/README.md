@@ -47,6 +47,8 @@ every pattern has a story in the published Storybook
 
 In `SettingsArea`, a `readonly` item marked `removeOnly` offers **Remove**.
 It stages the removal in the same draft and review as other settings changes.
+A `repairLabel` offers to replace an invalid saved value with the displayed
+value, even if the person has made no other edit to that field.
 Area notices use one `Note` list. A notice can call `revealSetting(key)` to
 open and focus a setting on the same page. `SettingsOverview` keeps known
 attention items visible while independent server checks load or fail.

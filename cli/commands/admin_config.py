@@ -101,9 +101,7 @@ def _scrub_secrets(value: Any, secret_patterns: list[str], warned: list[str], pa
             matches_secret = any(p in k_lower for p in secret_patterns)
             is_secret_key = matches_secret and not k_lower.endswith("_env")
             is_masked = matches_secret and isinstance(v, str) and v in _MASKED_PLACEHOLDERS
-            if v is not None and (
-                is_masked or (is_secret_key and not isinstance(v, (bool, int, float)) and not _is_env_ref(v))
-            ):
+            if is_masked or (is_secret_key and not isinstance(v, (bool, int, float)) and not _is_env_ref(v)):
                 warned.append(child_path)
                 continue
             out[k] = _scrub_secrets(v, secret_patterns, warned, child_path)

@@ -121,6 +121,26 @@ describe('SettingsArea', () => {
     expect(await screen.findByText('Saved 1 change.')).toBeInTheDocument()
   })
 
+  it('reviews a repair that saves the displayed choices without editing them', async () => {
+    const items = WORKSPACE_ITEMS.map((item) =>
+      item.key === 'access.methods' ? { ...item, repairLabel: 'Keep these sign-in methods' } : item,
+    )
+    const onSave = vi.fn().mockResolvedValue('Saved 1 change.')
+    renderArea(
+      props('access', { onSave, query: { isPending: false, isError: false, data: { items } } }),
+    )
+    expect(await screen.findByRole('checkbox', { name: 'Google' })).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep these sign-in methods' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Review and save' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Review 1 change' })
+    expect(dialog).toHaveTextContent('Invalid saved value → Google')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save 1 change' }))
+    expect(onSave).toHaveBeenCalledWith(
+      [expect.objectContaining({ before: ['google'], after: ['google'], reset: false })],
+      [],
+    )
+  })
+
   it('needs an acknowledgement for a risky change and retries with a server confirmation', async () => {
     const onSave = vi
       .fn()

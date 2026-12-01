@@ -99,7 +99,8 @@ restart show in a banner on both pages. Area notices go in one `Note` list.
 Keep known attention items visible while independent server checks load or fail.
 Use a `readonly` item marked `removeOnly`
 when a stored setting can only be removed. Its removal uses the same draft and
-review as other edits. Shared parts live in
+review as other edits. A setting that shows a valid fallback for an invalid
+saved value can offer an explicit repair through `repairLabel`. Shared parts live in
 `patterns/settingsParts.tsx` (not an archetype). `ConnectionCard` (from
 `patterns/ConnectionCard`) is a connection to another service inside an area:
 a status in words, the address and key it needs (keys are write-only and never

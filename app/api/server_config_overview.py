@@ -1163,7 +1163,9 @@ def _changes_since(results: Iterable[ConnectionTestResult]) -> list[tuple[dateti
         action = str(row.get("action"))
         resource = str(row.get("resource") or "")
         if action == _CONFIG_UPDATE:
-            changes.extend((at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row))
+            changes.extend(
+                (at, f"{_CONFIG_UPDATE}:{i['path']}") for i in _diff_items(row) if not i.get("ignored_setting")
+            )
         elif action in _SOURCE_CONNECTION_ACTIONS:
             changes.append((at, f"{action}|{source_types.get(resource, '')}"))
         else:

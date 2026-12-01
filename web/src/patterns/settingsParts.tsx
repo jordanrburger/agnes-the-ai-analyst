@@ -130,6 +130,7 @@ export interface SettingItem {
   warning?: string
   emptyLabel?: string
   removeOnly?: boolean
+  repairLabel?: string
 }
 
 export interface SettingsChange {
@@ -924,6 +925,7 @@ export function ConfigRow({
   const removeOnly = item.kind === 'readonly' && item.removeOnly
   const unsaved =
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
+  const repairLabel = editable && !unsaved ? item.repairLabel : undefined
   const overridden = item.overridden ?? item.source === 'changed'
   const resetTo = item.resetValue === undefined ? item.defaultValue : item.resetValue
   const canReset =
@@ -1025,6 +1027,7 @@ export function ConfigRow({
           </p>
         )}
         {(unsaved ||
+          repairLabel ||
           canReset ||
           (editable &&
             item.secretSet &&
@@ -1035,6 +1038,11 @@ export function ConfigRow({
             {unsaved && (
               <Button variant="inline" size="small" onClick={onUndo}>
                 Undo change
+              </Button>
+            )}
+            {repairLabel && (
+              <Button variant="inline" size="small" onClick={() => onEdit({ value, repair: true })}>
+                {repairLabel}
               </Button>
             )}
             {canReset && (
@@ -1111,6 +1119,7 @@ export function Review({
   const risky = changes.filter((c) => c.item.needsConfirmation)
   const restart = changes.filter((c) => c.item.effect !== 'live')
   const describe = (c: SettingsChange, side: 'before' | 'after') => {
+    if (side === 'before' && c.item.repairLabel) return 'Invalid saved value'
     if (c.item.removeOnly && side === 'after' && c.reset) return 'Removed'
     const value = side === 'before' ? c.before : c.after
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {

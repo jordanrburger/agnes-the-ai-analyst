@@ -48,6 +48,7 @@ import {
 
 export const BASE = '/admin/server-config'
 export const HISTORY_HREF = `${BASE}/history`
+const AUTO_AUDIENCE_HINTS = 'corporate_memory_v2.auto_audience_hints'
 
 const KINDS: readonly SettingKind[] = [
   'text',
@@ -204,6 +205,10 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       .map((issue) => JSON.stringify(issue.path)),
   )
   const items = data.settings.map((s) => {
+    const invalidOverride =
+      invalidPaths.size > 0 && invalidPaths.has(JSON.stringify([s.section, ...s.path]))
+    const repairLabel =
+      invalidOverride && s.key === AUTO_AUDIENCE_HINTS ? 'Keep these audiences' : undefined
     const item: SettingItem = {
       key: s.key,
       area: s.area,
@@ -231,8 +236,10 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       resetFrom: s.reset_source,
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
       emptyLabel: EMPTY_LABELS[s.key],
-      warning:
-        invalidPaths.size > 0 && invalidPaths.has(JSON.stringify([s.section, ...s.path]))
+      repairLabel,
+      warning: repairLabel
+        ? 'The saved value is invalid. Only valid audiences are shown.'
+        : invalidOverride
           ? 'The saved value is invalid. To remove it, review stored settings in Server & operations.'
           : undefined,
     }
@@ -297,7 +304,7 @@ export function storedIssueItems(data: SettingsResponse): SettingItem[] {
       help:
         problem === 'unknown'
           ? 'Remove this key to clear it from saved settings.'
-          : `Agnes can't use this saved value${setting ? ` for ${setting.label}` : ''}. Removing it brings back the server's value or the default.`,
+          : `Removing this value${setting ? ` for “${setting.label}”` : ''} restores the server's value or the default.`,
       defaultValue: null,
       source: 'changed',
       effect: setting?.effect ?? 'live',
@@ -437,11 +444,12 @@ export function areaNotices(
           s.area === area && JSON.stringify([s.section, ...s.path]) === JSON.stringify(issue.path),
       ),
   )
-  const invalidLabel =
+  const invalidSetting =
     invalid &&
     data.settings.find(
-      (s) => JSON.stringify([s.section, ...s.path]) === JSON.stringify(invalid.path),
-    )?.label
+      (s) =>
+        s.area === area && JSON.stringify([s.section, ...s.path]) === JSON.stringify(invalid.path),
+    )
   const first = data.stored_issues?.[0]
   if (stored && first && (area === 'server' || invalid)) {
     notes.push({
@@ -450,16 +458,21 @@ export function areaNotices(
       title:
         area === 'server'
           ? stored.text
-          : invalidLabel
-            ? `The saved value of “${invalidLabel}” is invalid.`
+          : invalidSetting
+            ? `The saved value of “${invalidSetting.label}” is invalid.`
             : 'This area has an invalid saved setting.',
       action:
         area === 'server'
           ? { label: stored.action, onClick: () => revealSetting(storedIssueKey(first.path)) }
-          : {
-              label: stored.action,
-              href: invalid ? areaHref('server', storedIssueKey(invalid.path)) : stored.href,
-            },
+          : invalidSetting?.key === AUTO_AUDIENCE_HINTS
+            ? {
+                label: 'Review audience settings',
+                onClick: () => revealSetting(AUTO_AUDIENCE_HINTS),
+              }
+            : {
+                label: stored.action,
+                href: invalid ? areaHref('server', storedIssueKey(invalid.path)) : stored.href,
+              },
     })
   }
   const chat = overview?.areas.chat?.summary ?? ''
