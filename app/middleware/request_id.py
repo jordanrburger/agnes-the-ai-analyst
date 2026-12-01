@@ -49,7 +49,8 @@ async def _error_body(headers: MutableHeaders, body: bytes, rid: str) -> tuple[s
             except (ValueError, RecursionError):
                 pass
         if media_type == "text/html":
-            if f'"request_id":"{rid}"'.encode() not in body:
+            request_id_field = b'"request_id":' + json.dumps(rid).encode()
+            if request_id_field not in body:
                 reference = f"<p>Reference: {rid}</p>".encode()
                 end = body.lower().rfind(b"</body>")
                 body = body + reference if end == -1 else body[:end] + reference + body[end:]
