@@ -113,6 +113,18 @@ class ArtifactPreviewsPgRepository:
             ).fetchone()
         return _row(row) if row is not None else None
 
+    def has_due(self, *, max_attempts: int) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM artifact_previews "
+                    "WHERE ((status = 'queued' AND (run_after IS NULL OR run_after <= now())) "
+                    "OR (status = 'running' AND lease_until <= now())) AND attempts < :m LIMIT 1"
+                ),
+                {"m": int(max_attempts)},
+            ).fetchone()
+        return row is not None
+
     def get(self, artifact_id: str, version_number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(

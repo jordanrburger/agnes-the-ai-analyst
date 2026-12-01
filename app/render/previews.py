@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from app.render import grants, runner_client
+from app.render import browser_turn, grants, runner_client
 from app.render.policy import RenderRefused, plan_for_reader
 from app.render.settings import DEFAULT_WAIT_MS, GRANT_SLACK_S, preview_settings, previews_enabled, settings
 
@@ -52,23 +52,46 @@ def kick() -> None:
 
 
 def _drain_then_release() -> None:
-    processed = 0
-    try:
-        while _again.is_set():
-            _again.clear()
-            processed += drain()
-    except Exception:  # noqa: BLE001
-        logger.warning("artifact previews: the worker stopped on an error", exc_info=True)
-    finally:
-        _drain_lock.release()
-    if processed:
-        _wake_app_screenshots()
-
-
-def _wake_app_screenshots() -> None:
     from app.render import app_screenshots
 
+    while True:
+        try:
+            while _again.is_set():
+                _again.clear()
+                drain()
+        except Exception:  # noqa: BLE001
+            logger.warning("artifact previews: the worker stopped on an error", exc_info=True)
+        finally:
+            browser_turn.take_back(browser_turn.APP_SCREENSHOTS)
+            if _app_screenshots_waiting():
+                app_screenshots.kick()
+            _drain_lock.release()
+        if not _again.is_set() or not _drain_lock.acquire(blocking=False):
+            break
+
+
+def has_due_work() -> bool:
+    return _available() and not _runner_down() and _repo().has_due(max_attempts=MAX_ATTEMPTS)
+
+
+def _app_screenshots_waiting() -> bool:
+    from app.render import app_screenshots
+
+    try:
+        return app_screenshots.has_due_work()
+    except Exception:  # noqa: BLE001
+        logger.warning("artifact previews: could not read the app screenshot queue", exc_info=True)
+        return False
+
+
+def _hand_over() -> bool:
+    from app.render import app_screenshots
+
+    if not _app_screenshots_waiting():
+        return False
+    browser_turn.hand_over(browser_turn.ARTIFACT_PREVIEWS, browser_turn.APP_SCREENSHOTS)
     app_screenshots.kick()
+    return True
 
 
 def _runner_down() -> bool:
@@ -82,13 +105,19 @@ def _mark_runner_down() -> None:
 
 def drain() -> int:
     processed = 0
-    while _available() and not _runner_down():
+    while _available() and not _runner_down() and browser_turn.may_claim(browser_turn.ARTIFACT_PREVIEWS):
         cfg = preview_settings()
         row = _repo().claim(lease_s=cfg.timeout_seconds + RUNNER_SLACK_S + LEASE_SLACK_S, max_attempts=MAX_ATTEMPTS)
         if row is None:
             return processed
-        process(row)
+        yielded = False
+        try:
+            process(row)
+        finally:
+            yielded = _hand_over()
         processed += 1
+        if yielded:
+            return processed
     return processed
 
 

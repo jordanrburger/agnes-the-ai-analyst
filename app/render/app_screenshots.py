@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.render import app_screenshot_grants as grants
-from app.render import runner_client
+from app.render import browser_turn, runner_client
 from app.render.policy import RenderRefused, plan_for_app
 from app.render.settings import DEFAULT_WAIT_MS, GRANT_SLACK_S, preview_settings, settings
 from src.repositories.data_app_screenshots_pg import CAPTURE_BUDGET, WAKE_TRIGGER
@@ -30,13 +30,14 @@ SWEEP_LIMIT = 200
 RECHECK_MIN_S = 15
 SCREENSHOTS_ROOT = "data-app-screenshots/"
 RECONCILE_GRACE_S = 3600
-RECONCILE_SCAN_LIMIT = 5000
-RECONCILE_CHECK_LIMIT = 200
+RECONCILE_LIST_LIMIT = 100_000
+RECONCILE_PAGE = 200
+RECONCILE_CURSOR_KEY = "app-screenshots:reconcile-cursor"
+RECONCILE_CURSOR_TTL_S = 7 * 24 * 3600
 AUDIT_ACTION = "data_app.screenshot"
 NOT_READY_STATES = frozenset({"created", "deploying", "starting", "reloading"})
-_UNAVAILABLE = frozenset(
+_NOT_OPENED = frozenset(
     {
-        "runner_unavailable",
         "preview_busy",
         "bad_runner_token",
         "render_image_unknown",
@@ -118,25 +119,48 @@ def _schedule_next() -> None:
         _kick_at(max(due, RECHECK_MIN_S) + 1)
 
 
-def _wake_artifact_previews() -> None:
+def has_due_work() -> bool:
+    return _on_pg() and grants.screenshots_enabled() and not _runner_down() and _repo().has_due()
+
+
+def _previews_waiting() -> bool:
     from app.render import previews
 
+    try:
+        return previews.has_due_work()
+    except Exception:  # noqa: BLE001
+        logger.warning("app screenshots: could not read the artifact preview queue", exc_info=True)
+        return False
+
+
+def _hand_over() -> bool:
+    from app.render import previews
+
+    if not _previews_waiting():
+        return False
+    browser_turn.hand_over(browser_turn.APP_SCREENSHOTS, browser_turn.ARTIFACT_PREVIEWS)
     previews.kick()
+    return True
 
 
 def _drain_then_release() -> None:
-    processed = 0
-    try:
-        while _again.is_set():
-            _again.clear()
-            processed += drain()
-        _schedule_next()
-    except Exception:  # noqa: BLE001
-        logger.warning("app screenshots: the worker stopped on an error", exc_info=True)
-    finally:
-        _drain_lock.release()
-    if processed:
-        _wake_artifact_previews()
+    from app.render import previews
+
+    while True:
+        try:
+            while _again.is_set():
+                _again.clear()
+                drain()
+            _schedule_next()
+        except Exception:  # noqa: BLE001
+            logger.warning("app screenshots: the worker stopped on an error", exc_info=True)
+        finally:
+            browser_turn.take_back(browser_turn.ARTIFACT_PREVIEWS)
+            if _previews_waiting():
+                previews.kick()
+            _drain_lock.release()
+        if not _again.is_set() or not _drain_lock.acquire(blocking=False):
+            break
 
 
 def _runner_down() -> bool:
@@ -158,12 +182,18 @@ def drain() -> int:
         return processed
     if grants.screenshots_enabled():
         _audit_closed(_repo().fail_overdue())
-    while grants.screenshots_enabled() and not _runner_down():
+    while grants.screenshots_enabled() and not _runner_down() and browser_turn.may_claim(browser_turn.APP_SCREENSHOTS):
         row = _repo().claim(lease_s=_lease_s(), max_attempts=MAX_ATTEMPTS)
         if row is None:
             return processed
-        process(row)
+        yielded = False
+        try:
+            process(row)
+        finally:
+            yielded = _hand_over()
         processed += 1
+        if yielded:
+            return processed
     return processed
 
 
@@ -387,9 +417,12 @@ def _capture(row: dict[str, Any], grant: grants.AppShotGrant, slug: str | None) 
         return _finish(row, status="cancelled", outcome=str(exc.code)[:48], slug=slug)
     except runner_client.RenderRunnerError as exc:
         code = str(exc.code)
-        if code in _UNAVAILABLE:
+        if code in _NOT_OPENED or (code == "runner_unavailable" and not exc.sent):
             _mark_runner_down()
             return _release(row, "waiting_" + code[:48], RUNNER_BACKOFF_S)
+        if code == "runner_unavailable":
+            _mark_runner_down()
+            return _retry(row, "runner_lost", round(time.monotonic() - started, 1), slug)
         return _retry(row, code[:48], round(time.monotonic() - started, 1), slug)
     render_s = round(time.monotonic() - started, 1)
     result = result if isinstance(result, dict) else {}
@@ -478,30 +511,63 @@ def _discard(store: Any, key: str) -> bool:
     return True
 
 
+def _reconcile_cursor() -> str:
+    from app.coordination.factory import coordination
+
+    try:
+        return coordination().kv_get(RECONCILE_CURSOR_KEY) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _save_reconcile_cursor(cursor: str) -> None:
+    from app.coordination.factory import coordination
+
+    try:
+        coordination().kv_set(RECONCILE_CURSOR_KEY, cursor, ttl_s=RECONCILE_CURSOR_TTL_S)
+    except Exception:  # noqa: BLE001
+        logger.warning("app screenshots: could not save where the picture sweep stopped", exc_info=True)
+
+
+def _app_of(key: str) -> str:
+    return key[len(SCREENSHOTS_ROOT) :].split("/", 1)[0]
+
+
+def _delete_if_unreferenced(store: Any, key: str) -> bool:
+    repo = _repo()
+    with repo.engine.begin() as conn:
+        if not repo.lock_unreferenced_in(conn, _app_of(key), key):
+            return False
+        return _discard(store, key)
+
+
 def reconcile_blobs() -> int:
+    cursor = _reconcile_cursor()
     try:
         store = _store()
-        keys = list(itertools.islice(store.list_keys(SCREENSHOTS_ROOT), RECONCILE_SCAN_LIMIT))
-        live = _repo().live_cover_keys() if keys else set()
+        listed = sorted(itertools.islice(store.list_keys(SCREENSHOTS_ROOT), RECONCILE_LIST_LIMIT))
+        page = [key for key in listed if key > cursor][:RECONCILE_PAGE]
+        live = _repo().referenced_keys(page)
     except Exception:  # noqa: BLE001
         logger.warning("app screenshots: could not list the stored pictures", exc_info=True)
         return 0
+    _save_reconcile_cursor(page[-1] if len(page) == RECONCILE_PAGE else "")
     now = datetime.now(UTC)
-    checked = deleted = 0
-    for key in keys:
-        if key in live:
+    deleted = 0
+    for key in page:
+        if key in live or not _app_of(key):
             continue
-        if checked >= RECONCILE_CHECK_LIMIT:
-            break
-        checked += 1
         try:
             modified = store.last_modified(key)
         except Exception:  # noqa: BLE001
             continue
         if modified is None or (now - modified).total_seconds() < RECONCILE_GRACE_S:
             continue
-        if _discard(store, key):
-            deleted += 1
+        try:
+            if _delete_if_unreferenced(store, key):
+                deleted += 1
+        except Exception:  # noqa: BLE001
+            logger.warning("app screenshots: could not check the picture %s", key, exc_info=True)
     return deleted
 
 
@@ -514,9 +580,11 @@ def sweep() -> dict[str, Any]:
         cancelled = repo.cancel_pending("cancelled_disabled")
         _audit_closed(cancelled)
         return {"cancelled": len(cancelled), "blobs_deleted": blobs}
-    closed = [*repo.fail_exhausted(max_attempts=MAX_ATTEMPTS), *repo.fail_overdue()]
-    _audit_closed(closed)
-    failed = len(closed)
+    exhausted = repo.fail_exhausted(max_attempts=MAX_ATTEMPTS)
+    _audit_closed(exhausted)
+    overdue = repo.fail_overdue()
+    _audit_closed(overdue)
+    failed = len(exhausted) + len(overdue)
     if _store_blocked() is not None:
         return {"failed": failed, "skipped": "store_unavailable"}
     budget = max(0, preview_settings().backfill_per_hour - repo.backfill_queued_since(3600))

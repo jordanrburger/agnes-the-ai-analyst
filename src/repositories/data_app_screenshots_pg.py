@@ -121,6 +121,19 @@ class DataAppScreenshotsPgRepository:
             ).fetchone()
         return _row(row) if row is not None else None
 
+    def has_due(self) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM data_app_screenshots "
+                    "WHERE ((status = 'queued' AND (run_after IS NULL OR run_after <= now())) "
+                    "OR (status = 'running' AND lease_until <= now())) AND attempts < :m AND deadline_at > now() "
+                    "LIMIT 1"
+                ),
+                {"m": CAPTURE_BUDGET},
+            ).fetchone()
+        return row is not None
+
     def get(self, app_id: str, deployment_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -309,17 +322,31 @@ class DataAppScreenshotsPgRepository:
             ).scalar()
         return max(0.0, float(value)) if value is not None else None
 
-    def live_cover_keys(self) -> set[str]:
+    def referenced_keys(self, keys: list[str]) -> set[str]:
+        if not keys:
+            return set()
         with self._engine.connect() as conn:
             return {
                 str(k)
                 for k in conn.execute(
                     sa.text(
-                        "SELECT cover_key FROM data_app_screenshots WHERE status = 'done' AND cover_key IS NOT NULL"
-                    )
+                        "SELECT cover_key FROM data_app_screenshots WHERE cover_key = ANY(:keys) AND status = 'done'"
+                    ),
+                    {"keys": list(keys)},
                 ).scalars()
                 if k
             }
+
+    def lock_unreferenced_in(self, conn: Connection, app_id: str, key: str) -> bool:
+        _lock_app(conn, app_id)
+        row = conn.execute(
+            sa.text(
+                "SELECT 1 FROM data_app_screenshots WHERE app_id = :a "
+                "AND ((cover_key = :k AND status = 'done') OR status = 'running') LIMIT 1"
+            ),
+            {"a": app_id, "k": key},
+        ).fetchone()
+        return row is None
 
     def backfill_candidates(self, *, limit: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

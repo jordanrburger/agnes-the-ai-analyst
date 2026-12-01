@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -42,6 +43,7 @@ class _Store:
         self.blobs: dict[str, bytes] = {}
         self.modified: dict[str, datetime] = {}
         self.fail_puts = 0
+        self.on_last_modified = lambda key: None
 
     def put_bytes(self, key: str, data: bytes, md5: str) -> None:
         if self.fail_puts:
@@ -60,6 +62,7 @@ class _Store:
         return [k for k in list(self.blobs) if k.startswith(prefix)]
 
     def last_modified(self, key: str) -> datetime | None:
+        self.on_last_modified(key)
         return self.modified.get(key)
 
 
@@ -120,12 +123,24 @@ def _picture(app_id: str) -> dict | None:
     return data_app_screenshots_repo().pictures([app_id]).get(app_id)
 
 
-def _drain_once() -> None:
-    from app.render import app_screenshots
+def _wait_until(predicate, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    pytest.fail("the workers did not get there in time")
 
-    assert app_screenshots._drain_lock.acquire(blocking=False)
-    app_screenshots._again.set()
-    app_screenshots._drain_then_release()
+
+def _workers_idle() -> bool:
+    from app.render import app_screenshots, previews
+
+    return not app_screenshots._drain_lock.locked() and not previews._drain_lock.locked()
+
+
+def _old(store: _Store, *keys: str) -> None:
+    for key in keys:
+        store.modified[key] = datetime.now(UTC) - timedelta(hours=2)
 
 
 def _audits(app_id: str) -> list[str]:
@@ -166,7 +181,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     from app import instance_config
     from app.api import data_apps
     from app.coordination.factory import reset_coordination_for_tests
-    from app.render import app_screenshots, runner_client
+    from app.render import app_screenshots, browser_turn, runner_client
 
     (tmp_path / "state" / "instance.yaml").write_text(
         yaml.dump({"data_apps": {"enabled": True, "subdomain_base": BASE}})
@@ -174,6 +189,8 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     instance_config._instance_config = None
     reset_coordination_for_tests()
     store = _Store()
+    browser_turn._yielding.clear()
+    real_kick = app_screenshots.kick
     monkeypatch.setattr(app_screenshots, "kick", lambda: None)
     monkeypatch.setattr(app_screenshots, "_store", lambda: store)
     monkeypatch.setattr(app_screenshots, "_runner_down_until", 0.0)
@@ -186,6 +203,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         respond=lambda spec: _result(),
         owner=seeded_app_both["analyst_token"],
         admin=seeded_app_both["admin_token"],
+        real_kick=real_kick,
     )
 
     def preview_shot(spec: dict, *, timeout: float) -> dict:
@@ -195,6 +213,10 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
     monkeypatch.setattr(runner_client, "preview_shot", preview_shot)
     world.app_id = _app()
     yield world
+    _wait_until(_workers_idle)
+    if app_screenshots._timer is not None:
+        app_screenshots._timer.cancel()
+    browser_turn._yielding.clear()
     instance_config._instance_config = None
     reset_coordination_for_tests()
 
@@ -443,24 +465,37 @@ def test_a_blank_first_attempt_is_tried_again_when_due_without_the_sweep(pg, mon
     from app.render import app_screenshots
     from src.repositories import data_app_screenshots_repo
 
-    repo = data_app_screenshots_repo()
-    scheduled: list[float] = []
-    monkeypatch.setattr(app_screenshots, "_kick_at", scheduled.append)
-    monkeypatch.setattr(app_screenshots, "_wake_artifact_previews", lambda: None)
+    monkeypatch.setattr(app_screenshots, "kick", pg.real_kick)
+    monkeypatch.setattr(app_screenshots, "RETRY_DELAYS_S", (1, 1))
+    monkeypatch.setattr(app_screenshots, "RECHECK_MIN_S", 0)
+    answers = iter([_result(blank=True), _result()])
+    pg.respond = lambda spec: next(answers)
+
     deployment_id = _deploy(pg.app_id)
-    pg.respond = lambda spec: _result(blank=True)
 
-    _drain_once()
+    _wait_until(lambda: (_picture(pg.app_id) or {}).get("deployment_id") == deployment_id)
+    assert len(pg.specs) == 2
+    assert data_app_screenshots_repo().get(pg.app_id, deployment_id)["attempts"] == 2
 
-    waiting = repo.get(pg.app_id, deployment_id)
-    assert (waiting["status"], waiting["outcome"], waiting["attempts"]) == ("queued", "blank", 1)
-    assert len(scheduled) == 1 and 29 <= scheduled[0] <= 32
 
-    pg.respond = lambda spec: _result()
-    _due(pg.app_id)
-    _drain_once()
+def test_a_kick_that_arrives_while_the_worker_is_finishing_is_not_lost(pg, monkeypatch):
+    from app.render import app_screenshots
 
-    assert _picture(pg.app_id)["deployment_id"] == deployment_id
+    monkeypatch.setattr(app_screenshots, "kick", pg.real_kick)
+    other = _app("hr")
+    real_schedule = app_screenshots._schedule_next
+    late: list[str] = []
+
+    def schedule_then_a_deployment_lands() -> None:
+        real_schedule()
+        if not late:
+            late.append(_deploy(other))
+
+    monkeypatch.setattr(app_screenshots, "_schedule_next", schedule_then_a_deployment_lands)
+
+    _deploy(pg.app_id)
+
+    _wait_until(lambda: bool(late) and (_picture(other) or {}).get("deployment_id") == late[0])
     assert len(pg.specs) == 2
 
 
@@ -562,39 +597,163 @@ def test_the_sweep_deletes_old_pictures_nothing_refers_to_and_keeps_the_rest(pg)
 
 
 def test_an_artifact_preview_queued_during_an_app_screenshot_runs_right_after_it(pg, monkeypatch):
+    from app import switches
     from app.render import app_screenshots, previews
-    from src.repositories import artifact_previews_repo, data_app_screenshots_repo
+    from src.repositories import artifact_previews_repo
+    from tests.artifacts.fakes import FakeObjectStore
 
-    woken: list[str] = []
-    monkeypatch.setattr(previews, "kick", lambda: woken.append("previews"))
-    monkeypatch.setattr(app_screenshots, "_kick_at", lambda delay: None)
+    artifacts_store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: artifacts_store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "artifact_static_previews" else real_switch(name)
+    )
+    created = pg.client.post(
+        "/api/artifacts", json={"markdown": "# Plan\n\nOne.", "title": "Plan"}, headers=_auth(pg.owner)
+    )
+    assert created.status_code == 201, created.text
+    artifact_id = created.json()["id"]
+    monkeypatch.setattr(switches, "switch_value", real_switch)
+    monkeypatch.setattr(app_screenshots, "kick", pg.real_kick)
+    other = _app("hr")
+    order: list[str] = []
+    queued: list[str] = []
+
+    def respond(spec: dict) -> dict:
+        order.append(spec["url"].split("/")[2].split(".")[0] if spec.get("cookies") else "artifact")
+        if not queued:
+            assert artifact_previews_repo().enqueue(artifact_id, 1, "new_version")
+            previews.kick()
+            _wait_until(lambda: not previews._drain_lock.locked())
+            queued.append(_deploy(other))
+        return _result()
+
+    pg.respond = respond
     _deploy(pg.app_id)
 
-    def queue_a_preview_during_capture(spec: dict) -> dict:
+    _wait_until(lambda: len(order) == 3 and _workers_idle())
+    assert order == [SLUG, "artifact", "hr"]
+    assert artifact_previews_repo().get(artifact_id, 1)["status"] == "done"
+    assert (_picture(other) or {}).get("deployment_id") == queued[0]
+
+
+def test_a_runner_that_fails_after_the_request_reached_it_keeps_the_attempt(pg, monkeypatch):
+    from app.render import app_screenshots, runner_client
+    from src.repositories import data_app_screenshots_repo
+
+    repo = data_app_screenshots_repo()
+    deployment_id = _deploy(pg.app_id)
+
+    def lost(spec: dict) -> dict:
+        raise runner_client.RenderRunnerError("runner_unavailable")
+
+    pg.respond = lost
+    assert _run() == "retry"
+    assert (repo.get(pg.app_id, deployment_id)["attempts"], repo.get(pg.app_id, deployment_id)["outcome"]) == (
+        1,
+        "runner_lost",
+    )
+
+    def unreachable(spec: dict) -> dict:
+        raise runner_client.RenderRunnerError("runner_unavailable", sent=False)
+
+    monkeypatch.setattr(app_screenshots, "_runner_down_until", 0.0)
+    pg.respond = unreachable
+    _due(pg.app_id)
+    assert _run() == "released"
+    assert repo.get(pg.app_id, deployment_id)["attempts"] == 1
+
+
+def test_the_runner_client_says_whether_a_failed_request_reached_the_runner(monkeypatch):
+    import httpx
+
+    from app.render import runner_client
+
+    def refused(*args, **kwargs):
+        raise httpx.ConnectError("refused")
+
+    def cut_off(*args, **kwargs):
+        raise httpx.ReadTimeout("no answer")
+
+    monkeypatch.setattr(httpx, "request", refused)
+    with pytest.raises(runner_client.RenderRunnerError) as not_sent:
+        runner_client.preview_shot({}, timeout=1)
+    monkeypatch.setattr(httpx, "request", cut_off)
+    with pytest.raises(runner_client.RenderRunnerError) as sent:
+        runner_client.preview_shot({}, timeout=1)
+
+    assert (not_sent.value.code, not_sent.value.sent) == ("runner_unavailable", False)
+    assert (sent.value.code, sent.value.sent) == ("runner_unavailable", True)
+
+
+def test_the_picture_sweep_reaches_orphans_beyond_its_first_page(pg, monkeypatch):
+    from app.render import app_screenshots
+
+    monkeypatch.setattr(app_screenshots, "RECONCILE_PAGE", 2)
+    _deploy(pg.app_id)
+    assert _run() == "rendered"
+    live = _picture(pg.app_id)["cover_key"]
+    orphans = [app_screenshots.screenshot_key(pg.app_id, f"d{n}", "gone") for n in range(5)]
+    for key in orphans:
+        pg.store.put_bytes(key, b"x", "")
+    _old(pg.store, live, *orphans)
+
+    for _ in range(3):
+        app_screenshots.sweep()
+
+    assert set(pg.store.blobs) == {live}
+
+
+def test_the_picture_sweep_keeps_a_picture_whose_store_commits_while_it_looks(pg):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+
+    key = app_screenshots.screenshot_key(pg.app_id, "d7", "late")
+    pg.store.put_bytes(key, b"x", "")
+    _old(pg.store, key)
+
+    def the_store_commits(seen: str) -> None:
+        if seen != key:
+            return
         with data_app_screenshots_repo().engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifacts (id, share_id, owner_user_id, title) VALUES ('art1', 'sh1', 'analyst1', 't')"
-                )
+                    "INSERT INTO data_app_screenshots (app_id, deployment_id, status, reason, deadline_at, cover_key) "
+                    "VALUES (:a, 'd7', 'done', 'deployed', now(), :k)"
+                ),
+                {"a": pg.app_id, "k": key},
             )
-            conn.execute(
-                sa.text(
-                    "INSERT INTO artifact_previews (artifact_id, version_number, status, reason) "
-                    "VALUES ('art1', 1, 'queued', 'new_version')"
-                )
+
+    pg.store.on_last_modified = the_store_commits
+
+    assert app_screenshots.reconcile_blobs() == 0
+    assert key in pg.store.blobs
+
+
+def test_a_sweep_that_fails_halfway_still_audits_what_it_already_closed(pg, monkeypatch):
+    from app.render import app_screenshots
+    from src.repositories import data_app_screenshots_repo
+    from src.repositories.data_app_screenshots_pg import DataAppScreenshotsPgRepository
+
+    _deploy(pg.app_id)
+    with data_app_screenshots_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE data_app_screenshots SET status = 'running', attempts = 3, lease_token = 'gone', "
+                "lease_until = now() - interval '1 second'"
             )
-        assert artifact_previews_repo().claim(lease_s=120, max_attempts=3) is None
-        return _result()
+        )
 
-    pg.respond = queue_a_preview_during_capture
-    _drain_once()
+    def broken(self):
+        raise sa.exc.OperationalError("UPDATE", {}, Exception("connection reset"))
 
-    assert woken == ["previews"]
-    assert artifact_previews_repo().claim(lease_s=120, max_attempts=3) is not None
+    monkeypatch.setattr(DataAppScreenshotsPgRepository, "fail_overdue", broken)
 
-    monkeypatch.setattr(previews, "drain", lambda: 1)
-    monkeypatch.setattr(app_screenshots, "kick", lambda: woken.append("app_screenshots"))
-    assert previews._drain_lock.acquire(blocking=False)
-    previews._again.set()
-    previews._drain_then_release()
-    assert woken == ["previews", "app_screenshots"]
+    with pytest.raises(sa.exc.OperationalError):
+        app_screenshots.sweep()
+
+    assert _audits(pg.app_id) == ["lease_expired"]

@@ -2375,10 +2375,13 @@ draft, deployed, data identity `owner` or a Service account (never `viewer`),
 no uploaded `_cover.*` file, and an instance with `data_apps.subdomain_base`;
 it is checked when a row is queued, when it is claimed and in the store
 transaction. Claims share the advisory lock of `artifact_previews` and wait
-while a row of either table holds a lease, so one browser job runs at a time;
-when one worker finishes a job it wakes the other, and after each run the
-worker sets one timer for the next row that falls due (a retry, a not-ready
-wait or a runner backoff).
+while a row of either table holds a lease, so one browser job runs at a time.
+The two workers take turns (`app/render/browser_turn.py`): after each finished
+job, a worker whose other queue has a row due hands the browser over, wakes the
+other worker and stops claiming until that one hands it back (at most 30 s).
+After each run the worker sets one timer for the next row that falls due (a
+retry, a not-ready wait or a runner backoff), and a wake-up that arrives while
+it is finishing starts another run.
 
 **Worker.** `app/render/app_screenshots.py`, a daemon thread per process like
 the artifact worker. A row whose deployment is no longer current closes
@@ -2394,7 +2397,10 @@ egress plan of exactly that host and port (`plan_for_app`) and
 `<meta name="agnes-ready">` in the top document, else for network idle). The
 grant is revoked when the job ends. A runner that does not echo
 `accepted.cookies` (one older than the server) or refuses the new fields sends
-the row back without spending a try. A usable picture (same checks as above) is
+the row back without spending a try, as do a busy browser, a refused payload
+and a runner that could not be reached at all; a runner connection that fails
+after the request was sent spends the try (`runner_lost`), because the app may
+have been opened. A usable picture (same checks as above) is
 normalised to the same 1200x900 JPEG and stored in the data-app files object
 store at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`, only when the
 main document answered 2xx; one transaction then takes the app's advisory lock,
@@ -2406,10 +2412,13 @@ change deletes the file and closes the row. Up to three tries per deployment
 (30 s, then 2 min); a failure never replaces a stored picture. One
 `data_app.screenshot` audit row (system actor) per row that reaches an end
 state, including a passed deadline, an expired last lease, a superseded row and
-a switch-off cancellation. The `render-sweep` also deletes, at most 200 per run,
-files under `data-app-screenshots/` that no stored picture refers to and that
-are older than an hour (a failed delete, a crash between upload and commit, a
-deleted app).
+a switch-off cancellation. The `render-sweep` also deletes files under `data-app-screenshots/` that no
+stored picture refers to and that are older than an hour (a failed delete, a
+crash between upload and commit, a deleted app). It examines 200 files per run,
+resuming after the last file of the previous run (a cursor in coordination KV,
+starting over at the end), and deletes a file only while holding the app's
+advisory lock, after re-checking that no picture refers to it and that the app
+has no capture running.
 
 **Proxy.** The app proxy accepts the cookie only on the app's own subdomain and
 only as a screenshot request (a value that is not shaped like a grant is
