@@ -186,15 +186,23 @@ class Run:
         self.path().write_text("\n".join(json.dumps(line) for line in (lines or self.s.lines)))
         assert process_single_session(PERSON["id"], f"{self.s.csid}.jsonl")
 
-    def retract(self, *, private: bool = False) -> None:
-        from src.repositories import client_sessions_repo
+    def retract(self, *, private: str | None = None) -> None:
         from src.session_purge import purge_session_files
 
         assert self.counted() == self.s.truth
-        if private:
-            assert client_sessions_repo().mark_private(self.s.csid, PERSON["id"]) is not None
+        if private == "before":
+            self.mark_private()
         report = purge_session_files([f"{PERSON['id']}/{self.s.csid}.jsonl"])
         assert not report.failed, report.failed
+        if private == "after":
+            self.mark_private()
+
+    def mark_private(self) -> None:
+        from src.repositories import client_sessions_repo
+        from src.session_telemetry.projection import project_session
+
+        assert client_sessions_repo().mark_private(self.s.csid, PERSON["id"]) is not None
+        project_session(self.sid)
 
     def kept(self) -> tuple[int, int, int]:
         return self.counted(), self.stored("telemetry"), self.stored("file")
@@ -217,7 +225,9 @@ class Run:
         )
 
 
-@pytest.mark.parametrize("private", [False, True], ids=["retracted", "private_then_retracted"])
+@pytest.mark.parametrize(
+    "private", [None, "before", "after"], ids=["retracted", "private_then_retracted", "retracted_then_private"]
+)
 @pytest.mark.parametrize("request_ids", [True, False], ids=["request_id", "no_request_id"])
 def test_retracting_a_merged_transcript_keeps_every_telemetry_token(env, request_ids, private):
     run = Run(*env, seed=12, request_ids=request_ids)

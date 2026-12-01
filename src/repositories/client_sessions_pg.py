@@ -65,6 +65,7 @@ _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
 _PURGE_DELETE_CHUNK = 500
 _MERGE_CHUNK = 1000
+_HASHED_MATCH_WINDOW = timedelta(hours=1)
 _ANALYSIS_PENDING = (
     "from client_sessions s left join session_processor_state p "
     "on p.processor_name = :ledger and p.session_file = s.legacy_key "
@@ -490,7 +491,10 @@ _REPLACE_EVENTS = sa.text(
     + ", telemetry_row = to_jsonb(e) - 'telemetry_row'"
     + f" {_MERGE_ROWS}where {_MERGE_KEY} and e.source = 'telemetry' returning e.event_key"
 )
-_KEPT_TELEMETRY = "to_jsonb(v) || jsonb_strip_nulls(coalesce(e.telemetry_row, '{}'))"
+_KEPT_TELEMETRY = (
+    "jsonb_set(to_jsonb(v) || jsonb_strip_nulls(coalesce(e.telemetry_row, '{}')), '{attrs}', "
+    "v.attrs || coalesce(e.telemetry_row -> 'attrs', '{}'))"
+)
 _KEEPS_TELEMETRY = f"e.source = 'file' and {_KEPT_TELEMETRY} is distinct from e.telemetry_row"
 _KEEP_TELEMETRY_ROW = sa.text(
     f"update client_session_events e set telemetry_row = {_KEPT_TELEMETRY} {_MERGE_ROWS}"
@@ -509,11 +513,10 @@ _TAKE_TELEMETRY_ROWS = sa.text(
     "and source = 'telemetry' and event_key = any(cast(:keys as text[])) "
     "returning event_key, to_jsonb(client_session_events) - 'telemetry_row' as telemetry_row"
 )
-_DROP_KEPT_HASHED_USAGE = sa.text(
-    "delete from client_session_events t where t.part = :part and t.session_id = :session_id "
-    "and t.source = 'telemetry' and t.kind = 'usage' and starts_with(t.event_key, 'u:h:') "
-    "and exists (select 1 from client_session_events f where f.part = t.part and f.session_id = t.session_id "
-    "and f.source = 'file' and f.telemetry_row ->> 'event_key' = t.event_key)"
+_KEPT_HASHED_KEYS = sa.text(
+    "select telemetry_row ->> 'event_key' from client_session_events "
+    "where part = :part and session_id = :session_id and source = 'file' "
+    "and starts_with(telemetry_row ->> 'event_key', 'u:h:')"
 )
 _ATTACH_TELEMETRY_ROWS = sa.text(
     "update client_session_events e set telemetry_row = v.telemetry_row "
@@ -666,6 +669,8 @@ def _replaced_hashed_usage(hashed: Sequence[Mapping[str, Any]], usage: Sequence[
         if not rows:
             continue
         row = min(rows, key=lambda r: abs(r["occurred_at"] - event["occurred_at"]))
+        if abs(row["occurred_at"] - event["occurred_at"]) > _HASHED_MATCH_WINDOW:
+            continue
         rows.remove(row)
         replaced[row["event_key"]] = event["event_key"]
     return replaced
@@ -1076,8 +1081,11 @@ class ClientSessionsPgRepository:
         if not usage:
             return 0, []
         where = {"part": part, "session_id": sid}
-        dropped = conn.execute(_DROP_KEPT_HASHED_USAGE, where).rowcount
+        kept = set(conn.execute(_KEPT_HASHED_KEYS, where).scalars())
         hashed = [dict(row) for row in conn.execute(_MAIN_HASHED_USAGE, where).mappings()]
+        duplicates = [row["event_key"] for row in hashed if row["event_key"] in kept]
+        dropped = len(conn.execute(_TAKE_TELEMETRY_ROWS, {**where, "keys": duplicates}).all()) if duplicates else 0
+        hashed = [row for row in hashed if row["event_key"] not in kept]
         if not hashed:
             return dropped, []
         held = set(conn.execute(_KEYS_HOLDING_TELEMETRY, {**where, "keys": list(usage)}).scalars())
