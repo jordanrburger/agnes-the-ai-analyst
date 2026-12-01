@@ -111,6 +111,10 @@ class BrainScoreRepository:
         with self._engine.connect() as conn:
             return _one(conn.execute(sa.text("SELECT * FROM brain_score_sets WHERE id = :id"), {"id": set_id}))
 
+    def count_sets(self) -> int:
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.text("SELECT count(*) FROM brain_score_sets")).scalar_one())
+
     def list_sets(self, archived: bool = False) -> list[dict]:
         archived_clause = "s.archived_at IS NOT NULL" if archived else "s.archived_at IS NULL"
         sql = f"""
@@ -354,6 +358,12 @@ class BrainScoreRepository:
                 {"id": question_id},
             )
 
+    def get_question(self, question_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(
+                conn.execute(sa.text("SELECT * FROM brain_score_questions WHERE id = :id"), {"id": question_id})
+            )
+
     def list_questions(self, set_id: str) -> list[dict]:
         with self._engine.connect() as conn:
             return _rows(
@@ -419,6 +429,10 @@ class BrainScoreRepository:
                 sa.text("UPDATE brain_score_personas SET archived_at = now() WHERE id = :id AND archived_at IS NULL"),
                 {"id": persona_id},
             )
+
+    def get_persona(self, persona_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return _one(conn.execute(sa.text("SELECT * FROM brain_score_personas WHERE id = :id"), {"id": persona_id}))
 
     def list_personas(self, set_id: str) -> list[dict]:
         with self._engine.connect() as conn:
@@ -609,6 +623,19 @@ class BrainScoreRepository:
                     {"s": set_id, "cursor": cursor, "limit": limit},
                 )
             )
+
+    def open_drift_counts(self, run_ids: list[str]) -> dict[str, int]:
+        if not run_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT run_id, count(*) AS open_drifts FROM brain_score_attempts "
+                    "WHERE run_id = ANY(:ids) AND drift_state = 'open' GROUP BY run_id"
+                ),
+                {"ids": list(run_ids)},
+            )
+            return {r.run_id: int(r.open_drifts) for r in rows}
 
     def set_run_status(self, run_id: str, status: str, **fields: Any) -> None:
         values = _checked(fields, _RUN_FIELDS)
