@@ -11,7 +11,8 @@ description. Plan one PR per requested task in this repository. Builders return
 commits for the coordinator to integrate. Keep implementation waves, review fixes
 and acceptance on that PR. Split only when a later step requires the earlier
 change to be deployed and verified first. Name the deployment and the observation
-that unblocks the next step in the plan.
+that unblocks the next step in the plan. The other reason to split is
+[a diff Devin cannot review](../../CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
 
 ## 1. Decompose
 

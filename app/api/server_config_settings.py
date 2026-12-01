@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
 
@@ -95,10 +95,16 @@ class SettingEntry(BaseModel):
     reset_source: Literal["default", "config_file"] = "default"
 
 
+class StoredConfigIssue(BaseModel):
+    path: list[str]
+    problem: Literal["unknown", "invalid"]
+
+
 class ServerConfigSettingsResponse(BaseModel):
     areas: list[SettingsArea]
     settings: list[SettingEntry]
     cards: list[SettingsCard]
+    stored_issues: list[StoredConfigIssue] = Field(default_factory=list)
 
 
 class ServerConfigUpdateResponse(BaseModel):
@@ -323,6 +329,8 @@ def build_settings_response() -> ServerConfigSettingsResponse:
     merged = admin._load_current_instance_yaml()
     overlay = admin._load_raw_overlay()
     static = _load_static_config()
+    stored_issues = admin._stored_config_issues(overlay)
+    invalid_paths = {tuple(issue.path) for issue in stored_issues if issue.problem == "invalid"}
     editable = set(admin._EDITABLE_SECTIONS)
 
     settings: list[SettingEntry] = []
@@ -339,6 +347,10 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         switch = None if wildcard else switches.get(tuple(parts))
         in_merged = _dig(merged, parts[:-1] if wildcard else parts)
         raw_value = in_merged
+        if key == "corporate_memory_v2.auto_audience_hints" and tuple(parts) in invalid_paths:
+            from app.instance_config import _memory_auto_audience_hints
+
+            raw_value = list(_memory_auto_audience_hints())
 
         options: list[str] | None = None
         default: Any = None
@@ -510,7 +522,9 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if card_shown(card["card_id"])
     ]
     areas = [SettingsArea(**area) for area in AREAS]
-    return ServerConfigSettingsResponse(areas=areas, settings=_operator_groups_last(settings), cards=cards)
+    return ServerConfigSettingsResponse(
+        areas=areas, settings=_operator_groups_last(settings), cards=cards, stored_issues=stored_issues
+    )
 
 
 def _operator_groups_last(settings: list[SettingEntry]) -> list[SettingEntry]:

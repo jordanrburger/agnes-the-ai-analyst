@@ -14,6 +14,7 @@ import {
 import { derivedClaims, mergeClaims, trailSteps } from './trailSteps'
 import { cardOf } from './answerCard'
 import { AssumptionsList } from './AssumptionsList'
+import { BrainSourceLines, brainSourcesOf } from './BrainSourceLines'
 import { claimRefOf, type Citations } from './citation'
 import { FactsScopeLine } from './FactsScopeLine'
 import { factsScopeOf } from './factsScope'
@@ -60,7 +61,8 @@ export const AnswerProvenance = ({
       .map((filter) => ({ kind: 'assumption', ref: filter.text, origin: filter.origin ?? null })),
   ]
   const show = showsSourcesRow(claims)
-  if (!show.sources && !show.assumptions && !scope && !card) return null
+  const brain = brainSourcesOf(message.sources)
+  if (!show.sources && !show.assumptions && !scope && !card && brain.length === 0) return null
   const assumptions = assumptionsOf(claims)
   const judged = judgedCount(assumptions)
   const toggles = show.assumptions ? (
@@ -105,10 +107,6 @@ export const AnswerProvenance = ({
           card.data_as_of ? `data as of ${asOf(card.data_as_of)}` : '',
         ].filter(Boolean)
       : []
-    const judgedNote = judged > 0 ? `${judged} on own judgment` : ''
-    const after = [sourcesLabel && assumptionsLabel ? assumptionsLabel : '', judgedNote]
-      .filter(Boolean)
-      .join(' · ')
     const unchecked = entries.filter(({ verdict }) => verdict === 'unverified')
     const used = entries.filter(({ verdict }) => verdict === 'verified')
     const named = entries.filter(({ verdict }) => verdict === 'neutral')
@@ -135,7 +133,6 @@ export const AnswerProvenance = ({
                 label={sourcesLabel || assumptionsLabel || 'Based on'}
                 note={unchecked.length > 0 ? `${unchecked.length} not checked` : undefined}
                 noteTitle={UNVERIFIED_TITLE}
-                after={after || undefined}
                 title="Sources"
               >
                 {(close) => (
@@ -173,6 +170,7 @@ export const AnswerProvenance = ({
           </ChatFootToggles>
         }
       >
+        {brain.length > 0 && <BrainSourceLines lines={brain} />}
         {scope && <FactsScopeLine scope={scope} />}
       </ChatAnswerFoot>
     )
@@ -216,6 +214,7 @@ export const AnswerProvenance = ({
           <AssumptionsList assumptions={assumptions} />
         </ChatFootPanel>
       )}
+      {brain.length > 0 && <BrainSourceLines lines={brain} />}
       {scope && <FactsScopeLine scope={scope} />}
     </ChatAnswerFoot>
   )

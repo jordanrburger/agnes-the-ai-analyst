@@ -109,6 +109,15 @@ _ORGANIZATION_MESSAGE = (
     "tell them it will be queued for review, never that it is saved or known to everyone."
 )
 
+AUTOPILOT_ORGANIZATION_MESSAGE = (
+    "Sent to the Brain; there is nothing for the user to choose or approve. It is checked within a few minutes "
+    "and, when it is lasting company knowledge the user stated, added to the Brain for everyone who may see it; "
+    "otherwise it is not added. A few facts wait for people instead: if it disagrees with what the Brain says now, "
+    "nothing changes yet and the people behind each version are asked to pick one; one that touches an agreed "
+    "metric or term, or would reach more people than an item does now, waits for a person. Tell the user this in a sentence or two, and never say it is "
+    "already saved, known to everyone, or waiting for a reviewer."
+)
+
 _OUTCOME_MESSAGES = {
     "active": (
         "Saved. The note is active and applies from the user's next conversation; "
@@ -261,6 +270,42 @@ _LOCAL_SUGGESTED_MESSAGE = (
 )
 
 
+def brain_decides_alone() -> bool:
+    from src.corporate_memory.autopilot import autopilot_on
+
+    return autopilot_on()
+
+
+def _organization_message(reviewed: str) -> str:
+    return AUTOPILOT_ORGANIZATION_MESSAGE if brain_decides_alone() else reviewed
+
+
+def _send_to_brain(user_id: str, agent: dict[str, Any], written: dict[str, Any]) -> dict[str, Any]:
+    from app.api.agent_memory import MemoryWriteRefused, current_memory_config
+    from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
+    from src.corporate_memory.notebook import notebook_reader
+    from src.repositories import memory_notes_repo
+
+    repo = memory_notes_repo()
+    reader = notebook_reader(agent, user_id)
+    note = repo.get(written["id"], reader=reader)
+    try:
+        if note is None:
+            raise SuggestRefused(409, "memory_not_pending")
+        signal = suggest_memory_note(note=note, user_id=user_id, content=None, cfg=current_memory_config())
+    except SuggestRefused as exc:
+        repo.erase(written["id"], reader=reader)
+        raise MemoryWriteRefused(exc.status_code, exc.code) from exc
+    log_safe(
+        user_id=user_id,
+        action="agent.memory.suggest",
+        resource=f"agent:{agent['id']}",
+        params={"memory_id": written["id"], "surface": "chat", "signal_id": signal["id"], "autopilot": True},
+        result="success",
+    )
+    return {**written, "status": "suggested", "signal_id": signal["id"]}
+
+
 def _refused(exc: Any) -> dict[str, Any]:
     refused: dict[str, Any] = {"ok": False, "code": exc.code}
     if exc.hint:
@@ -297,7 +342,9 @@ def _remember_from_local(
     except MemoryWriteRefused as exc:
         return _refused(exc)
     message = (
-        _LOCAL_SUGGESTED_MESSAGE if written["status"] == "suggested" else _LOCAL_SAVED_MESSAGE.format(id=written["id"])
+        _organization_message(_LOCAL_SUGGESTED_MESSAGE)
+        if written["status"] == "suggested"
+        else _LOCAL_SAVED_MESSAGE.format(id=written["id"])
     )
     return {"ok": True, **written, "can_suggest": organization_capture_available(), "message": message}
 
@@ -374,9 +421,15 @@ def remember_from_chat(
             scope=(scope or "").strip() or None,
             confirm_line=True,
         )
+        organization = written.get("scope") == "organization"
+        if organization and brain_decides_alone():
+            written = _send_to_brain(caller["user_id"], agent, written)
     except MemoryWriteRefused as exc:
         return _refused(exc)
-    message = _ORGANIZATION_MESSAGE if written.get("scope") == "organization" else _OUTCOME_MESSAGES[written["status"]]
+    if organization:
+        message = _organization_message(_ORGANIZATION_MESSAGE)
+    else:
+        message = _OUTCOME_MESSAGES[written["status"]]
     return {
         "ok": True,
         **written,

@@ -526,7 +526,6 @@ SWEEP: dict[str, SweptFlag] = {
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
-    "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),

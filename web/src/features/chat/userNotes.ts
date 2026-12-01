@@ -1,4 +1,5 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { autopilotOn } from '../improvement/autopilot'
 import type { MemoryRow } from './api'
 import { SERVERS, bareName } from './artifactResult'
 import type { ChatMessage, ToolPart } from './model'
@@ -102,7 +103,13 @@ export const notesOf = (message: ChatMessage): UserNote[] => {
 }
 
 export const initialState = (note: UserNote): NoteState =>
-  note.reloaded ? 'checking' : note.status === 'active' ? 'remembered' : 'proposal'
+  note.reloaded
+    ? 'checking'
+    : note.status === 'active'
+      ? 'remembered'
+      : note.status === 'suggested'
+        ? 'suggested'
+        : 'proposal'
 
 export const maySuggest = (note: UserNote) =>
   note.canSuggest && !note.replaces && note.origin !== 'observed'
@@ -140,7 +147,9 @@ export const outcomeCopy = (state: NoteState, note: UserNote, noUndo: boolean): 
     case 'undone':
       return replaces ? 'Undone. Your earlier note applies again.' : 'Removed.'
     case 'suggested':
-      return 'Suggested for everyone. A reviewer decides whether everyone gets it.'
+      return autopilotOn()
+        ? 'Sent to the Brain. It is checked within a few minutes and either added for everyone or turned down.'
+        : 'Suggested for everyone. A reviewer decides whether everyone gets it.'
     case 'locked':
       return "Only the note's owner can change it."
     case 'unavailable':

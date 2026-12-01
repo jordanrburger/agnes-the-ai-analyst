@@ -157,7 +157,9 @@
     "0700_clear_false_outside_marks",
     "0701_app_menu_sections",
     "0702_chunks_missing_embed_index",
-    "0703_corpus_chunk_embed_model"
+    "0703_corpus_chunk_embed_model",
+    "0704_schedule_tool_grants",
+    "0705_agent_app_append"
   ],
-  "stamp": "0704_account_merges"
+  "stamp": "0706_account_merges"
 }

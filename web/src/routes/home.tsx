@@ -5,6 +5,7 @@ import { homeApi } from '../features/home/api'
 import { HomePage } from '../features/home/HomePage'
 import { searchFlag } from '../searchParams'
 import { termParams } from '../patterns/listState'
+import { brandNames } from '../brand'
 
 interface HomeSearch {
   installed?: boolean
@@ -41,8 +42,8 @@ function HomeRoute() {
       client={client}
       userName={bootstrap.user.name}
       userEmail={bootstrap.user.email}
-      brand={bootstrap.instance.brand || 'Agnes'}
-      brandShort={bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'}
+      brand={brandNames(bootstrap.instance).full}
+      brandShort={brandNames(bootstrap.instance).short}
       support={bootstrap.instance.support ?? []}
       installed={Boolean(search.installed)}
       tool={search.tool ?? null}

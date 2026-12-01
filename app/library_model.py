@@ -32,8 +32,9 @@ from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.collection_kinds import collection_is_file, library_origin
 from src.corporate_memory.curation import memory_review_reachable
-from src.sharepoint_access import turn_marks
+from src.filenames import stored_file_search_name
 from src.marketplace import STORE_MARKETPLACE_LABEL
+from src.sharepoint_access import turn_marks
 from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)
@@ -733,7 +734,7 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
     from app.auth_context import CREDENTIAL_AGENT_PAT
 
     member = bool(row.get("stack_state") == "in_stack")
-    dispatch = LIBRARY_DISPATCH.get(wire_kind)
+    dispatch = None if row.get("standalone_collection_id") else LIBRARY_DISPATCH.get(wire_kind)
     # A row's own `requirement` field defaults to "optional" even for kinds
     # with no admin-set tier at all (files, skills, agent templates) — so
     # "required" always means a real admin mandate, but "optional" alone
@@ -1434,6 +1435,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         build_artefact_access_context,
         collection_visibility,
     )
+    from app.services.corpus_file_access import standalone_file_grants
     from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
     from app.services.semantic_layer_list import glossary_terms_count as _glossary_terms_count
     from app.web.library_index import (
@@ -1747,11 +1749,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             file_type_key, file_type_label = _artefact_type(file_count, first_file)
             origin = library_origin(col)
             created = col.get("created_at")
-            fname = first_file.get("filename") if first_file else ""
+            title = c.get("title") or ""
+            fname = (first_file.get("filename") or "") if first_file else ""
+            readable_name = "" if is_folder else stored_file_search_name(title, file_type_label)
             row = _library_row_base(
                 item_id=col["id"],
                 kind="artifact",
-                title=c.get("title") or "",
+                title=title,
                 description=c.get("description") or "",
                 href=(
                     f"{library_file_href(col.get('slug') or '', first_file['id'])}?from=library"
@@ -1777,7 +1781,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 visibility_label=visibility_label,
                 meta_text=c.get("meta_text") or "",
                 share_type=ct,
-                extra_search=fname or "",
+                extra_search=" ".join(filter(None, (fname, readable_name))),
                 owner_key="me" if owned else (col.get("created_by") or ""),
             )
             # What this collection is ABOUT, from the fact graph — the values
@@ -1856,6 +1860,29 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             items.append(row)
     except Exception as e:
         _lost("files and collections", e)
+
+    if _facts_scope is not None:
+        try:
+            listed_collections = {row["id"] for row in items if row["ownership"] != "admin_visible"}
+            for col, file in standalone_file_grants(_facts_scope, listed_collections):
+                owner_id = col.get("created_by") or ""
+                row = _library_child_row(
+                    file,
+                    col=col,
+                    origin=library_origin(col),
+                    ownership="shared_with_me",
+                    owner_label=owner_name.get(owner_id, "Someone"),
+                    owner_key=owner_id,
+                    visibility=file_visibility(file["id"]),
+                    stack_state="available",
+                    stack_title="",
+                    stack_pill="",
+                )
+                row.update(standalone_collection_id=col["id"], parent_id="", shareable=False, share_type=None)
+                turn_marks.note_files([file["id"]])
+                items.append(row)
+        except Exception as e:
+            _lost("individually shared files", e)
 
     # ── Store entities the caller may see: SKILLS and PLUGINS ─────────────
     # The Library is the single source of truth for what a user can reach, so it
@@ -2301,7 +2328,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         pkg_slugs = {}
     from app.auth.session_principal import PRINCIPAL_TYPES
 
-    index_package_tables = not query.only_key and not isinstance(auth.user, PRINCIPAL_TYPES)
+    principal = auth.user if isinstance(auth.user, PRINCIPAL_TYPES) else None
+    index_package_tables = not query.only_key and principal is None
     pkg_table_terms: dict[str, str] = {}
     try:
         dom_slugs = (
@@ -2338,7 +2366,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         if not _sweep_needed(type_key):
             continue
         try:
-            entries = list(resolver.browse(uid, rt))
+            entries = resolver.browse(uid, rt, principal=principal)
             if type_key == "data_package" and index_package_tables:
                 try:
                     pkg_table_terms = _package_table_terms({e.id for e in entries})
@@ -2956,7 +2984,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         c["access"] = _access_block(c, auth, wire_kind=_wk)
         c["key"] = f"{_wk}:{c['id']}"
         _dispatch = LIBRARY_DISPATCH.get(_wk)
-        c["backing"] = {"service": _dispatch["service"] if _dispatch else None, "type": _wk}
+        c["backing"] = (
+            {"service": "collections", "type": "corpus_file"}
+            if c.get("standalone_collection_id")
+            else {"service": _dispatch["service"] if _dispatch else None, "type": _wk}
+        )
         c["detail_path"] = c["href"]
         c["_wire_kind"] = _wk
 

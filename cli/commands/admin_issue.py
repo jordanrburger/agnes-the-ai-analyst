@@ -85,7 +85,7 @@ def _display_ref(ref: str) -> str:
 @admin_issue_app.command("list")
 def list_queue(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
-    limit: int = typer.Option(100, "--limit", help="Max rows to show"),
+    limit: int = typer.Option(100, "--limit", min=1, help="Max rows to show"),
     search: str | None = typer.Option(
         None, "--search", help="Only reports whose title, message or reporter holds every word, or #N"
     ),

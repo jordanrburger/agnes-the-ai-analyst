@@ -546,11 +546,9 @@ def _main_ai_section(data: dict) -> dict:
     return _deep_merge(base, own) if isinstance(own, dict) else base
 
 
-def _llm_route(data: dict, raw: dict):
+def _llm_route(data: dict, llm: dict):
     from app.chat.llm_main import PROVIDER, chat_llm_route
 
-    value = raw.get("llm")
-    llm: dict = value if isinstance(value, dict) else {}
     following = _raw_str(llm, "provider", "anthropic").lower() == PROVIDER
     return chat_llm_route(llm, _main_ai_section(data) if following else {})
 
@@ -567,7 +565,9 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         )
     data = yaml.safe_load(instance_yaml.read_text()) or {}
     raw = data.get("chat", {}) or {}
-    route = _llm_route(data, raw)
+    value = raw.get("llm")
+    llm = value if isinstance(value, dict) else {}
+    route = _llm_route(data, llm)
     detach_linger_seconds = _raw_int(raw, "detach_linger_seconds", 60)
     max_session_tokens = _raw_int(raw, "max_session_tokens", 2_000_000)
     if 0 < max_session_tokens <= LOW_SESSION_TOKEN_BUDGET:
@@ -617,7 +617,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         # — see ChatConfig.idle_grace_seconds's docstring.
         idle_grace_seconds=_raw_int(raw, "idle_grace_seconds", detach_linger_seconds),
         paused_ttl_seconds=_raw_int(raw, "paused_ttl_seconds", 7 * 24 * 3600),
-        llm_auth=_raw_str(raw.get("llm") or {}, "auth", "api_key").lower(),
+        llm_auth=_raw_str(llm, "auth", "api_key").lower(),
         llm_provider=route.provider,
         vertex_project_id=route.vertex_project_id,
         vertex_region=route.vertex_region,

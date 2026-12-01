@@ -6,12 +6,12 @@ export function LeaderboardPerson({
   name,
   team,
   isMe,
-  enterprise = false,
+  enterprise,
 }: {
   name: string
   team: string
   isMe: boolean
-  enterprise?: boolean
+  enterprise: boolean
 }) {
   return (
     <ResourceName

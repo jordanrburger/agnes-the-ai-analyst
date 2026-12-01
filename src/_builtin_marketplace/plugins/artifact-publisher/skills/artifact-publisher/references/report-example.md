@@ -13,11 +13,15 @@ up and use its approved dimensions. Component reference:
 ```json
 {"schema": 1, "queries": [
   {"name": "mrr_now", "metric": "revenue/mrr", "time_range": {"last_days": 1}, "max_rows": 1, "reader_filters": ["country"]},
-  {"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"], "time_range": {"last_days": 1}, "max_rows": 20, "reader_filters": ["country"]},
-  {"name": "mrr_trend", "metric": "revenue/mrr", "time_range": {"last_days": 180}, "grain": "month", "max_rows": 12},
+  {"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"], "time_range": {"last_days": 1}, "reader_filters": ["country"]},
+  {"name": "mrr_trend", "metric": "revenue/mrr", "time_range": {"last_days": 180}, "grain": "month"},
   {"name": "mrr_plan", "sql": "SELECT 120000 AS plan", "description": "Plan figure agreed for the quarter"}
 ]}
 ```
+
+`max_rows` is a cap, not a cut: a result with more rows fails and shows
+nothing, so leave it out unless you want a lower cap, and cut a list with
+`ORDER BY … LIMIT N` in the query.
 
 Publish with `data_mode="shared"`. The plan figure is the author's own
 number, so it is an `sql` entry and shows as Not verified; the metric
@@ -129,3 +133,40 @@ numbers" page of this artifact.
 Do not copy figures from the live queries into the Markdown source or into
 the sentences around the components: they would be stale by the next
 refresh and nothing would show it.
+
+## Variant: click down from account to campaign to ad group
+
+Readers click an account bar to narrow the campaigns and ad groups, then a
+campaign row to narrow the ad groups. Every parameter is `string[]` with
+default `[]` and the `IS NULL` guard, so *Reset* means all.
+
+```json
+{"schema": 1, "queries": [
+  {"name": "spend_by_account",
+   "sql": "SELECT account_id, account_name, SUM(spend) AS spend FROM ad_spend GROUP BY account_id, account_name ORDER BY spend DESC LIMIT 200"},
+  {"name": "spend_by_campaign",
+   "sql": "SELECT campaign_id, campaign_name, SUM(spend) AS spend FROM ad_spend WHERE ($accounts IS NULL OR account_id IN ($accounts)) GROUP BY campaign_id, campaign_name ORDER BY spend DESC LIMIT 200",
+   "parameters": [{"name": "accounts", "type": "string[]", "default": []}]},
+  {"name": "spend_by_ad_group",
+   "sql": "SELECT ad_group_name, SUM(spend) AS spend FROM ad_spend WHERE ($accounts IS NULL OR account_id IN ($accounts)) AND ($campaigns IS NULL OR campaign_id IN ($campaigns)) GROUP BY ad_group_name ORDER BY spend DESC LIMIT 200",
+   "parameters": [{"name": "accounts", "type": "string[]", "default": []},
+                  {"name": "campaigns", "type": "string[]", "default": []}]}
+]}
+```
+
+```html
+<agnes-chart query="spend_by_account" type="bar" x="account_name" y="spend"
+             drill="accounts" drill-column="account_id" drill-clears="campaigns"></agnes-chart>
+<agnes-table query="spend_by_campaign" columns="campaign_name,spend" labels="Campaign,Spend"
+             drill="campaigns" drill-column="campaign_id"></agnes-table>
+<agnes-table query="spend_by_ad_group" columns="ad_group_name,spend" labels="Ad group,Spend"></agnes-table>
+```
+
+The account chart keeps every account bar (its query does not take
+`accounts`, and a source never filters itself anyway); the campaign table
+follows the account; the ad-group table follows both. `drill-clears`
+resets the campaign choice whenever the account changes, in the same step,
+so the ad groups are never asked for a new account with an old campaign.
+Each result at its defaults (All) must fit the row cap, which the publish
+check runs; the `LIMIT 200` top lists keep them under it (a date parameter
+works too).

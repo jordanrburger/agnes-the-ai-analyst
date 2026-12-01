@@ -58,7 +58,7 @@ from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import (
@@ -818,7 +818,12 @@ def mount_root_route(streamable_app: ASGIApp, mount_path: str = "/api/mcp/http")
     return Route(mount_path, endpoint=_ForwardToStreamable(), methods=["GET", "POST", "DELETE", "OPTIONS"])
 
 
-class _FixMcpOAuthResourceMetadataMiddleware:
+_SDK_AUTH_REQUIRED = 'Bearer error="invalid_token", error_description="Authentication required"'
+_AUTH_REQUIRED_DESCRIPTION = "Authentication required. Use a personal access token (PAT) or an MCP OAuth access token."
+_AUTH_REQUIRED_BODY = json.dumps({"error": "invalid_token", "error_description": _AUTH_REQUIRED_DESCRIPTION}).encode()
+
+
+class _McpOAuthChallengeMiddleware:
     """Rewrite ``WWW-Authenticate`` resource_metadata for the dialled host.
 
     Two independent jobs share this one rewrite site, since both need the
@@ -835,9 +840,6 @@ class _FixMcpOAuthResourceMetadataMiddleware:
        configured with the legacy hostname must not be handed a
        ``resource_metadata`` URL for a host it never asked about.
 
-    Any other case (pinned + canonical host, or pinned + an unrecognized
-    host) passes through untouched — the SDK's own pinned-issuer value is
-    already correct there.
     """
 
     def __init__(self, app: ASGIApp):
@@ -854,27 +856,35 @@ class _FixMcpOAuthResourceMetadataMiddleware:
             origin = public_base_url(request=request)
         else:
             origin = alias_public_base_url(request=request)
-        if origin is None:
-            await self.app(scope, receive, send)
-            return
+        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}" if origin is not None else None
+        add_auth_hint = False
 
-        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}"
-
-        async def send_wrapper(message):
+        async def send_wrapper(message: Message) -> None:
+            nonlocal add_auth_hint
             if message["type"] == "http.response.start":
                 headers = []
                 for name, value in message.get("headers", []):
                     if name.lower() == b"www-authenticate":
-                        text = value.decode("latin-1")
-                        if "resource_metadata=" in text:
-                            text = re.sub(
+                        challenge = value.decode("latin-1")
+                        if message["status"] == 401 and challenge.startswith(_SDK_AUTH_REQUIRED):
+                            add_auth_hint = True
+                            challenge = challenge.replace("Authentication required", _AUTH_REQUIRED_DESCRIPTION, 1)
+                        if correct_metadata_url is not None and "resource_metadata=" in challenge:
+                            challenge = re.sub(
                                 r'resource_metadata="[^"]*"',
                                 f'resource_metadata="{correct_metadata_url}"',
-                                text,
+                                challenge,
                             )
-                        value = text.encode("latin-1")
+                        value = challenge.encode("latin-1")
                     headers.append((name, value))
+                if add_auth_hint:
+                    headers = [(name, value) for name, value in headers if name.lower() != b"content-length"]
+                    headers.append((b"content-length", str(len(_AUTH_REQUIRED_BODY)).encode()))
                 message = {**message, "headers": headers}
+            elif message["type"] == "http.response.body" and add_auth_hint:
+                if message.get("more_body", False):
+                    return
+                message = {**message, "body": _AUTH_REQUIRED_BODY}
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
@@ -1038,8 +1048,7 @@ def _make_streamable_app() -> ASGIApp:
     # actually paste — not only at the SDK-internal /mcp sub-path.
     rooted = _ServeStreamableAtMountRootMiddleware(SingleResponseMiddleware(inner))
     # Layer 1: patch WWW-Authenticate resource_metadata for proxied deployments.
-    wrapped = _FixMcpOAuthResourceMetadataMiddleware(rooted)
-    wrapped.state = inner.state
+    wrapped = _McpOAuthChallengeMiddleware(rooted)
     # Layer 2: patch the FastMCP sub-app's own OAuth discovery to add 'none'
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)

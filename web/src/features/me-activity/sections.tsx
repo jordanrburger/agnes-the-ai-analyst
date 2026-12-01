@@ -31,11 +31,7 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
-import {
-  enterpriseBoardSections,
-  enterpriseSections,
-  type EnterpriseState,
-} from './claudeEnterprise'
+import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
 import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
@@ -533,7 +529,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       <div>
         <strong>{team.display_name}</strong>
         <div className="tw:text-sm tw:text-muted-foreground">
-          {`${team.members} ${pluralize(team.members, 'member', 'members')}`}
+          {pluralize(team.members, 'member', 'members')}
         </div>
       </div>
     ),
@@ -1271,7 +1267,6 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
     ...sections,
     ...enterpriseSections(ctx.enterprise),
     ...board,
-    ...enterpriseBoardSections(ctx.enterprise),
     ...skills,
     {
       id: 'record',

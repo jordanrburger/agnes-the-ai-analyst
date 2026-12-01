@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
-from app.api._display_name import normalize_display_name
+from app.api._display_name import normalize_display_name, require_visible_display_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
 from app.auth.group_sources import group_labels
@@ -500,6 +500,7 @@ async def create_user(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    require_visible_display_name(payload.name)
     repo = users_repo()
     # Normalize on write and check for the duplicate case-insensitively: an
     # admin typing "Ada@Example.com" for someone whose OAuth claim is
@@ -620,7 +621,7 @@ async def update_user(
     merged_into = _merged_into(target["id"])
 
     updates: dict = {}
-    if payload.name is not None:
+    if payload.name is not None and payload.name != target.get("name"):
         updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:

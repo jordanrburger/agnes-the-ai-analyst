@@ -4903,7 +4903,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Databricks",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. 0 turns it off.",
+        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. Must be above 0. Default 900 seconds.",
     },
     "data_source.databricks.max_bytes_per_remote_query": {
         "label": "Remote query result cap",
@@ -5491,18 +5491,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
-        "control": "toggle",
-    },
-    "features.chat_passthrough_read_only_autoallow": {
-        "label": "Read-only connected tools run without asking",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
-        "Registered tools for this source, Mark read-only) runs without an "
-        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
-        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
-        "Off by default.",
         "control": "toggle",
     },
     "features.agent_opens_ready": {
