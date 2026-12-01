@@ -993,6 +993,13 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
         "invoice payment terms",
         "Invoice Payment Terms Contract Overview",
         "which invoice payment terms apply to INV-42",
+        "invoice payment terms apply",
+        "which Invoice Payment terms apply",
+    )
+    questions = (
+        "which invoice payment terms apply",
+        "which Invoice Payment terms apply to this contract",
+        "Which Acme invoice payment terms apply",
     )
     lookup_plain = [search(scope, text, k=2) for text in lookups]
     assert len(plain) == 2
@@ -1003,6 +1010,10 @@ def test_search_reranks_the_candidates_and_keeps_the_order_when_the_reranker_fai
     rerank_endpoint.update(mode="ok", favour="zzmarker")
     assert [search(scope, text, k=2) for text in lookups] == lookup_plain
     assert rerank_endpoint["requests"] == []
+    for text in questions:
+        before = len(rerank_endpoint["requests"])
+        search(scope, text, k=2)
+        assert len(rerank_endpoint["requests"]) == before + 1, text
 
     rerank_endpoint.update(mode="error")
     failed = search(scope, query, k=2)
