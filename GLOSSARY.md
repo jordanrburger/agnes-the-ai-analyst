@@ -705,7 +705,7 @@ A reader's own execution of an Artifact query entry with values the reader chose
 _Avoid_: Drill-down, ad-hoc query, slicer
 
 **Reader parameter**:
-A typed value, such as the From and To dates of a period, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
+A typed value, such as the From and To dates of a period or a list of accounts, that an Artifact author declares on a query of their own SQL, with a default and bounds, and a reader picks in the report. A list parameter holds several values as a set; an empty list means all only where the SQL guards for it. Each choice is a Filtered run of that query; the published numbers use the defaults, and the result stays unverified because the SQL is the author's.
 _Avoid_: Variable, prompt, input field
 
 **Execution scope**:

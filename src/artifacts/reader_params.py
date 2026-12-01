@@ -13,6 +13,8 @@ from src.semantic.certified_query import (
     bind,
     check_declarations,
     dependency_sql,
+    empty_list_reads_all,
+    is_list,
     normalize_parameters,
     parse_template,
 )
@@ -21,6 +23,7 @@ RANGE_NAMES = ("from", "to")
 MAX_DAYS_AGO = 36_500
 MAX_ENCODED_BYTES = 4096
 _RELATIVE_KEYS = ("default", "min", "max")
+_TEXT_TYPES = ("string", "string[]")
 
 
 def today() -> date:
@@ -89,7 +92,22 @@ def specs(raw: Any, day: date | None = None, *, max_parameters: int = HARD_MAX_P
             if item.get("default") is not None and "required" not in item:
                 item["required"] = False
         items.append(item)
-    return normalize_parameters(items, max_parameters=max_parameters)
+    return normalize_parameters(items, max_parameters=max_parameters, allow_lists=True)
+
+
+def _members(value: Any) -> tuple[Any, ...]:
+    return tuple(value) if isinstance(value, (list, tuple)) else (value,)
+
+
+def _sendable(spec: ParamSpec, values: tuple[Any, ...]) -> None:
+    if spec.type not in _TEXT_TYPES:
+        return
+    for value in values:
+        if isinstance(value, str) and any(char == "\\" or ord(char) < 0x20 or ord(char) == 0x7F for char in value):
+            raise CertifiedQueryError(
+                "invalid_parameter_value",
+                f"parameter '{spec.name}' contains a character readers cannot send: backslash or control character",
+            )
 
 
 def declaration_error(sql: str, raw: Any) -> str | None:
@@ -108,6 +126,10 @@ def declaration_error(sql: str, raw: Any) -> str | None:
         return exc.message
     by_name = {spec.name: spec for spec in declared}
     for spec in declared:
+        try:
+            _sendable(spec, (*_members(spec.default), *(spec.allowed or ())))
+        except CertifiedQueryError as exc:
+            return exc.message
         if spec.required:
             return f"parameter '{spec.name}' needs a default, so the published snapshot can run without a reader"
         if spec.type == "date" and spec.minimum is None:
@@ -135,8 +157,9 @@ def decode(raw: Any) -> dict[str, Any]:
     if len(encoded.encode("utf-8")) > MAX_ENCODED_BYTES:
         raise _refuse("invalid_parameter_value", f"params are larger than {MAX_ENCODED_BYTES} bytes")
     for key, value in raw.items():
-        if isinstance(value, list) or (isinstance(value, dict) and not is_relative(value)):
-            raise _refuse("invalid_parameter_value", f"parameter '{key}' takes a single value")
+        nested = isinstance(value, list) and any(isinstance(member, (list, dict)) for member in value)
+        if nested or (isinstance(value, dict) and not is_relative(value)):
+            raise _refuse("invalid_parameter_value", f"parameter '{key}' takes a single value or a flat list")
     return dict(raw)
 
 
@@ -145,7 +168,8 @@ def _refuse(code: str, message: str) -> ArtifactError:
         code,
         422,
         message,
-        hint="send params as {name: value}; a date is a YYYY-MM-DD string within the parameter's min and max",
+        hint="send params as {name: value}; a list parameter takes a JSON array, [] for none; "
+        "a date is a YYYY-MM-DD string within the parameter's min and max",
     )
 
 
@@ -164,7 +188,10 @@ def bind_entry(query: Any, values: dict[str, Any] | None = None, day: date | Non
             name: resolve_relative(value, name, resolved_day) if name in dates else value
             for name, value in (values or {}).items()
         }
-        bound = bind(query.sql, declared, chosen)
+        bound = bind(query.sql, declared, chosen, portable_strings=True)
+        for spec in declared:
+            if spec.name in chosen:
+                _sendable(spec, _members(bound.values[spec.name]))
     except CertifiedQueryError as exc:
         raise _refuse(exc.code, exc.message) from exc
     if all(name in bound.values for name in RANGE_NAMES) and bound.values["from"] > bound.values["to"]:
@@ -183,12 +210,16 @@ def table_sql(query: Any) -> str:
 def projection(query: Any, day: date | None = None) -> list[dict[str, Any]] | None:
     try:
         declared = specs(list(query.parameters), day)
+        parsed = parse_template(query.sql)
     except CertifiedQueryError:
         return None
-    return [
-        {key: value for key, value in spec.as_dict().items() if key != "required" and value is not None}
-        for spec in declared
-    ]
+    projected: list[dict[str, Any]] = []
+    for spec in declared:
+        item = {key: value for key, value in spec.as_dict().items() if key != "required" and value is not None}
+        if is_list(spec.type):
+            item["all"] = empty_list_reads_all(parsed, spec.name)
+        projected.append(item)
+    return projected
 
 
 __all__ = [

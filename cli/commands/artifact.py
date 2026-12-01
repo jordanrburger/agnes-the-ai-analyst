@@ -2071,25 +2071,40 @@ def _filter_value(raw: str) -> Any:
 _RELATIVE_PARAM = re.compile(r"(days_ago|months_ago|month_end_ago|year_start):(-?\d+)")
 
 
+def _param_value(raw: str) -> Any:
+    value = _filter_value(raw)
+    relative = _RELATIVE_PARAM.fullmatch(value["date"]) if isinstance(value, dict) else None
+    if relative:
+        return {relative.group(1): int(relative.group(2))}
+    return value["date"] if isinstance(value, dict) else value
+
+
+def _params_body(params: list[str]) -> dict[str, Any]:
+    grouped: dict[str, list[Any]] = {}
+    emptied: set[str] = set()
+    for item in params:
+        key, sep, raw = item.partition("=")
+        if not sep or not key:
+            raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
+        if raw == "list:":
+            emptied.add(key)
+            grouped.setdefault(key, [])
+            continue
+        grouped.setdefault(key, []).append(_param_value(raw))
+    values: dict[str, Any] = {}
+    for key, members in grouped.items():
+        if key in emptied and members:
+            raise typer.BadParameter(f"--param {key}=list: sends an empty list and cannot be combined with values")
+        values[key] = members[0] if len(members) == 1 else members
+    return values
+
+
 def _filters_body(
     filters: list[str] | None, date_from: str | None, date_to: str | None, params: list[str] | None = None
 ) -> dict:
     body: dict[str, Any] = {}
     if params:
-        values: dict[str, Any] = {}
-        for item in params:
-            key, sep, raw = item.partition("=")
-            if not sep or not key:
-                raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
-            if key in values:
-                raise typer.BadParameter(f"--param {key} is given twice")
-            value = _filter_value(raw)
-            relative = _RELATIVE_PARAM.fullmatch(value["date"]) if isinstance(value, dict) else None
-            if relative:
-                values[key] = {relative.group(1): int(relative.group(2))}
-                continue
-            values[key] = value["date"] if isinstance(value, dict) else value
-        body["params"] = values
+        body["params"] = _params_body(params)
     if filters:
         grouped: dict[str, list[Any]] = {}
         for item in filters:
@@ -2146,7 +2161,8 @@ def query(
         "--param",
         help="NAME=VALUE for a sql entry that declares parameters (e.g. from=2026-01-01 --param to=2026-03-31). "
         "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD, today or a relative "
-        "date with the date: prefix, e.g. date:months_ago:12 (also days_ago, month_end_ago, year_start)",
+        "date with the date: prefix, e.g. date:months_ago:12 (also days_ago, month_end_ago, year_start). "
+        "Repeat a name to send a list (--param region=EU --param region=US); NAME=list: sends an empty list",
     ),
 ):
     """Show one published query's current result as you would see it.
@@ -2156,7 +2172,8 @@ def query(
     must allow them) and waits for the result; filters narrow the entry's own
     filters, never widen them. With --param it runs a sql entry that declares
     parameters with your own values (within their min and max; the rest take
-    their defaults) and waits for the result.
+    their defaults) and waits for the result. A list parameter (string[] or
+    int[]) takes a repeated --param, or NAME=list: for an empty list.
 
     Exits non-zero when ``error`` is set and there are no rows — a query
     failure or a revoked access, not a legitimate empty result. A first read

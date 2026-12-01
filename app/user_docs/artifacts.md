@@ -1739,6 +1739,24 @@ declares at most 20 parameters unless your admin raised the limit (up to
 read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
+**Other choices readers pick.** The same SQL can declare other parameters,
+such as a region or a list of accounts, and the report offers them with a
+filter: `<agnes-filter param="region">` drives the parameter of that name on
+the components listed in `for`, or with `scope="report"` on every component
+whose query declares it. Without `multiple` the reader picks one value from a
+list; with `multiple` (list parameters only) they tick several and choose
+*Apply*. The choices come from `options="EMEA,US"` or from another query of
+the report with `options-query` and `options-column`, and a search box
+appears when there are more than six. A list parameter is declared as
+`string[]` or `int[]` and goes in the SQL as `account IN ($accounts)`; order
+and repeats do not matter, and a reader can pick up to 100 values. An empty
+choice matches nothing unless the query guards for it with
+`($accounts IS NULL OR account IN ($accounts))`; only then does the filter
+offer *All*. The report opens on the published default, and each choice runs
+the query again with the same access, cache and hourly limit as a period.
+From the command line repeat the name for a list, `--param accounts=A
+--param accounts=B`, or send an empty list with `--param accounts=list:`.
+
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the
 query: when the query is changed and certified again, the report shows the new
@@ -1838,8 +1856,11 @@ minutes: the cards then say it is still running and fill in when the numbers
 are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
-offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
-opens the proof of exactly the filtered result.
+offer that filter for it. A target that ignores the filter says so. *Reset*
+clears only that filter's choice: a filter on a choice from the author's own
+SQL goes back to its published default, any other filter to the report as
+published, and the other filters stay. *Check numbers* opens the proof of
+exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say

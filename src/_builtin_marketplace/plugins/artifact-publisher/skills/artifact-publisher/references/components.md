@@ -153,12 +153,101 @@ stay ordinary headings and paragraphs; there is no element for them. There is no
 
 ## `<agnes-filter>` and `<agnes-time-filter>`
 
-Let a reader narrow numbers. `<agnes-filter>` only works on `metric` entries
-that opt in with `reader_filters` in `queries.json`, within what the approved
-metric and its owner allow. `<agnes-time-filter>` works on `metric` entries
-that opt in with `reader_time_range` and on SQL entries that declare `from` and
-`to` date `parameters`; see
-`artifact-live-data`.
+Let a reader narrow numbers. `<agnes-filter>` works in two modes:
+
+- `param="name"` drives a reader parameter that the components' SQL entries
+  declare in `queries.json` (a value such as an account, a campaign or a
+  region, single or several). This is the mode for your own SQL.
+- `dimension="name"` works on `metric` entries that opt in with
+  `reader_filters`, within what the approved metric and its owner allow.
+
+`<agnes-time-filter>` works on `metric` entries that opt in with
+`reader_time_range` and on SQL entries that declare `from` and `to` date
+`parameters`. See `artifact-live-data` for declaring parameters.
+
+### A report filtered by account and period
+
+`queries.json` (the CLI file form): one query lists the choices, one is
+filtered. `$accounts IS NULL` is true when the reader picked *All*, so the
+guard is what makes an empty selection mean every account.
+
+```json
+{"schema": 1, "queries": [
+  {"name": "accounts",
+   "sql": "SELECT DISTINCT account FROM ad_spend ORDER BY account"},
+  {"name": "spend_by_campaign",
+   "sql": "SELECT account, campaign, SUM(spend) AS spend FROM ad_spend WHERE day BETWEEN $from AND $to AND ($accounts IS NULL OR account IN ($accounts)) GROUP BY account, campaign ORDER BY spend DESC",
+   "parameters": [
+     {"name": "from", "type": "date", "min": {"days_ago": 730}, "default": {"days_ago": 30}},
+     {"name": "to", "type": "date", "min": {"days_ago": 730}, "max": "today", "default": {"days_ago": 1}},
+     {"name": "accounts", "type": "string[]", "default": []}]}
+]}
+```
+
+The page:
+
+```html
+<script src="/_static/agnes-components.js"></script>
+
+<agnes-time-filter scope="report" label="Period" presets="7,30,90"></agnes-time-filter>
+<agnes-filter scope="report" param="accounts" label="Account"
+              options-query="accounts" options-column="account" multiple></agnes-filter>
+
+<agnes-table query="spend_by_campaign" columns="account,campaign,spend"
+             labels="Account,Campaign,Spend"></agnes-table>
+```
+
+The reader sees a searchable checkbox list of accounts with *Apply* and
+*Reset*, and a period picker. Every component on the page whose query
+declares `accounts` (or `from` and `to`) follows them, including components
+added later, for example in another tab. Use `for="id1,id2"` instead of
+`scope="report"` to drive only the listed components.
+
+Rules for `param` filters:
+
+- **Where a list goes in SQL.** A `string[]` or `int[]` placeholder may sit
+  only as the whole list of an `IN`: `col IN ($p)` or `col NOT IN ($p)`, and
+  as `$p IS NULL` / `$p IS NOT NULL` written out (not `ISNULL`). Anywhere
+  else the publish is refused.
+- **Empty means All only with the guard.** The reader's *All* sends an empty
+  list, and the filter offers *All* only when every `IN ($p)` sits under
+  `$p IS NULL OR ...` as above, in the main query's `WHERE` or `HAVING`. Without the guard an empty list matches no
+  rows and the filter offers *Default* (the published value) instead. A
+  published default that is not among the options is still listed, selected.
+- **Lists are sets.** Order and repeats do not matter: `["B", "A", "A"]` is
+  `["A", "B"]`.
+- **Limits.** At most 100 values in one selection, and the whole selection
+  (dates included) at most 4,096 bytes as JSON. Apostrophes are fine
+  (`O'Brien`); values must not contain a backslash or a control character. The control disables *Apply* and says
+  why before the server would refuse.
+- **Options.** `options="a,b,c"` (fixed), or `options-query` plus
+  `options-column`, read from the published result of that query (no filtered
+  run). The options query may return at most 5,000 rows, otherwise the
+  control says "Too many options". Each option must fit the parameter's type:
+  an `int[]` option must be a whole number JavaScript can hold exactly (up to
+  9,007,199,254,740,991); for larger ids declare the parameter `string[]`
+  and cast in SQL. Without `options` or `options-query` the parameter's
+  `allowed` list is used. The options list is not a permission: the server
+  checks every value the reader sends.
+- **One kind per name.** Every component the filter drives must declare the
+  parameter with the same type; otherwise the filter is disabled and says
+  that its targets disagree. A component added later whose query declares the
+  name with another type does not take the report's choice: it says it does
+  not support that filter.
+- **`multiple`** needs a list parameter. Without `multiple` the filter is a
+  single choice (a select, searchable above 6 options); on a list parameter it
+  sends a one-value list.
+- **`from` and `to`** belong to `<agnes-time-filter>`; `param="from"` is
+  refused.
+- **Cost and access.** Each new selection is a filtered run with the same
+  rules as the time filter: per-reader access in `viewer` mode, the cached
+  result serves the same selection again, and runs count against the
+  artifact's hourly limit (`artifacts.limits.max_filtered_runs_per_hour`,
+  default 60; an admin raises it for a busy report).
+- *Reset* restores the published default of that one parameter; other filters
+  and the period stay.
+
+### Metric filters and the time filter
 
 ```html
 <agnes-filter for="kpi1,by_region" dimension="region" label="Region"
@@ -175,13 +264,14 @@ that opt in with `reader_time_range` and on SQL entries that declare `from` and
 | Attribute | Meaning |
 |---|---|
 | `for` | comma-separated element ids of the components to filter |
-| `dimension` | the dimension name to filter by |
+| `param` | the SQL reader parameter to drive (not `from` or `to`); use `param` or `dimension`, never both |
+| `dimension` | the metric dimension name to filter by |
 | `label` | text above the control |
 | `options` | comma-separated fixed choices |
-| `options-query`, `options-column` | choices from another entry's column; the entry must return at most 200 rows, otherwise the control says "Too many options" |
-| `multiple` | allow several values |
+| `options-query`, `options-column` | choices from another entry's column; at most 5,000 rows for `param` and 200 for `dimension`, otherwise the control says "Too many options" |
+| `multiple` | allow several values (a `param` filter needs a `string[]` or `int[]` parameter) |
 | `presets` | (time filter) comma-separated day counts, default `7,30,90` |
-| `scope="report"` | (time filter, without `for`) drive every component on the page whose query takes a period, including components added later, for example in another tab |
+| `scope="report"` | (without `for`) drive every component on the page whose query takes the parameter (or, for the time filter, a period), including components added later, for example in another tab |
 
 The time filter offers the presets and *Report period* (the published
 numbers). It also offers
