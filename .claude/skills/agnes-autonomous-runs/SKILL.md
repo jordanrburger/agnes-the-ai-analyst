@@ -56,8 +56,9 @@ only points to it.
 ## Spawning sub-agents
 
 The coordinator integrates worker commits and review fixes into one PR per
-requested task in a repository. A second PR needs a deployment dependency:
-record what must be deployed and verified before its implementation can proceed.
+requested task in a repository. A second PR needs a deployment dependency
+(record what must be deployed and verified before its implementation can
+proceed) or [a diff Devin cannot review](../../../CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
 
 - If the harness's worktree isolation is unreliable, create worktrees yourself
   with `scripts/dev/worktree-spawn.sh <branch> <base>`, pass the absolute path
@@ -90,6 +91,9 @@ record what must be deployed and verified before its implementation can proceed.
 
 ## Long-lived branches
 
+- Land the branch on `main` in parts while each part is still small enough to
+  review: `CONTRIBUTING.md` →
+  [Keep a PR small enough for Devin](../../../CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
 - One writer per branch, named in the PR body. Do not push to a branch another
   agent is mid-commit on, not even an empty commit to trigger CI; use
   `gh run rerun` or ask.

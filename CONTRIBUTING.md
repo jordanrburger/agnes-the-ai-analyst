@@ -11,7 +11,8 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
    and commits to build independent parts. Integrate them on the task branch.
    Split delivery only when the next step depends on deploying and verifying
    the preceding step. Name the deployed behavior and the observation that
-   must succeed before the next step can proceed.
+   must succeed before the next step can proceed. The other reason is size:
+   [a diff Devin cannot review](#keep-a-pr-small-enough-for-devin).
 2. For a behavior change, verify the requested scenario through its real entry
    point on the integrated candidate. Run it locally if the environment
    faithfully exercises the behavior. Behavior that depends on the deployment
@@ -602,6 +603,35 @@ head saying the analysis completed (a status saying the review was skipped appro
   A PR answering a client-reported problem also names its tracker ID, so the
   client-side issue links back to what shipped; the rules are in
   `.claude/skills/agnes-feedback-triage/SKILL.md`.
+
+### Keep a PR small enough for Devin
+
+Devin skips a diff over its size limit (`Review skipped: diff exceeds the size
+limit`), and then nothing can approve the PR. The limit is not documented: a diff
+of about 7,000 changed lines was analysed and one of about 40,000 was not. Check
+`git diff --shortstat origin/main...HEAD` before opening a PR from a large branch.
+
+- A long-lived branch, such as one a separate test instance follows, lands on
+  `main` in parts while it grows, not in one merge at the end. PRs into such a
+  branch do not run the full CI (`ci.yml` runs on PRs into `main`, `integration`
+  and `release/**`), so its failures appear only on the way to `main`.
+- Cut along the branch's own first-parent history: each part is `main` plus the
+  branch up to a point where it built. Cutting by directory tends to fail,
+  because imports cross the layers.
+- Stack the parts. Only the bottom one targets `main`; retarget the next one
+  after it merges. When one merged change is too big alone, cut inside its own
+  commits.
+- After retargeting, push a commit, such as a merge of `main`. Changing the base
+  starts no CI, and the old `Devin Review` status stays on the unchanged commit,
+  also when a smaller base has made the diff reviewable.
+- Each part passes CI by itself, carries its own migrations in order and ends
+  with a finished `Devin Review` status. Check that status on every part.
+- Closing and reopening the same diff does not help.
+- Files marked `linguist-generated` in the root `.gitattributes` do not count
+  toward the limit. Mark only files a tool generates.
+
+`pr-next-step` reports this as `devin-diff-too-large`. A manual approval of an
+oversized PR is the decision of the person you work for, never the default.
 
 ### Commits and attribution
 
