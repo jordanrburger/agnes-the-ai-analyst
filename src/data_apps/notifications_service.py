@@ -148,3 +148,18 @@ def close_all(row: Mapping[str, Any], resolution: str = APP_DELETED) -> None:
         targets = {tid for _, tid in repo.open_target_pairs(kind, TARGET_TYPE, target_prefix=prefix)}
         for tid in sorted(targets):
             resolve_target_notifications(kind, TARGET_TYPE, tid, resolution)
+
+
+def close_for_user(row: Mapping[str, Any], user_id: str, resolution: str) -> None:
+    from app.notifications import resolve_target_notifications
+    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+    try:
+        repo = notifications_inbox_repo()
+    except RequiresPostgresBackend:
+        return
+    prefix = f"{row['id']}:"
+    for kind in KINDS:
+        for holder, tid in repo.open_target_pairs(kind, TARGET_TYPE, target_prefix=prefix):
+            if str(holder) == str(user_id):
+                resolve_target_notifications(kind, TARGET_TYPE, tid, resolution, user_id=str(user_id))
