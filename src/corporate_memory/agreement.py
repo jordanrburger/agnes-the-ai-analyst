@@ -231,7 +231,22 @@ def group(
     except (*PER_CALL_LLM_ERRORS, LLMRateLimitError, LLMTimeoutError):
         return None
     versions = reply.get("versions") if isinstance(reply, dict) else None
-    return versions if isinstance(versions, list) else None
+    return versions if well_formed(versions) else None
+
+
+def well_formed(versions: Any) -> bool:
+    if not isinstance(versions, list):
+        return False
+    return all(
+        isinstance(entry, dict)
+        and isinstance(entry.get("statement"), str)
+        and isinstance(entry.get("stored"), bool)
+        and all(
+            isinstance(entry.get(key), list) and all(isinstance(v, str) for v in entry[key])
+            for key in ("people", "proposals")
+        )
+        for entry in versions
+    )
 
 
 def versions_of(
@@ -450,8 +465,8 @@ def settle_by_agreement(
     cached = (proposals[0].get("payload") or {}).get(GROUPED_KEY)
 
     def fetch() -> list[dict] | None:
-        if isinstance(cached, dict) and cached.get("fingerprint") == checked:
-            return list(cached.get("versions") or [])
+        if isinstance(cached, dict) and cached.get("fingerprint") == checked and well_formed(cached.get("versions")):
+            return list(cached["versions"])
         grouped = group(model(), str(item.get("statement") or ""), said, item_id, _proposed(proposals))
         if grouped is not None:
             improvement_proposals_repo().set_payload_value(

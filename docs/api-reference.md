@@ -13586,7 +13586,7 @@ proposal the run reached is counted, under `approved` or `rejected`, and a run
 makes at most `limit` agreement model calls (see `docs/corporate-memory-v2.md`). With
 `"rejected": true` it instead reopens up to `limit` proposals Agnes rejected
 and judges them again. The answer counts `approved`,
-`rejected`, `held`, `skipped` and `error`, `budget_used` (how much of `limit` the run used: proposals decided, failed, or held after a model call; the CLI continues by it), `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
+`rejected`, `held`, `skipped` and `error`, `budget_used` (how much of `limit` the run used: proposals decided, failed, or held after a model call; the CLI counts its `--limit` by it and goes on while a batch decides or newly holds something), `questions_answered` (open knowledge questions the run closed because a stored fact answers them), gives `open` and `remaining` (open
 proposals this run did not reach) and one row per proposal in `results`
 (`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
 Agnes stored a statement shortened to the person's own words). CLI:

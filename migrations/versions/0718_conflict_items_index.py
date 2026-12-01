@@ -18,6 +18,9 @@ _DEFINITION = "ON improvement_proposals USING gin ((payload -> 'conflict_item_id
 
 
 def upgrade() -> None:
+    if op.get_context().as_sql:
+        op.execute(f"CREATE INDEX IF NOT EXISTS {INDEX} {_DEFINITION}")
+        return
     bind = op.get_bind()
     large = bind.execute(
         sa.text("SELECT EXISTS (SELECT 1 FROM improvement_proposals OFFSET :n)"),
