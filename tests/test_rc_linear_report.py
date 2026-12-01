@@ -205,4 +205,5 @@ def test_only_an_exact_fingerprint_line_matches_an_issue():
     node = {"id": "i", "identifier": "TEAG-9", "url": "https://linear.app/x/issue/TEAG-9", "comments": {"nodes": []}}
     own = {**node, "description": f"body\nrc-fingerprint: {FP}\n"}
     quoted = {**node, "identifier": "TEAG-10", "description": f"see > rc-fingerprint: {FP} in TEAG-9"}
-    assert [issue.identifier for issue in lr.issues_marked_with([own, quoted], FP)] == ["TEAG-9"]
+    indented = {**node, "identifier": "TEAG-11", "description": f"example:\n\n    rc-fingerprint: {FP}\n"}
+    assert [issue.identifier for issue in lr.issues_marked_with([own, quoted, indented], FP)] == ["TEAG-9"]

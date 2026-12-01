@@ -186,7 +186,7 @@ def _title(cls: str, key: str) -> str:
 
 
 def _carries_marker(text: str, marker: str) -> bool:
-    return any(line.strip() == marker for line in text.splitlines())
+    return any(line.rstrip("\r") == marker for line in text.splitlines())
 
 
 def _reported_in_run(issue: Issue, run: Run, fp: str) -> bool:

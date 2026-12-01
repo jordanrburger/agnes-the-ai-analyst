@@ -41,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the workflow's scripts
+        id: checkout
+        continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -142,6 +144,7 @@ jobs:
 
       - name: Record the promoted build
         id: record
+        if: steps.checkout.outcome == 'success'
         continue-on-error: true
         env:
           REPO_SLUG: ${{ github.repository }}
