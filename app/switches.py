@@ -5418,8 +5418,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Collections search re-orders its best `search.reranker.top_n` passages with the search re-ranker set under "
             "`search.reranker`, as artifact search does, so the text of those passages goes to that re-ranker. Off: "
-            "Collections search ranks by embeddings and words only and sends nothing to the re-ranker. With no "
-            "re-ranker set, or when it fails, the order is unchanged. Live: read on every search."
+            "Collections search ranks by embeddings and words only and sends nothing to the re-ranker. A query with a "
+            "digit, fewer than five words or mostly capitalised words (a name or a code) is never sent: the re-ranker "
+            "loses exact matches. With no re-ranker set, or when it fails, the order is unchanged. Live: read on every search."
         ),
     ),
     Switch(

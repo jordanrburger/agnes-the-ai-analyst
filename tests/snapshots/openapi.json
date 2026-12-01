@@ -16794,6 +16794,14 @@
             ],
             "title": "Visibility"
           },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
           "writing_style_ref": {
             "anyOf": [
               {
@@ -17182,7 +17190,8 @@
           "code": {
             "enum": [
               "access_policy",
-              "refresh_failed"
+              "refresh_failed",
+              "row_cap_exceeded"
             ],
             "title": "Code",
             "type": "string"
@@ -17549,6 +17558,18 @@
             ],
             "title": "Description"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when the query returns more rows than its cap; no rows are shown.",
+            "title": "Error Code"
+          },
           "last_attempt_at": {
             "anyOf": [
               {
@@ -17747,6 +17768,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           }
         },
@@ -17977,6 +17999,18 @@
             ],
             "title": "Columns"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "row_cap_exceeded when this query returns more rows than its cap: no rows, the reason in last_error, sibling queries unaffected.",
+            "title": "Error Code"
+          },
           "generation": {
             "anyOf": [
               {
@@ -17987,6 +18021,18 @@
               }
             ],
             "title": "Generation"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to change when error_code is set.",
+            "title": "Hint"
           },
           "last_error": {
             "anyOf": [
@@ -18053,6 +18099,7 @@
                 "type": "null"
               }
             ],
+            "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
           },
           "verification": {
@@ -19753,6 +19800,18 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first.",
+            "title": "Error Code"
           },
           "expires_at": {
             "anyOf": [
@@ -24918,6 +24977,52 @@
         "title": "ArtifactPresenceRoster",
         "type": "object"
       },
+      "ArtifactPublishWarning": {
+        "properties": {
+          "code": {
+            "const": "row_check_unavailable",
+            "title": "Code",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The query the row cap could not be checked for; null when none was checked.",
+            "title": "Query"
+          },
+          "reason": {
+            "description": "A fixed sentence for reason_code.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_code": {
+            "description": "Why the check did not run; never carries engine or query text.",
+            "enum": [
+              "deadline",
+              "engine_error",
+              "no_account",
+              "not_started",
+              "not_checked_viewer_mode",
+              "byte_limit"
+            ],
+            "title": "Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "reason_code",
+          "reason"
+        ],
+        "title": "ArtifactPublishWarning",
+        "type": "object"
+      },
       "ArtifactQueriesChange": {
         "properties": {
           "added": {
@@ -25001,7 +25106,7 @@
                 "type": "null"
               }
             ],
-            "description": "Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+            "description": "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP inputs, else the refresh time).",
             "title": "As Of"
           },
           "attempt": {
@@ -25057,6 +25162,18 @@
               }
             ],
             "title": "Description"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-reader results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it.",
+            "title": "Due"
           },
           "error": {
             "anyOf": [
@@ -25130,7 +25247,7 @@
                 "type": "null"
               }
             ],
-            "description": "Queries over fetches: the UTC date the run resolved.",
+            "description": "Queries over fetches and per-reader catalog queries: the UTC date the run resolved.",
             "title": "Run Date"
           },
           "share_id": {
@@ -28874,6 +28991,14 @@
               }
             ],
             "title": "Versions Url"
+          },
+          "warnings": {
+            "description": "Live-data queries this publish could not check against their row cap: the publish went through and a reader whose result is over the cap sees an error.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPublishWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
           },
           "writing_style_digest": {
             "anyOf": [
@@ -189321,7 +189446,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.48.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {

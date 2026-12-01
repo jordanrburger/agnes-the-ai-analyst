@@ -117,17 +117,18 @@ def test_reader_host_block_denies_metrics_and_streams_through_the_api_upstreams(
     assert "respond @metrics 404" in block
     assert "reverse_proxy api1:8000 api2:8000" in block
     assert "flush_interval -1" in block
-    assert block.count("gateway") == 1
+    assert block.count("gateway:8000") == 1
 
 
-def test_live_cursors_reach_the_one_gateway_process_on_both_proxies():
+def test_live_cursors_and_viewer_refresh_runs_reach_the_one_gateway_process_on_both_proxies():
+    matcher = "@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/*"
     block = _reader_block()
-    pinned = block.index("reverse_proxy @presence gateway:8000 {")
-    assert block.index("@presence path /p/*/presence/*") < pinned < block.index("reverse_proxy api1:8000 api2:8000")
+    pinned = block.index("reverse_proxy @reader_gateway gateway:8000 {")
+    assert block.index(matcher) < pinned < block.index("reverse_proxy api1:8000 api2:8000")
     main = (_ROOT / "Caddyfile").read_text()
     reader = main[main.index("{$AGNES_ARTIFACTS_HOST:127.0.0.1:8082} {") :]
-    pinned = reader.index("reverse_proxy @presence {$AGNES_GATEWAY_UPSTREAM:app:8000} {")
-    assert reader.index("@presence path /p/*/presence/*") < pinned
+    pinned = reader.index("reverse_proxy @reader_gateway {$AGNES_GATEWAY_UPSTREAM:app:8000} {")
+    assert reader.index(matcher) < pinned
     assert pinned < reader.index("reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {")
 
 

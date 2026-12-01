@@ -1697,6 +1697,7 @@ class ArtifactsService:
         artifact_id: str | None = None,
         section_source_kind: str | None = None,
         system_origin: str | None = None,
+        data_reader: Any = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         origin = self._creation_origin(actor, system_origin)
@@ -1759,6 +1760,15 @@ class ArtifactsService:
                 manifest=lambda: manifest,
                 grants=lambda: ([], []),
             )
+        row_check = self._publish_row_check(
+            data_patch.get("data_mode"),
+            data_patch.get("data_identity_user_id"),
+            manifest,
+            None,
+            before_run=lambda: self.check_built_sizes(built[0], built[1]),
+            actor=actor,
+            data_reader=data_reader,
+        )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
             artifact = self._create_uploaded(
@@ -1814,7 +1824,80 @@ class ArtifactsService:
             source_ref=("artifact", created["id"]),
             attrs={"data_mode": created.get("data_mode") or "none"},
         )
-        return {**self._decorated(created), **built_embed_flags(built[0].html)}
+        return {
+            **self._decorated(created),
+            **built_embed_flags(built[0].html),
+            **({"warnings": row_check} if row_check else {}),
+        }
+
+    def _publish_row_check(
+        self,
+        data_mode: str | None,
+        identity_user_id: str | None,
+        candidate: Manifest | None,
+        head: Callable[[], Manifest | None] | None,
+        before_run: Callable[[], object] | None = None,
+        check: bool = True,
+        artifact: dict | None = None,
+        actor: Any = None,
+        data_reader: Any = None,
+    ) -> list[dict[str, Any]]:
+        if not check or candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
+            return []
+        from src.artifacts import publish_row_check
+
+        try:
+            current = head() if head is not None else None
+        except ArtifactError:
+            current = None
+        if data_mode == "shared" and not self._may_see_row_check(artifact, actor, data_reader):
+            return [
+                publish_row_check.warning(query.name, publish_row_check.NOT_STARTED)
+                for query in publish_row_check.changed(candidate, current)
+            ]
+        return publish_row_check.check(
+            lambda: self.live_data,
+            self.limits,
+            data_mode=data_mode,
+            identity_user_id=identity_user_id,
+            candidate=candidate,
+            head=current,
+            before_run=before_run,
+            artifact=artifact,
+        )
+
+    def _may_see_row_check(self, artifact: dict | None, actor: Any, data_reader: Any) -> bool:
+        from src.artifacts import audience
+
+        if data_reader is None or self._delegated_publisher(actor):
+            return False
+        if artifact is not None:
+            try:
+                audience.require_audience(artifact, reader=data_reader)
+            except ArtifactError:
+                return False
+            return not (audience.data_approvals_enabled() and audience.needs_approval(artifact, data_reader))
+        if isinstance(data_reader, dict) and data_reader.get(audience.READER_SESSION_KEY) is not None:
+            return False
+        actor_id = self._user_id(actor, required=False)
+        return actor_id is not None and audience.readers_of(data_reader) == frozenset({str(actor_id)})
+
+    def _delegated_publisher(self, publisher: Any) -> bool:
+        if publisher is None:
+            return False
+        if self._restricted(publisher) or self._agent_id(publisher):
+            return True
+        return isinstance(publisher, dict) and publisher.get("pat_kind") == "agent_pat"
+
+    def _before_row_check(self, artifact_id: str, actor: Any, built: Any) -> None:
+        self.check_built_sizes(built[0], built[1])
+        self._precheck_version_room(artifact_id, actor)
+
+    def _precheck_version_room(self, artifact_id: str, actor: Any) -> None:
+        self._check_retention(artifact_id, "live")
+        cap = self.limits["max_versions_per_day"]
+        if self.repo.read_counter("versions", f"{artifact_id}:{self._actor_key(actor)}", _utc_day()) >= cap:
+            raise QuotaExceeded(f"daily version limit ({cap}) reached for this artifact", hint=DAILY_VERSION_HINT)
 
     def _creation_origin(self, actor: Any, system_origin: str | None) -> str:
         if system_origin is None:
@@ -1941,6 +2024,8 @@ class ArtifactsService:
         inherit_design: bool = False,
         look: tuple[str, str] | None = None,
         section_source_kind: str | None = None,
+        check_row_cap: bool = True,
+        data_reader: Any = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2063,6 +2148,18 @@ class ArtifactsService:
             sealed_actions = self._inherited_actions(base, manifest)
         else:
             sealed_actions = self._sealed_actions(checked["actions"], manifest, actor)
+        unchanged = checked["queries"] is None and base["number"] == artifact.get("head_version")
+        row_check = self._publish_row_check(
+            artifact.get("data_mode"),
+            artifact.get("data_identity_user_id"),
+            None if unchanged else manifest,
+            lambda: self._head_manifest(artifact),
+            before_run=lambda: self._before_row_check(artifact_id, actor, built),
+            check=check_row_cap,
+            artifact=artifact,
+            actor=actor,
+            data_reader=data_reader,
+        )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -2112,7 +2209,11 @@ class ArtifactsService:
             source_ref=("artifact_version", f"{artifact_id}:{published_number}"),
             attrs={"version_number": published_number, "data_mode": artifact.get("data_mode") or "none"},
         )
-        return {**written, **built_embed_flags(built[0].html)}
+        return {
+            **written,
+            **built_embed_flags(built[0].html),
+            **({"warnings": row_check} if row_check else {}),
+        }
 
     def require_summary_editor(self, *, actor: Any, artifact_id: str, number: int) -> dict:
         """The version, if ``actor`` may edit its summary — else raise.

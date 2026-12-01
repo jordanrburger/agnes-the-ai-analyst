@@ -17881,6 +17881,10 @@ def register_foundation_tools(
         readable link to hand a person (``https://<agnes>/a/<four-words>``) and
         ``share_markdown`` the same link titled, ``[Title](share_url)``; ``url``
         is the reader link, the fallback when ``share_url`` is null.
+        With shared data, each query is run once before anything is written:
+        one over its row cap refuses the publish with ``422
+        row_cap_exceeded``; ``warnings`` lists each query the check could not
+        run (``row_check_unavailable``), and the artifact is published anyway.
         Mirrors ``POST /api/artifacts`` and ``agnes artifact create``.
         Postgres-backed instances only (A3 PG-first ratchet) — a
         DuckDB-backed instance answers ``501 requires_postgres_backend``.
@@ -18072,7 +18076,10 @@ def register_foundation_tools(
                               ``409 look_locked``.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
-        "versions_url", "review_url", ...}``. Mirrors
+        "versions_url", "review_url", "warnings", ...}``. With shared data,
+        each new or changed query is run once first: one over its row cap
+        refuses the publish with ``422 row_cap_exceeded``; ``warnings`` lists
+        each query the check could not run. Mirrors
         ``POST /api/artifacts/{id}/versions`` and ``agnes artifact update``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -19099,14 +19106,21 @@ def register_foundation_tools(
         ``{"from": "2026-01-01", "to": "2026-03-31"}``: typed as declared,
         within each parameter's min and max, ``from`` not after ``to``; a date
         may also be ``"today"``, ``{"days_ago": N}``, ``{"months_ago": N}``,
-        ``{"month_end_ago": N}`` or ``{"year_start": N}`` (UTC). Parameters you
+        ``{"month_end_ago": N}`` or ``{"year_start": N}`` (UTC). A ``string[]``
+        or ``int[]`` parameter takes a JSON array, for example
+        ``{"accounts": ["A", "B"]}``: a set (order and repeats do not matter),
+        at most 100 values, ``[]`` for none, which reads every row only where
+        the entry's ``parameters`` show ``"all": true``. Parameters you
         leave out take their defaults. The result is the author's own SQL,
         so it stays unverified.
 
         In ``"viewer"`` data mode, a caller's FIRST read of a query
         computes it fresh under that caller's own access (cooldown-gated
-        against repeated re-runs); later reads answer from that cached
-        result. Use ``artifact_data`` to list a document's query names.
+        against repeated re-runs); later reads answer from that kept result
+        and never refresh it. ``as_of`` says when its numbers were fetched
+        and ``due`` is true once it is older than one refresh period or from
+        an earlier UTC day; opening the report in the browser refreshes it.
+        Use ``artifact_data`` to list a document's query names.
         ``audience_exceeded`` with ``reason`` ``"reader"`` means only the
         people behind this call may not get the numbers; ``"artifact"``
         means nobody gets them.
@@ -19126,7 +19140,7 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "name", "mode",
         "columns", "rows", "row_count", "truncated", "refreshed_at",
-        "description", "error", "error_connection"?, "stale_seconds"?, "verification", "untrusted",
+        "description", "error", "error_connection"?, "stale_seconds"?, "as_of"?, "due"?, "verification", "untrusted",
         "notice"}`` — ``error_connection`` (``{"key", "label"}``) names the caller's own source
         connection to connect when ``error`` is ``credential_missing``/``credential_expired``;
         cite the artifact as ``[title](url)`` and ``refreshed_at`` alongside
