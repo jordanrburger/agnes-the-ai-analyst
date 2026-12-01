@@ -511,30 +511,54 @@ def _agent_session_token(
 
 
 def test_agent_session_lists_only_scoped_packages_and_memory_domains(client):
+    from src.repositories import data_packages_repo, memory_domains_repo, resource_grants_repo, user_groups_repo
+
     ids = _seed_full_library("analyst1")
-    knowledge = {
+    scoped = {
         ("data_package", ids["data_package"]): "available",
         ("memory_domain", ids["memory_domain"]): "required",
     }
+    group = user_groups_repo().get_by_name("show-fixture-group")
+    assert group is not None
+    all_granted = dict(scoped)
+    for kind, repo in (("data_package", data_packages_repo()), ("memory_domain", memory_domains_repo())):
+        item_id = repo.create(
+            name=f"Demonstration {kind}",
+            slug=f"show-excluded-{kind.replace('_', '-')}",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        resource_grants_repo().create(
+            group_id=group["id"],
+            resource_type=kind,
+            resource_id=item_id,
+            assigned_by="admin1",
+            requirement="required",
+        )
+        all_granted[(kind, item_id)] = "required"
+
     http = client["client"]
     credentials = (
-        (client["analyst_token"], knowledge, 200),
-        (_agent_session_token("analyst1", "analyst@test.com", knowledge=list(knowledge)), knowledge, 200),
-        (_agent_session_token("analyst1", "analyst@test.com", knowledge=[]), {}, 404),
+        (client["analyst_token"], all_granted),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=list(scoped)), scoped),
+        (_agent_session_token("analyst1", "analyst@test.com", knowledge=[]), {}),
     )
-    for token, expected_rows, expected_detail_status in credentials:
+    for token, expected_rows in credentials:
         headers = {"Authorization": f"Bearer {token}"}
         listing = http.get("/api/library", headers=headers)
         assert listing.status_code == 200, listing.text
         visible = {
             (row["kind"], row["id"]): row["access"]["requirement"]
             for row in _rows(listing.json())
-            if (row["kind"], row["id"]) in knowledge
+            if (row["kind"], row["id"]) in all_granted
         }
         assert visible == expected_rows
-        for kind, item_id in knowledge:
+        for kind, item_id in all_granted:
             detail = http.get(f"/api/library/{kind}/{item_id}", headers=headers)
-            assert detail.status_code == expected_detail_status, detail.text
+            expected_status = 200 if (kind, item_id) in expected_rows else 404
+            assert detail.status_code == expected_status, detail.text
 
 
 def test_agent_session_show_never_500s_on_any_visible_kind(client):
