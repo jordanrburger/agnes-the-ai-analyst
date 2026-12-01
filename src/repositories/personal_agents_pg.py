@@ -18,7 +18,6 @@ _PLAIN_TABLES = (
     "agent_webhooks",
     "monitoring_sets",
     "report_action_runs",
-    "personal_access_tokens",
 )
 _KEYED_TABLES: dict[str, tuple[str, ...]] = {
     "agent_tool_approvals": ("grant_key",),
@@ -183,6 +182,13 @@ class PersonalAgentsPgRepository:
         counts["artifact_watch_channels"] = conn.execute(
             sa.text("UPDATE artifact_watch_channels SET agent_id = :into, agent_slug = :slug WHERE agent_id = :from"),
             {**moved, "slug": str(into_agent.get("slug") or "")},
+        ).rowcount
+        counts["agent_keys_revoked"] = conn.execute(
+            sa.text(
+                "UPDATE personal_access_tokens SET revoked_at = CURRENT_TIMESTAMP "
+                "WHERE agent_id = :from AND revoked_at IS NULL"
+            ),
+            moved,
         ).rowcount
         conn.execute(
             sa.text(

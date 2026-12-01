@@ -129,6 +129,31 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
     assert [row.id for row in listed][:2] == [home.id, plain.id]
 
 
+def test_a_former_chief_of_staff_agent_key_cannot_read_a_plain_chat_of_the_default(tmp_path, monkeypatch, pg_engine):
+    _switches(monkeypatch, "chief_of_staff", "agent_conversations")
+    client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from app.chat.types import Surface
+    from src.chief_of_staff.provisioning import ensure_chief_of_staff
+    from src.db_pg import get_engine
+    from src.repositories import access_token_repo, agents_repo, chat_session_repo, personal_agents_repo
+    from tests.db_pg.test_agent_run_transcript_pg import _mint_agent_pat
+
+    agents_repo().create(id="ag-old-cos", owner_user_id="owner1", name="Chief of Staff", slug="chief-of-staff")
+    with get_engine().begin() as conn:
+        personal_agents_repo().insert(conn, "owner1", "ag-old-cos")
+    key = _mint_agent_pat("owner1", "owner@test.com", "ag-old-cos")
+    default = agents_repo().get_or_create_default("owner1")
+    plain = chat_session_repo().create_session(user_email="owner@test.com", surface=Surface.WEB, agent_id=default["id"])
+
+    assert ensure_chief_of_staff("owner1")["id"] == default["id"]
+
+    keys = access_token_repo().list_for_agent("ag-old-cos", include_revoked=True)
+    assert [(k["agent_id"], k["revoked_at"] is not None) for k in keys] == [("ag-old-cos", True)]
+    resp = client.get(f"/api/v1/sessions/{plain.id}", headers=_auth(key))
+    assert resp.status_code in (401, 403, 404), resp.text
+
+
 def test_new_person_gets_their_default_and_the_audience_decides(tmp_path, monkeypatch, pg_engine):
     _switches(monkeypatch, "chief_of_staff")
     client, _ = _pg_client(tmp_path, monkeypatch, pg_engine)
