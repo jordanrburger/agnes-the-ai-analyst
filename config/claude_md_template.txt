@@ -58,10 +58,10 @@ This workspace is connected to {{ server.public_url or "your Agnes instance" }}.
   up what a business TERM means with `glossary_search` / `get_semantic_context`.
 - Data is served live from the server — `query` runs server-side. There is nothing
   to sync here and no laptop workspace to initialize.
-{% else %}{% if chief_of_staff.enabled and not is_sandbox %}- **Your Chief of Staff.** You have a personal agent in Agnes that works with your own context,
-  connections and memory. Send it questions about your work, the people around you, your calendar,
-  Slack or mail with `agnes ask "<question>"` and build on its reply; run the data commands below
-  yourself for data questions. `agnes chat` opens a conversation with it, and
+{% else %}{% if chief_of_staff.enabled and not is_sandbox %}- **Your Chief of Staff.** Your default agent in Agnes is your Chief of Staff: it works with your own
+  context, connections and memory. Send it questions about your work, the people around you, your
+  calendar, Slack or mail with `agnes ask "<question>"` and build on its reply; run the data commands
+  below yourself for data questions. `agnes chat` opens your home conversation with it, and
   `agnes cos import-guide` prints the steps to give it what this laptop knows about you.
 {% endif %}- Before computing any business metric: run `agnes catalog --metrics --show <category>/<name>`
 - **For canonical table list with query modes: `agnes catalog`.** Treat `agnes catalog` as source of truth (covers all `query_mode` values: `local`, `remote`, `materialized`).

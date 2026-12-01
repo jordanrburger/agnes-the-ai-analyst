@@ -667,7 +667,9 @@ Where your administrator has switched on the simple agents list, the list on
 [Agents](/agents) starts with {{ brand }}, on her own above the others with a star
 on her picture, because she is your default agent. Opening her shows your one lasting
 conversation with her in the middle of the page; it stays there and never
-shows among **Chats**. Below her are your other agents in one list, ordered by
+shows among **Chats**, except where your administrator has turned on the
+[Chief of Staff](/documentation/chief-of-staff): then it is your home conversation and stays pinned in
+your chat list too. Below her are your other agents in one list, ordered by
 the newest message from you or another agent, its opening message, or the
 newest finished run: an agent that just received work, such as a handoff, or
 that {{ brand }} just created for you, moves up under {{ brand }}.
