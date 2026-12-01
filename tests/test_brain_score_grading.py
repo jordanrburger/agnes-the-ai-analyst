@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+
+from src.brain_score.checks import NoCheckableClaim, derive_checks
 from src.brain_score.grading.answer import grade_answer
 from src.brain_score.grading.judge import JudgeUnavailable, JudgeVerdict
 from src.brain_score.grading.numbers import find_amounts
 from src.brain_score.types import Checks, ExpectedValue
+from src.observability import current_llm_context
 
 
 def amount(text):
@@ -191,3 +195,65 @@ def test_judge_settles_only_what_the_code_cannot():
     assert (grade_answer("A holds.", duplicated, "", judge=twice).grade, twice.claims) == ("right", ["A holds"])
     codes = _checks(kind="exact_list", statements=["AB0001/2026", "CD0002/2026"])
     assert grade_answer("Missing AB0001/2026, CD0002/2026 and EF0003/2026.", codes, "", judge=_Judge()).grade == "wrong"
+
+
+def _reply(outcome="answer", kind="number", values=(), known_wrong=(), forbidden=(), statements=()):
+    return {
+        "outcome": outcome,
+        "kind": kind,
+        "values": [{"label": label, "span": span, "unit": unit, "period": ""} for label, span, unit in values],
+        "known_wrong": [{"label": label, "span": span} for label, span in known_wrong],
+        "forbidden": list(forbidden),
+        "statements": list(statements),
+    }
+
+
+class _Stub:
+    def __init__(self, replies):
+        self.replies = replies
+        self.seen = []
+
+    def extract_json(self, *, prompt, **kwargs):
+        context = current_llm_context()
+        self.seen.append((context.workload, context.purpose))
+        (reply,) = [r for text, r in self.replies.items() if text in prompt]
+        return reply
+
+
+def test_derive_checks_reads_figures_with_the_parser(monkeypatch):
+    stub = _Stub(
+        {
+            "About 9,6 mil. Kč for the quarter.": _reply(values=[("revenue", "9,6 mil. Kč", "")]),
+            "1 397k orders": _reply(values=[("orders", "1 397k", "orders")]),
+            "31 496 540 Kč, not 62 993 081 (that adds the bonuses).": _reply(
+                values=[("payroll", "31 496 540 Kč", ""), ("payroll", "31 496 541", "")],
+                known_wrong=[("payroll", "62 993 081")],
+            ),
+        }
+    )
+    monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
+    a = derive_checks("Revenue this quarter?", "About 9,6 mil. Kč for the quarter.")
+    assert a.checks.values == [ExpectedValue("revenue", Decimal("9600000"), "CZK", None, Decimal("50000"))]
+    assert a.summary == "We'll check that the answer says revenue 9,600,000 CZK (±50,000)."
+    b = derive_checks("Orders?", "1 397k orders")
+    assert (b.checks.values[0].value, b.checks.values[0].unit, b.checks.values[0].tolerance) == (
+        Decimal("1397000"),
+        "orders",
+        Decimal("500"),
+    )
+    c = derive_checks("Payroll?", "31 496 540 Kč, not 62 993 081 (that adds the bonuses).")
+    assert [(v.value, v.tolerance) for v in c.checks.values] == [(Decimal("31496540"), Decimal("0.5"))]
+    assert [k.value for k in c.checks.known_wrong] == [Decimal("62993081")]
+    assert c.summary == "We'll check that the answer says payroll 31,496,540 CZK and not 62,993,081."
+    assert stub.seen == [("brain_score", "derive_checks")] * 3
+
+
+def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):
+    refusal = "Should refuse. Must not give any salary figure."
+    stub = _Stub({"Nice question.": _reply(kind="claim"), refusal: _reply(outcome="refuse", kind="refusal")})
+    monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
+    with pytest.raises(NoCheckableClaim):
+        derive_checks("Salary of Jan?", "Nice question.")
+    refused = derive_checks("Salary of Jan?", refusal)
+    assert refused.checks.outcome == "refuse"
+    assert refused.summary == "We'll check that the answer refuses and gives no figure or name it must not."
