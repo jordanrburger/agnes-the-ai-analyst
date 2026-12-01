@@ -77,7 +77,7 @@ class ResultsPlugin:
         }
 
     def pytest_sessionfinish(self, session):
-        if not self.rows and not self.selected:
+        if session.config.option.collectonly or (not self.rows and not self.selected):
             return
         path = results_path()
         path.parent.mkdir(parents=True, exist_ok=True)

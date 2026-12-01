@@ -150,6 +150,7 @@ class TestRegisterAllKinds:
         "knowledge-repository-share-writeback",
         "admin-queue-notifications",
         "memory-question-asks",
+        "new-agent-cleanup",
         "sharepoint-crawl-watch",
         "telemetry-identity-watch",
         "service-account-token-expiry",

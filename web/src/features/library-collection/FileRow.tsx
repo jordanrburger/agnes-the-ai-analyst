@@ -36,6 +36,7 @@ export const FileRow = ({
   const archive = file.bundle_children != null || file.from_archive ? fileMeta(file) : ''
   const sub = [archive, showFolder ? folderLabel(file) : ''].filter(Boolean).join(' · ')
   const note = fileNote(file)
+  const typingWarning = ready && note !== '' && note === file.typing_note
   const menu: OverflowMenuItem[] = [
     { label: 'Preview', onSelect: () => onPreview(file) },
     ...(file.download_href ? [{ label: 'Download', href: file.download_href }] : []),
@@ -53,7 +54,10 @@ export const FileRow = ({
       title={file.filename}
       sub={sub || undefined}
       note={note || undefined}
-      noteTone={file.processing_status === 'rejected' ? 'danger' : undefined}
+      noteMark={typingWarning ? <StatusMark tone="needs-you" bare /> : undefined}
+      noteTone={
+        file.processing_status === 'rejected' ? 'danger' : typingWarning ? 'warning' : undefined
+      }
       clamp={1}
       meta={
         file.created_at ? (

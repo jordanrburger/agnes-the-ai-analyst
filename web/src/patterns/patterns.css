@@ -6706,6 +6706,20 @@ button.resource-chip:active {
   max-width: 100%;
 }
 
+.builder-shell__settings {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.builder-shell__settings .builder-section__number {
+  display: none;
+}
+
 .builder-shell__panes,
 .builder-shell__stack,
 .builder-shell__body {
@@ -7982,6 +7996,10 @@ button.resource-chip:active {
 }
 
 .list-row__note[data-tone='warning'] {
+  color: var(--ds-accent-warn-ink);
+}
+
+.list-row__note[data-tone='warning'] svg {
   color: var(--ds-accent-warn-icon);
 }
 

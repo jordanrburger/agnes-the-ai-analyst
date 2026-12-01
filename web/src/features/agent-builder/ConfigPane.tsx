@@ -17,7 +17,7 @@ export interface ConfigPaneProps {
   children?: ReactNode
 }
 
-function AddressField({ agent }: { agent: BuilderAgent }) {
+export function AddressField({ agent }: { agent: BuilderAgent }) {
   const id = useId()
   if (!agent.slug) return null
   return (

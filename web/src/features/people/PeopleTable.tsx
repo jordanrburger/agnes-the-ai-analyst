@@ -214,7 +214,7 @@ export type PeopleRowFacts = 'all' | 'placement'
 
 export function peopleColumns(
   links: PeopleLinks,
-  why?: WhyColumn,
+  why: readonly WhyColumn[] = [],
   facts: PeopleRowFacts = 'all',
 ): Column<PeopleSearchRow>[] {
   const person: Column<PeopleSearchRow> = {
@@ -222,9 +222,12 @@ export function peopleColumns(
     header: 'Person',
     cell: (row) => <NameCell row={row} links={links} />,
   }
-  const reason: Column<PeopleSearchRow>[] = why
-    ? [{ id: 'why', header: why.header, cell: why.cell, col: { width: why.width ?? '260px' } }]
-    : []
+  const reason: Column<PeopleSearchRow>[] = why.map((column, index) => ({
+    id: index === 0 ? 'why' : `why-${index}`,
+    header: column.header,
+    cell: column.cell,
+    col: { width: column.width ?? '260px' },
+  }))
   const unit: Column<PeopleSearchRow> = {
     id: 'unit',
     header: 'Unit',

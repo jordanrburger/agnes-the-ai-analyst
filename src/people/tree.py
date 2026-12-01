@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +23,7 @@ AGENT = "agent:"
 DEPTH_MAX = 64
 ROOTS_PAGE = 50
 REVEAL_PAGE = 200
+LENS_ORDER = ("my_unit", "leads", "agents", "operations", "coverage", "access_group", "away", "needs_fixing")
 _FIX_ORDER = ("manager_cycle", "manager_not_listed", DEACTIVATED, NOT_REPORTED, "no_manager")
 _KIND_ORDER = {"person": 0, "agent": 1}
 
@@ -489,30 +490,37 @@ def reporting_lines(
     agents_visible: bool,
     admin: bool,
     roots_offset: int = 0,
-    highlight: str | None = None,
+    highlights: Sequence[str] = (),
     unit: list[str] | None = None,
     reveal: bool = False,
     reveal_offset: int = 0,
     fixer: bool = False,
     group_members: frozenset[str] | None = None,
 ) -> dict[str, Any]:
-    if highlight == "needs_fixing" and not fixer:
+    lit = [lens for lens in LENS_ORDER if lens in highlights]
+    if "my_unit" in lit and len(lit) > 1:
+        raise HighlightRefused(
+            "reporting_lines_highlight_not_combinable",
+            422,
+            "my_unit lights up on its own; narrow the other highlights with unit instead.",
+        )
+    if "needs_fixing" in lit and not fixer:
         raise HighlightRefused(
             "reporting_lines_highlight_forbidden",
             403,
             "Needs fixing is for admins with admin rights active; turn them on, or ask an admin to look.",
         )
-    if highlight == "agents" and not agents_visible:
+    if "agents" in lit and not agents_visible:
         raise HighlightRefused(
             "reporting_lines_agents_unavailable",
             409,
             "An agent session does not see agents in the reporting lines; ask as the person instead.",
         )
-    include_agents = include_agents or highlight in ("agents", "coverage")
+    include_agents = include_agents or "agents" in lit or "coverage" in lit
     graph = _build(user, include_agents=include_agents, agents_visible=agents_visible, admin=admin)
     if graph.listed == 0:
-        if highlight == "my_unit":
-            _highlight(graph, highlight, unit, normalize_email(user.get("email")) or None)
+        if "my_unit" in lit:
+            _highlight(graph, "my_unit", unit, normalize_email(user.get("email")) or None)
         return {
             "nodes": [],
             "root_ids": [],
@@ -524,6 +532,7 @@ def reporting_lines(
             "viewer_outside_directory": False,
             "highlight_total": 0,
             "highlight_revealed": 0,
+            "highlights": lit,
         }
     root_id = node_id(root)
     focus_id = node_id(focus)
@@ -536,17 +545,32 @@ def reporting_lines(
     if focus and (focus_id is None or focus_id not in graph.ids):
         raise TreeNodeNotFound("focus", focus)
     within = set(_walk(graph, [root_id])) if root_id else None
-    matches, reasons = _highlight(
-        graph,
-        highlight,
-        unit,
-        normalize_email(user.get("email")) or None,
-        within,
-        caller_id=str(user.get("id") or ""),
-        admin=admin,
-        agents_visible=agents_visible,
-        group_members=group_members,
-    )
+    matches: set[str] = set()
+    lenses: dict[str, list[str]] = {}
+    reasons_of: dict[str, dict[str, str]] = {}
+    asked: dict[str, int] = {}
+    asked_lenses: list[str | None] = list(lit) or [None]
+    for lens in asked_lenses:
+        found, why = _highlight(
+            graph,
+            lens,
+            unit,
+            normalize_email(user.get("email")) or None,
+            within,
+            caller_id=str(user.get("id") or ""),
+            admin=admin,
+            agents_visible=agents_visible,
+            group_members=group_members,
+        )
+        matches |= found
+        if lens == "operations":
+            asked = dict(graph.operations)
+        if lens is not None:
+            reasons_of[lens] = why
+            for nid in found:
+                lenses.setdefault(nid, []).append(lens)
+    fix_reasons = reasons_of.get("needs_fixing", {})
+    coverage_reasons = reasons_of.get("coverage", {})
     included: set[str] = set()
     if root_id:
         _measure(graph, [root_id], len(_chain(graph, root_id)) - 1)
@@ -625,10 +649,11 @@ def reporting_lines(
                 "children_included": all(child in included for child in kids),
                 "highlight_match": nid in matches,
                 "highlight_below": below.get(nid, 0),
-                "fix_reason": reasons.get(nid) if highlight == "needs_fixing" else None,
-                "operations_count": graph.operations.get(nid) if highlight == "operations" else None,
-                "coverage_reason": reasons.get(nid) if highlight == "coverage" else None,
-                "coverage_detail": graph.details.get(nid) if highlight == "coverage" else None,
+                "highlight_lenses": lenses.get(nid, []),
+                "fix_reason": fix_reasons.get(nid),
+                "operations_count": asked.get(nid) if "operations" in lit else None,
+                "coverage_reason": coverage_reasons.get(nid),
+                "coverage_detail": graph.details.get(nid) if "coverage" in lit else None,
             }
         )
     _with_attributes(nodes)
@@ -644,4 +669,5 @@ def reporting_lines(
         "viewer_outside_directory": viewer_outside,
         "highlight_total": highlight_total,
         "highlight_revealed": revealed,
+        "highlights": lit,
     }

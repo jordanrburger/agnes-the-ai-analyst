@@ -1592,6 +1592,14 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
     ),
+    "agent.topic.delete": AuditEvent(
+        "agent.topic.delete", "mutation", "A person deleted a topic with an agent and its messages."
+    ),
+    "agent.topic.continue": AuditEvent(
+        "agent.topic.continue",
+        "mutation",
+        "A person started a topic from an answer, with the conversation up to that answer copied into it.",
+    ),
     "agent.message.send": AuditEvent(
         "agent.message.send",
         "mutation",
@@ -3472,6 +3480,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A person gave back, or force-released, the writer lease of their own repository; params carry the "
         "generation and whether it was forced.",
     ),
+    "memory.changes_browse": AuditEvent(
+        "memory.changes_browse",
+        "read",
+        "A person read what the Brain learned: the changes to company memory they may see, with their reasons.",
+    ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
         "read",
@@ -4018,18 +4031,6 @@ CATALOG: dict[str, AuditEvent] = {
         "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
         "A refused call carries the refusal code.",
     ),
-    "data_app.signals_published": AuditEvent(
-        "data_app.signals_published",
-        "mutation",
-        "A hosted data app, or its owner, published the signals that need a person. Params carry the credential "
-        "it came through and the counts of open, added, changed and resolved signals, never their text.",
-    ),
-    "data_app.signals_follow_changed": AuditEvent(
-        "data_app.signals_follow_changed",
-        "mutation",
-        "A person chose which kinds of a hosted data app's signals reach their Inbox and Home. Params carry the "
-        "chosen kinds.",
-    ),
     "data_app.agent_ui_command": AuditEvent(
         "data_app.agent_ui_command",
         "mutation",
@@ -4037,6 +4038,19 @@ CATALOG: dict[str, AuditEvent] = {
         "fill or click. Params carry the target name and kind, whether it is destructive, the outcome status, the "
         "agent id when an agent asked, the person it acted for and the surface, never the parameter values or "
         "what the app answered. A refused command carries the refusal code.",
+    ),
+    "data_app.notification_sent": AuditEvent(
+        "data_app.notification_sent",
+        "mutation",
+        "A hosted data app, or its owner, sent a notification to the Inbox of its owner or of the admins. Params carry "
+        "the credential it came through, who it went to, the severity, whether it counts under Needs you and how many "
+        "people received it, never its text.",
+    ),
+    "data_app.notification_closed": AuditEvent(
+        "data_app.notification_closed",
+        "mutation",
+        "A hosted data app, or its owner, closed a notification it had sent, so it left Needs you. Params carry the "
+        "credential it came through.",
     ),
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",

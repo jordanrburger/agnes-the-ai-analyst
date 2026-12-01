@@ -77,7 +77,6 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { AgentAccessBlock } from './AgentAccess'
-import { SignalsBlock } from './Signals'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { CAN_SEE, ownerNameOf, readsAs, whatYouSee, whoCanOpen } from './accessWords'
 import { collaboratorLabel, useCollaborators } from './collaborators'
@@ -1562,24 +1561,6 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           appName={app.name}
           visibility={app.visibility}
           form={ctx.form}
-        />
-      ),
-    })
-  }
-  if (visible.signals) {
-    sections.push({
-      id: 'signals',
-      icon: <Bell aria-hidden size={16} />,
-      title: 'Signals',
-      meta: summary?.signals ?? 'Which signals from this app reach your Inbox and Home',
-      collapsible: 'closed',
-      body: (
-        <SignalsBlock
-          api={ctx.api}
-          slug={app.slug}
-          appName={app.name}
-          canManage={ctx.canManage}
-          canChat={ctx.canChat}
         />
       ),
     })
