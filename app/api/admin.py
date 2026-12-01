@@ -16326,7 +16326,7 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "Send null to remove a leftover value."
     ),
     ("mcp", "source_url_runtime_enforce"): (
-        "it is ignored; the MCP source-url policy is always enforced at every credentialed call. "
+        "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
         "Send null to remove a leftover value."
     ),
     ("features", "agents_inbox_next_enabled"): (
