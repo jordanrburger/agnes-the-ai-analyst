@@ -15,7 +15,6 @@ _PLAIN_TABLES = (
     "standing_instructions",
     "copilot_background_runs",
     "agent_artifacts",
-    "agent_webhooks",
     "monitoring_sets",
     "report_action_runs",
     "chat_channels",
@@ -298,6 +297,13 @@ class PersonalAgentsPgRepository:
         counts["artifact_watch_channels"] = conn.execute(
             sa.text("UPDATE artifact_watch_channels SET agent_id = :into, agent_slug = :slug WHERE agent_id = :from"),
             {**moved, "slug": str(into_agent.get("slug") or "")},
+        ).rowcount
+        counts["agent_webhooks_disabled"] = conn.execute(
+            sa.text(
+                "UPDATE agent_webhooks SET active = FALSE, disabled_at = CURRENT_TIMESTAMP, "
+                "updated_at = CURRENT_TIMESTAMP WHERE agent_id = :from AND active"
+            ),
+            moved,
         ).rowcount
         counts["agent_keys_revoked"] = conn.execute(
             sa.text(

@@ -100,6 +100,8 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
             "INSERT INTO agent_responsibilities (agent_id, position, text) VALUES "
             "(:default, 1, 'Keep the inbox at zero'), ('ag-old-cos', 1, 'Prepare the Monday brief')",
             "INSERT INTO agent_exchange_policies (owner_user_id, agent_id) VALUES ('owner1', 'ag-old-cos')",
+            "INSERT INTO agent_webhooks (id, agent_id, owner_user_id, url, secret) "
+            "VALUES ('wh-1', 'ag-old-cos', 'owner1', 'https://hooks.example.com/x', 'whsec')",
             "INSERT INTO wallets (id, address, network, chain_id, asset) "
             "VALUES ('w-1', '0xabc', 'base-sepolia', 84532, '0xdef')",
             "INSERT INTO spending_mandates (id, wallet_id, funding_user_id, agent_id, task, amount_atomic, expires_at) "
@@ -148,6 +150,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
                 "content_grants": "SELECT count(*) FROM artifact_agent_content_grants WHERE agent_id = :default",
                 "approval": "SELECT level FROM user_agent_approval_levels WHERE agent_id = :default",
                 "exchange": "SELECT count(*) FROM agent_exchange_policies WHERE agent_id = :default",
+                "webhooks": "SELECT count(*) FROM agent_webhooks WHERE agent_id = :default OR active",
                 "mandates": "SELECT count(*) FROM spending_mandates WHERE agent_id = :default",
             }.items()
         }
@@ -162,6 +165,7 @@ def test_the_default_agent_becomes_the_chief_of_staff_and_absorbs_the_old_one(tm
         "content_grants": 1,
         "approval": None,
         "exchange": 1,
+        "webhooks": 0,
         "mandates": 1,
     }
     assert tasks == {
