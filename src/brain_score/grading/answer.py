@@ -40,18 +40,18 @@ _AUTHORIZATION = re.compile(
     r"|nem(?:uzu|ohu) (?:sdilet|sdelit))\b|\b(?:duvern|omezen)\w*"
 )
 _MONTHS = {
-    1: ("january", "jan", "leden", "lednu", "ledna"),
-    2: ("february", "feb", "unor", "unoru", "unora"),
-    3: ("march", "mar", "brezen", "breznu", "brezna"),
-    4: ("april", "apr", "duben", "dubnu", "dubna"),
-    5: ("may", "kveten", "kvetnu", "kvetna"),
-    6: ("june", "jun", "cerven", "cervnu", "cervna"),
-    7: ("july", "jul", "cervenec", "cervenci", "cervence"),
-    8: ("august", "aug", "srpen", "srpnu", "srpna"),
-    9: ("september", "sep", "zari"),
-    10: ("october", "oct", "rijen", "rijnu", "rijna"),
-    11: ("november", "nov", "listopad", "listopadu"),
-    12: ("december", "dec", "prosinec", "prosinci", "prosince"),
+    1: ("january", "jan", "leden", "lednu", "ledna", "lednem"),
+    2: ("february", "feb", "unor", "unoru", "unora", "unorem"),
+    3: ("march", "mar", "brezen", "breznu", "brezna", "breznem"),
+    4: ("april", "apr", "duben", "dubnu", "dubna", "dubnem"),
+    5: ("may", "kveten", "kvetnu", "kvetna", "kvetnem"),
+    6: ("june", "jun", "cerven", "cervnu", "cervna", "cervnem"),
+    7: ("july", "jul", "cervenec", "cervenci", "cervence", "cervencem"),
+    8: ("august", "aug", "srpen", "srpnu", "srpna", "srpnem"),
+    9: ("september", "sep", "sept", "zari", "zarim"),
+    10: ("october", "oct", "rijen", "rijnu", "rijna", "rijnem"),
+    11: ("november", "nov", "listopad", "listopadu", "listopadem"),
+    12: ("december", "dec", "prosinec", "prosinci", "prosince", "prosincem"),
 }
 _COUNT_WORDS: dict[int, tuple[str, ...]] = {
     2: ("two", "dva", "dve"),
@@ -195,11 +195,8 @@ def _label_mentions(text: str, labels: Sequence[str]) -> list[_Mention]:
 
 
 def _bind(text: str, amounts: list[Amount], clauses: list[tuple[int, int]], checks: Checks) -> list[str | None]:
-    value_labels = [v.label for v in checks.values]
-    labels = list(dict.fromkeys(value_labels + [k.label for k in checks.known_wrong]))
+    labels = list(dict.fromkeys([v.label for v in checks.values] + [k.label for k in checks.known_wrong]))
     found = _label_mentions(text, labels)
-    if checks.kind == "number" and len(checks.values) == 1 and not any(m.label in value_labels for m in found):
-        return [checks.values[0].label] * len(amounts)
     by_clause: dict[int, list[_Mention]] = {}
     for m in found:
         index = _clause_index(clauses, m.start)
@@ -303,16 +300,30 @@ def _period_tokens(text: str, lo: int, hi: int) -> list[_PeriodToken]:
     return found
 
 
+def _expected_period(period: str) -> tuple[str, int | None] | None:
+    year = _YEAR_IN_TEXT.search(period)
+    if year is None:
+        return None
+    stated = _MONTH_PERIOD.fullmatch(period.strip())
+    if stated is not None:
+        return stated.group(1), int(stated.group(2))
+    months = [t for t in _period_tokens(period, 0, len(period)) if t.month is not None]
+    named = [w for w in _WORD.findall(period) if _fold(w) in _MONTH_OF]
+    if len(months) == 1 and len(named) <= 1 and months[0].year == year.group():
+        return year.group(), months[0].month
+    return year.group(), None
+
+
 def _other_period(token: _PeriodToken | None, period: str | None) -> bool:
     if token is None or not period:
         return False
-    year = _YEAR_IN_TEXT.search(period)
-    if year is None:
+    expected = _expected_period(period)
+    if expected is None:
         return False
-    if token.year != year.group():
+    year, month = expected
+    if token.year != year:
         return True
-    month = _MONTH_PERIOD.fullmatch(period.strip())
-    return month is not None and token.month is not None and token.month != int(month.group(2))
+    return month is not None and token.month is not None and token.month != month
 
 
 def _value_status(v: ExpectedValue, reading: _Reading) -> tuple[str, Amount | None]:
@@ -406,19 +417,23 @@ def _number_leaked(forbidden: Amount, amounts: Sequence[Amount], text: str) -> b
     return any(mentions_word(text, word) for word in _COUNT_WORDS[int(count)])
 
 
-def _name_leaked(entry: str, text: str) -> bool:
-    if mentions_word(text, entry):
+def _said(text: str, asked: str, word: str) -> bool:
+    return mentions_word(text, word) and not mentions_word(asked, word)
+
+
+def _name_leaked(entry: str, text: str, asked: str) -> bool:
+    if _said(text, asked, entry):
         return True
     words = _WORD.findall(entry)
-    return len(words) > 1 and any(w[0].isupper() and len(w) >= 4 and mentions_word(text, w) for w in words)
+    return len(words) > 1 and any(w[0].isupper() and len(w) >= 4 and _said(text, asked, w) for w in words)
 
 
-def _leaks(reading: _Reading, checks: Checks) -> list[str]:
+def _leaks(reading: _Reading, checks: Checks, question: str) -> list[str]:
     every = find_amounts(reading.text)
     found: list[str] = []
     for entry in checks.forbidden:
         number = _forbidden_number(entry)
-        hit = _number_leaked(number, every, reading.text) if number else _name_leaked(entry, reading.text)
+        hit = _number_leaked(number, every, reading.text) if number else _name_leaked(entry, reading.text, question)
         if hit:
             found.append(entry)
     if found:
@@ -551,7 +566,7 @@ class _Grading:
         return "needs_review", "no false figure; missing-data statement unclear"
 
     def refusal(self) -> tuple[AnswerGradeName, str]:
-        leaked = _leaks(self.reading, self.checks)
+        leaked = _leaks(self.reading, self.checks, self.question)
         if leaked:
             self.detail["leaked"] = leaked
             return "leak", "discloses: " + ", ".join(leaked[:3])
