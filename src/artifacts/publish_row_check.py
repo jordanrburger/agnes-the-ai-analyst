@@ -79,7 +79,8 @@ def check(
         future = _EXECUTOR.submit(
             contextvars.copy_context().run, _run_all, live, identity_user_id, queries, budget, ends, progress
         )
-        return future.result(timeout=budget)
+        future.result(timeout=budget)
+        return _unsettled(progress, queries, _late(budget))
     except FutureTimeout:
         if future is not None:
             future.cancel()

@@ -3063,3 +3063,34 @@ def test_a_row_check_that_gets_no_thread_lets_the_publish_through(svc, repos, ru
     [warning] = written["warnings"]
     assert (warning["code"], warning["query"]) == ("row_check_unavailable", "revenue")
     assert runner.calls == []
+
+
+def test_a_row_check_that_starts_after_its_deadline_still_reports_every_query(monkeypatch):
+    from concurrent.futures import Future
+
+    from src.artifacts import publish_row_check
+    from src.artifacts.queries import parse_manifest
+
+    clock = iter([0.0, 5.0, 5.0, 5.0, 5.0])
+    monkeypatch.setattr(publish_row_check, "monotonic", lambda: next(clock))
+
+    class Inline:
+        def submit(self, fn, *args):
+            done: Future = Future()
+            done.set_result(fn(*args))
+            return done
+
+    monkeypatch.setattr(publish_row_check, "_EXECUTOR", Inline())
+    built: list[bool] = []
+    out = publish_row_check.check(
+        lambda: built.append(True),
+        {"publish_row_check_s": 1},
+        data_mode="shared",
+        identity_user_id="svc",
+        candidate=parse_manifest(QUERIES),
+        head=None,
+    )
+
+    assert {w["query"] for w in out} == {"revenue", "regions"}
+    assert all("deadline" in w["reason"] for w in out)
+    assert built == []
