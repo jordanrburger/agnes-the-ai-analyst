@@ -4903,7 +4903,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Databricks",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. 0 turns it off.",
+        "help": "How long a saved Databricks query may run before it is cancelled and marked failed. Must be above 0. Default 900 seconds.",
     },
     "data_source.databricks.max_bytes_per_remote_query": {
         "label": "Remote query result cap",
