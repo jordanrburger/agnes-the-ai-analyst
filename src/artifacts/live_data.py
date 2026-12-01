@@ -1222,7 +1222,11 @@ class LiveDataService:
             with _viewer_cache_reachable():
                 prior_fetches = fetch_live.cached_payload(self, artifact, manifest, viewer, fetch_plan.key_part) or {}
         prior_cache = self._viewer_cached(artifact, viewer) or {}
-        previous = prior_cache.get("results") or {}
+        previous = {
+            name: entry
+            for name, entry in (prior_cache.get("results") or {}).items()
+            if not (isinstance(entry, dict) and self.outlived(artifact, entry))
+        }
         started = datetime.now(UTC)
         attempt = started.isoformat()
         # Rows are servable for as long as the cache entry that first held
