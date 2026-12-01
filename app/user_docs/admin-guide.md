@@ -1073,14 +1073,15 @@ its feature is switched on.
 
 **Search model**, under **Integrations → Advanced settings → Artifact search** in
 [Instance settings](/admin/server-config), picks the model that lets search rank
-by meaning. **BGE-small** and **BGE-M3** are built into Agnes and run on your
+by meaning. **BGE-small** and **BGE-M3** are built into {{ brand }} and run on your
 server. **Keboola GPU** is a model service from Keboola: the text of documents and
 artifacts is sent to it.
 
 **Keboola GPU** is greyed out until whoever runs your server switches it on and
-enters the service's details. The line under it says which of the two is missing.
+enters the service's details. The line under it says which of the two is missing,
+or that the service is still in use after it was switched off.
 
-When you choose it and save, Agnes fills in these settings for you:
+When you choose it and save, {{ brand }} fills in these settings for you:
 
 - **Embedding model address**, **Embedding model** and **Embedding size**
 - **Re-ranking model address**, **Re-ranking model** and **Re-ranking prompt**,
@@ -1103,7 +1104,7 @@ empties the model and re-ranker addresses. Switching the choice off on the serve
 does not stop an instance that already chose it.
 
 If the service's address or model changes on the server, the page shows a
-built-in model as selected while Agnes still calls the old address, and choosing
+built-in model as selected while {{ brand }} still calls the old address, and choosing
 a built-in model then empties nothing. Choose **Keboola GPU** again to fill in
 the new details. To stop instead, empty **Embedding model address**, **Embedding
 model**, **Re-ranking model address** and **Re-ranking model** yourself.
