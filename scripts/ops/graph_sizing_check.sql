@@ -12,13 +12,18 @@ WITH volume AS (
 ),
 size AS (
     SELECT
-        pg_total_relation_size('corpus_chunks') AS chunk_bytes,
+        (
+            SELECT SUM(pg_total_relation_size(to_regclass(name)))
+            FROM unnest(ARRAY['corpus_chunks', 'corpus_chunk_vectors']) AS chunk_table(name)
+        ) AS chunk_bytes,
         (
             SELECT SUM(pg_total_relation_size(to_regclass(name)))
             FROM unnest(ARRAY[
                 'claims', 'nodes', 'edges', 'node_aliases', 'node_alias_sources', 'node_alias_file_sources',
                 'node_collection_membership', 'node_collection_acl_membership', 'edge_collection_membership',
-                'node_collection_type_counts', 'facts_llm_cache', 'graph_ingest_runs', 'graph_collection_stats'
+                'node_collection_type_counts', 'facts_llm_cache', 'graph_ingest_runs', 'graph_collection_stats',
+                'claim_values', 'corrections', 'node_match_keys', 'node_match_key_sources', 'graph_merge_log',
+                'graph_merge_retained_claims', 'graph_keep_apart'
             ]) AS graph_table(name)
         ) AS graph_bytes
 ),

@@ -181,7 +181,8 @@ the choice left to the operator is the machine type and the data disk.
 | 1M | 580 GB | 120 GB | 2 TB | `n2d-highmem-32` (32 / 256) | extrapolated |
 
 The database column assumes every document is searchable and has facts in the
-graph. The data disk leaves room for local backups and for a rebuild of the
+graph. The data disk leaves room for local backups, for the second copy of the
+database that the weekly full-restore check creates, and for a rebuild of the
 largest table; a longer backup retention needs more.
 
 **What was measured.** One instance on 2026-12-01: about 370,000 files, 19
@@ -199,7 +200,9 @@ database on 32 vCPU / 251 GiB. Sizes are decimal GB.
 
 Most chunks on that instance had no embedding when last counted. A full set adds about 1.5 KB per
 chunk for a 384-dimension model and 4 KB for a 1,024-dimension one, plus a
-vector index where pgvector is used (computed, not measured).
+vector index where pgvector is used (computed, not measured). The search index
+mirror (`search_index_mirror`) is not in these sizes; its own disk guard
+estimates about 14 KiB per Collection chunk.
 
 **Load on the measured VM.** Over 14 days the CPU was busy 19 % at the 95th
 percentile and memory use peaked at 24 %, with `shared_buffers` at 12 GB.
@@ -219,7 +222,8 @@ synchronous one, `graph.aggregate` latency, and any second volume.
 **Check an instance against these numbers.** The script reads sizes, token
 counts and read latencies, changes nothing, and marks a value more than 1.5
 times the documented one as `OVER`. Below 10,000 files fixed overhead dominates
-and it does not compare.
+and it does not compare. File and chunk counts are Postgres estimates, so after
+a bulk import run `ANALYZE corpus_files, corpus_chunks` first.
 
 ```bash
 docker compose exec -T app cat /app/scripts/ops/graph_sizing_check.sql \
