@@ -30,6 +30,7 @@ AUTH_DETAIL_BY_REASON: dict[str, str] = {
     "agent_pat_agent_deleted": "Agent deleted",
     "agent_owner_deactivated": "Agent owner deactivated",
     "data_app_owner_deactivated": "The app's owner is deactivated; an admin can hand the app to a new owner",
+    "data_app_viewer_token_expired": "Data app viewer token expired",
     "agent_paused": "Agent paused",
     "task_yielded": "This run has finished its task",
     "pat_parent_revoked": "Token revoked",

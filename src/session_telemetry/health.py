@@ -55,6 +55,7 @@ REASON_TEXT = {
     "invalid_token": "The token is not one this server issued",
     "pat_expired": "The token has expired",
     "token_expired": "The token has expired",
+    "data_app_viewer_token_expired": "The data app viewer token has expired",
     "wrong_token_type": "This kind of token is not accepted here",
     "mcp_oauth_token_inactive": "The MCP connection is no longer active",
     "channel_session_token_required": "The token is not valid for a channel session",

@@ -101,6 +101,7 @@ _REAUTH_REASON_BY_DETAIL = {
 }
 _REJECTED_MESSAGE_BY_REASON = {
     "deactivated": "Your account is deactivated. Contact your administrator.",
+    "data_app_viewer_token_expired": "Your data app viewer token expired. Reload the data app.",
     "user_not_found": "The account for this credential is unavailable. Contact your administrator.",
     "wrong_token_type": "This credential type cannot be used here. Use a personal access token.",
     "channel_session_token_required": "This credential cannot be used for a channel session. Use the channel session credential.",
