@@ -1,7 +1,9 @@
 {
   "apply": [
     "0697_passthrough_tool_names",
-    "0698_agent_flags"
+    "0701_app_menu_sections",
+    "0698_agent_flags",
+    "0699_upload_collection_labels"
   ],
-  "stamp": "0698_agent_flags"
+  "stamp": "0699_upload_collection_labels"
 }

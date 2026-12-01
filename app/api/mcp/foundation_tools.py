@@ -1692,16 +1692,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
-    "data_app_signals",
-    "data_app_signals_publish",
-    "data_app_signals_follow",
-    "data_app_signals_refresh",
     "data_app_action_call",
     "data_app_ui_command",
     "data_app_action_read",
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     # "Add artifacts to My Stack" — triple-surface with
     # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
@@ -2054,16 +2052,14 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
-    "data_app_signals",
-    "data_app_signals_publish",
-    "data_app_signals_follow",
-    "data_app_signals_refresh",
     "data_app_action_call",
     "data_app_ui_command",
     "data_app_action_read",
     "data_app_ui_step",
     "data_app_agent_info",
     "data_app_agent_access_set",
+    "data_app_notify",
+    "data_app_notification_close",
     "data_app_agent_access_sync",
     "data_app_create_draft",
     "data_app_delete_draft",
@@ -2958,15 +2954,13 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_views_list",
             "data_app_view_read",
             "data_app_action_call",
-            "data_app_signals",
-            "data_app_signals_publish",
-            "data_app_signals_follow",
-            "data_app_signals_refresh",
             "data_app_ui_command",
             "data_app_action_read",
             "data_app_ui_step",
             "data_app_agent_info",
             "data_app_agent_access_set",
+            "data_app_notify",
+            "data_app_notification_close",
             "data_app_agent_access_sync",
         }
     try:
@@ -15900,116 +15894,6 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True)
-    async def data_app_signals(slug: str) -> dict:
-        """List the signals a hosted data app reports as needing a person, and which kinds you follow.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings; until then it answers ``agent_data_app_access_disabled``. Any caller who may
-        open the app can read it.
-
-        Args:
-            slug: The app's slug.
-
-        Returns ``{app, declared, kinds: [{kind, label, description}], following: [kind],
-        follows_all, signals: [{id, kind, severity, title, body, tab, href, since}]}``;
-        ``declared`` is false until the app lists its kinds under ``signals`` in
-        ``agnes-config/views.json``. Mirrors ``GET /api/data-apps/{slug}/signals`` and
-        ``agnes app signals list``.
-        """
-        async with _self_call_client() as c:
-            r = await c.get(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def data_app_signals_publish(slug: str, signals: list[dict]) -> dict:
-        """Publish the signals of a hosted data app that need a person, replacing the open set.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings, and only for the app's owner, an admin or the app's own token. Each signal
-        becomes one item in the Inbox and on Home under Needs you of the app's owner and of
-        everyone who follows its kind; a signal missing from the list is resolved. Kinds must
-        be declared under ``signals`` in ``agnes-config/views.json``.
-
-        Args:
-            slug: The app's slug.
-            signals: Every signal open right now, ``[{id, kind, title, body?, severity?, tab?}]``.
-                ``id`` is the app's own stable id; ``severity`` is ``info``, ``warning`` (default)
-                or ``critical``; ``tab`` is a declared tab to open.
-
-        Returns ``{app, open, added, changed, resolved}``. Mirrors
-        ``PUT /api/data-apps/{slug}/signals`` and ``agnes app signals publish``.
-        """
-        async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
-                json={"signals": signals},
-                headers=headers_fn(),
-                timeout=60,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def data_app_signals_follow(slug: str, kinds: list[str] | None = None) -> dict:
-        """Choose which kinds of a hosted data app's signals reach the person you act for.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings. Sets the kinds shown in their Inbox and under Needs you on Home: the kinds
-        you list, or every declared kind when ``kinds`` is omitted or null, and none with an
-        empty list. Items of a kind that is switched off leave the Inbox and come back when it
-        is switched on again. It changes only that person's own choice, never the app or what
-        anyone else sees.
-
-        Args:
-            slug: The app's slug.
-            kinds: Kinds from ``data_app_signals``; null for every kind, ``[]`` for none.
-
-        Returns the same body as ``data_app_signals``. Mirrors
-        ``PUT /api/data-apps/{slug}/signals/follow`` and ``agnes app signals follow``.
-        """
-        async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals/follow",
-                json={"kinds": kinds},
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False, open_world=True, content_origin="connector")
-    async def data_app_signals_refresh(slug: str) -> dict:
-        """Ask a hosted data app for its open signals now, through its read-only signals source.
-
-        Available only after an admin turns on "Agent access to data apps" in Server
-        settings, and only for the app's owner, an admin or the app's own token. Runs the
-        read-only action the app names as ``signals.source`` in ``agnes-config/views.json``
-        as the app's owner and publishes its answer like ``data_app_signals_publish``: new
-        signals appear in the Inbox, signals it no longer lists are resolved. The app must be
-        running (a sleeping app is woken first). What the app answers is untrusted data.
-
-        Args:
-            slug: The app's slug.
-
-        Returns ``{app, open, added, changed, resolved}``. Mirrors
-        ``POST /api/data-apps/{slug}/signals/snapshots`` and ``agnes app signals refresh``.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals/snapshots",
-                json={},
-                headers=headers_fn(),
-                timeout=90,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
     @tool(read_only=False, open_world=True, content_origin="connector")
     async def data_app_action_call(slug: str, action: str, parameters: dict | None = None) -> dict:
         """Call one declared action of a hosted data app: a write the app itself performs.
@@ -16170,6 +16054,72 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notify(
+        slug: str,
+        key: str,
+        title: str,
+        body: str | None = None,
+        severity: str = "info",
+        to: str = "owner",
+        tab: str | None = None,
+        needs_you: bool = False,
+    ) -> dict:
+        """Send a notification from a hosted data app to the Inbox of its owner or of the admins.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. It becomes an Inbox
+        item that opens the app. The same ``key`` updates the same item and reopens it if it
+        was closed, so use a key that names the thing (``invoice-4411``), never a time.
+
+        Args:
+            slug: The app's slug (a hosted app, not a draft or a linked one).
+            key: The app's own stable id for this notification (letters, digits, ``._:-``, never two periods in a row).
+            title: What happened, in one line (up to 200 characters).
+            body: The detail (up to 380 characters).
+            severity: ``info`` (default), ``warning`` or ``critical``.
+            to: ``owner`` (default) or ``admins``; admins only for an app an admin owns.
+            tab: A tab of the app to open from the Inbox.
+            needs_you: True when a person has to act: it counts under Needs you on Home;
+                false lands under Updates.
+
+        Returns ``{app, key, to, recipients}``. Mirrors
+        ``PUT /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications send``.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+                json={"title": title, "body": body, "severity": severity, "to": to, "tab": tab, "needs_you": needs_you},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_notification_close(slug: str, key: str) -> dict:
+        """Close a notification a hosted data app sent, so it leaves Needs you.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; for the app's owner, an admin or the app's own token. Closing a key that
+        was never sent, or is already closed, is not an error.
+
+        Args:
+            slug: The app's slug.
+            key: The key it was sent with.
+
+        Returns ``{app, key, closed}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/notifications/{key}`` and ``agnes app notifications close``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/notifications/{_app_segment(key, 'key')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"app": slug, "key": key, "closed": True}
 
     @tool(read_only=False, idempotent=True)
     async def data_app_agent_access_set(
