@@ -84,7 +84,10 @@ a new allowed action, resuming a paused agent), nothing changes until you press
 When a card adds or removes connections, knowledge or plugins and the list changed
 since it was shown (say you connected another service on a card above it),
 **Apply change** still works: it adds or removes only what the card shows and
-keeps the rest. **Undo** likewise takes back only what that card changed.
+keeps the rest. **Undo** likewise takes back only what that card changed, except
+when the card was the one that limited the agent to chosen items (before it the
+agent used everything): then Undo after a later edit of the list says the
+settings changed since, and you change the list on the agent's page instead.
 
 The agent also learns what happened to the cards it proposed in a chat: on your
 next message there it knows which you applied, declined or let expire, wherever
