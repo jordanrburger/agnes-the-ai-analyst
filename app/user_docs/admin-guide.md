@@ -56,6 +56,8 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
 | Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
+| Google Drive | The Google Docs of one shared folder become documents in a Collection, kept current on a schedule. Setup, limits and what is synced: [Admin guide: Google Drive](/documentation/admin-google-drive) |
+| Confluence Cloud | Sync pages from one space with a service account or check access for each reader. See [Admin guide: Confluence Cloud](/documentation/admin-confluence). |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -1069,6 +1071,47 @@ column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
 
+### Search model
+
+**Search model**, under **Integrations → Advanced settings → Artifact search** in
+[Instance settings](/admin/server-config), picks the model that lets search rank
+by meaning. **BGE-small** and **BGE-M3** are built into {{ brand }} and run on your
+server. **Keboola GPU** is a model service from Keboola: the text of documents and
+artifacts is sent to it.
+
+**Keboola GPU** is greyed out until whoever runs your server switches it on and
+enters the service's details. The line under it says which of the two is missing,
+or that the service is still in use after it was switched off.
+
+When you choose it and save, {{ brand }} fills in these settings for you:
+
+- **Embedding model address**, **Embedding model** and **Embedding size**
+- **Re-ranking model address**, **Re-ranking model** and **Re-ranking prompt**,
+  left empty when the service has no re-ranker
+- the two waits, **Embedding wait** and **Re-ranking wait**, when the service
+  sets them, otherwise the defaults
+
+They replace what you had there. Your built-in model stays as it was, and notes,
+company memory and session analysis keep using it, so their text stays on your
+server.
+
+The one thing left for you is the access key. This page has no field for it. A
+super admin stores it from the command line:
+`agnes admin search-key set --value-stdin`, then checks the models with
+`agnes admin search-models check`. Until the key is stored, new text matches by
+words only. A key already stored for another model service is sent to this one
+until you replace it, so remove it before you choose **Keboola GPU**.
+
+To stop using the service, choose **BGE-small** or **BGE-M3** and save. That
+empties the model and re-ranker settings that still hold what **Keboola GPU**
+filled in; an address you changed yourself stays. Switching the choice off on the
+server does not stop an instance that already chose it.
+
+If the service's setup changes on the server, the page no longer shows
+**Keboola GPU** as selected, while {{ brand }} still calls what it filled in.
+Choose **Keboola GPU** again to take the new details, or choose a built-in model
+to stop.
+
 ### Daily AI budget per person
 
 **Daily AI budget per person**, under Costs in [Instance settings](/admin/server-config),
@@ -1319,6 +1362,22 @@ does not always repeat itself: run the comparison once with the model that gave
 the stored answers to see that ceiling, then read a few of the disagreeing
 conversations before you route the task. Only `session_facets`
 can be compared.
+
+## Build the knowledge graph from a Collection
+
+The graph can be built from the documents of any Collection, not only from a
+SharePoint connection. Turn on **Extract facts from documents** and the knowledge
+graph in **Server configuration**, save an ontology, then run
+`agnes admin graph collection extract <collection-id>`. Only documents that are
+new or changed since the last run are read, a plain upload counts as a document,
+and the daily spend cap still applies. A Collection that a SharePoint connection
+feeds is refused: use `agnes admin sharepoint facts-extract` for it. The job runs in the extraction lane, so it stays queued unless a worker serves
+that lane: the `extraction-worker` service, or a worker with `extraction` in
+`AGNES_WORKER_LANES`. A worker split from the app has more requirements, listed in
+the multi-process section of the deployment guide. The command needs a
+full admin credential: the token a plain `agnes auth login` issues is refused. Use a
+full-surface personal access token, or run `agnes init --as-admin --server-url <url>`
+(add `--force` in a workspace that is already set up).
 
 ## Merge duplicate entities in the knowledge graph
 
@@ -1831,7 +1890,10 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. When your organization has turned on **Route open
+  merged until you choose to. Look-alikes include questions and source gaps
+  that mean the same thing in other words, not only ones that share words. The
+  same meaning match also helps {{ brand }} find open questions a stored fact
+  answers. When your organization has turned on **Route open
   questions and source gaps to domain owners**, a question with no domain shows a
   **Suggested** domain, taken from the source gaps found in the same
   conversations or from the domain whose description and knowledge match its

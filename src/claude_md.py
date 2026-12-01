@@ -31,6 +31,7 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
+import unicodedata
 import posixpath
 from datetime import UTC, datetime
 from pathlib import Path
@@ -337,6 +338,36 @@ def _chief_of_staff_enabled() -> bool:
     return enabled()
 
 
+def _tool_search_enabled() -> bool:
+    try:
+        from app.chat.tool_search import tool_search_enabled
+
+        return tool_search_enabled()
+    except Exception:
+        logger.exception("CLAUDE.md render: chat tool search could not be resolved; leaving it out")
+        return False
+
+
+_ONTOLOGY_TERMS = 12
+_ONTOLOGY_SYNONYMS = 4
+_ONTOLOGY_NAME_CHARS = 60
+
+
+def _ontology_name(name: str) -> str:
+    visible = "".join(ch for ch in str(name) if unicodedata.category(ch) not in ("Cc", "Cf") or ch.isspace())
+    return " ".join(visible.replace(";", ",").split())[:_ONTOLOGY_NAME_CHARS]
+
+
+def _ontology_terms(reader: Any, conn: duckdb.DuckDBPyConnection | None) -> list[str]:
+    from src.search.ontology_map import visible_terms
+
+    out: list[str] = []
+    for term in visible_terms(reader, conn)[:_ONTOLOGY_TERMS]:
+        names = [_ontology_name(n) for n in term.synonyms[:_ONTOLOGY_SYNONYMS]]
+        out.append(f"{_ontology_name(term.name)} (also: {', '.join(names)})" if names else _ontology_name(term.name))
+    return out
+
+
 def _graph_enabled() -> bool:
     """True iff this instance has the `graph` feature switched on.
 
@@ -561,6 +592,7 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
+        "ontology": {"terms": _ontology_terms(reader, conn)},
         "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "how_to_talk": HOW_TO_TALK,

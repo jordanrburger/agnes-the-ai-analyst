@@ -152,6 +152,7 @@ from app.worker.registry import (
     JobKind,
 )
 from src.db_transient import is_transient_db_error
+from src.ingest.embeddings import BACKGROUND
 from src.wallet.access_network import install_log_containment
 
 #: Live finding (64-vCPU extraction-worker host, 2026-09): numpy's OpenBLAS
@@ -887,9 +888,13 @@ async def _run_one(
         # writes its `job.run` audit row — every kind funnels through it
         # instead of this module calling `kind.handler(...)` directly, so
         # audit coverage lives in exactly one place regardless of kind.
-        handler_future = asyncio.get_running_loop().run_in_executor(
-            executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
-        )
+        background_token = BACKGROUND.set(True)
+        try:
+            handler_future = asyncio.get_running_loop().run_in_executor(
+                executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
+            )
+        finally:
+            BACKGROUND.reset(background_token)
         handed_off = False
         obs_metrics.begin_job_running(job["kind"], kind.lane)
         started_at = time.monotonic()

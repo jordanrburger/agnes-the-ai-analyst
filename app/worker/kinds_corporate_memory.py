@@ -138,6 +138,8 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
         embed=default_embedder(),
         direct_only=direct_only,
     )
+    if not direct_only:
+        stats["vectors"] = _refresh_vectors()
     if autopilot_on():
         return {"status": "ok", **stats, "autopilot": _autopilot_sweep(direct_only)}
     try:
@@ -148,6 +150,16 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     if stats.get("proposal_ids"):
         refresh_waiting_counts()
     return {"status": "ok", **stats, "checks": checks}
+
+
+def _refresh_vectors() -> dict:
+    from src.corporate_memory.item_vectors import refresh_all
+
+    try:
+        return refresh_all()
+    except Exception:
+        logger.exception("memory-improvement: refreshing the stored vectors of open questions and gaps failed")
+        return {"status": "error", "reason": "internal_error"}
 
 
 def _autopilot_sweep(direct_only: bool) -> dict:

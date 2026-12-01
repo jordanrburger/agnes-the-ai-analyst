@@ -78,7 +78,7 @@ are the unit of curation and user-facing discovery.
 |---|---|---|---|
 | `GET` | `/api/admin/registry` | — | List all registered tables (includes extended-doc + column fields) |
 | `GET` | `/api/admin/tables/overview` | — | Everything the admin page `/admin/tables` adds to the registry list: per-table packages, reach and last sync, source project names, connected source types, pending semantic drafts and the switches the page branches on |
-| `GET` | `/api/admin/data-sources/overview` | — | Every source card on the admin page `/admin/data-sources`: connections and derived sources with their pipeline strip (tables, sync, semantic layer, who it feeds) and next step |
+| `GET` | `/api/admin/data-sources/overview` | — | Connections and derived sources with their pipeline strip (tables, sync, semantic layer, who it feeds) and next step. Also reports available document source types and whether native Google Drive and SharePoint setup are available. |
 | `GET` | `/api/v2/catalog` | — | Public-facing catalog (same data, no admin fields) |
 | `POST` | `/api/admin/register-table` | see §3.3 | Register a new table |
 | `POST` | `/api/admin/register-table/precheck` | see §3.3 | Validate a registration payload without committing |
@@ -2948,6 +2948,20 @@ connection is a status code (404).
 - /api/admin/source-connections/{connection_id}/test
 - /api/admin/source-connections/{connection_id}/tables
 - /api/admin/source-connections/{connection_id}/chat-tools
+- /api/admin/source-connections/{connection_id}/document-readers
+- /api/admin/source-connections/{connection_id}/document-readers/{user_id}
+- /api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs
+
+For a managed document source, list configured readers with the paginated
+`GET …/document-readers` roster. Use `PUT …/document-readers/{user_id}`
+to bind the source identity and its delegated credential, and `DELETE` to
+revoke it. A `POST` to the reader's `verification-jobs` creates or returns
+an active verification job. `GET` on the reader returns status and expiry.
+For an existing SharePoint connection on Postgres, request
+`GET …/{connection_id}?include_document_reader_folders=true` to include the
+confirmed folders eligible for SharePoint with reader access. The projection
+requires that document source type to be enabled and is available with the
+ordinary SharePoint crawler disabled.
 
 `PUT/DELETE …/{connection_id}/secret` selects a slot with `kind`: `storage`
 (default, the credential the source authenticates with), `master` (a Keboola
@@ -4488,24 +4502,25 @@ reasoning as `…/extraction/config`.
 
 ### `/api/admin/ontology` — Ontology builder (spec 2026-08-27 §13.2)
 
-Admin-only, behind the `facts` feature flag. The builder shell on
-`/admin/ontology` authors the entity/relationship types the fact graph
+Admin-only, behind the `facts` feature flag. The guided builder on
+`/admin/ontology` (Goal, Sample, Proposal, Review, Test, Publish) authors the entity/relationship types the Knowledge Graph
 extracts against. Everything fills an **unsaved draft**; only `save`
 materializes it — conversation and import never apply on their own.
 
 - /api/admin/ontology/drafts
 - /api/admin/ontology/drafts/{draft_id}
 - /api/admin/ontology/drafts/{draft_id}/import
+- /api/admin/ontology/drafts/{draft_id}/propose
 - /api/admin/ontology/drafts/{draft_id}/save
 - /api/admin/ontology/dry-run
 
 `POST/GET /drafts` create and list drafts; `GET/PUT/DELETE /drafts/{id}` read,
-edit and discard one. `POST …/import` translates a pasted or uploaded
+edit and discard one. A draft keeps `questions` (the saved test questions, at most 20 of 300 characters) and `dry_run_results` (the last dry run on a sample document with the questions ticked as answered; send `{}` to clear it). `PUT` with `suggest_sample` (`collection_id`, `size` 1 to 12) replaces that collection's documents in the sample with a spread of its indexed documents. `GET …?include_impact=true` adds `impact`: the indexed documents in the sampled collections and the documents already read from SharePoint sources, each with `estimated_cost_usd` (`null` with `cost_basis: no_history` when there is no cost history), plus whether claim extraction and the ontology search map are on. Both counts cover only what the caller may read. A suggested sample holds only indexed documents with text the caller may read. `POST …/import` translates a pasted or uploaded
 ontology (the producer's YAML) into the draft, reporting the leftovers the
 translator could not place structurally (mirrors the allowlisted
 `/api/admin/metrics/import`). `POST …/save` validates the frozen draft against
 the vendored Ossie schema and materializes it into a semantic model through
-the same path `agnes admin semantic import` uses. `POST /dry-run` runs
+the same path `agnes admin semantic import` uses. `POST …/propose` (`collection_id`, `sample_size` 1 to 12, `replace`, or `use_draft_sample` to read the first 12 documents of the draft's own sample and leave the sample as it is) sends the sampled documents to the server-side LLM in one call and fills an empty draft with a wide ontology: at most 16 entity and 16 relationship types, each type with the other names the documents use and, as `builder_example`, one quote that was found word for word in a sampled document. A caller who cannot read that document does not get the quote, and `save` never puts it into the semantic model. It answers `409 draft_not_empty` for a draft that already has types (unless `replace` is true), `409 draft_changed` when the types changed while the model ran, `422 no_readable_documents` or `empty_proposal`, and a typed `501` when no LLM provider is configured. `POST /dry-run` runs
 the draft's current types over one selected document through the server-side
 LLM and returns proposed facts/edges plus a **not-captured** block; it is a
 typed `501` when no LLM provider is configured. Admin-only authoring with no
@@ -9881,7 +9896,13 @@ with a `truncated_note` saying the search ran out of time); if that left no
 result at all, the request is refused with `422 search_query_too_broad`,
 `reason: "capped_no_match"`. A search-backend outage (a database-side
 memory or operational failure) answers a typed `503 search_unavailable`
-instead of an anonymous server error.
+instead of an anonymous server error. While any searched collection still has
+a file waiting or being read, or the embedding backfill job is queued or
+running, the response carries `indexing`: `files_in_progress` and
+`embedding_running` (booleans, never counts) and a `note` saying that passages not yet embedded can be
+found only by shared words, so a query in another language than the documents
+can miss them. The state is read at most once per 30 seconds per set of
+searched collections and is absent when indexing is finished.
 
 **Editing a collection** (`PATCH /api/collections/{collection_id}`) changes
 its `name`, `slug` and `description` — the files inside are untouched. The
@@ -9952,6 +9973,18 @@ lost its tags), the page comes from the indexed text instead and says
 `source: "extracted"`; its offsets count that text, so a reader paging on
 from it keeps sending `find`.
 
+Pass an optional `chunk_id` from a search result to read the matching chunk
+and its immediate neighbors in the same readable file. The response identifies
+the window with `source: "chunk"`, the requested `chunk_id` and ordered
+`chunks` with IDs, ordinals and available section paths. Its offsets and
+`total_chars` describe the window. Keep the same `chunk_id` when following
+`next_offset`. A stale or mismatched chunk returns 404. Repeat the search to
+obtain a current reference. The same option is available on
+`collection_file_read` and as `--chunk-id` on `agnes collections cat`.
+Online document hits in the MCP tools `collections_search` and `knowledge_search`
+carry a `read` action with the tool name and its arguments. A filename match
+opens the file from the beginning.
+
 `POST …/files/{file_id}/publish` (spec 2026-09-15) is the Library file
 detail page's "Publish" action: reads the SAME blob `preview`/`raw` do,
 refuses anything that is not `.html`/`.htm`/`.md`/`.markdown` (`415`), and
@@ -10004,8 +10037,50 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/files/{file_id}/publish
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
+- /api/admin/document-reader-schedules/run-due
+- /api/collections/{collection_id}/document-counts
+- /api/collections/{collection_id}/exhaustive-query
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
+
+`GET /api/collections/{collection_id}` can include `document_query_schema` for a pilot Collection
+with an approved Reviewed Evidence Manifest. Each published table has `title`, `key`, and a `columns`
+array with `name`, `description`, and `numeric`. The field describes the queryable schema selected
+by the administrator. It contains no document data. The Collection grant is required and the field
+disappears when the approval is removed. The MCP tool `collection_get` fences authored descriptions.
+
+Collection detail can also return `document_calculations`, a map from approved calculation IDs to
+`title`, nullable `selection`, `operation` and `revision`. To discover an exact list, total or
+relationship, pass `document_calculations_operation=list`, `sum` or `join` to the Collection list or
+the MCP tool `collections_list`. The filtered page includes only Collections with matching approved
+calculations. Keep the operation when passing `document_calculations_next_after` back as
+`document_calculations_after`, including when the current page is empty. When the MCP response budget
+shortens a discovery page, it keeps whole Collections and the cursor resumes after the last one
+returned. In MCP, use the map key as `calculation_id` and pass the question's full subject names
+when the entry has a `selection` label. These tools fence `title` and `selection` labels. In web chat,
+`collections_prepare_calculation` checks the caller can read the Collection and the approved calculation
+matches its current revision and selection requirements before creating a private result card. When the entry
+is unavailable, the tool asks the caller to find the current entry again. Preparation returns no calculated
+values. For browser reveal,
+the same `/exhaustive-query` endpoint accepts `calculation_id`, `calculation_revision` and optional
+`where_values` in place of `query` and `additional_collection_ids`. This request requires the
+owner's interactive session and `X-Agnes-Private-Chat`. The server verifies the current approval
+and every Collection in the approved scope before returning a result.
+
+`POST /api/collections/{collection_id}/document-counts` accepts `name`, an optional
+`match` (`exact` or `prefix`), inclusive ISO `date_from` and `date_to` bounds on dates in
+filenames, and an optional `word`. The response counts matching files, distinct prepared
+contents by SHA-256, whole-word occurrences, and files with occurrences. The `files` list
+includes individual counts and original links. The read uses the calling identity's
+current inventory and returns `incomplete` when coverage cannot be verified.
+CLI `agnes collections document-counts`, MCP `collections_document_counts`.
+
+For `POST /api/collections/{collection_id}/exhaustive-query`, set `query.where_field` and
+`query.where_values` together to select exact values from the left table after
+revision resolution. The array accepts one to 32 strings. Every requested
+value needs a matching record in the reader's verified snapshot for a complete
+response. CLI `agnes collections exhaustive-query --where-field … --where-value …`,
+MCP `collections_exhaustive_query`.
 
 Under the Document read model the caller must also be able to open the folder in SharePoint (the ACL Set of the folder's nearest ACL root is readable for them; a grant on one file does not count), and the worker checks it again when the job runs. In that model the 202, 409 and status answers carry no `path`, the status counts only files the caller may read (from the job's recorded file ids, so two callers of one job see their own counts; removed files count 0), and a finished job answers `permission_check: "waiting"`: reindexed files stay hidden until `sp-delta` verifies their ACL Bindings. Under the Collection read model the answers are unchanged.
 
@@ -10305,6 +10380,19 @@ not an analyst query (no CLI/MCP analogue).
 - /api/graph/ingest-runs
 - /api/graph/corrections
 - /api/graph/corrections/{subject_kind}/{subject_id}
+
+**Extract facts from a Collection (TEAG-2045).** `POST /api/admin/graph/collections/{collection_id}/extract`
+(admin) enqueues the `sharepoint-facts-extraction` job for a Collection that no SharePoint connection feeds,
+under the ledger key `collection-<id>`. It reads the indexed documents that are new or changed since their last
+extraction, and gives a plain upload a source row first (`source_doc_id` is its file id, an existing
+`source_stable_id` kept). Responses: `202` with `job_id`, `status` and `jobs`; `404 collection_not_found`;
+`409 collection_fed_by_sharepoint` (use the connection's `facts-extract`); the readiness refusal when
+`extraction.facts.enabled` or `graph.enabled` is off; `409 facts_extraction_already_running` when the job is
+already queued. The job is a `sharepoint-facts-extraction` job and runs only in the extraction lane:
+the `extraction-worker` service (compose profile `extraction-worker`) or a worker with `extraction` in
+`AGNES_WORKER_LANES`. Without one of them it stays `queued`. A worker split from the app has more
+requirements (`docs/DEPLOYMENT.md`, multi-process). Deliberately not MCP-exposed: it spends model tokens, an operator decision.
+`agnes admin graph collection extract <id>` is the CLI form.
 
 **Collection-stats summary rebuild (TCRD-296 synthesis E.21).** `search`/
 `type-map`/`facets`, the Library index's per-collection counts, and the
@@ -12918,7 +13006,9 @@ are alike when they share at least two content words and those make up at
 least 60% of the shorter one's content words, after common question words are
 dropped and simple plural and tense endings stripped, and a wording with a
 negation (not, no, never, without) is never alike one without. A row names
-only questions alike one of its own wordings, at most six, closest first. Nothing is merged until an admin merges it; empty
+only questions alike one of its own wordings, at most six, closest first,
+then open groups close in meaning (their stored bge-m3 embeddings, built in or
+through the embedding endpoint, at cosine 0.75 or more, same negation rule) to fill the six. Nothing is merged until an admin merges it; empty
 otherwise. History carries across signals prompt versions: each conversation
 counts with the signals of the newest prompt version that captured it, and
 `versions` maps a prompt version to the signals it contributes. `topics` lists
@@ -13028,7 +13118,8 @@ rather than asks, such as "no definition exists for …"; those are left out of
 the open count and the curated list) and `linked_gaps` (`{gap_id, title}` of
 the open source gaps asked in the same conversations or worded alike).
 `suggested_merges` then names every other open group in the same cluster of
-alike wordings, most people first. A suggested domain is shown to admins only:
+alike wordings, most people first, followed by the open groups close in
+meaning. A suggested domain is shown to admins only:
 `GET /api/memory/curated-questions` lists a group only once an admin set or
 confirmed its domain, or, while question asks are on (`memory_question_routing`),
 once its suggested domain clears the confidence bar (`domain_confident`: it
@@ -13098,7 +13189,9 @@ dismissed}}`. `domain` is `{domain_id, name}`, set by the improvement run or
 an admin, or suggested from the wording when neither set one
 (`domain_suggested`). `linked_questions` lists `{question_id, subject}` of the
 open knowledge questions the gap would answer, and on an open gap
-`suggested_merges` lists `{gap_id, title}` of the other open gaps worded alike.
+`suggested_merges` lists `{gap_id, title}` of the other open gaps worded alike,
+then of those close in meaning (stored bge-m3 embeddings at cosine 0.75 or
+more, at most six).
 `PUT /api/memory/source-gaps/{gap_id}/domain` (`{"domain_id"}`, `null` clears
 it) sets an open gap's domain and returns the gap (`422 unknown_domain`, `404
 gap_not_found`, `409 gap_not_open`). `POST /api/memory/source-gaps/merge`

@@ -2,7 +2,13 @@
   "apply": [
     "0700_ensure_app_menu_sections",
     "0708_drop_data_app_signals",
-    "0709_artifact_prepared_numbers"
+    "0709_artifact_prepared_numbers",
+    "0710_document_reader_access",
+    "0711_document_reader_workbooks",
+    "0712_sharepoint_reader_binding",
+    "0713_search_fp_no_endpoint",
+    "0714_ontology_draft_questions",
+    "0715_ontology_type_undo"
   ],
-  "stamp": "0710_embedding_fill"
+  "stamp": "0716_embedding_fill"
 }

@@ -2195,12 +2195,31 @@ storing. Off, every step below behaves as described in the rest of this document
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
    **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
-   sweep for facts of the last 14 days not checked yet (the proposal's payload key `questions_checked_at`, at most
-   20 facts a sweep), the open knowledge questions worded like the fact (at least two shared content words and
-   40% of the question's, at most 3) each get one model call (`memory_question_answered`, workload
+   sweep for facts of the last 14 days checked before the latest ask of some open question (the proposal's payload
+   key `questions_checked_at`, the time the questions were loaded; at most 100 facts examined a sweep, least
+   recently examined first by their own key `questions_examined_at`, among current active revisions only, and
+   at most 20 of them judged; while an open question has no stored vector yet, the checkpoint stays just before its last ask, so the next sweep checks it again with its vector), the open knowledge questions worded like the fact (at least two shared content words and
+   40% of the question's, at most 3), plus the 3 open questions closest in meaning (stored embedding, cosine
+   0.50 or more), each get one model call (`memory_question_answered`, workload
    `corporate_memory`) with the question, the fact and its 2 nearest stored items. A yes for this fact closes the
-   question group as `answered` by `agnes-autopilot`, with the model's sentence as the note. No question is
-   checked without a matching fact, so most facts cost no call. The sweep answer counts `questions_answered`.
+   question group as `answered` by `agnes-autopilot`, with the model's sentence as the note. The embedding only
+   picks candidates; the model call decides, because statements that disagree sit close together.
+   The sweep answer counts `questions_answered`.
+
+   **Stored vectors of open questions and gaps** (`src/corporate_memory/item_vectors.py`). The hourly improvement
+   run (not the direct tick) writes each open question group's subject and each open source gap's
+   `"{title}. {statement}"` into the search index as kinds `memory_open_question` and `memory_source_gap`
+   (`search_documents`, unchanged text skipped by `content_hash`, closed items removed) and embeds the missing
+   ones with the search embedding model (`embeddings_config()`: the `search.embeddings` endpoint, else the
+   serving built-in model) for up to 120 seconds a run (`search_vectors`, keyed by the model fingerprint); a
+   backlog fills over a few runs and a model change refills by itself. Only a `bge-m3` model is used, built in
+   or behind the endpoint, because the thresholds were measured on it (cosine 0.50 for closing, 0.75 for merge
+   suggestions, brain-next 1 Dec 2026); with another model or no embedding source every shortlist stays
+   words-only. An item without a vector yet is simply not shortlisted by meaning.
+   The same vectors add close-in-meaning groups and gaps to `suggested_merges` on the admin lists. With
+   `memory_gap_merge_complete_linkage` on, a gap close in meaning is offered only when it matches every gap
+   already offered, by words or by meaning. The question inbox keeps to word look-alikes: a match by meaning
+   alone never counts as covered by another person's pending ask.
 6. **No card for a company note.** In web chat the agent's `remember` call with `scope=organization` is allowed
    without an approval card (`approval_policy.autopilot_remember`, grant `brain_autopilot_remember`): the note is
    queued as a suggestion the judge decides, and the turn ends at once instead of waiting up to 5 minutes for a

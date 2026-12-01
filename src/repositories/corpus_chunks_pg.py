@@ -29,6 +29,7 @@ from src.ingest.embeddings import (
     serving_model_key,
 )
 from src.db_pg import exceeded_statement_bound
+from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search import collection_mirror
 from src.search.index_mirror import mirror_safely
 from src.search.vector_columns import ENDPOINT_TAG, column_counts
@@ -36,6 +37,7 @@ from src.search.words import words
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
+    from src.sharepoint_access.scope import ReadScope
 
 # Column-pruned SELECT list for the retrieval candidate-set fetch (#2151) —
 # mirrors src/repositories/corpus_chunks.py's ``_SELECT_NO_EMBED``. Never
@@ -311,6 +313,16 @@ class CorpusChunksPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def chunk_window(
+        self, scope: ReadScope, corpus_id: str, file_id: str, revision: str, chunk_id: str
+    ) -> list[dict[str, Any]]:
+        files = scope.readable_files("f")
+        chunks = scope.readable_chunks("c")
+        sql = sa.text(CHUNK_WINDOW_SQL.format(bind=":", files=files.text, chunks=chunks.text))
+        params = {"corpus_id": corpus_id, "file_id": file_id, "revision": revision, "chunk_id": chunk_id}
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(sql, {**files.params, **chunks.params, **params}).mappings()]
+
     def list_text_for_file(self, file_id: str) -> list[str]:
         """Chunk texts for one file in ordinal order — nothing else.
 
@@ -324,6 +336,18 @@ class CorpusChunksPgRepository:
                 {"file_id": file_id},
             ).all()
         return [r[0] for r in rows]
+
+    def file_ids_with_text(self, scope: ReadScope, file_ids: list[str]) -> set[str]:
+        if not file_ids:
+            return set()
+        readable = scope.readable_chunks("rc")
+        sql = f"SELECT DISTINCT rc.file_id FROM {readable.text} WHERE rc.file_id IN :ids AND rc.text ~ '[^[:space:]]'"
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(sql).bindparams(sa.bindparam("ids", expanding=True)),
+                {**readable.params, "ids": list(file_ids)},
+            ).all()
+        return {r[0] for r in rows}
 
     def list_for_corpus(self, corpus_id: str) -> list[dict[str, Any]]:
         """All chunks for an entire corpus, ordered by file_id then ordinal."""

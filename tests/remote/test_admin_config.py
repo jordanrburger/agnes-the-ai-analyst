@@ -202,6 +202,7 @@ SWEEP: dict[str, SweptFlag] = {
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
     "bge_m3_default": SweptFlag(("features", "bge_m3_default")),
+    "keboola_gpu_search": SweptFlag(("features", "keboola_gpu_search")),
     "artifact_search_index": SweptFlag(("features", "artifact_search_index"), inert_while_off=("better_search",)),
     "studio": SweptFlag(
         ("studio", "enabled"),
@@ -616,6 +617,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_write_time_resolution": SweptFlag(("features", "graph_write_time_resolution")),
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
+    "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),

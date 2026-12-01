@@ -182,7 +182,12 @@ function optionsOf(s: ApiSetting) {
     if (unknown.includes(value))
       return { value, label: `${value} (not recognised)`, description: undefined }
     const [label, description] = labels[value] ?? []
-    return { value, label: label || optionLabel(value), description: description || undefined }
+    return {
+      value,
+      label: label || optionLabel(value),
+      description: description || undefined,
+      unavailable: s.unavailable_options?.[value],
+    }
   })
 }
 
@@ -257,6 +262,14 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
+  const searchModel = byKey.get('search.embeddings.builtin_model')
+  if (
+    searchModel &&
+    searchModel.value !== 'keboola-gpu' &&
+    byKey.get('search.embeddings.url')?.value
+  )
+    searchModel.warning ??=
+      'An embedding model address is set below. It reads documents and artifacts instead of the model chosen here.'
   for (const s of data.settings) {
     const rule = s.only_when
     const switchItem = rule ? byKey.get(rule.key) : undefined

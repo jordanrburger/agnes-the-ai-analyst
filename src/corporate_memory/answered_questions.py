@@ -8,12 +8,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.scope import MemoryReader
-from src.repositories.improvement_proposals_pg import QUESTIONS_CHECKED_KEY
+from src.repositories.improvement_proposals_pg import QUESTIONS_CHECKED_KEY, QUESTIONS_EXAMINED_KEY
 
 logger = logging.getLogger(__name__)
 
 PURPOSE = "memory_question_answered"
 CHECKED_KEY = QUESTIONS_CHECKED_KEY
+EXAMINED_KEY = QUESTIONS_EXAMINED_KEY
 MAX_QUESTIONS_PER_FACT = 3
 MAX_OTHER_FACTS = 2
 MIN_SHARED_WORDS = 2
@@ -21,6 +22,7 @@ MIN_SHARE = 0.4
 MAX_TOKENS = 600
 MAX_REASON_CHARS = 300
 SWEEP_FACTS = 20
+SWEEP_EXAMINED = 100
 SWEEP_WINDOW = timedelta(days=14)
 TIMEOUT_SECONDS = 45.0
 
@@ -71,7 +73,7 @@ def resembles(question: str, fact: str) -> bool:
     return bool(asked) and shared >= MIN_SHARED_WORDS and shared / len(asked) >= MIN_SHARE
 
 
-def candidates(fact_text: str, questions: Sequence[Any]) -> list[Any]:
+def candidates(fact_text: str, questions: Sequence[Any], near: Sequence[str] = ()) -> list[Any]:
     scored = []
     for group in questions:
         wordings = [group.subject, *(w.subject for w in getattr(group, "wordings", []) or [])]
@@ -79,7 +81,16 @@ def candidates(fact_text: str, questions: Sequence[Any]) -> list[Any]:
             asked = _words(group.subject)
             scored.append((len(asked & _words(fact_text)), group))
     scored.sort(key=lambda pair: (-pair[0], str(pair[1].question_id)))
-    return [group for _, group in scored[:MAX_QUESTIONS_PER_FACT]]
+    chosen = [group for _, group in scored[:MAX_QUESTIONS_PER_FACT]]
+    by_id = {str(group.question_id): group for group in questions}
+    chosen += [by_id[q] for q in near if q in by_id and by_id[q] not in chosen]
+    return chosen
+
+
+def _near_questions(fact_text: str, questions: Sequence[Any]) -> list[str]:
+    from src.corporate_memory.item_vectors import QUESTION_KIND, nearest
+
+    return nearest(QUESTION_KIND, fact_text, [str(q.question_id) for q in questions], limit=MAX_QUESTIONS_PER_FACT)
 
 
 def build_prompt(question: str, facts: Sequence[tuple[str, str]]) -> str:
@@ -173,17 +184,23 @@ def _close(question: Any, item: dict, reason: str) -> bool:
     return True
 
 
+def _shortlist(item: dict, questions: Sequence[Any]) -> list[Any]:
+    text = _fact_text(item)
+    return candidates(text, questions, _near_questions(text, questions))
+
+
 def check_fact(
     item: dict,
     questions: list[Any],
     *,
     extractor: Any,
     nearest: Callable[[str], list],
+    shortlist: list[Any] | None = None,
 ) -> list[Answered]:
     if item.get("status") not in (None, "active") or str(item.get("scope") or "all") != "all":
         return []
     found: list[Answered] = []
-    for question in candidates(_fact_text(item), questions):
+    for question in shortlist if shortlist is not None else _shortlist(item, questions):
         others = [c for c in nearest(question.subject) if c.id != item["id"]][:MAX_OTHER_FACTS]
         facts = [(str(item["id"]), _fact_text(item)), *((str(c.id), c.text) for c in others)]
         verdict = ask(extractor, question, facts)
@@ -203,15 +220,19 @@ def _open_questions() -> list[Any]:
     return [g for g in open_groups() if getattr(g, "is_question", True)]
 
 
-def _mark(proposal_id: str | None, at: datetime) -> None:
+def _mark(proposal_id: str | None, at: datetime, examined: datetime) -> None:
     from src.repositories import improvement_proposals_repo
 
     if proposal_id:
-        improvement_proposals_repo().mark_questions_checked(proposal_id, at)
+        improvement_proposals_repo().mark_questions_checked(proposal_id, at, examined_at=examined)
 
 
-def _checked_at(proposal: dict | None) -> datetime | None:
-    value = ((proposal or {}).get("payload") or {}).get(CHECKED_KEY)
+def _examined_at(proposal: dict | None) -> datetime | None:
+    return _checked_at(proposal, EXAMINED_KEY) or _checked_at(proposal)
+
+
+def _checked_at(proposal: dict | None, key: str = CHECKED_KEY) -> datetime | None:
+    value = ((proposal or {}).get("payload") or {}).get(key)
     try:
         moment = datetime.fromisoformat(str(value)) if value else None
     except ValueError:
@@ -231,6 +252,19 @@ def _aware(moment: datetime) -> datetime:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
+def _checked_until(questions: Sequence[Any], loaded: datetime) -> datetime:
+    from src.corporate_memory.item_vectors import QUESTION_KIND, vector_model
+    from src.repositories import search_index_repo
+
+    model = vector_model()
+    if model is None:
+        return loaded
+    ids = [str(q.question_id) for q in questions]
+    stored = search_index_repo().kind_vectors(model.fingerprint, QUESTION_KIND, ids)
+    waiting = [_aware(q.last_seen_at) for q in questions if str(q.question_id) not in stored and q.last_seen_at]
+    return min([loaded, *(moment - timedelta(microseconds=1) for moment in waiting)])
+
+
 def after_store(item_id: str, judging: Any) -> list[Answered]:
     from src.repositories import memory_items_repo
 
@@ -241,8 +275,9 @@ def after_store(item_id: str, judging: Any) -> list[Answered]:
     questions = _open_questions()
     if not questions:
         return []
+    until = _checked_until(questions, loaded)
     found = check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest)
-    _mark(item.get("proposal_id"), loaded)
+    _mark(item.get("proposal_id"), until, loaded)
     return found
 
 
@@ -261,7 +296,7 @@ def sweep(
     proposal_ids = [str(r["proposal_id"]) for r in rows if r.get("proposal_id")]
     proposals = {str(p["id"]): p for p in improvement_proposals_repo().by_ids(proposal_ids, reader=_reader())}
     waiting = [
-        (r, asked)
+        (r, asked, _examined_at(proposals[str(r["proposal_id"])]))
         for r in rows
         if r.get("proposal_id") and str(r["proposal_id"]) in proposals
         for asked in [_asked_since(questions, _checked_at(proposals[str(r["proposal_id"])]))]
@@ -269,23 +304,37 @@ def sweep(
     ]
     if not waiting:
         return []
-    current = items_repo.current_many([str(r["item_id"]) for r, _ in waiting], reader=_reader())
+    current = items_repo.current_many([str(r["item_id"]) for r, _, _ in waiting], reader=_reader())
+    waiting = [
+        entry
+        for entry in waiting
+        if (item := current.get(str(entry[0]["item_id"]))) is not None
+        and item.get("status") in (None, "active")
+        and int(item.get("revision") or 0) == int(entry[0]["revision"])
+    ]
+    waiting.sort(key=lambda entry: (entry[2] is not None, entry[2] or moment))
+    waiting = waiting[:SWEEP_EXAMINED]
+    until = _checked_until(questions, loaded)
     found: list[Answered] = []
     judged = 0
-    for row, asked in waiting:
+    for row, asked, _ in waiting:
         if deadline is not None and time.monotonic() >= deadline:
             break
         item = current.get(str(row["item_id"]))
+        if item is None or int(item.get("revision") or 0) != int(row["revision"]):
+            continue
         still_open = {str(q.question_id) for q in questions}
         open_asked = [q for q in asked if str(q.question_id) in still_open]
-        if item is not None and int(item.get("revision") or 0) == int(row["revision"]):
-            if candidates(_fact_text(item), open_asked):
-                if judged >= limit:
-                    break
-                judged += 1
-                answered = check_fact(item, open_asked, extractor=judging.model(), nearest=judging.nearest)
-                found += answered
-                closed = {done.question_id for done in answered}
-                questions[:] = [q for q in questions if str(q.question_id) not in closed]
-                _mark(str(row["proposal_id"]), loaded)
+        shortlist = _shortlist(item, open_asked)
+        if shortlist:
+            if judged >= limit:
+                break
+            judged += 1
+            answered = check_fact(
+                item, open_asked, extractor=judging.model(), nearest=judging.nearest, shortlist=shortlist
+            )
+            found += answered
+            closed = {done.question_id for done in answered}
+            questions[:] = [q for q in questions if str(q.question_id) not in closed]
+        _mark(str(row["proposal_id"]), until, loaded)
     return found
