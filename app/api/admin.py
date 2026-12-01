@@ -2433,9 +2433,13 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
 _MIN_POSITIVE_FLOAT = math.nextafter(0.0, math.inf)
+_MAX_FINITE_FLOAT = math.nextafter(math.inf, 0.0)
+_MAX_INT_CONVERTIBLE_TO_FLOAT = int(_MAX_FINITE_FLOAT) + int(math.ulp(_MAX_FINITE_FLOAT)) // 2 - 1
+
+_BoundedNumberRule = tuple[type | Literal["whole_number"], float, float | None]
 
 
-def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
+def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
@@ -2469,7 +2473,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     from src.mcp_images import SETTINGS as MCP_IMAGE_SETTINGS
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
-    rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    rules: dict[tuple[str, ...], _BoundedNumberRule] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("auth", "cli_elevation_max_minutes")] = (int, MIN_ELEVATION_MINUTES, MAX_ELEVATION_MINUTES)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
@@ -2589,12 +2593,12 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "max_call_minutes",
         "agent_monthly_minutes",
         "user_daily_minutes",
-        "connect_timeout_s",
         "drain_timeout_s",
         "context_turns",
         "context_max_chars",
     ):
         rules[("voice", key)] = (int, 0, None)
+    rules[("voice", "connect_timeout_s")] = (int, 1, None)
     rules[("voice", "outbound", "max_calls_per_day")] = (int, 0, None)
     rules[("voice", "outbound", "telephony_usd_per_minute")] = (float, 0.0, None)
 
@@ -2620,13 +2624,14 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     rules[("wallet", "manifest_refetch_seconds")] = (int, 0, None)
 
     for connector in ("bigquery", "databricks", "snowflake"):
-        rules[("data_source", connector, "max_bytes_per_materialize")] = (int, 0, None)
-    for key in ("bq_max_scan_bytes", "query_timeout_ms", "session_pool_size"):
+        rules[("data_source", connector, "max_bytes_per_materialize")] = ("whole_number", 0, None)
+    rules[("data_source", "bigquery", "bq_max_scan_bytes")] = ("whole_number", 0, None)
+    for key in ("query_timeout_ms", "session_pool_size"):
         rules[("data_source", "bigquery", key)] = (int, 0, None)
     rules[("data_source", "bigquery", "materialize_fetch_timeout_seconds")] = (float, 0.0, None)
     for key in ("remote_max_rows", "local_rows_warning_threshold"):
         rules[("data_source", "keboola", key)] = (int, 0, None)
-    rules[("data_source", "databricks", "max_bytes_per_remote_query")] = (int, 0, None)
+    rules[("data_source", "databricks", "max_bytes_per_remote_query")] = ("whole_number", 0, None)
     for key in ("statement_timeout_seconds", "scan_timeout_seconds"):
         rules[("data_source", "databricks", key)] = (float, 0.0, None)
     rules[("data_source", "databricks", "remote_query_timeout_seconds")] = (float, _MIN_POSITIVE_FLOAT, None)
@@ -2649,14 +2654,9 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     ):
         rules[("guardrails", key)] = (int, 0, None)
 
-    for key in (
-        "internal_max_concurrent",
-        "internal_memory_limit_mb",
-        "internal_max_queued",
-        "max_sql_bytes",
-        "max_inspected_sql_bytes",
-        "max_result_bytes",
-    ):
+    for key in ("internal_max_concurrent", "internal_memory_limit_mb", "internal_max_queued"):
+        rules[("query", key)] = (int, 1, _MAX_INT_CONVERTIBLE_TO_FLOAT)
+    for key in ("max_sql_bytes", "max_inspected_sql_bytes", "max_result_bytes"):
         rules[("query", key)] = (int, 1, None)
     for key in ("timeout_s", "internal_queue_timeout_s"):
         rules[("query", key)] = (float, _MIN_POSITIVE_FLOAT, None)
@@ -2673,8 +2673,10 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
         if node is None:
             continue
         name = ".".join(path)
-        if kind is int:
-            ok = isinstance(node, int) and not isinstance(node, bool)
+        if kind is int or kind == "whole_number":
+            ok = (isinstance(node, int) and not isinstance(node, bool)) or (
+                kind == "whole_number" and isinstance(node, float) and node.is_integer()
+            )
             noun = "a whole number"
         else:
             try:
