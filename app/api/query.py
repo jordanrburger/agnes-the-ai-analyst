@@ -5104,8 +5104,21 @@ def _require_bare_names_registered(text: str, known: set[str]) -> None:
         for table in scope.tables:
             if not isinstance(table.this, exp.Identifier) or not table.name or table.db or table.catalog:
                 continue
-            if table.name.lower() not in visible and table.name.lower() not in known:
+            name = table.name.lower()
+            if name not in visible and name not in known and name not in _recursive_cte_names(table):
                 raise UnresolvedTableDependency(table.name)
+
+
+def _recursive_cte_names(node) -> set[str]:
+    from sqlglot import exp
+
+    names: set[str] = set()
+    with_node = node.find_ancestor(exp.With)
+    while with_node is not None:
+        if with_node.args.get("recursive"):
+            names |= {cte.alias_or_name.lower() for cte in with_node.expressions}
+        with_node = with_node.find_ancestor(exp.With)
+    return names
 
 
 def _require_bigquery_relations_resolved(text: str, ids: list[str], repo) -> None:
