@@ -184,15 +184,16 @@ kinds:
   depended on. For example: a column holds a placeholder value instead of
   being empty, a field does not tag records the way its name suggests, two
   tables name the same thing differently, or the data contradicts a figure in
-  a glossary entry.
+  a glossary entry. Also a source_gap: the user could not reach data the
+  organization has, for example access was denied or a table was outside what
+  they may see.
 - knowledge_missing: the assistant could not answer well because the
   organization has not decided or written down something it needed.
 
 None of these is a knowledge signal:
 - anything the assistant read from a semantic model, metric, glossary, skill
   or its own instructions and used as written: it is already known;
-- the state of this workspace or of the assistant's tools: which tables are
-  registered or synced, what the user may access, which connectors or
+- the state of this workspace or of the assistant's tools: which connectors or
   documents exist, settings, errors, or how the assistant's own commands work;
 - what a document collection, knowledge base or fact graph the assistant
   searched contains, lacks or gets wrong: a figure no document records, a
@@ -207,7 +208,6 @@ None of these is a knowledge signal:
   signs it;
 - an assumption, guess or workaround of the assistant's that the user did not
   confirm, such as a likely cause of an odd number;
-- a refused request or a missing permission;
 - preferences about how the assistant should write or format.
 
 For each signal give a short PII-free subject naming what the knowledge is

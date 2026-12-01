@@ -118,6 +118,10 @@ xlsxParser = container "Excel ingest parser" "Short-lived Python child process f
     tags "Ephemeral"
 }
 
+httpErrorWorker = container "HTTP error JSON worker" "Reusable Python child processes that annotate Agnes-generated JSON server errors above 1 MiB. The web process passes response bytes and the resolved request ID over pipes. AnyIO starts workers on demand and terminates an active worker when its call is cancelled." "Python, AnyIO" {
+    tags "Ephemeral"
+}
+
 dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy." "Docker" {
     tags "Ephemeral"
 }

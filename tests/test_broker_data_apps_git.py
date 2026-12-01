@@ -338,13 +338,15 @@ def test_the_proxy_still_forwards_no_other_client_headers(shared_app, upstream):
             "Git-Protocol": "version=2",
             "Cookie": "session=leak",
             "X-Forwarded-For": "10.0.0.1",
+            "X-Request-ID": "git-check!",
         },
         content=b"0000",
     )
 
     assert r.status_code == 200, r.text
     call = upstream.calls[0]
-    assert set(call["headers"]) == {"Authorization", "Content-Type", "Git-Protocol"}
+    assert set(call["headers"]) == {"Authorization", "Content-Type", "Git-Protocol", "x-request-id"}
+    assert call["headers"]["x-request-id"] == r.headers["x-request-id"] == "git-check"
     assert call["headers"]["Content-Type"] == "application/x-git-upload-pack-request"
     assert call["method"] == "POST"
     assert call["content"] == b"0000"

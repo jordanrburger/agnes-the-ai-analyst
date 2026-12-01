@@ -14,6 +14,7 @@ from src.brain_pages.conflicts import run as run_conflicts
 from src.brain_pages.naming import HOME_SLUG, is_home
 from src.brain_pages.place import Bucket
 from src.brain_pages.restructure import revert_hook
+from src.brain_pages.unsettled import PURPOSE as DEFINITIONS_PURPOSE
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ COUNTS = (
     "failed",
 )
 OPEN = "open"
-SPEND_PURPOSES = ("brain_pages_assign", "brain_pages_write", "brain_pages_check")
+SPEND_PURPOSES = ("brain_pages_assign", DEFINITIONS_PURPOSE, "brain_pages_write", "brain_pages_check")
 
 __all__ = [
     "HOME_SLUG",
@@ -214,6 +215,7 @@ class Run:
             now=self.now,
             counts=self.counts,
             opened=self.opened,
+            assigner=self.extractor,
         ).publish()
 
     def spend(self) -> dict[str, float]:

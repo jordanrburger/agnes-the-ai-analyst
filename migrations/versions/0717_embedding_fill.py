@@ -1,7 +1,7 @@
 """embedding_fill
 
-Revision ID: 0716_embedding_fill
-Revises: 0715_ontology_type_undo
+Revision ID: 0717_embedding_fill
+Revises: 0716_memory_signal_placements
 Create Date: 2026-12-01
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0716_embedding_fill"
-down_revision: str | Sequence[str] | None = "0715_ontology_type_undo"
+revision: str = "0717_embedding_fill"
+down_revision: str | Sequence[str] | None = "0716_memory_signal_placements"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
