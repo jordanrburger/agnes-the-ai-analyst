@@ -2476,6 +2476,7 @@ export const ChatPage = ({
               </div>
             ) : (
               <Transcript
+                answerBubbles={embeddedAgent !== null}
                 chatKey={chatId}
                 state={handingOff && handoffState ? handoffState : shownState}
                 waitingLabel={

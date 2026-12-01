@@ -200,10 +200,13 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-{{ brand }} talks the way a colleague texts. It writes short messages, each in
-its own bubble: a line before it starts working, a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages: a line
+before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
-last, with a card, chart or view under it when a number says it best. Each
+last, with a card, chart or view under it when a number says it best. In a
+conversation with an agent on the Agents page each of these messages sits in a
+grey bubble and your own messages in a tinted one, like a messaging app; on the
+chat page and in Ask under an app the answer reads as plain text. Each
 message arrives whole, not word by word. It continues working without waiting
 for another message; any required approvals still appear for you to confirm,
 and a line it writes after you approve something shows below that approval.

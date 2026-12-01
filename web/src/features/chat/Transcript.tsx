@@ -42,6 +42,7 @@ import type { ChatConnectionsClient } from '../chat-connections/api'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
 import type { PackageAccessClient } from '../package-access/api'
 import { UserMessage, type Viewer } from './UserMessage'
+import { AnswerBubblesContext } from './TextBubble'
 import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 
 const OLDER_TRIGGER_PX = 160
@@ -86,6 +87,7 @@ export interface TranscriptProps {
   canFixAnswer?: boolean
   resultOnly?: boolean
   waitingLabel?: string | null
+  answerBubbles?: boolean
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -171,6 +173,7 @@ export const Transcript = ({
   canFixAnswer = false,
   resultOnly = false,
   waitingLabel = null,
+  answerBubbles = false,
 }: TranscriptProps) => {
   const tail = state.items[state.items.length - 1]
   const busy =
@@ -433,7 +436,7 @@ export const Transcript = ({
     )
   }
 
-  return (
+  const frame = (
     <div className="chat-transcript-frame tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
@@ -443,6 +446,7 @@ export const Transcript = ({
           if (hidden > (hideAbove ? clearedAt : 0)) flush()
           else if (hasOlder && !hideAbove) onOlder()
         }}
+        data-answer-bubbles={answerBubbles ? '' : undefined}
         className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         tabIndex={scrollable ? 0 : -1}
@@ -495,5 +499,8 @@ export const Transcript = ({
         className="chat-jump-latest tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
       />
     </div>
+  )
+  return (
+    <AnswerBubblesContext.Provider value={answerBubbles}>{frame}</AnswerBubblesContext.Provider>
   )
 }
