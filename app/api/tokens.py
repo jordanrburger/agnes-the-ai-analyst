@@ -180,7 +180,7 @@ def _row_to_admin_item(row: dict) -> AdminTokenItem:
         user_email=row.get("user_email"),
         last_used_ip=row.get("last_used_ip"),
         surface=row.get("surface") or "all",
-        scopes=row.get("scopes"),
+        scopes=row["scopes"],
     )
 
 

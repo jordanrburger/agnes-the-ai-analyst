@@ -43,13 +43,6 @@ curl -s -X GET "https://{your-instance}/api/admin/registry" \
   -H "Authorization: Bearer $PAT"
 ```
 
-`GET /auth/admin/tokens` lists personal access tokens across the instance for
-admins. Each row includes `scopes`, the stored scope as a string, or `null` if
-the row has no stored scope. The value is returned as stored, including legacy
-values that can cause `401 pat_scope_forbidden`. The separate service-account
-token scope list (for example, `["read:data"]`) is returned by
-`GET /api/admin/service-accounts/{service_account_id}`.
-
 ---
 
 ## 2. Environments
@@ -10532,6 +10525,15 @@ data-app viewer token, artifact reader credential or agent file link minted
 from a token whose stored scope is not `general`, `bootstrap-analyst` or
 `telemetry`. Any other claim on a token without
 a stored scope keeps working as before, as its owner.
+
+### `GET /auth/admin/tokens` — admin token list
+
+`GET /auth/admin/tokens` lists personal access tokens across the instance for
+admins. Each row includes `scopes`, the stored scope as a string, or `null` if
+the row has no stored scope. The value is returned as stored, including legacy
+values that can cause `401 pat_scope_forbidden`. The separate service-account
+token scope list (for example, `["read:data"]`) is returned by
+`GET /api/admin/service-accounts/{service_account_id}`.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
