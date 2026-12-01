@@ -2864,8 +2864,11 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_cache_bytes_per_artifact",
         "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
+        "viewer_result_retention_s",
         "max_rows_per_query",
+        "max_parameters_per_query",
         "max_result_bytes",
+        "publish_row_check_s",
         "action_approval_ttl_seconds",
         "action_call_max_bytes",
         "max_working_copies_per_user",
@@ -2958,6 +2961,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
+    "viewer_result_retention_s": (0, 2592000),
+    "publish_row_check_s": (1, 20),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -3260,6 +3265,20 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422,
                 detail=f"artifacts.limits.max_rows_per_query must be an integer from 1 to {HARD_MAX_ROWS}",
+            )
+        from src.semantic.certified_query import HARD_MAX_PARAMETERS
+
+        parameters = limits.get("max_parameters_per_query")
+        if parameters is not None and (
+            isinstance(parameters, bool)
+            or not isinstance(parameters, int)
+            or not 1 <= parameters <= HARD_MAX_PARAMETERS
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.limits.max_parameters_per_query must be an integer from 1 to {HARD_MAX_PARAMETERS}"
+                ),
             )
         low, high = _ARTIFACTS_MAX_RESULT_BYTES_RANGE
         result_bytes = limits.get("max_result_bytes")
@@ -5467,8 +5486,11 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
-        "artifacts.limits.max_rows_per_query "
+        "artifacts.limits.viewer_result_retention_s, "
+        "artifacts.limits.max_rows_per_query, "
+        "artifacts.limits.max_parameters_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
+        "artifacts.limits.publish_row_check_s (the publish row check deadline) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
@@ -5557,8 +5579,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "viewer_result_retention_s"),
         ("limits", "max_rows_per_query"),
+        ("limits", "max_parameters_per_query"),
         ("limits", "max_result_bytes"),
+        ("limits", "publish_row_check_s"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
         ("limits", "max_transfer_bytes"),
@@ -9339,6 +9364,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
+                "viewer_result_retention_s": {
+                    "kind": "int",
+                    "default": 259200,
+                    "hint": (
+                        "Seconds a reader's own last good result of a certified query with MCP inputs or of a "
+                        "catalog query stays available to that reader while a newer one is fetched (0 to 2592000; "
+                        "never shorter than two refresh cadences). A catalog result over a table with a row policy "
+                        "for that reader, or in a passthrough artifact, keeps two cadences. At 0, a certified "
+                        "result with MCP inputs is dropped after a failed refresh, a catalog result is kept after a "
+                        "failed refresh for up to two cadences as before, and numbers from an earlier day are not "
+                        "shown but computed again. Read per refresh."
+                    ),
+                },
                 "max_working_copies_per_user": {
                     "kind": "int",
                     "default": 100,
@@ -9648,12 +9686,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
+                "max_parameters_per_query": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Most reader parameters one live-data SQL query of an artifact may declare (1 to 100). "
+                        "Checked when an author publishes queries; already published artifacts keep working "
+                        "after it is lowered. Read per call."
+                    ),
+                },
                 "max_result_bytes": {
                     "kind": "int",
                     "default": 5242880,
                     "hint": (
                         "Largest stored live-data result, in bytes (65536 to 33554432). A larger result is "
                         "refused as result_too_large. Read per call."
+                    ),
+                },
+                "publish_row_check_s": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Seconds a publish of a shared-data artifact may spend running its new or changed queries "
+                        "once to check their row cap (1 to 20), so a publish still answers within the CLI's 30 "
+                        "second and MCP's 60 second request timeouts. "
+                        "A query the check cannot finish in time is published with a row_check_unavailable "
+                        "warning. Read per call."
                     ),
                 },
                 "max_refreshes_per_day": {

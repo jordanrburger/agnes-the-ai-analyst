@@ -249,7 +249,7 @@ def test_a_behind_lock_keeps_the_reason_of_its_result(svc, repos, certified, liv
         return out["reason"]
 
     assert reason() == "locked_to_earlier_definition"
-    assert reason(truncated=True) == "truncated"
+    assert reason(truncated=True) == "row_cap_exceeded"
     assert reason(at=now + timedelta(hours=40)) == "data_too_old"
     assert reason(evidence={**row["evidence"], "unverified": "missing_column"}) == "missing_column"
 
