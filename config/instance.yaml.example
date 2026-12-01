@@ -862,7 +862,7 @@ data_source:
   #                                      # primitive exists, unlike BigQuery); a truncated result is
   #                                      # rejected, never written. Default 10 GiB. Set 0 to disable.
   #   statement_timeout_seconds: 900     # Client-side deadline on a materialize statement; on expiry the
-  #                                      # statement is cancelled on the warehouse. Default 900. 0 disables.
+  #                                      # statement is cancelled on the warehouse. Use a positive number. Default 900.
   #   semantic_layer_catalogs: []        # Optional extra catalogs (list or comma string) the metric-view
   #                                      # sync should enumerate; defaults to [catalog].
   #   max_bytes_per_remote_query: 1073741824

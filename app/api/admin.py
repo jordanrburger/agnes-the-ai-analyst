@@ -18,6 +18,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
@@ -2436,7 +2437,7 @@ _MIN_POSITIVE_FLOAT = math.nextafter(0.0, math.inf)
 _MAX_FINITE_FLOAT = math.nextafter(math.inf, 0.0)
 _MAX_INT_CONVERTIBLE_TO_FLOAT = int(_MAX_FINITE_FLOAT) + int(math.ulp(_MAX_FINITE_FLOAT)) // 2 - 1
 
-_BoundedNumberRule = tuple[type | Literal["whole_number"], float, float | None]
+_BoundedNumberRule = tuple[type | Literal["coerced_int", "coerced_float"], float, float | None]
 
 
 def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
@@ -2583,9 +2584,9 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         rules[(SETTINGS_SECTION, key)] = (int, lo, hi)
 
     for key in ("min_lexical", "min_cosine"):
-        rules[("knowledge", "retrieval", key)] = (float, 0.0, 1.0)
-    rules[("knowledge", "retrieval", "max_candidate_chunks")] = (int, 1, None)
-    rules[("knowledge", "packaging", "max_chunks")] = (int, 0, None)
+        rules[("knowledge", "retrieval", key)] = ("coerced_float", 0.0, 1.0)
+    rules[("knowledge", "retrieval", "max_candidate_chunks")] = ("coerced_int", 1, None)
+    rules[("knowledge", "packaging", "max_chunks")] = ("coerced_int", 0, None)
 
     for key in (
         "max_concurrent_calls",
@@ -2597,10 +2598,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         "context_turns",
         "context_max_chars",
     ):
-        rules[("voice", key)] = (int, 0, None)
-    rules[("voice", "connect_timeout_s")] = (int, 1, None)
-    rules[("voice", "outbound", "max_calls_per_day")] = (int, 0, None)
-    rules[("voice", "outbound", "telephony_usd_per_minute")] = (float, 0.0, None)
+        rules[("voice", key)] = ("coerced_int", 0, None)
+    rules[("voice", "connect_timeout_s")] = ("coerced_int", 1, None)
+    rules[("voice", "outbound", "max_calls_per_day")] = ("coerced_int", 0, None)
+    rules[("voice", "outbound", "telephony_usd_per_minute")] = (Decimal, 0.0, None)
 
     for key in (
         "unresolved_alert_minutes",
@@ -2620,21 +2621,21 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         "export_max_concurrent",
         "export_timeout_seconds",
     ):
-        rules[("wallet", key)] = (int, 1, None)
-    rules[("wallet", "manifest_refetch_seconds")] = (int, 0, None)
+        rules[("wallet", key)] = ("coerced_int", 1, None)
+    rules[("wallet", "manifest_refetch_seconds")] = ("coerced_int", 0, None)
 
     for connector in ("bigquery", "databricks", "snowflake"):
-        rules[("data_source", connector, "max_bytes_per_materialize")] = ("whole_number", 0, None)
-    rules[("data_source", "bigquery", "bq_max_scan_bytes")] = ("whole_number", 0, None)
+        rules[("data_source", connector, "max_bytes_per_materialize")] = ("coerced_int", 0, None)
+    rules[("data_source", "bigquery", "bq_max_scan_bytes")] = ("coerced_int", 0, None)
     for key in ("query_timeout_ms", "session_pool_size"):
-        rules[("data_source", "bigquery", key)] = (int, 0, None)
-    rules[("data_source", "bigquery", "materialize_fetch_timeout_seconds")] = (float, 0.0, None)
-    for key in ("remote_max_rows", "local_rows_warning_threshold"):
-        rules[("data_source", "keboola", key)] = (int, 0, None)
-    rules[("data_source", "databricks", "max_bytes_per_remote_query")] = ("whole_number", 0, None)
-    for key in ("statement_timeout_seconds", "scan_timeout_seconds"):
-        rules[("data_source", "databricks", key)] = (float, 0.0, None)
-    rules[("data_source", "databricks", "remote_query_timeout_seconds")] = (float, _MIN_POSITIVE_FLOAT, None)
+        rules[("data_source", "bigquery", key)] = ("coerced_int", 0, None)
+    rules[("data_source", "bigquery", "materialize_fetch_timeout_seconds")] = ("coerced_float", 0.0, None)
+    rules[("data_source", "keboola", "remote_max_rows")] = ("coerced_int", 0, None)
+    rules[("data_source", "keboola", "local_rows_warning_threshold")] = (int, 0, None)
+    rules[("data_source", "databricks", "max_bytes_per_remote_query")] = ("coerced_int", 0, None)
+    rules[("data_source", "databricks", "scan_timeout_seconds")] = ("coerced_float", 0.0, None)
+    for key in ("statement_timeout_seconds", "remote_query_timeout_seconds"):
+        rules[("data_source", "databricks", key)] = ("coerced_float", _MIN_POSITIVE_FLOAT, None)
 
     for key in (
         "min_description_chars",
@@ -2645,23 +2646,23 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         "lint_duplicate_top_n",
         "lint_max_body_chars",
     ):
-        rules[("guardrails", key)] = (int, 1, None)
+        rules[("guardrails", key)] = ("coerced_int", 1, None)
     for key in (
         "blocked_quota_per_day",
         "dryrun_reviews_per_hour",
         "blocked_bundle_ttl_days",
         "stuck_review_grace_seconds",
     ):
-        rules[("guardrails", key)] = (int, 0, None)
+        rules[("guardrails", key)] = ("coerced_int", 0, None)
 
     for key in ("internal_max_concurrent", "internal_memory_limit_mb", "internal_max_queued"):
-        rules[("query", key)] = (int, 1, _MAX_INT_CONVERTIBLE_TO_FLOAT)
+        rules[("query", key)] = ("coerced_int", 1, _MAX_INT_CONVERTIBLE_TO_FLOAT)
     for key in ("max_sql_bytes", "max_inspected_sql_bytes", "max_result_bytes"):
-        rules[("query", key)] = (int, 1, None)
+        rules[("query", key)] = ("coerced_int", 1, None)
     for key in ("timeout_s", "internal_queue_timeout_s"):
-        rules[("query", key)] = (float, _MIN_POSITIVE_FLOAT, None)
+        rules[("query", key)] = ("coerced_float", _MIN_POSITIVE_FLOAT, None)
     for key in ("web_journeys_days", "session_transcripts_days"):
-        rules[("retention", key)] = (int, 0, None)
+        rules[("retention", key)] = ("coerced_int", 0, None)
     return rules
 
 
@@ -2673,18 +2674,31 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
         if node is None:
             continue
         name = ".".join(path)
-        if kind is int or kind == "whole_number":
-            ok = (isinstance(node, int) and not isinstance(node, bool)) or (
-                kind == "whole_number" and isinstance(node, float) and node.is_integer()
-            )
+        value: Any = node
+        if kind is int or kind == "coerced_int":
+            if kind == "coerced_int" and (isinstance(node, str) or (isinstance(node, float) and node.is_integer())):
+                try:
+                    value = int(node)
+                except ValueError:
+                    pass
+            ok = isinstance(value, int) and not isinstance(value, bool)
             noun = "a whole number"
-        else:
+        elif kind is Decimal:
             try:
-                ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
-            except OverflowError:
+                value = Decimal(str(node))
+                ok = value.is_finite()
+            except InvalidOperation:
                 ok = False
             noun = "a number"
-        if ok and node >= lo and (hi is None or node <= hi):
+        else:
+            try:
+                if kind == "coerced_float" and isinstance(node, str):
+                    value = float(node)
+                ok = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+            except (ValueError, OverflowError):
+                ok = False
+            noun = "a number"
+        if ok and value >= lo and (hi is None or value <= hi):
             continue
         if lo == _MIN_POSITIVE_FLOAT:
             span = "above 0"
@@ -14317,7 +14331,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Client-side deadline on a materialize statement; on expiry "
                         "the statement is cancelled on the warehouse and the row "
-                        "errors. 0 disables. Default 900."
+                        "errors. Must be above 0. Default 900."
                     ),
                 },
                 "max_bytes_per_remote_query": {
