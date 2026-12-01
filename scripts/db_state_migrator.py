@@ -658,7 +658,7 @@ def copy_pg_to_pg(
     import sqlalchemy as sa
 
     import src.models  # noqa: F401 — ensures every model is imported
-    from scripts.migrate_duckdb_to_pg import _PK_COLUMNS
+    from scripts.migrate_duckdb_to_pg import primary_key_columns
     from scripts.migrate_duckdb_to_pg.tasks import (
         _array_columns_for,
         _build_insert,
@@ -720,7 +720,7 @@ def copy_pg_to_pg(
                 continue
             source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
             cols = [c.name for c in table.columns if c.name in source_cols and c.computed is None]
-            pk_cols = _PK_COLUMNS.get(tname, ["id"])
+            pk_cols = primary_key_columns(table)
             array_cols = _array_columns_for(tname)
             default_cols = _not_null_columns_with_default(tname)
             jsonb_cols = _jsonb_columns_for(tname)
@@ -837,7 +837,7 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
     """
     import sqlalchemy as sa
 
-    from scripts.migrate_duckdb_to_pg import _PK_COLUMNS
+    from scripts.migrate_duckdb_to_pg import primary_key_columns
     from src.db_pg import Base
     from src.sql_ident import quote_ident
 
@@ -898,7 +898,7 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
                 continue
 
             # Counts match — verify non-PK content via sampled hash.
-            pk_cols = _PK_COLUMNS.get(tname, ["id"])
+            pk_cols = primary_key_columns(table)
             source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
             non_pk_cols = [c.name for c in table.columns if c.name not in pk_cols and c.name in source_cols]
             src_hash = _content_hash_sample(source, tname, pk_cols, non_pk_cols)

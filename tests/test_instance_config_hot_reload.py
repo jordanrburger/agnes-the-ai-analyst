@@ -13,13 +13,14 @@ incident this file exists to pin: ``extraction.facts.enabled`` was flipped
 on through the UI, the worker never saw it, and a 17-minute crawl over 1549
 items reported ``done`` with the ``facts`` stage silently never having run.
 
-The fix is an mtime+size fingerprint on the writable overlay file, checked
+The fix is a file metadata fingerprint on the writable overlay, checked
 on every ``load_instance_config()`` call: a process that did not perform the
 save still notices the file changed on disk and reloads, no restart needed.
 """
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -115,6 +116,50 @@ class TestOverlayChangeObservedWithoutRestart:
         assert cfg1 is cfg2, (
             "load_instance_config() re-read/rebuilt the config even though the overlay file never changed on disk"
         )
+
+    def test_reviewed_manifest_approval_tracks_overlay_permissions(self, tmp_path, monkeypatch):
+        from unittest.mock import patch
+
+        from app.instance_config import get_value
+        from src.ingest.document_source_config import reviewed_manifest_digest
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        digest = "a" * 64
+        overlay_path = _write_overlay(
+            tmp_path, {"document_sources": {"reviewed_manifests": {"drive": digest}}, "instance": {"name": "Pilot"}}
+        )
+        read_text = Path.read_text
+
+        def respect_overlay_mode(path, *args, **kwargs):
+            if path == overlay_path and not path.stat().st_mode & 0o444:
+                raise PermissionError(path)
+            return read_text(path, *args, **kwargs)
+
+        stat = Path.stat
+
+        def with_a_ctime_that_never_moves(path, *args, **kwargs):
+            real = stat(path, *args, **kwargs)
+            if path != overlay_path:
+                return real
+            return SimpleNamespace(
+                st_mode=real.st_mode,
+                st_size=real.st_size,
+                st_mtime=real.st_mtime,
+                st_mtime_ns=real.st_mtime_ns,
+                st_ctime_ns=0,
+            )
+
+        monkeypatch.setattr(Path, "read_text", respect_overlay_mode)
+        monkeypatch.setattr(Path, "stat", with_a_ctime_that_never_moves)
+        with patch("config.loader.load_instance_config", return_value={}):
+            assert reviewed_manifest_digest("drive") == digest
+            try:
+                overlay_path.chmod(0)
+                assert reviewed_manifest_digest("drive") is None
+                assert get_value("instance", "name") == "Pilot"
+            finally:
+                overlay_path.chmod(0o600)
+            assert reviewed_manifest_digest("drive") == digest
 
     def test_derived_bq_access_cache_clears_on_auto_detected_overlay_change(
         self,

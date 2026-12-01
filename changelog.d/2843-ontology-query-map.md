@@ -1,0 +1,2 @@
+### Added
+- **Collections search can use the ontology's synonyms.** With `features.ontology_query_map` on (Instance settings → Knowledge Graph), a question that names an ontology term or one of its synonyms is also searched with the term's other names, and the search answer lists the terms it used. Changing the ontology reaches searches within a minute; no document is read again and no passage is embedded again. Off by default.

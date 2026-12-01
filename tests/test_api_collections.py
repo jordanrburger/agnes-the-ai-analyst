@@ -25,6 +25,7 @@ import pytest
 
 import app.api.collections as collections_api
 from src.db import get_system_db
+from tests._wait import wait_until
 
 
 def _auth(token: str) -> dict:
@@ -933,6 +934,8 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     intersection — not see every collection.
     """
 
+    from fastapi import Response
+
     from app.api.collections import list_collections
     from app.auth.session_principal import AgentPrincipal
     from src.repositories import file_corpora_repo
@@ -948,7 +951,7 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
         owner_email="analyst@test.com",
         intersection={"collection": frozenset({granted})},
     )
-    result = list_collections(user=principal)
+    result = list_collections(response=Response(), user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
     assert other not in ids
@@ -1695,6 +1698,21 @@ def _signal_when_move_reaches_its_lock(monkeypatch, entered):
     return reached
 
 
+class _ObservedLock:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.contended = threading.Event()
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.contended.set()
+            self._lock.acquire()
+        return self
+
+    def __exit__(self, *_exc):
+        self._lock.release()
+
+
 async def _during_held_step(c, entered, released, held_request, overlapping_request, settled):
     transport = httpx.ASGITransport(app=c.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -1797,19 +1815,21 @@ def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, mon
 
     c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Upserting")
     entered, released = threading.Event(), threading.Event()
-    real_upsert = collections_api._upsert_corpus_file
+    real_upsert = collections_api._write_corpus_file
 
     def _held_upsert(*args, **kwargs):
         entered.set()
         assert released.wait(60)
         return real_upsert(*args, **kwargs)
 
-    monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
-    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
+    monkeypatch.setattr(collections_api, "_write_corpus_file", _held_upsert)
+    lock = _ObservedLock()
+    monkeypatch.setattr(collections_api, "_corpus_file_write_lock", lock)
 
-    uploaded, moved, health = asyncio.run(
-        _during_held_step(c, entered, released, upload, move, lambda _move: asyncio.to_thread(reached.wait, 30))
-    )
+    def _move_blocked_or_done(moving):
+        return asyncio.to_thread(wait_until, lambda: lock.contended.is_set() or moving.done(), 30)
+
+    uploaded, moved, health = asyncio.run(_during_held_step(c, entered, released, upload, move, _move_blocked_or_done))
 
     assert uploaded.status_code == 201, uploaded.text
     assert moved.status_code == 200, moved.text
@@ -2320,6 +2340,38 @@ class TestFileUpsert:
         # processing_status untouched — the short-circuit never reset it.
         assert second.json()[0]["processing_status"] == "indexed"
         assert second.json()[0]["processing_detail"]["chunk_count"] == 3
+
+    def test_reupload_unchanged_markdown_indexed_before_sections_is_cut_into_sections(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._create_and_grant(seeded_app, "Upsert Sections")
+        body = b"# Page\n\nIntro.\n\n## Key requirements\n\nMust start a job.\n\n## Out of scope\n\nNo retries.\n"
+
+        def upload():
+            return c.post(
+                f"/api/collections/{corpus_id}/files",
+                files={"files": ("a.md", io.BytesIO(body), "text/markdown")},
+                data={"paths": "docs/a.md"},
+                headers=_auth(seeded_app["analyst_token"]),
+            )
+
+        first = upload()
+        assert first.status_code == 201, first.text
+        file_id = first.json()[0]["file_id"]
+
+        from src.ingest.markdown_sections import SECTION_VERSION
+        from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+        files = corpus_files_repo()
+        files.set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document", "chunk_count": 1})
+
+        assert upload().status_code == 201
+        detail = files.get(file_id)["processing_detail"]
+        assert detail["sections"] == SECTION_VERSION
+        paths = {chunk["section_path"] for chunk in corpus_chunks_repo().list_for_file(file_id)}
+        assert "Page > Key requirements" in paths and "Page > Out of scope" in paths
+
+        assert upload().status_code == 201
+        assert files.get(file_id)["processing_detail"] == detail
 
     def test_reupload_same_path_unchanged_content_retries_a_failed_row(self, seeded_app):
         """The unchanged-sha256 short-circuit must not strand a row whose
@@ -3320,8 +3372,6 @@ class TestFilePreview:
         (the /api/collections list regression above) — and its authority is its
         intersection, so a collection outside that set previews as 404 even
         though the underlying owner is an admin."""
-        import asyncio
-
         import pytest
         from fastapi import HTTPException as _HTTPException
 
@@ -3428,6 +3478,35 @@ class TestTieredAudienceDocumentText:
             )
         assert r.status_code in (200, 201, 422), r.text
         return r.json()[0]["file_id"]
+
+    def test_scoped_chunk_reads_neighbors_and_respects_text_visibility(self, seeded_app):
+        from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+        cid, _ = self._tiered_collection(seeded_app, "Design notes")
+        fid = self._upload(seeded_app, cid, "notes.md", b"Original notes", "text/markdown")
+        repo = corpus_chunks_repo()
+        repo.delete_for_file(fid)
+        repo.add_many(
+            [
+                {"corpus_id": cid, "file_id": fid, "ordinal": i, "text": t, "section_path": f"Section {i}"}
+                for i, t in enumerate(("Other topic", "Workspace exchange", "Applies only when configured", "End"))
+            ]
+        )
+        corpus_files_repo().set_status(fid, status="indexed")
+        hit = repo.list_for_file(fid)[1]["id"]
+        url = f"/api/collections/{cid}/files/{fid}/preview"
+        r = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["analyst_token"]))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["chunk_id"] == hit and body["source"] == "chunk"
+        assert [p["section_path"] for p in body["chunks"]] == ["Section 0", "Section 1", "Section 2"]
+        assert body["text"] == "Other topic\n\nWorkspace exchange\n\nApplies only when configured"
+        denied = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["km_admin_token"]))
+        assert denied.status_code == 200 and denied.json()["text"] is None
+        assert "chunks" not in denied.json()
+        repo.delete_for_file(fid)
+        stale = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["analyst_token"]))
+        assert stale.status_code == 404 and stale.json()["detail"] == "chunk_not_found"
 
     def test_top_class_caller_gets_raw_and_preview(self, seeded_app):
         cid, _top_group = self._tiered_collection(seeded_app, "Tiered Top")

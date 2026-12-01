@@ -1080,6 +1080,10 @@ pass does not compare them.
 | Model changed, or the default moved at an upgrade | Stay. New and changed documents use the new model. |
 | Default prompt changed in a release | Stay. A better default reaches them only through a re-read. |
 
+One exception: a document the model found nothing in (ledger status
+`empty_reply`) is read again by the next normal pass once the model or the
+prompt fingerprint differs, and an ontology change changes the fingerprint.
+
 The source card and `GET …/extraction/status` show the standing count
 (`facts_older_version_documents`). Edit responses carry it too: `reread_notice`
 on `POST /api/admin/semantic-models`, `POST /api/admin/ontology/drafts/{id}/save`

@@ -109,6 +109,13 @@ from urllib.parse import urlsplit
 import httpx
 
 from connectors.sharepoint import failure_class, fork_guard, graph_client, process_tree, site_registration
+from connectors.sharepoint.crawl_scope import (
+    ExclusionIndex as _ExclusionIndex,
+    ScopeContext as _ScopeContext,
+    excluded_file as _excluded_file,
+    normalize_preparation_stamp as _normalize_preparation_stamp,
+    route_collection as _route_collection,
+)
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -2980,9 +2987,19 @@ def convert_to_markdown(path: Path, mime: str, *, source_path: Optional[str] = N
     An ``ImportError`` propagates: with no converter there is nothing to
     ingest, so the run fails clean rather than silently indexing nothing.
     """
-    from src.ingest.convert import convert_to_markdown as _convert
+    from src.ingest.document_preparation import prepare_document
 
-    return _convert(path, mime, source_path=source_path)
+    return prepare_document(path, mime, source_path=source_path)
+
+
+def _convert_with_profile(path: Path, mime: str, source_path: str | None, profile: str) -> Any:
+    if profile == "default":
+        return convert_to_markdown(path, mime, source_path=source_path)
+    from src.ingest.document_preparation import preparation_with_docling
+
+    if profile in ("docling-cpu", "docling-cuda"):
+        return preparation_with_docling()(path, mime, source_path=source_path)
+    raise CrawlError("Unknown SharePoint document preparation profile")
 
 
 def anonymize_markdown(text: str, *, key: bytes, detector: Any = None) -> Any:
@@ -3144,17 +3161,6 @@ async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> Li
         for drive in body.get("value", [])
         if drive.get("id")
     ]
-
-
-@dataclass(frozen=True)
-class _ExclusionIndex:
-
-    folder_prefixes: Tuple[str, ...] = ()
-    file_ids: "frozenset[str]" = frozenset()
-
-
-def _excluded_file(stable_id: str, index: _ExclusionIndex) -> bool:
-    return stable_id in index.file_ids
 
 
 async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, Any]) -> _ExclusionIndex:
@@ -3399,64 +3405,6 @@ async def _zone_routes_for_scope(
     for routes in by_drive.values():
         routes.sort(key=lambda pair: -len(pair[0]))
     return by_drive
-
-
-@dataclass
-class _ScopeContext:
-    """Everything the per-item pipeline needs about the scope it is in."""
-
-    connection_id: str
-    source_scope_id: str
-    collection_id: str
-    anonymize: bool
-    exclusions: _ExclusionIndex
-    zone_routes_by_drive: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)
-    #: This SCOPE's resolved :func:`resolve_min_modified` cutoff (its own
-    #: override, or the connection default it falls back to), or ``None``
-    #: for no filter at all (TCRD-296 gap #80). Resolved once per scope by
-    #: the caller — every per-item pipeline reads it straight off here.
-    min_modified: Optional[date] = None
-    #: ``stable_id -> cTag`` seed from the CONNECTION-level ``crawl`` state
-    #: row, consulted read-only when a shard's own per-delta-unit state row
-    #: has no entry yet (2026-09-03 auto-parallel-crawl design §4.2): sharding
-    #: an already-crawled drive must re-enumerate it (a shard's own state row
-    #: starts empty) without re-downloading every file that has not actually
-    #: changed. Empty for the inline (unsharded) path, where the single
-    #: connection-wide state dict already IS ``ctags`` and this would be
-    #: redundant. Never written to — only :func:`_process_item`'s "already
-    #: seen" check reads it, and only the ACTIVE state's own ``ctags`` is
-    #: ever updated on success.
-    legacy_ctags: Mapping[str, str] = field(default_factory=dict)
-    stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None
-
-    def candidate_collection_ids(self, drive_id: str) -> List[str]:
-        """This scope's own collection, then every zone collection this
-        drive routes to (deepest first) — the set a DELETED item (which
-        carries no ``parentReference`` to route by path) might have been
-        ingested into, so a deletion can find it wherever it actually
-        landed."""
-        ids = [self.collection_id]
-        ids.extend(collection_id for _prefix, collection_id in self.zone_routes_by_drive.get(drive_id, ()))
-        return ids
-
-
-def _route_collection(path: str, drive_id: str, ctx: _ScopeContext) -> str:
-    """The collection one crawled file lands in (TCRD-284): the DEEPEST
-    active permission zone whose ``rel_path`` contains ``path``
-    (component-safe — ``path == prefix or path.startswith(prefix + "/")``),
-    else the scope's own collection. ``ctx.zone_routes_by_drive`` is
-    pre-sorted deepest-prefix-first, so the first match wins.
-
-    Agreement with :mod:`connectors.sharepoint.ingest_gate` is load-bearing,
-    not incidental: that module refuses, server-side, any document whose
-    path falls under an ACTIVE zone but landed in a DIFFERENT collection
-    than that zone's own (``source_acl_zone_mismatch``) — this function is
-    what keeps a correctly-routed crawl from EVER tripping it.
-    """
-    for prefix, collection_id in ctx.zone_routes_by_drive.get(drive_id, ()):
-        if path == prefix or path.startswith(prefix + "/"):
-            return collection_id
-    return ctx.collection_id
 
 
 def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -4098,10 +4046,12 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
             return
         if task is None:  # shutdown sentinel
             return
-        tmp_path_str, mime, source_path = task
         try:
+            tmp_path_str, mime, source_path, *profile = task
             with process_tree.converting():
-                converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
+                converted = _convert_with_profile(
+                    Path(tmp_path_str), mime, source_path, profile[0] if profile else "default"
+                )
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -4409,6 +4359,7 @@ class _ConvertProcessPool:
         *,
         source_path: Optional[str] = None,
         timeout_s: Optional[float] = None,
+        preparation_profile: str = "default",
     ) -> _ConvertOutcome:
         """Blocking. Runs ``tmp_path`` through slot ``slot``'s dedicated
         worker and returns its outcome, or raises :class:`_ConvertCrashed`
@@ -4444,7 +4395,8 @@ class _ConvertProcessPool:
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
         try:
             baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
-            conn.send((str(tmp_path), mime, source_path))
+            task = (str(tmp_path), mime, source_path)
+            conn.send(task if preparation_profile == "default" else (*task, preparation_profile))
             reply = self._await_reply(slot, proc, conn, effective_timeout_s, baseline)
         except (EOFError, OSError):
             detail = self._exit_detail(proc)
@@ -4854,6 +4806,7 @@ def _prepare_document(
     detector: Any,
     convert_pool: Optional[_ConvertProcessPool] = None,
     convert_slot: int = 0,
+    preparation_profile: str = "default",
 ) -> _PreparedDocument:
     """Hash, convert and (for an anonymize-marked scope) anonymize one file —
     its BODY, and (see :func:`_anonymize_identity`) its filename and path.
@@ -4945,7 +4898,14 @@ def _prepare_document(
             except OSError:
                 tmp_size = 0
             timeout_s = conversion_budget_seconds(tmp_size, base_seconds=_item_timeout_seconds())
-            outcome = convert_pool.convert(convert_slot, tmp_path, mime, source_path=path, timeout_s=timeout_s)
+            outcome = convert_pool.convert(
+                convert_slot,
+                tmp_path,
+                mime,
+                source_path=path,
+                timeout_s=timeout_s,
+                preparation_profile=preparation_profile,
+            )
             if not outcome.ok:
                 if outcome.detail_type == "MemoryError":
                     detail = "exceeded its own memory limit"
@@ -4965,7 +4925,7 @@ def _prepare_document(
             rescue = outcome.rescue
             image_count = outcome.image_count
         else:
-            converted = convert_to_markdown(tmp_path, mime, source_path=path)
+            converted = _convert_with_profile(tmp_path, mime, path, preparation_profile)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -5378,6 +5338,8 @@ async def _process_item(
     ctag = item.get("cTag") or item.get("eTag")
     if not ctag:
         raise _tagless_file_violation(item, target=target, ctx=ctx, name=name, path=path)
+    if ctx.preparation_stamp != "default":
+        ctag = f"{ctx.preparation_stamp}\n{ctag}"
     with _state_lock:
         # `ctx.legacy_ctags` (empty on the inline path) is a READ-ONLY seed
         # from the connection-level state, consulted only when THIS shard's
@@ -5386,7 +5348,7 @@ async def _process_item(
         # updates the ACTIVE `ctags` (this target's own state).
         own_ctag = ctags.get(stable_id)
         seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
-        already = bool(ctag) and seen_ctag == ctag and not force_reprocess
+        already = bool(seen_ctag) and _normalize_preparation_stamp(seen_ctag) == ctag and not force_reprocess
     if already:
         already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
@@ -5541,6 +5503,7 @@ async def _process_item(
                 name=name,
                 anonymize=ctx.anonymize,
                 anonymization_key=anonymization_key,
+                preparation_profile=ctx.preparation_profile,
                 detector=detector,
                 convert_pool=convert_pool,
                 convert_slot=convert_slot,
@@ -6331,6 +6294,9 @@ async def _crawl_drive(
     governor = governor or _ConcurrencyGovernor(1)
     delta_links: Dict[str, Any] = state["delta_links"]
     base = f"{target.delta_url}?$top={_DELTA_PAGE_SIZE}"
+    previous_stamp = state.get("preparation_profiles", {}).get(ctx.source_scope_id, {}).get(target.state_key, "default")
+    profile_changed = _normalize_preparation_stamp(previous_stamp) != ctx.preparation_stamp
+    force_reprocess = force_reprocess or profile_changed
     url: Optional[str] = base if force_reprocess else (delta_links.get(target.state_key) or base)
     resynced = False
     stats.add(drives=1)
@@ -6494,6 +6460,10 @@ async def _crawl_drive(
             # enforced by the lock, not by an argument about who is running.
             with _state_lock:
                 delta_links[target.state_key] = _require_graph_url(str(delta_link))
+                if profile_changed:
+                    state.setdefault("preparation_profiles", {}).setdefault(ctx.source_scope_id, {})[target.state_key] = (
+                        ctx.preparation_stamp
+                    )
                 _save()
             url = None
             reached_delta_link = True
@@ -7404,6 +7374,8 @@ async def _run_crawl_async(
                     source_scope_id=source_scope_id,
                     collection_id=str(scope["collection_id"]),
                     anonymize=bool(scope.get("anonymize")),
+                    preparation_profile=scope.get("preparation_profile") or "default",
+                    preparation_revision=scope.get("preparation_revision") or "",
                     exclusions=exclusions,
                     zone_routes_by_drive=zone_routes,
                     min_modified=min_modified,
@@ -8954,6 +8926,8 @@ async def crawl_scopes(
                 source_scope_id=str(scope.get("source_scope_id") or ""),
                 collection_id=str(scope["collection_id"]),
                 anonymize=bool(scope.get("anonymize")),
+                preparation_profile=scope.get("preparation_profile") or "default",
+                preparation_revision=scope.get("preparation_revision") or "",
                 exclusions=_exclusion_index_with_extra_prefixes(base_exclusions, extra_exclude_prefixes),
                 zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
                 min_modified=min_modified,

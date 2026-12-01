@@ -1,6 +1,8 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { formatUsd } from '../../patterns/numberFormat'
+import { publishable } from './model'
 
 export type Draft = components['schemas']['OntologyDraftOut']
 export type DraftUpdate = components['schemas']['OntologyDraftUpdate']
@@ -8,6 +10,15 @@ export type DryRun = components['schemas']['OntologyDryRunOut']
 export type Collection = components['schemas']['CollectionOut']
 export type TypeMap = components['schemas']['GraphTypeMapOut']
 export type TypeDefs = Record<string, Record<string, unknown>>
+export type Impact = components['schemas']['OntologyImpactOut']
+export type CostEstimate = components['schemas']['OntologyCostOut']
+
+export interface StoredDryRun extends DryRun {
+  collection_id: string
+  file_id: string
+  name: string
+  answered: string[]
+}
 
 export interface SampleEntry {
   collection_id: string
@@ -28,6 +39,7 @@ export interface OntologyData {
 
 export const DRAFT_ID_KEY = 'agnes_ontology_draft_id'
 export const FILE_LIST_LIMIT = 200
+export const PROPOSAL_DOCUMENTS = 12
 
 function storedDraftId(): string | null {
   try {
@@ -43,6 +55,12 @@ function storeDraftId(id: string) {
   } catch {
     return
   }
+}
+
+export function estimatedCost(cost: CostEstimate): string | null {
+  return cost.estimated_cost_usd === null || cost.estimated_cost_usd === undefined
+    ? null
+    : `About ${formatUsd(cost.estimated_cost_usd)}`
 }
 
 export function nodeTypes(draft: Draft): TypeDefs {
@@ -62,14 +80,31 @@ export function documentSample(draft: Draft): SampleEntry[] {
   })
 }
 
+export function storedDryRun(draft: Draft): StoredDryRun | null {
+  const raw = draft.dry_run_results as Partial<StoredDryRun> | null | undefined
+  if (!raw || !Array.isArray(raw.facts) || !raw.collection_id || !raw.file_id) return null
+  return {
+    collection_id: raw.collection_id,
+    file_id: raw.file_id,
+    name: raw.name ?? raw.file_id,
+    facts: raw.facts,
+    edges: raw.edges ?? [],
+    not_captured: raw.not_captured ?? [],
+    answered: raw.answered ?? [],
+  }
+}
+
 export function ontologyApi(api: ApiClient) {
   const draftPath = (draftId: string) => ({ params: { path: { draft_id: draftId } } })
+
+  const getDraft = (id: string) =>
+    unwrap(api.GET('/api/admin/ontology/drafts/{draft_id}', draftPath(id)))
 
   const loadDraft = async (): Promise<Draft> => {
     const stored = storedDraftId()
     if (stored) {
       try {
-        return await unwrap(api.GET('/api/admin/ontology/drafts/{draft_id}', draftPath(stored)))
+        return await getDraft(stored)
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error
       }
@@ -82,6 +117,7 @@ export function ontologyApi(api: ApiClient) {
   }
 
   return {
+    getDraft,
     load: async (): Promise<OntologyData> => {
       const draft = await loadDraft()
       const [collections, typeMap] = await Promise.all([
@@ -108,13 +144,29 @@ export function ontologyApi(api: ApiClient) {
       unwrap(
         api.POST('/api/admin/ontology/dry-run', {
           body: {
-            node_types: nodeTypes(draft),
-            edge_types: edgeTypes(draft),
+            node_types: publishable(nodeTypes(draft)),
+            edge_types: publishable(edgeTypes(draft)),
             collection_id: entry.collection_id,
             file_id: entry.file_id,
           },
         }),
       ),
+    propose: (draftId: string, replace: boolean) =>
+      unwrap(
+        api.POST('/api/admin/ontology/drafts/{draft_id}/propose', {
+          ...draftPath(draftId),
+          body: { use_draft_sample: true, replace, sample_size: PROPOSAL_DOCUMENTS },
+        }),
+      ),
+    impact: async (draftId: string): Promise<Impact> => {
+      const draft = await unwrap(
+        api.GET('/api/admin/ontology/drafts/{draft_id}', {
+          params: { path: { draft_id: draftId }, query: { include_impact: true } },
+        }),
+      )
+      if (!draft.impact) throw new Error('The price estimate is not available.')
+      return draft.impact
+    },
     files: async (collectionId: string): Promise<CollectionFiles> => {
       const body = await unwrap(
         api.GET('/api/collections/{collection_id}/files', {

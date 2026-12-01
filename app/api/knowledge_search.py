@@ -16,6 +16,7 @@ import duckdb
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from app.api.glossary import glossary_term_filter
 from app.auth.access import (
@@ -623,6 +624,7 @@ async def download_knowledge_artifact(
     collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
+    from src.ingest.document_source_access import reserved_connection_id
     from src.knowledge_packaging import artifact_path, load_state, servable, sharepoint_excluded_now
     from src.repositories import file_corpora_repo
 
@@ -634,6 +636,8 @@ async def download_knowledge_artifact(
     if file_corpora_repo().get(corpus_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
+    if await run_in_threadpool(reserved_connection_id, corpus_id) is not None:
+        raise HTTPException(status_code=404, detail="Artifact not built yet")
     excluded = sharepoint_excluded_now()
     path = artifact_path(corpus_id, excluded)
     if not excluded and not path.exists():
