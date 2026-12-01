@@ -2955,8 +2955,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_ui_command",
             "data_app_action_read",
             "data_app_ui_step",
-            "data_app_action_read",
-            "data_app_ui_step",
             "data_app_agent_info",
             "data_app_agent_access_set",
             "data_app_notify",

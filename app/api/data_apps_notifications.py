@@ -46,12 +46,9 @@ def _gate() -> None:
 
 
 def _require_inbox() -> None:
-    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+    from src.repositories import notifications_inbox_repo
 
-    try:
-        notifications_inbox_repo()
-    except RequiresPostgresBackend as exc:
-        raise HTTPException(status_code=501, detail="requires_postgres_backend") from exc
+    notifications_inbox_repo()
 
 
 def _sender(request: Request, user: Any, slug: str) -> tuple[dict[str, Any], str, str]:
