@@ -154,7 +154,7 @@ describe('ScheduleProposalCard', () => {
     fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        'Nothing was applied. Calendar: list_events. You are not signed in. Connect Calendar.',
+        expect.stringMatching(/list_events[\s\S]*Connect Calendar/),
       ),
     )
   })

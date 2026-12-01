@@ -151,7 +151,21 @@ def _conflict_code(exc: ScheduleConflict) -> str:
 
 
 def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> list[str]:
-    keys = sorted({str(grant["key"]) for grant in proposal.get("tool_grants") or [] if not grant.get("standing")})
+    grants = proposal.get("tool_grants") or []
+    if not grants:
+        return []
+    conn.execute(sa.text("SELECT id FROM agents WHERE id = :a FOR SHARE"), {"a": proposal["agent_id"]})
+    standing = sorted({str(grant["key"]) for grant in grants if grant.get("standing")})
+    if standing:
+        held = set(
+            conn.execute(
+                sa.text("SELECT grant_key FROM agent_tool_approvals WHERE agent_id = :a AND grant_key = ANY(:keys)"),
+                {"a": proposal["agent_id"], "keys": standing},
+            ).scalars()
+        )
+        if held != set(standing):
+            raise ProposalRefusal("schedule_tools_changed")
+    keys = sorted({str(grant["key"]) for grant in grants if not grant.get("standing")})
     if not keys:
         return []
     inserted = conn.execute(
