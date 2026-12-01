@@ -1000,3 +1000,14 @@ def test_a_fetch_batch_refused_at_commit_keeps_the_measured_attempt():
 
     assert out["error"] and out["rows"] == []
     assert _timing_of(out) == (None, 1000, "failed")
+
+
+def test_a_catalog_only_refresh_leaves_the_query_over_fetches_not_run(live, pub, upstream):
+    from src.artifacts.reader_data_status import query_states
+
+    live.refresh_viewer(pub, viewer=VIEWER, include_fetches=False)
+    manifest = live.manifest_for(pub, viewer=VIEWER)
+    entry = {q["name"]: q for q in manifest["queries"]}["open_issues"]
+    assert entry["last_attempt_at"] is None and entry["refreshed_at"] is None
+    states = {q["name"]: q["state"] for q in query_states(manifest)}
+    assert states == {"open_issues": "not_run", "revenue": "ready"}

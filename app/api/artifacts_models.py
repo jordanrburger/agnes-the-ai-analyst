@@ -982,8 +982,9 @@ class ArtifactLiveDataQueryStatus(ArtifactQueryTiming):
     state: Literal["ready", "withheld", "failed", "refused", "not_run"] = Field(
         description=(
             "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a "
-            "result exists but is not shown; failed: the latest attempt left no result; refused: the caller's "
-            "access refuses it; not_run: never attempted."
+            "result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left "
+            "no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal "
+            "results, none kept)."
         )
     )
     row_count: int | None = None
@@ -1004,14 +1005,23 @@ class ArtifactLiveDataStatus(_ArtifactDataStatusFields):
         )
     )
     reason: (
-        Literal["no_live_data", "held", "not_observable_to_this_credential", "never_run", "version_not_current"] | None
+        Literal[
+            "no_live_data",
+            "held",
+            "not_observable_to_this_credential",
+            "never_run",
+            "no_kept_result",
+            "version_not_current",
+        ]
+        | None
     ) = Field(
         default=None,
         description=(
             "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), "
             "not_observable_to_this_credential (per-reader results belong to the person in their own browser "
-            "session), never_run (no query was attempted yet), version_not_current (live data belongs to "
-            "served_version, not the version asked for)."
+            "session), never_run (shared: no query ran under the current settings), no_kept_result (personal: "
+            "nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current "
+            "(live data belongs to served_version, not the version asked for)."
         ),
     )
     served_version: int | None = Field(
@@ -1239,6 +1249,10 @@ class ArtifactDataQuery(ArtifactQueryTiming):
         default=None, description="row_cap_exceeded when the query returns more rows than its cap; no rows are shown."
     )
     last_attempt_at: str | None = None
+    withheld: bool | None = Field(
+        default=None,
+        description="True when a result exists but is not shown to you; its counts and timing are hidden.",
+    )
     sql: str | None = Field(default=None, description="Editors only.")
     certified_query: str | None = Field(
         default=None, description="Editors only: the certified query this entry runs, by slug."

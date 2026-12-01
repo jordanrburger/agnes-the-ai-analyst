@@ -5849,8 +5849,15 @@ link**; the created thread and reply carry `url`. A link grants no access.
   data-status`, MCP `artifact_data_status`), which needs only the `artifacts`
   switch, not `artifact_viewer`: the same service and authority rule, plus
   `scope` (`shared`, `personal`, `none`) and a `reason` that tells
-  `never_run` from `not_observable_to_this_credential` (a personal access
-  token or an agent on a per-reader artifact), `held` and `no_live_data`.
+  `never_run` (shared) and `no_kept_result` (personal: per-reader results
+  expire, so an empty cache cannot prove nothing ran) from
+  `not_observable_to_this_credential` (a personal access token or an agent on
+  a per-reader artifact), `held` and `no_live_data`. A query whose result is
+  not shown to the caller (data approvals, a revoked metric approval, a lapsed
+  certification, a passed time bound, passthrough BigQuery) is `withheld`, with
+  its counts and both timings hidden wherever its rows are, in the manifest,
+  the snapshot and the status alike; a row-cap failure keeps its attempt
+  timing in both views and has no result duration.
   Live data belongs to one version, `served_version` (the default); asking for
   another answers `scope: none` with `version_not_current` (or `held`) rather
   than labelling that version's numbers as another's.
@@ -5859,7 +5866,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   shown, and `last_attempt_duration_ms` with `last_attempt_status`, the latest
   attempt, failed ones included, so a failed 60 s retry never relabels a
   2 s result it keeps. Shared mode stores them on the snapshot row
-  (`artifact_data_snapshots`, migration `0706`); per-reader mode keeps them
+  (`artifact_data_snapshots`, migration `0707`); per-reader mode keeps them
   in the cached result entries it already writes, for plain SQL, certified
   queries with MCP inputs and queries over fetches (a fetch-derived query
   reports the shared fetch time plus its own SQL, measured per query in the

@@ -4013,6 +4013,20 @@ def data_status(
             + (f" error={error.get('code')}: {error.get('message')}" if error else "")
             + (f" refused={q['refusal_kind']}" if q.get("refusal_kind") else "")
         )
+    for label, key in (
+        ("withheld", "withheld"),
+        ("failed updates", "failed_updates"),
+        ("not computed", "not_computed"),
+    ):
+        names = [str(name) for name in body.get(key) or []]
+        if names:
+            typer.echo(f"  {label}: {', '.join(names)}")
+    last_error = body.get("last_error") or {}
+    if last_error:
+        typer.echo(f"  last error: {last_error.get('query') or '-'}: {last_error.get('message')}")
+    refresh_state = (body.get("refresh") or {}).get("state")
+    if refresh_state and refresh_state != "idle":
+        typer.echo(f"  refresh: {refresh_state}")
     typer.echo("source: server")
 
 

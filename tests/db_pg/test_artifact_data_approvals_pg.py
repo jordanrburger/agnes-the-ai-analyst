@@ -1102,3 +1102,29 @@ def test_deactivating_and_allowing_at_once_does_not_deadlock_or_approve(world, w
     assert refused.value.code == "approval_account_inactive"
     assert failures == [] and not deactivating.is_alive()
     assert [r["status"] for r in _rows()] == ["lapsed"]
+
+
+def test_a_result_outside_the_readers_approval_hides_its_timing_too(monkeypatch):
+    from src.artifacts import data_approvals
+
+    monkeypatch.setattr(data_approvals, "_opened_results", lambda artifact, reader: set())
+    manifest = {
+        "queries": [
+            {
+                "name": "revenue",
+                "result_generation": 3,
+                "refreshed_at": "2026-12-01T10:00:00+00:00",
+                "last_attempt_at": "2026-12-01T10:00:00+00:00",
+                "row_count": 4,
+                "result_duration_ms": 2000,
+                "last_attempt_duration_ms": 60000,
+                "last_attempt_status": "failed",
+            },
+            {"name": "never", "result_generation": 0, "refreshed_at": None, "last_attempt_at": None},
+        ]
+    }
+    revenue, never = data_approvals.open_manifest({"data_mode": "shared"}, None, manifest)["queries"]
+    assert revenue["withheld"] is True and revenue["row_count"] is None
+    timing = (revenue["result_duration_ms"], revenue["last_attempt_duration_ms"], revenue["last_attempt_status"])
+    assert timing == (None, None, None)
+    assert "withheld" not in never

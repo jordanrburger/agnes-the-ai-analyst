@@ -634,7 +634,8 @@ document.addEventListener("DOMContentLoaded", () => {
   attempt, failed ones included. It never runs a query. `scope: none`
   with `reason: not_observable_to_this_credential` means the numbers
   are per reader and only that person's own browser sees them;
-  `reason: never_run` means nothing ran yet.
+  `reason: never_run` means nothing ran yet; `no_kept_result` means none
+  of your own results is kept (nothing ran, or it expired).
 - Both: open the page and check the console for CSP errors.
 
 ### Check that the numbers agree

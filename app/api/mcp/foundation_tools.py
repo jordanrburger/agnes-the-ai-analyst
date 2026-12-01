@@ -19073,8 +19073,11 @@ def register_foundation_tools(
         ``none``; ``reason`` is ``never_run`` (nothing attempted yet),
         ``not_observable_to_this_credential`` (per-reader results belong to
         the person in their own browser session, not to a token or an
-        agent), ``held``, ``no_live_data`` or ``version_not_current`` (live
-        data belongs to ``served_version``, not the version asked for).
+        agent), ``held``, ``no_live_data``, ``no_kept_result`` (your own
+        results: nothing ran yet or what ran has expired) or
+        ``version_not_current`` (live data belongs to ``served_version``, not
+        the version asked for). A ``withheld`` query exists but is not shown
+        to you, so its counts and timing are hidden.
         ``state`` is ``ready``,
         ``withheld``, ``failed``, ``refused`` or ``not_run``.
         ``result_duration_ms`` is how long the run behind the result shown

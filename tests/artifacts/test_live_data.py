@@ -1703,6 +1703,9 @@ def test_a_shared_run_over_its_row_cap_fails_with_no_rows_and_drops_the_last_one
     entries = {q["name"]: q for q in live.manifest_for(pub)["queries"]}
     assert entries["revenue"]["error_code"] == "row_cap_exceeded" and entries["revenue"]["row_count"] is None
     assert entries["regions"]["last_error"] is None and entries["regions"]["row_count"] == 1
+    timing = ("result_duration_ms", "last_attempt_duration_ms", "last_attempt_status")
+    assert [snapshot[k] for k in timing] == [entries["revenue"][k] for k in timing]
+    assert snapshot["result_duration_ms"] is None and snapshot["last_attempt_status"] == "failed"
 
 
 def test_a_later_different_failure_after_an_over_cap_run_is_served_as_that_failure(svc, repos, live, runner, limits):
@@ -3417,3 +3420,28 @@ def test_an_oversized_document_is_refused_for_its_size_before_any_query_runs(svc
 
     assert exc.value.status == 413
     assert runner.calls == []
+
+
+def test_a_withheld_shared_result_hides_its_timing_and_reads_as_withheld(svc, repos, live, monkeypatch):
+    from src.artifacts.reader_data_status import query_states
+
+    timing = ("result_duration_ms", "last_attempt_duration_ms", "last_attempt_status")
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    shown = {q["name"]: q for q in live.manifest_for(pub)["queries"]}["revenue"]
+    assert shown["last_attempt_status"] == "succeeded" and "withheld" not in shown
+
+    monkeypatch.setattr(live, "_time_bound_passed", lambda tables, computed_at: True)
+    manifest = live.manifest_for(pub)
+    entry = {q["name"]: q for q in manifest["queries"]}["revenue"]
+    assert entry["withheld"] is True and [entry[k] for k in timing] == [None, None, None]
+    assert {q["name"]: q["state"] for q in query_states(manifest)}["revenue"] == "withheld"
+    snapshot = live.snapshot(pub, "revenue", include_rows=False)
+    assert [snapshot[k] for k in timing] == [None, None, None]
+
+    monkeypatch.setattr(live, "_time_bound_passed", lambda tables, computed_at: False)
+    monkeypatch.setattr(live, "passthrough_query_names", lambda artifact: {"revenue"})
+    manifest = live.manifest_for(pub)
+    for entry in manifest["queries"]:
+        assert entry["withheld"] is True and [entry[k] for k in timing] == [None, None, None]
+    assert {q["state"] for q in query_states(manifest)} == {"withheld"}

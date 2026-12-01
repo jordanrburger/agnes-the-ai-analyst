@@ -480,7 +480,7 @@ def test_r9_agent_data_status_needs_only_artifacts_and_says_whose_numbers_it_rep
     assert agent.status_code == 200, agent.text
     assert _scope(agent.json()) == ("none", "not_observable_to_this_credential")
 
-    assert _scope(_live_status(world, artifact, OWNER, version=1).json()) == ("personal", "never_run")
+    assert _scope(_live_status(world, artifact, OWNER, version=1).json()) == ("personal", "no_kept_result")
     assert _scope(_live_status(world, artifact, BOB, version=2).json()) == ("none", "held")
     assert _live_status(world, artifact, BOB).status_code == 200
     assert _live_status(world, artifact, STRANGER, version=1).status_code == 404

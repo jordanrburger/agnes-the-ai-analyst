@@ -29,6 +29,7 @@ REASON_NO_LIVE_DATA = "no_live_data"
 REASON_HELD = "held"
 REASON_NOT_OBSERVABLE = "not_observable_to_this_credential"
 REASON_NEVER_RUN = "never_run"
+REASON_NO_KEPT_RESULT = "no_kept_result"
 REASON_VERSION_NOT_CURRENT = "version_not_current"
 
 FRAME_CONNECTED = "connected"
@@ -218,8 +219,10 @@ def _query_state(query: dict) -> str:
     refusal = query.get("refusal")
     if isinstance(refusal, dict) and refusal.get("kind"):
         return "refused"
+    if query.get("withheld"):
+        return "withheld"
     if query.get("refreshed_at"):
-        return "withheld" if query.get("row_count") is None and query.get("last_error") else "ready"
+        return "ready"
     if query.get("last_error") or query.get("last_attempt_at"):
         return "failed"
     return "not_run"
@@ -254,8 +257,9 @@ def scope_of(out: dict[str, Any], caller: Caller) -> tuple[str, str | None]:
     if mode == "viewer" and not (caller.kind == READER_SELF and caller.person is not None):
         return SCOPE_NONE, REASON_NOT_OBSERVABLE
     scope = SCOPE_SHARED if mode == "shared" else SCOPE_PERSONAL
-    ran = any(q["state"] != "not_run" for q in out.get("queries") or [])
-    return scope, None if ran else REASON_NEVER_RUN
+    if any(q["state"] != "not_run" for q in out.get("queries") or []):
+        return scope, None
+    return scope, REASON_NEVER_RUN if scope == SCOPE_SHARED else REASON_NO_KEPT_RESULT
 
 
 def agent_status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:

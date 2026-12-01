@@ -17783,6 +17783,18 @@
             ],
             "description": "Always false: a query over its row cap is an error, never part of its rows.",
             "title": "Truncated"
+          },
+          "withheld": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when a result exists but is not shown to you; its counts and timing are hidden.",
+            "title": "Withheld"
           }
         },
         "required": [
@@ -23463,7 +23475,7 @@
             "title": "Stale Seconds"
           },
           "state": {
-            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: never attempted.",
+            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept).",
             "enum": [
               "ready",
               "withheld",
@@ -23662,6 +23674,7 @@
                   "held",
                   "not_observable_to_this_credential",
                   "never_run",
+                  "no_kept_result",
                   "version_not_current"
                 ],
                 "type": "string"
@@ -23670,7 +23683,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (no query was attempted yet), version_not_current (live data belongs to served_version, not the version asked for).",
+            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for).",
             "title": "Reason"
           },
           "refresh": {

@@ -496,18 +496,25 @@ class LiveDataService:
                 row = rows[query.name]
                 refreshed = _aware(row.get("refreshed_at"))
                 held = self._certified_hold(artifact, query, row, "shared")
-                hidden = withheld or query.name in stale or held is not None
+                unverified = None
+                if not withheld and held is None:
+                    timed_out = self._shared_time_withheld(query, row)
+                    unverified = _TIME_BOUND_TEXT if timed_out else self._withholding_reason(query, row, now)
+                hidden = withheld or query.name in stale or held is not None or unverified is not None
                 served_row = None if hidden else row
+                reason = held.message if held is not None else unverified
                 entry.update(
                     result_generation=int(row.get("generation") or 0),
                     refreshed_at=_iso(refreshed),
                     stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
                     row_count=None if hidden else row.get("row_count"),
                     truncated=False if hidden else bool(row.get("truncated")),
-                    last_error=(held.message if held is not None else None) if hidden else row.get("last_error"),
+                    last_error=reason if hidden else row.get("last_error"),
                     last_attempt_at=_iso(_aware(row.get("last_attempt_at"))),
-                    **query_timing.of(row),
+                    **query_timing.of(None if hidden else row),
                 )
+                if hidden:
+                    entry["withheld"] = True
             elif cached is not None:
                 result = (cached.get("results") or {}).get(query.name) or {}
                 served_row = result
@@ -520,7 +527,7 @@ class LiveDataService:
                     row_count=result.get("row_count"),
                     truncated=bool(result.get("truncated")),
                     last_error=result.get("error"),
-                    last_attempt_at=result.get("last_attempt_at") or cached.get("refreshed_at"),
+                    last_attempt_at=result.get("last_attempt_at") or (cached.get("refreshed_at") if result else None),
                     **query_timing.of(result),
                 )
                 from src.artifacts import fetch_live
@@ -542,6 +549,7 @@ class LiveDataService:
                     truncated=False,
                     last_error=refusal.message,
                     error_code=row_cap.CODE,
+                    result_duration_ms=None,
                 )
             queries.append(entry)
         next_at = _soonest_due(groups) if groups is not None else self.next_allowed_at(artifact, viewer)
@@ -553,6 +561,15 @@ class LiveDataService:
             "can_refresh": mode != "none" and next_at is None,
             "next_allowed_at": _iso(next_at),
         }
+
+    @staticmethod
+    def _withholding_reason(query: Any, row: dict, now: datetime) -> str | None:
+        if query is None or (query.metric is None and query.certified is None):
+            return None
+        verification = verified_metrics.evaluate(query, mode="shared", row=row, has_object=True, now=now)
+        if not verified_metrics.withholds_rows(verification):
+            return None
+        return str(verification.get("reason") or "the numbers of this query are withheld")
 
     def snapshot(
         self, artifact: dict, name: str, *, viewer: dict | None = None, include_rows: bool = True
@@ -609,7 +626,7 @@ class LiveDataService:
                 "refreshed_at": _iso(refreshed),
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": row.get("generation") or 0,
-                **query_timing.of(row),
+                **query_timing.of(None),
                 "last_error": _TIME_BOUND_TEXT,
                 "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
             }
@@ -620,6 +637,7 @@ class LiveDataService:
                 include_rows=include_rows,
                 generation=row.get("generation"),
                 verification=verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
+                extra={**query_timing.of(row), "result_duration_ms": None},
             )
         if include_rows or query is not None and (query.metric is not None or query.certified is not None):
             payload = self._read_object(row.get("object_key"))
@@ -674,7 +692,7 @@ class LiveDataService:
             "refreshed_at": _iso(refreshed),
             "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
             "generation": row.get("generation") or 0,
-            **query_timing.of(row),
+            **query_timing.of(None if withheld else row),
             "last_error": (
                 reason if held is not None else row.get("last_error") or reason if withheld else row.get("last_error")
             ),
@@ -1144,7 +1162,7 @@ class LiveDataService:
                     verification=verified_metrics.evaluate(
                         manifest.get(name), mode="viewer", row=stored, has_object=True, now=now
                     ),
-                    extra=fetch_live.reader_fields(result),
+                    extra={**fetch_live.reader_fields(result), **query_timing.of(result), "result_duration_ms": None},
                 )
                 continue
             stamp = _viewer_refreshed_at(base, result)
@@ -1165,7 +1183,7 @@ class LiveDataService:
                 "refreshed_at": stamp,
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": 0,
-                **query_timing.of(result),
+                **query_timing.of(None if withheld else result),
                 "last_error": (result.get("error") or verification["reason"]) if withheld else result.get("error"),
                 "result_id": result.get("result_id"),
                 "verification": verification,
