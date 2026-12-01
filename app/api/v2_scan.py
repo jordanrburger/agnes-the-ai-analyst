@@ -939,12 +939,6 @@ def _databricks_scan_timeout_s() -> float | None:
     A snapshot fetch is a materialize — the analyst expects it to take a while
     — so it gets its own, longer budget, and the byte cap remains the control
     that bounds size.
-
-    `0` disables the deadline, the same meaning the sibling materialize knob
-    `statement_timeout_seconds` carries in `app/api/sync.py` — an operator who
-    sets it wants an unbounded fetch, not a silent snap back to 900. A
-    non-numeric value warns and uses the default: a typo must not be the thing
-    that removes the deadline.
     """
     raw = get_value("data_source", "databricks", "scan_timeout_seconds", default=900)
     try:

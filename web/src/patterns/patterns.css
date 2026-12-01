@@ -12681,6 +12681,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   scrollbar-width: thin;
 }
 
+.chat-transcript[data-answer-bubbles] [data-testid='chat-message-user'] [class~='tw:bg-muted'] {
+  background: var(--ds-message-user);
+}
+
 .chat-stage__probe {
   position: absolute;
   top: 0;

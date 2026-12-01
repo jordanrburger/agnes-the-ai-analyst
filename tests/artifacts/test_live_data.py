@@ -51,6 +51,8 @@ class FakeResult:
     truncated: bool = False
     bytes_scanned: int | None = None
     row_scope: dict | None = None
+    truncated_reason: str | None = None
+    truncated_limit: int | None = None
 
 
 class FakeRunner:
@@ -1738,9 +1740,11 @@ def test_exactly_the_cap_succeeds_and_a_byte_cut_below_it_names_the_byte_limit(s
 
 
 def test_a_catalog_row_ceiling_below_the_cap_is_reported_as_the_row_cap(svc, repos, live, runner, monkeypatch):
-    monkeypatch.setenv("AGNES_MAX_QUERY_ROWS", "2")
+    monkeypatch.setenv("AGNES_MAX_QUERY_ROWS", "20")
     pub = _artifact(svc, repos, mode="shared")
-    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2]], truncated=True)
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(
+        rows=[[1], [2]], truncated=True, truncated_reason="row_ceiling", truncated_limit=2
+    )
 
     out = live.refresh_shared(pub, actor_user_id="u1")
 

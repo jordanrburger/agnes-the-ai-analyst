@@ -10,6 +10,7 @@ import { groupBySection } from '../../features/documentation/sections'
 import { handoff } from '../__root'
 import type { DocumentationEntry } from '../../features/documentation/types'
 import { pluralize } from '../../patterns/pluralize'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type DocumentationSearch = { q?: string }
 
@@ -60,7 +61,7 @@ function capTyped(value: string): string {
 function DocumentationRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => documentationApi(api), [api])
-  const { q: routed } = Route.useSearch()
+  const { q: routed } = useValidatedSearch(Route)
   const submitted = normalizeQuery(routed ?? '')
   const { term, setTerm } = useUrlSearchTerm()
   const q = useQuery({

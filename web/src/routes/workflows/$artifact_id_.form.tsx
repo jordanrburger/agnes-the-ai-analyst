@@ -12,6 +12,7 @@ import { LoadFailed, Note, StateView } from '../../patterns'
 import { FormPage, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { searchFlag } from '../../searchParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 function versionOf(raw: unknown): number | undefined {
   const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN
@@ -58,7 +59,7 @@ function formChanged(error: unknown): boolean {
 
 function WorkflowFormRoute() {
   const { artifact_id: id } = Route.useParams()
-  const { test, version } = Route.useSearch()
+  const { test, version } = useValidatedSearch(Route)
   const router = useRouter()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => workflowsApi(api), [api])

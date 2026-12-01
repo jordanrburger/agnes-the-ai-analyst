@@ -262,9 +262,9 @@ agnes auth logout [--json]
 Every command above shares one typed credential-error vocabulary
 (`cli/auth_errors.py`): `not_signed_in`, `credential_expired` (re-sign in and
 retry; the message names the server's reason, such as a revoked or an expired
-token), and `credential_rejected` (a structural refusal — e.g. an agent PAT
-used against a surface it cannot reach — whose message is shown verbatim
-rather than a generic "expired" claim that re-signing in cannot fix).
+token), and `credential_rejected` for refusals such as a deactivated account or
+an agent PAT used against a surface it cannot reach. Follow the remedy in the
+message.
 
 ## Related commands
 

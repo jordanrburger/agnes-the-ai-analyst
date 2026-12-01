@@ -127,9 +127,10 @@ def test_nudge_prints_expected_text(monkeypatch, capsys):
     assert "agnes auth login" in captured.err
 
 
-def test_nudge_silent_outside_window(monkeypatch):
+@pytest.mark.parametrize("days_left", [-1, 30])
+def test_nudge_silent_outside_window(monkeypatch, days_left):
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    token = _make_token(exp=now + timedelta(days=30))
+    token = _make_token(exp=now + timedelta(days=days_left))
     monkeypatch.setattr(ts, "get_token", lambda: token)
 
     assert ts.maybe_print_nudge(now=now) is False
@@ -248,7 +249,6 @@ def test_nudge_for_person_keeps_login_hint():
     token = _make_token(exp=datetime.now(timezone.utc) + timedelta(days=2))
     assert ts.service_account_slug(token) is None
     assert "agnes auth login" in ts.format_nudge(2.0, service_account=ts.service_account_slug(token))
-    assert "agnes auth login" in ts.format_nudge(-1.0)
 
 
 def test_service_account_slug_none_on_garbage():

@@ -7,6 +7,7 @@ import {
   PERSON_NOT_FOUND,
   usePersonDetail,
 } from '../../features/people/PersonDetail'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type PersonSearch = { back?: string }
 
@@ -23,7 +24,7 @@ export const Route = createFileRoute('/people/$id')({
 function PersonRoute() {
   const { id } = Route.useParams()
   const { bootstrap } = Route.useRouteContext()
-  const { back } = validateSearch(Route.useSearch())
+  const { back } = validateSearch(useValidatedSearch(Route))
   const detail = usePersonDetail(
     id,
     back ? { href: back, label: 'People' } : undefined,

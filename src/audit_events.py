@@ -3869,6 +3869,13 @@ CATALOG: dict[str, AuditEvent] = {
         "on the main origin. One row per (user, app) per 15-minute window, not per request — see "
         "app/data_apps_subdomain.py.",
     ),
+    "data_app.screenshot": AuditEvent(
+        "data_app.screenshot",
+        "system",
+        "The server finished one job taking the app screenshot of a hosted data app after a deployment: "
+        "stored, skipped, failed or cancelled. One row per job outcome under the system actor, with the app id, "
+        "the deployment id and the outcome; the job's own requests to the app write no data_app.access rows.",
+    ),
     "data_app.viewer_query": AuditEvent(
         "data_app.viewer_query",
         "read",

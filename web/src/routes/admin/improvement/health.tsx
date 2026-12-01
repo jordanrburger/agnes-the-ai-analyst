@@ -26,6 +26,7 @@ import { HEALTH_PATH, REVIEW_GUIDE_MENU, RUNNING_ANCHOR } from '../../../feature
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
 import { useUrlSearchTerm, termParams } from '../../../patterns/listState'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const DEFAULT_DAYS = 14
 
@@ -53,7 +54,7 @@ function HealthRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const days = search.days ?? DEFAULT_DAYS
   const { term: unbackedSearch, setTerm: setUnbackedSearch } = useUrlSearchTerm('proposals_q')
