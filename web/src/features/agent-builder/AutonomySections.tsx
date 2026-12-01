@@ -25,8 +25,10 @@ export function AutonomySections({
   modelRouting,
   afterExecution,
   keys,
+  technical = true,
 }: {
   keys?: readonly AutonomyKey[]
+  technical?: boolean
   autonomy: Autonomy
   first: number
   open: SectionOpenState
@@ -61,6 +63,7 @@ export function AutonomySections({
           autonomy={autonomy}
           toolsRuntime={toolsRuntime}
           modelRouting={modelRouting}
+          technical={technical}
         />
       )}
       {shown('execution') && afterExecution?.(first + AUTONOMY_KEYS.indexOf('execution') + 1)}

@@ -1,7 +1,7 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { useQuery, useQueryClient, type Query } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
-import { ConfirmAction, SidePanel, StateView } from '../../patterns'
+import { AppLink, ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
@@ -29,6 +29,10 @@ import { ScheduleCard } from './ScheduleCard'
 import { WorksWithCard } from './WorksWithCard'
 import { AddDataDialog } from './AddDataDialog'
 import { AddSkillDialog } from './AddSkillDialog'
+import { AboutResponsibilities } from './AboutResponsibilities'
+import { ReachCard } from './ReachCard'
+import { TriggersBlock } from './TriggersBlock'
+import { WorksWithExtras } from './WorksWithExtras'
 
 const FIRST_PAINT_HOLD_MS = 10_000
 const UNITS_QUERY = JSON.stringify(unitsKey)
@@ -157,6 +161,7 @@ export function CompactAgentPanel({
     retry: false,
   })
   const canManage = !recipient && agent.editable && !agent.is_default
+  const retired = builderRetired()
   const [editing, setEditing] = useState(false)
   const [addingData, setAddingData] = useState(false)
   const [addingSkill, setAddingSkill] = useState(false)
@@ -225,7 +230,19 @@ export function CompactAgentPanel({
         <>
           {settled ? null : <PanelSkeleton />}
           <div className="agent-panel-compact" hidden={!settled}>
-            <AboutCard agent={agent} api={panelApi} onEditingChange={setEditing} />
+            <AboutCard
+              agent={agent}
+              api={panelApi}
+              onEditingChange={setEditing}
+              responsibilities={
+                retired && !agent.is_default ? (
+                  <AboutResponsibilities
+                    agentId={agent.id}
+                    canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
+                  />
+                ) : undefined
+              }
+            />
             <WorksWithCard
               agent={agent}
               client={client}
@@ -233,6 +250,16 @@ export function CompactAgentPanel({
               onAddData={canManage && builderRetired() ? () => setAddingData(true) : undefined}
               onAddSkill={canManage && builderRetired() ? () => setAddingSkill(true) : undefined}
               connectionMarks={connectionMarks}
+              extra={
+                canManage && retired ? (
+                  <WorksWithExtras
+                    api={panelApi.client}
+                    agentId={agent.id}
+                    personal={Boolean(agent.personal_agent)}
+                    manage={canManage}
+                  />
+                ) : undefined
+              }
             />
             {addingSkill ? (
               <AddSkillDialog
@@ -269,12 +296,20 @@ export function CompactAgentPanel({
                     ? { api: panelApi.client, agentId: agent.id }
                     : undefined
                 }
+                title={retired ? 'When it runs' : undefined}
+                extra={
+                  retired ? (
+                    <TriggersBlock api={panelApi.client} slug={slug} manage={canManage} />
+                  ) : undefined
+                }
               />
             )}
+            {canManage && retired ? <ReachCard api={panelApi.client} agentId={agent.id} /> : null}
             <BudgetCard api={panelApi} agentId={agent.id} />
             {recipient ? null : <AdminToolsCard api={panelApi} agentId={agent.id} />}
             {peopleAvailable() && !agent.is_default ? (
               <PlaceAbout
+                withResponsibilities={!retired}
                 agentId={agent.id}
                 canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
                 frame={(part, title, body) => (
@@ -283,6 +318,13 @@ export function CompactAgentPanel({
                   </PanelCard>
                 )}
               />
+            ) : null}
+            {canManage && retired ? (
+              <div className="agent-panel-compact__footer">
+                <ButtonInline color="link" asChild>
+                  <AppLink href={settingsHref(agent)}>Technical settings</AppLink>
+                </ButtonInline>
+              </div>
             ) : null}
             {probe}
           </div>

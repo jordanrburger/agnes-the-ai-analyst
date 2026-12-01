@@ -9,6 +9,7 @@ import { agentReachQuery } from '../agents-list/agentQueries'
 import { CardFailed } from './CardFailed'
 import { reconnectCount } from './model'
 import { PanelCard } from './PanelCard'
+import type { ReactNode } from 'react'
 
 export function WorksWithCard({
   agent,
@@ -17,7 +18,9 @@ export function WorksWithCard({
   onAddData,
   onAddSkill,
   connectionMarks = false,
+  extra,
 }: {
+  extra?: ReactNode
   agent: AgentIndexRow
   client: AgentsListApi
   onAdd?: () => void
@@ -64,7 +67,7 @@ export function WorksWithCard({
       </PanelCard>
     )
   const empty = groups.length === 0 && missing === 0
-  if (empty && (!add || !reach.isSuccess)) return null
+  if (empty && !extra && (!add || !reach.isSuccess)) return null
   const reconnect = reconnectCount(
     groups.flatMap((g) => g.items),
     recipient ? owner : null,
@@ -87,6 +90,7 @@ export function WorksWithCard({
           connectionMarks={connectionMarks}
         />
       )}
+      {extra}
     </PanelCard>
   )
 }

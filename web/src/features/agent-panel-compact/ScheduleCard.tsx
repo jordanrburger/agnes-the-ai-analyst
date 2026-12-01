@@ -1,6 +1,6 @@
 import { ButtonInline } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -30,7 +30,11 @@ export function ScheduleCard({
   runsAvailable,
   editHref,
   editor,
+  title = 'Schedule',
+  extra,
 }: {
+  title?: string
+  extra?: ReactNode
   slug: string
   schedules: ScheduleRow[]
   client: AgentSchedulesApi
@@ -61,7 +65,7 @@ export function ScheduleCard({
   return (
     <PanelCard
       card="schedule"
-      title="Schedule"
+      title={title}
       summary={
         sorted.length === 0
           ? 'None yet'
@@ -126,6 +130,7 @@ export function ScheduleCard({
           </ButtonInline>
         </div>
       ) : null}
+      {extra}
       {actions.confirmRemove}
     </PanelCard>
   )

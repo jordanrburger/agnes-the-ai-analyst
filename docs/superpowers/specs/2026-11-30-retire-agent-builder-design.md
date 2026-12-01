@@ -284,3 +284,23 @@ description), and a changelog fragment.
 - Every setting the builder had is visible and changeable either in the panel
   or on Advanced settings (checked against the section list above).
 - Every old link lands on the right agent and section.
+
+## Addendum, 1 Dec 2026: the panel is the editor
+
+After the zs-test click-through, and a survey of 13 agent products (most keep tone inside the
+instructions, keep a description for people apart from the instructions, put schedules and triggers
+together, treat repository access as a connection, and hide runtime settings), Zdeněk chose:
+
+- **About**: name, what it's for with what it answers for (the Responsibilities list moved in),
+  instructions, asks before. Tone and greeting have no field; stored values keep working and the
+  agent changes them when asked in its chat.
+- **Works with**: data and files, skills and plugins, connections, Git access (listed, removable;
+  added by asking the agent, which shows the secure token card) and, for the personal agent, the
+  artifacts it watches.
+- **When it runs**: schedules and triggers (listed, paused, deleted; created by asking the agent).
+- **Where you reach it**: web chat, team channels, voice calls. Surfaces other than web chat were
+  only plans, so they are not shown.
+- The ⋯ menu has no Advanced settings or Artifact watching item. **Technical settings**, linked at
+  the bottom of the panel, holds instruction sources and history, unattended approvals, allowed
+  actions, spending, run limits and the CLI address; runtime, sandbox template and egress are shown
+  to admins only.

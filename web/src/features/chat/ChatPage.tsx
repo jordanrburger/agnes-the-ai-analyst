@@ -232,6 +232,7 @@ import { ConversationHistory } from './ConversationHistory'
 import { guardOn, type Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 import { ChatLoading } from './ChatLoading'
+import { builderRetired } from '../agents-list/model'
 import {
   computerHintFor,
   rememberComputerHint,
@@ -1846,7 +1847,7 @@ export const ChatPage = ({
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(personal && !panelInParent
+        ...(personal && !panelInParent && !builderRetired()
           ? [
               {
                 label: ARTIFACT_WATCHING_LABEL,

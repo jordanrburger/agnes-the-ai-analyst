@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Agent settings",
+    "title": "Technical settings",
     "chrome": "app",
     "guard": "agent_profiles",
     "admin": false

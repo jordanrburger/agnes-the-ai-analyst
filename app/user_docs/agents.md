@@ -69,15 +69,21 @@ Where your admin retired the agent builder, you make and change agents without i
 - Its first message also offers three templates, with a link to all of them. A template gives the
   agent its role, instructions, tone and greeting; the data and schedule it suggests arrive as a
   card you apply or decline. **Use template** in the template gallery does the same for a new agent.
-- The [agent panel](#the-agent-panel) beside the conversation edits the name, what it does, its
-  instructions and what it checks with you, adds or edits a schedule, and adds data or files, a
-  skill or plugin, or a connection.
-- **Advanced settings**, in the panel and in the conversation's ⋯ menu, holds the rest in five
-  groups: **How it talks** (tone, greeting, where its instructions come from), **Where it works**
-  (chat, team channels, voice calls), **What it may do on its own** (approvals, triggers, allowed
-  actions, spending), **Limits** (run limits and daily boundaries) and **For developers** (its
-  address for scripts and Git access). Each change saves as you make it. Links to the old builder
-  open this page, or the agent's chat for its schedules, data and runs.
+- The [agent panel](#the-agent-panel) beside the conversation is where you set the agent up:
+  - **About**: its name, what it's for and what it answers for, its instructions (how it works and
+    how it talks to you) and what it checks with you before acting;
+  - **Works with**: data and files, skills and plugins, connections, its Git access and, for your
+    personal agent, the artifacts it watches;
+  - **When it runs**: its schedules and the triggers that start it when another system sends an
+    event;
+  - **Where you reach it**: web chat, team channels and voice calls.
+- Schedules, triggers and Git access are easiest to set up by asking the agent in its chat; it asks
+  for a token through a secure card, never in the chat. The panel shows them and pauses or removes
+  them.
+- **Technical settings**, at the bottom of the panel, holds the rest: where its instructions come
+  from and how they changed, what it may do in runs nobody watches, its run limits and its address
+  for scripts and the CLI. Each change saves as you make it. Links to the old builder open this
+  page, or the agent's chat for what moved to the panel.
 - Asking {{ brand }} in a chat to create or change an agent works as before.
 
 ## Building an agent

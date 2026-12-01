@@ -426,8 +426,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "On: + on the Agents page creates an agent at once, which asks for its job and names itself after it "
-            "(where agent chat setup is on); the agent panel edits the name, schedules, data and skills; an "
-            "Advanced settings page replaces the agent builder, and /agents/build links redirect there. Off: "
+            "(where agent chat setup is on); the agent panel sets the agent up (about, what it works with, when "
+            "it runs, where you reach it); a Technical settings page replaces the agent builder, and "
+            "/agents/build links redirect there. Off: "
             "the agent builder as before. Read on every request."
         ),
     ),

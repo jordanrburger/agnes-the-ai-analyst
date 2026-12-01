@@ -43,7 +43,7 @@ const retiredBuilder = () => {
 }
 
 describe('AboutCard', () => {
-  it('edits the name and leads to Advanced settings once the builder is retired', async () => {
+  it('edits the name and says what the agent is for once the builder is retired', async () => {
     const cleanup = retiredBuilder()
     const api = {
       settings: () => Promise.resolve(settings('Look for new leads daily')),
@@ -55,9 +55,8 @@ describe('AboutCard', () => {
     )
     await screen.findByText('Look for new leads daily')
     expect(screen.getByRole('button', { name: 'Edit Name' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Advanced settings' }).getAttribute('href')).toBe(
-      '/agents/settings?open=a1',
-    )
+    expect(screen.getByText('What it’s for')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Advanced settings' })).toBeNull()
     cleanup()
   })
 

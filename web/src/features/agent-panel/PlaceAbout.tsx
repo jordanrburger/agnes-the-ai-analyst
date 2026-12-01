@@ -53,10 +53,12 @@ export function PlaceAbout({
   agentId,
   canEdit,
   frame = sectionFrame,
+  withResponsibilities = true,
 }: {
   agentId: string
   canEdit: boolean
   frame?: PlaceFrame
+  withResponsibilities?: boolean
 }) {
   const query = useQuery({
     queryKey: placeKey(agentId),
@@ -87,19 +89,21 @@ export function PlaceAbout({
         'Place',
         <PlaceSection agentId={agentId} accountability={accountability} canEdit={canEdit} />,
       )}
-      <ResponsibilitiesSection
-        agentId={agentId}
-        items={query.data.responsibilities ?? []}
-        canEdit={canEdit}
-        canPropose={proposals.available}
-        isAdmin={proposals.isAdmin}
-        missing={proposals.missing}
-        frame={
-          frame === sectionFrame
-            ? undefined
-            : (body) => frame('responsibilities', 'Responsibilities', body)
-        }
-      />
+      {withResponsibilities ? (
+        <ResponsibilitiesSection
+          agentId={agentId}
+          items={query.data.responsibilities ?? []}
+          canEdit={canEdit}
+          canPropose={proposals.available}
+          isAdmin={proposals.isAdmin}
+          missing={proposals.missing}
+          frame={
+            frame === sectionFrame
+              ? undefined
+              : (body) => frame('responsibilities', 'Responsibilities', body)
+          }
+        />
+      ) : null}
     </>
   )
 }

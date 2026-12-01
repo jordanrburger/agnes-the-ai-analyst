@@ -28,20 +28,16 @@ export const personalAgentSettingsHref = (agentId?: string | null): string =>
 export function agentPageMenu(agent: AgentIndexRow, actions: AgentMenuActions): OverflowMenuItem[] {
   const owner = !isRecipient(agent) && agent.mine && agent.ownership.kind === 'mine'
   const named = !agent.is_default
+  const retired = builderRetired()
   return [
-    ...(owner && agent.personal_agent
+    ...(owner && agent.personal_agent && !retired
       ? [{ label: ARTIFACT_WATCHING_LABEL, href: personalAgentSettingsHref(agent.id) }]
       : []),
     ...(owner && named && !agent.personal_agent
       ? [{ label: 'Share…', onSelect: actions.share }]
       : []),
-    ...(owner && named && agent.editable
-      ? [
-          {
-            label: builderRetired() ? 'Advanced settings' : 'Edit agent',
-            href: settingsHref(agent),
-          },
-        ]
+    ...(owner && named && agent.editable && !retired
+      ? [{ label: 'Edit agent', href: settingsHref(agent) }]
       : []),
     ...(owner && canChangeLook(agent)
       ? [{ label: 'Change look…', onSelect: actions.changeLook }]
