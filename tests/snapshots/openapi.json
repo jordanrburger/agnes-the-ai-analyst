@@ -127453,6 +127453,33 @@
             "default": false,
             "title": "Truncated",
             "type": "boolean"
+          },
+          "truncated_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated Limit"
+          },
+          "truncated_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "limit",
+                  "row_ceiling",
+                  "size_cap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated Reason"
           }
         },
         "required": [

@@ -7518,6 +7518,14 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
     },
+    "query.max_rows": {
+        "label": "Max rows per query answer",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A query answer returns up to this many rows. Larger request limits are clamped to this ceiling.",
+    },
     "query.max_result_bytes": {
         "label": "Max query answer size",
         "area": "costs",
