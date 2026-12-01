@@ -8,6 +8,7 @@ import {
 import { Note, pluralize, StateView } from '../../../patterns'
 import { FormPage, type FormSection } from '../../../patterns/FormPage'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/cli/auth/start')({
   component: CliAuthStartRoute,
@@ -15,7 +16,7 @@ export const Route = createFileRoute('/cli/auth/start')({
 
 function CliAuthStartRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const client = useMemo(() => cliAuthApi(api), [api])
   const brand = brandNames(bootstrap.instance).full
   const parsed = parseLoopbackRequest(search)

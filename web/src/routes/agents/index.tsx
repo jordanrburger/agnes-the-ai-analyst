@@ -137,6 +137,7 @@ import { humanError } from '../../api/errorMessages'
 import { clearWhenChanged } from '../../patterns/listState'
 import { brandNames } from '../../brand'
 import { defaultAgentChatPath } from '../../features/chat-connections/returnParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type AgentsSearch = {
   q?: string
@@ -246,7 +247,7 @@ function writeFlag(key: string) {
 
 function AgentsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const router = useRouter()
   const drawerPushed = useRef(false)
@@ -619,7 +620,7 @@ function AgentsRoute() {
 
   useEffect(() => {
     try {
-      const keep = new URLSearchParams(window.location.search)
+      const keep = new URLSearchParams(search)
       for (const key of [
         'open',
         'share',

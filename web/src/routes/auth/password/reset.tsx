@@ -8,6 +8,7 @@ import {
 import { searchString } from '../../../features/password/api'
 import { SignInBackLink, SignInPage } from '../../../patterns/SignInPage'
 import { useSignInBrand } from '../../../features/login/api'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/auth/password/reset')({
   component: PasswordResetRoute,
@@ -18,7 +19,7 @@ const BACK = '/login/password'
 function PasswordResetRoute() {
   const { api } = Route.useRouteContext()
   const signIn = useSignInBrand(api)
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const [done, setDone] = useState<PasswordOutcomeMessage | null>(null)
   const email = searchString(search, 'email')
   const token = searchString(search, 'token')

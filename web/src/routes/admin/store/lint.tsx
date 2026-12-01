@@ -14,6 +14,7 @@ import { LintToolbar } from '../../../features/store-lint/Toolbar'
 import type { LintFinding } from '../../../features/store-lint/types'
 import { humanError } from '../../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBTITLE =
   'Advisory craft findings across published skills. Findings never block publication — they flag bloat, weak triggers, and likely duplicates for authors and curators.'
@@ -56,7 +57,7 @@ function StoreLintRoute() {
   const navigate = Route.useNavigate()
   // Normalised again here: the root route validates nothing, so its raw
   // search is merged into this route's.
-  const includeDismissed = validateSearch(Route.useSearch()).include_dismissed === true
+  const includeDismissed = validateSearch(useValidatedSearch(Route)).include_dismissed === true
   // Findings dismissed on this page. The inclusive view refetches a dismissed
   // finding straight back, so its button must not offer the same dismiss
   // again; a completed audit clears the set, since a changed skill can bring

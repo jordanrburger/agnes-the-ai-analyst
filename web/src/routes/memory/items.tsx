@@ -16,6 +16,7 @@ import {
 import { ReportDialog } from '../../features/received-memory/ReportDialog'
 import { humanError } from '../../api/errorMessages'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const PATH = '/memory/items'
 const QUERY_KEY = ['memory', 'received'] as const
@@ -45,7 +46,7 @@ function ReceivedItemsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => receivedMemoryApi(api), [api])
   const queryClient = useQueryClient()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const view: ReceivedView = search.view === 'dismissed' ? 'dismissed' : 'used'
   const { term, setTerm } = useUrlSearchTerm()

@@ -6,6 +6,7 @@ import { validateNoticeSearch, type NoticeSearch } from '../../features/wallet/n
 import { liveConditions } from '../../features/wallet/shell/WalletBanners'
 import { useWalletShell } from '../../features/wallet/shell/useWalletShell'
 import { IndexPage } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/wallet/notices')({
   validateSearch: validateNoticeSearch,
@@ -14,7 +15,7 @@ export const Route = createFileRoute('/wallet/notices')({
 
 function WalletNoticesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = validateNoticeSearch(Route.useSearch())
+  const search = validateNoticeSearch(useValidatedSearch(Route))
   const navigate = Route.useNavigate()
   const client = useMemo(() => noticesApi(api), [api])
   const shell = useWalletShell('notices')

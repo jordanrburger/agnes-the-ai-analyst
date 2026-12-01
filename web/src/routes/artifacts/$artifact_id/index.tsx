@@ -14,6 +14,7 @@ import {
 import { searchFlag } from '../../../searchParams'
 import { termParams } from '../../../patterns/listState'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
   validateSearch: (raw: Record<string, unknown>): ArtifactDetailSearch => ({
@@ -57,7 +58,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
 
 function ArtifactRoute() {
   const { artifact_id } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const viewerOn = bootstrap.artifacts?.viewer === true
   const viewer = useArtifactViewer(api, bootstrap, artifact_id, viewerOn, search)

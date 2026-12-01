@@ -44,6 +44,7 @@ import {
   type LayerTab,
 } from '../../features/semantic-layer/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 function legacyTab(raw: Record<string, unknown>): LayerTab | undefined {
   const glossary = typeof window !== 'undefined' && window.location.hash === '#glossary'
@@ -74,7 +75,7 @@ export const Route = createFileRoute('/semantic-layer/')({
 const LIBRARY_BACK = { href: '/library', label: 'Library' }
 
 function SemanticLayerRoute() {
-  const search = validateSearch(Route.useSearch())
+  const search = validateSearch(useValidatedSearch(Route))
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const tabLabels = useTabLabels()

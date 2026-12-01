@@ -58,6 +58,7 @@ import {
 import { knowledgeHeader, knowledgePath } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
 import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 interface KnowledgeMemorySearch {
   q?: string
@@ -119,7 +120,7 @@ const columnsFor = (
 function KnowledgeMemoryRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => knowledgeMemoryApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const [selection, setSelection] = useState<FacetSelection>({})
   const [grouping, setGrouping] = useState(STATUS_GROUPING)

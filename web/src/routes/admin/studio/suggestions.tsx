@@ -20,6 +20,7 @@ import type {
 import { humanError } from '../../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const SUBJECT =
   'Proposals submitted by non-admins from the authoring studio. Approve or reject each.'
@@ -61,7 +62,7 @@ export const Route = createFileRoute('/admin/studio/suggestions')({
 function StudioSuggestionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => studioSuggestionsApi(api), [api])
-  const { suggestion: targetId = '' } = Route.useSearch()
+  const { suggestion: targetId = '' } = useValidatedSearch(Route)
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<SuggestionStatus>('pending')
   // One entry per write in flight, so approving one row does not disable

@@ -8,6 +8,7 @@ import { packageHeader } from '../../../features/data-package-detail/header'
 import { packageNotes } from '../../../features/data-package-detail/notes'
 import { asideSections, mainSections } from '../../../features/data-package-detail/sections'
 import type { OverviewSearch, PackageOverview } from '../../../features/data-package-detail/types'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 // The plan's own `validateSearch` sketch says `from?: 'simulate' | 'group'` —
 // a typo in the plan, not in the server: app/api/data_packages.py's
@@ -32,7 +33,7 @@ function DataPackageDetailRoute() {
   // Normalised again here: the root route validates nothing, so its raw
   // search is merged into this route's and a stray `from=admin` would still
   // reach the request.
-  const search = validateSearch(Route.useSearch())
+  const search = validateSearch(useValidatedSearch(Route))
   const { api, bootstrap } = Route.useRouteContext()
   const client = overviewApi(api)
 
