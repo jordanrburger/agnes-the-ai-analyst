@@ -35,8 +35,25 @@ def _write(tmp_path: Path, text: str) -> Path:
     return path
 
 
-def test_every_remote_test_file_has_a_domain_and_every_entry_matches_a_test():
-    assert domains_mod.check(domains_mod.load_domains()) == []
+def test_every_remote_test_file_has_a_domain_and_every_entry_matches_a_collected_test():
+    assert domains_mod.check(domains_mod.load_domains(), domains_mod.collect_node_ids()) == []
+
+
+def test_unmapped_files_and_unreachable_entries_are_reported(tmp_path: Path):
+    domains = domains_mod.load_domains(_write(tmp_path, MINI_MAP))
+    problems = domains_mod.check(
+        domains,
+        [
+            "codex/test_00_smoke.py::test_x",
+            "test_mix.py::TestAgents::test_agent_create",
+            "test_new.py::test_x",
+        ],
+    )
+    assert problems == [
+        "no domain: tests/remote/test_new.py",
+        "matches no collected test: tests/remote/codex/test_llm_tasks.py",
+        "matches no collected test: tests/remote/test_mix.py::test_agent_",
+    ]
 
 
 def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_path: Path):
@@ -46,16 +63,21 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         for test_id in (
             "tests/remote/codex/test_00_smoke.py::test_x",
             "codex/test_llm_tasks.py::test_count[a-b]",
-            "/runner/work/repo/tests/remote/test_mix.py::test_agent_create_names[chromium]",
+            "/runner/work/tests/remote/checkout/tests/remote/test_mix.py::test_agent_create_names[chromium]",
             "test_mix.py::test_other",
+            "tests/remote/test_mix.pytest.py::test_x",
             "tests/remote/test_new.py::test_x",
         )
     }
     assert resolved == {
         "tests/remote/codex/test_00_smoke.py::test_x": ("domain:agents", True),
         "codex/test_llm_tasks.py::test_count[a-b]": ("domain:brain", True),
-        "/runner/work/repo/tests/remote/test_mix.py::test_agent_create_names[chromium]": ("domain:agents", True),
+        "/runner/work/tests/remote/checkout/tests/remote/test_mix.py::test_agent_create_names[chromium]": (
+            "domain:agents",
+            True,
+        ),
         "test_mix.py::test_other": ("domain:shared", True),
+        "tests/remote/test_mix.pytest.py::test_x": ("domain:shared", False),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
     }
 
@@ -63,11 +85,15 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
 @pytest.mark.parametrize(
     "bad_entry",
     [
-        '"tests/remote/test_mix.py": "domain:nope"',
+        '"tests/remote/test_other.py": "domain:nope"',
+        '"tests/remote/test_other.py": ["domain:shared"]',
+        '"tests/remote/test_mix.py": "domain:agents"',
         '"tests/remote/": "domain:shared"',
         '"tests/remote/ui": "domain:shared"',
+        '"tests/remote/../other/": "domain:shared"',
+        '"tests/remote/test_mix.py::test_agent_::extra": "domain:shared"',
     ],
 )
-def test_an_unknown_label_or_a_malformed_prefix_is_refused(tmp_path: Path, bad_entry: str):
+def test_an_unknown_label_a_duplicate_or_a_malformed_prefix_is_refused(tmp_path: Path, bad_entry: str):
     with pytest.raises(domains_mod.DomainError):
         domains_mod.load_domains(_write(tmp_path, MINI_MAP + f"  {bad_entry}\n"))

@@ -2,24 +2,28 @@
 from __future__ import annotations
 
 import argparse
-import ast
+import importlib.util
 import json
+import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DOMAINS = REPO_ROOT / "tests" / "remote" / "domains.yaml"
+SHARDS_SCRIPT = Path(__file__).resolve().with_name("shards.py")
 SUITE_PREFIX = "tests/remote/"
 NODE_SEPARATOR = "::"
-TEST_FILE_GLOB = "test_*.py"
-TEST_FUNCTION_PREFIX = "test_"
 SUPPORTED_VERSION = 1
 TOP_KEYS = frozenset({"version", "fallback", "labels", "prefixes"})
+PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+TEST_NAME_PREFIX = re.compile(r"^test_[A-Za-z0-9_]*$")
 
 EXIT_OK = 0
 EXIT_BAD = 1
@@ -30,11 +34,43 @@ class DomainError(Exception):
     pass
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+    seen: set[Any] = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise DomainError(f"key {key!r} is declared twice (line {key_node.start_mark.line + 1})")
+        seen.add(key)
+    return loader.construct_mapping(node, deep=deep)
+
+
+_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
+
+
 @dataclass(frozen=True)
 class Domain:
     label: str
     mapped: bool
     prefix: str | None
+
+
+def _split(node: str) -> tuple[str, str | None]:
+    path, separator, rest = node.partition(NODE_SEPARATOR)
+    return path, rest if separator else None
+
+
+def prefix_matches(prefix: str, node: str) -> bool:
+    path, rest = _split(node)
+    prefix_path, prefix_name = _split(prefix)
+    if prefix_name is not None:
+        return path == prefix_path and rest is not None and rest.startswith(prefix_name)
+    if prefix_path.endswith("/"):
+        return path.startswith(prefix_path)
+    return path == prefix_path
 
 
 @dataclass(frozen=True)
@@ -45,7 +81,7 @@ class DomainMap:
 
     def resolve(self, test_id: str) -> Domain:
         node = normalize(test_id)
-        matches = [prefix for prefix in self.prefixes if node.startswith(prefix)]
+        matches = [prefix for prefix in self.prefixes if prefix_matches(prefix, node)]
         if not matches:
             return Domain(self.fallback, False, None)
         best = max(matches, key=len)
@@ -53,35 +89,43 @@ class DomainMap:
 
 
 def normalize(test_id: str) -> str:
-    node = test_id.strip().replace("\\", "/")
+    path, rest = _split(test_id.strip())
+    path = path.replace("\\", "/")
     marker = "/" + SUITE_PREFIX
-    path, separator, rest = node.partition(NODE_SEPARATOR)
-    if marker in path:
-        path = SUITE_PREFIX + path.split(marker, 1)[1]
+    if not path.startswith(SUITE_PREFIX) and marker in path:
+        path = SUITE_PREFIX + path.rsplit(marker, 1)[1]
     path = path.removeprefix("./")
     if not path.startswith(SUITE_PREFIX):
         path = SUITE_PREFIX + path
-    return path + separator + rest
+    return path if rest is None else path + NODE_SEPARATOR + rest
 
 
 def _prefix_problem(prefix: str) -> str | None:
     if not prefix.startswith(SUITE_PREFIX) or prefix == SUITE_PREFIX:
         return f"must name a directory, file or test under {SUITE_PREFIX}"
-    path, separator, name = prefix.partition(NODE_SEPARATOR)
-    if separator:
-        if not path.endswith(".py") or not name.startswith(TEST_FUNCTION_PREFIX):
-            return f"a test prefix must be <file>.py{NODE_SEPARATOR}{TEST_FUNCTION_PREFIX}<name>"
+    path, name = _split(prefix)
+    segments = path.removeprefix(SUITE_PREFIX).split("/")
+    is_directory = path.endswith("/")
+    if is_directory:
+        segments = segments[:-1]
+    if not all(PATH_SEGMENT.match(segment) for segment in segments):
+        return "path segments must be plain names (no '', '.', '..' or backslash)"
+    if name is not None:
+        if is_directory or not path.endswith(".py") or not TEST_NAME_PREFIX.match(name):
+            return f"a test prefix must be <file>.py{NODE_SEPARATOR}test_<name>"
         return None
-    if not (path.endswith("/") or path.endswith(".py")):
+    if not (is_directory or path.endswith(".py")):
         return "a directory ends with '/', a file with '.py'"
     return None
 
 
 def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
     try:
-        raw = yaml.safe_load(path.read_text())
+        raw = yaml.load(path.read_text(), Loader=_UniqueKeyLoader)
     except (OSError, yaml.YAMLError) as exc:
         raise DomainError(f"cannot read {path}: {type(exc).__name__}") from exc
+    except DomainError as exc:
+        raise DomainError(f"{path.name}: {exc}") from exc
     if not isinstance(raw, dict) or set(raw) != TOP_KEYS:
         raise DomainError(f"{path.name}: needs exactly the keys {sorted(TOP_KEYS)}")
     if raw["version"] != SUPPORTED_VERSION:
@@ -95,7 +139,7 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
         )
     ):
         raise DomainError(f"{path.name}: 'labels' must map each label to a non-empty meaning")
-    if fallback not in labels:
+    if not isinstance(fallback, str) or fallback not in labels:
         raise DomainError(f"{path.name}: fallback {fallback!r} is not one of the labels")
     if not isinstance(prefixes, dict) or not prefixes:
         raise DomainError(f"{path.name}: 'prefixes' must be a non-empty mapping")
@@ -104,7 +148,7 @@ def load_domains(path: Path = DEFAULT_DOMAINS) -> DomainMap:
         shape = _prefix_problem(prefix) if isinstance(prefix, str) else "must be a string"
         if shape:
             problems.append(f"{prefix!r}: {shape}")
-        if label not in labels:
+        if not isinstance(label, str) or label not in labels:
             problems.append(f"{prefix!r}: {label!r} is not one of the labels")
     if problems:
         raise DomainError(f"{path.name}: " + "; ".join(problems))
@@ -121,40 +165,40 @@ def domain_for(test_id: str, domains: DomainMap | None = None) -> tuple[str, boo
     return domain.label, domain.mapped
 
 
-def suite_files(root: Path = REPO_ROOT) -> list[str]:
-    return sorted(path.relative_to(root).as_posix() for path in (root / SUITE_PREFIX).rglob(TEST_FILE_GLOB))
+def _load_shards() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("rc_shards_for_domains", SHARDS_SCRIPT)
+    if spec is None or spec.loader is None:
+        raise DomainError(f"cannot load {SHARDS_SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-def _test_names(file_path: Path) -> set[str]:
-    tree = ast.parse(file_path.read_text())
-    return {
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(TEST_FUNCTION_PREFIX)
-    }
+def collect_node_ids() -> list[str]:
+    shards = _load_shards()
+    try:
+        return shards.collect_node_ids()
+    except shards.ShardError as exc:
+        raise DomainError(str(exc)) from exc
 
 
-def check(domains: DomainMap, root: Path = REPO_ROOT) -> list[str]:
-    files = suite_files(root)
-    if not files:
-        return [f"found no {TEST_FILE_GLOB} under {SUITE_PREFIX}"]
-    whole_file = {prefix for prefix in domains.prefixes if NODE_SEPARATOR not in prefix}
+def check(domains: DomainMap, node_ids: Iterable[str]) -> list[str]:
+    nodes = sorted({normalize(node_id) for node_id in node_ids})
+    if not nodes:
+        return [f"collecting {SUITE_PREFIX} found no test"]
+    files = sorted({_split(node)[0] for node in nodes})
+    whole_file = [prefix for prefix in domains.prefixes if NODE_SEPARATOR not in prefix]
     problems = [
         f"no domain: {file_path}"
         for file_path in files
-        if not any(
-            file_path == prefix or (prefix.endswith("/") and file_path.startswith(prefix)) for prefix in whole_file
-        )
+        if not any(prefix_matches(prefix, file_path) for prefix in whole_file)
     ]
-    for prefix in domains.prefixes:
-        path, separator, name = prefix.partition(NODE_SEPARATOR)
-        if separator:
-            if path not in files:
-                problems.append(f"matches no test file: {prefix}")
-            elif not any(test.startswith(name) for test in _test_names(root / path)):
-                problems.append(f"matches no test in {path}: {prefix}")
-        elif not any(file_path == path or (path.endswith("/") and file_path.startswith(path)) for file_path in files):
-            problems.append(f"matches no test file: {prefix}")
+    problems += [
+        f"matches no collected test: {prefix}"
+        for prefix in domains.prefixes
+        if not any(prefix_matches(prefix, node) for node in nodes)
+    ]
     return problems
 
 
@@ -163,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=(
             "Read tests/remote/domains.yaml. 'resolve' prints the domain:* Linear label of each test node id or path "
             "as JSON lines (the longest matching prefix wins; an unmapped test gets the fallback with mapped=false); "
-            "'check' fails when a test file under tests/remote has no domain or an entry matches no test."
+            "'check' collects tests/remote and fails when a test file has no domain or an entry matches no test."
         )
     )
     parser.add_argument("command", choices=("resolve", "check"))
@@ -172,14 +216,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         domains = load_domains(args.domains)
+        if args.command == "check":
+            problems = check(domains, collect_node_ids())
+            for problem in problems:
+                print(problem)
+            return EXIT_BAD if problems else EXIT_OK
     except DomainError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    if args.command == "check":
-        problems = check(domains)
-        for problem in problems:
-            print(problem)
-        return EXIT_BAD if problems else EXIT_OK
     for test_id in args.tests:
         domain = domains.resolve(test_id)
         print(json.dumps({"test": test_id, "label": domain.label, "mapped": domain.mapped, "prefix": domain.prefix}))
