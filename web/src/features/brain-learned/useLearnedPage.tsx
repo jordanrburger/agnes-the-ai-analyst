@@ -424,7 +424,7 @@ export function useLearnedPage(
                   id: page.url,
                   tone: 'ready' as const,
                   title: page.title,
-                  context: `${pluralize(page.facts, 'new fact')} this week`,
+                  context: pluralize(page.facts, 'new fact'),
                   onOpen: () => open(page.url),
                 }))}
               />
