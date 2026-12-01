@@ -116,7 +116,9 @@ def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckD
 def _view_exists(analytics: duckdb.DuckDBPyConnection, name: str) -> bool:
     try:
         analytics.execute(f"SELECT 1 FROM {quote_ident(name)} LIMIT 0").fetchall()
-    except duckdb.CatalogException:
+    except duckdb.CatalogException as exc:
+        if f"with name {name} does not exist" not in str(exc):
+            raise
         return False
     return True
 
