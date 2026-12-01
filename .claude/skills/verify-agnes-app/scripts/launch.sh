@@ -20,7 +20,7 @@ for tool in initdb pg_ctl createdb psql lsof curl; do
 done
 if command -v corepack >/dev/null; then PNPM=(env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm); else PNPM=(pnpm); fi
 command -v "${PNPM[0]}" >/dev/null || { echo "launch: neither corepack nor pnpm on PATH" >&2; exit 1; }
-[[ -x .venv/bin/uvicorn ]] || "$ROOT/scripts/dev/worktree-link-shared.sh" "$ROOT" >&2 || true
+"$ROOT/scripts/dev/worktree-link-shared.sh" "$ROOT" >&2 || true
 if [[ ! -x .venv/bin/uvicorn ]]; then
   echo "launch: .venv/bin/uvicorn missing; run here: uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis" >&2
   exit 1

@@ -1,13 +1,4 @@
-"""Behavior tests for scripts/dev/worktree-link-shared.sh and the SessionStart
-hook in .claude/settings.json that runs it.
-
-A linked worktree has no .env/user/data of its own; the script links them to
-the main checkout. A .venv is never linked: a link to the main checkout's venv
-is removed, so the worktree gets its own. Each test builds a throwaway git repo
-with a linked worktree and asserts the script links what is missing, is
-idempotent, never clobbers a real target, and that the SessionStart hook leaves
-the main checkout alone.
-"""
+"""Behavior tests for scripts/dev/worktree-link-shared.sh and its SessionStart hook."""
 
 from __future__ import annotations
 
@@ -33,13 +24,24 @@ def _git(cwd: pathlib.Path, *args: str) -> None:
     )
 
 
-def _link(worktree: pathlib.Path) -> subprocess.CompletedProcess:
+def _link(worktree: pathlib.Path, path: str | None = None) -> subprocess.CompletedProcess:
+    env = {**os.environ, "PATH": path} if path else None
     return subprocess.run(
         ["bash", str(LINK_SCRIPT), str(worktree)],
         text=True,
         capture_output=True,
         check=False,
+        env=env,
     )
+
+
+def _fake_uv(tmp_path: pathlib.Path) -> str:
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    uv = bin_dir / "uv"
+    uv.write_text('#!/bin/bash\nmkdir -p .venv/bin && echo "$@" > .venv/bin/python\n', encoding="utf-8")
+    uv.chmod(0o755)
+    return f"{bin_dir}:/usr/bin:/bin"
 
 
 @pytest.fixture
@@ -93,13 +95,24 @@ def test_links_every_missing_target(repo):
     assert not (worktree / ".venv").is_symlink()
 
 
-def test_replaces_a_link_to_the_main_venv(repo):
+def test_replaces_a_link_to_the_main_venv_with_an_own_synced_venv(repo, tmp_path):
     main, worktree = repo
+    (worktree / "uv.lock").write_text("", encoding="utf-8")
     (worktree / ".venv").symlink_to(main / ".venv")
-    result = _link(worktree)
+    result = _link(worktree, _fake_uv(tmp_path))
     assert result.returncode == 0, result.stderr
     assert not (worktree / ".venv").is_symlink()
+    assert "sync --frozen" in (worktree / ".venv" / "bin" / "python").read_text(encoding="utf-8")
     assert (main / ".venv" / "bin").is_dir()
+
+
+def test_keeps_the_main_venv_link_without_uv(repo):
+    main, worktree = repo
+    (worktree / "uv.lock").write_text("", encoding="utf-8")
+    (worktree / ".venv").symlink_to(main / ".venv")
+    result = _link(worktree, "/usr/bin:/bin")
+    assert result.returncode == 0, result.stderr
+    assert (worktree / ".venv").is_symlink()
 
 
 def test_is_idempotent(repo):

@@ -37,16 +37,21 @@ for target in user .env data; do
 done
 
 VENV="$WT_DIR/.venv"
+PENDING="$GIT_DIR/agnes-venv-sync-pending"
+[[ -f "$WT_DIR/uv.lock" ]] && command -v uv >/dev/null || exit 0
+
 if [[ -L "$VENV" && "$(readlink "$VENV")" == "$MAIN_DIR/.venv" ]]; then
   rm "$VENV"
   echo "  unlinked .venv"
 fi
 
-if [[ ! -e "$VENV" && ! -L "$VENV" && -f "$WT_DIR/uv.lock" ]] && command -v uv >/dev/null; then
+if [[ ! -e "$VENV" && ! -L "$VENV" ]] || [[ -f "$PENDING" && -d "$VENV" && ! -L "$VENV" ]]; then
+  touch "$PENDING"
   (
     cd "$WT_DIR"
     env -u VIRTUAL_ENV -u UV_PROJECT_ENVIRONMENT \
       uv sync --frozen --quiet --extra dev --extra server --extra extraction --extra session-analysis
   ) >&2
+  rm -f "$PENDING"
   echo "  created .venv"
 fi
