@@ -33,6 +33,7 @@ SORT_ATTEMPTS = "sort_attempts"
 CLOSING_PLACES = frozenset({"definition", "drop", "data_request"})
 CONVERSATION_EVIDENCE = "signal"
 COUNTS = ("gaps_sorted", "briefs_written", "gaps_merged", "gaps_closed", "questions_sorted")
+UNFINISHED = "unfinished"
 SIGNAL_KEYS = (
     "id",
     "source",
@@ -446,6 +447,7 @@ def regroup_backlog(run: Any, *, budget_s: float) -> dict[str, int]:
         _Pass(run, agent, counts).go()
     except agent._Stop:
         run.stats["stopped_early"] = True
+        counts[UNFINISHED] = 1
     except ACCOUNT_LEVEL_LLM_ERRORS:
         raise
     except Exception:

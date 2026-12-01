@@ -13,7 +13,7 @@ from src.observability.llm_context import llm_context
 from src.repositories.memory_signal_placements_pg import PLACES, SUBJECT_KINDS
 
 SORT_PURPOSE = "remark_sort"
-MAX_SORT_TOKENS = 500
+MAX_SORT_TOKENS = 1200
 MAX_SORT_TABLES = 400
 MAX_REASON_CHARS = 300
 _DELIMITER = re.compile(r"\b(?:BEGIN|END)\s+DATA\b", re.IGNORECASE)

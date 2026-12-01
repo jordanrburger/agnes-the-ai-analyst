@@ -29,7 +29,7 @@ def test_runs_the_agent_with_the_profile_policy(monkeypatch):
     monkeypatch.setattr(mod, "default_embedder", lambda: None)
     seen = {}
 
-    def fake_run(extractor, *, deadline, policy, embed, direct_only=False):
+    def fake_run(extractor, *, deadline, policy, embed, direct_only=False, backlog_only=False):
         seen.update(extractor=extractor, policy=policy, embed=embed)
         return {"created": 1, "stopped_early": False}
 
@@ -81,7 +81,7 @@ def _ready(monkeypatch, mod, seen):
     monkeypatch.setattr(mod, "get_memory_improvement_policy_text", lambda: "policy")
     monkeypatch.setattr(mod, "default_embedder", lambda: None)
 
-    def fake_run(extractor, *, deadline, policy, embed, direct_only=False):
+    def fake_run(extractor, *, deadline, policy, embed, direct_only=False, backlog_only=False):
         seen.update(direct_only=direct_only, deadline=deadline)
         return {"created": 1, "proposal_ids": ["prop_1"]}
 

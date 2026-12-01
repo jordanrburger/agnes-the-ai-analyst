@@ -1271,13 +1271,15 @@ def run_improvement(
     policy: str | None = None,
     embed=None,
     direct_only: bool = False,
+    backlog_only: bool = False,
 ) -> dict:
     run = _Run(extractor, deadline=deadline, policy=policy, embed=embed)
     repo = memory_signals_repo()
     backlog: dict[str, int] | None = None
     try:
-        run.drain_direct(repo, max_signals)
-        if not direct_only and not run.stats["stopped_early"]:
+        if not backlog_only:
+            run.drain_direct(repo, max_signals)
+        if not direct_only and not backlog_only and not run.stats["stopped_early"]:
             run.drain(repo, max_signals)
         if run.autopilot and not direct_only and not run.stats["stopped_early"]:
             backlog = regroup_backlog(run, budget_s=run.deadline - time.monotonic())
