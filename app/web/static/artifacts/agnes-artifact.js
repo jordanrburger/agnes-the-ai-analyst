@@ -57,6 +57,7 @@
   var preparedShown = null;
   var preparedRows = Object.create(null);
   var preparedEpoch = -1;
+  var preparedUntil = 0;
   var preparedGate = null;
   var preparedOpen = null;
   var lastRefreshMs = null;
@@ -458,6 +459,8 @@
         }
       }
       if (!kept) { return false; }
+      var until = Date.parse(body.expires_at || "");
+      preparedUntil = isNaN(until) ? 0 : until;
       preparedEpoch = disclosureEpoch;
       preparedShown = { at: body.prepared_at, names: names };
       return true;
@@ -795,7 +798,19 @@
     preparedRows = Object.create(null);
   }
 
+  function dropExpiredPrepared() {
+    if (!(Date.now() >= preparedUntil)) { return; }
+    for (var name in preparedRows) {
+      if (!Object.prototype.hasOwnProperty.call(preparedRows, name)) { continue; }
+      delete cache[name];
+      delete fetchedAt[name];
+    }
+    preparedRows = Object.create(null);
+    preparedShown = null;
+  }
+
   function preparedRead(name) {
+    dropExpiredPrepared();
     if (disconnected || preparedEpoch !== disclosureEpoch) { return null; }
     if (!Object.prototype.hasOwnProperty.call(preparedRows, name)) { return null; }
     return { promise: Promise.resolve(copyBody(preparedRows[name])), at: Date.now() };
@@ -880,6 +895,7 @@
   }
 
   function readOnce(name) {
+    dropExpiredPrepared();
     if (delivering && delivering[name]) { return seedRead(delivering[name], name); }
     var seed = takeSeed(name);
     if (seed && delivering) { delivering[name] = seed; }
@@ -1150,6 +1166,7 @@
     },
 
     verification: function (name) {
+      dropExpiredPrepared();
       var cached = cache[name] ? Promise.resolve(cache[name]) : Agnes.data(name);
       return cached.then(function (body) {
         var current = (body && body.verification) || null;

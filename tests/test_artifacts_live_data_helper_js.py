@@ -141,7 +141,7 @@ const scenarios = {
     const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
     routes = {
       'GET /': [manifest],
-      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', snapshots: {a: {columns: ['n'], rows: [['old']]}}, refused: {}}]],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [['old']]}}, refused: {}}]],
       'POST /refresh': [[202, running]],
       'GET /refresh/r1': [[200, {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
         snapshots: {a: {columns: ['n'], rows: [['new']]}}}], [200, {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}}]],
@@ -159,11 +159,32 @@ const scenarios = {
     return {before, first, second, third, reads: count('GET /a')};
   },
 
+  async expired_prepared_rows_go_back_to_live_data() {
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    const expires = new Date(clock + 5000).toISOString();
+    routes = {
+      'GET /': [manifest],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: expires,
+        snapshots: {a: {columns: ['n'], rows: [['kept']]}}, refused: {}}]],
+      'POST /refresh': [[500, {error: 'refresh_failed'}]],
+      'GET /a': [[200, {columns: ['n'], rows: [['live']]}]],
+    };
+    const Agnes = load();
+    await settle();
+    const before = (await Agnes.data('a')).rows;
+    await Agnes.refresh().catch(() => null);
+    await settle();
+    clock += 10000;
+    const after = (await Agnes.data('a')).rows;
+    const verified = (await Agnes.verification('a').then(() => 'read', e => e.code));
+    return {before, after, reads: count('GET /a'), verified, prepared: Agnes.freshness().prepared_at};
+  },
+
   async prepared_rows_serve_every_reader_of_a_query() {
     const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
     const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
     routes = {'GET /': [manifest], 'GET /b': [refused], 'GET /a': [refused],
-      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]]};
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]]};
     const Agnes = load();
     await settle();
     const both = await Promise.all([Agnes.data('a'), Agnes.data('a')]).then(rs => rs.map(r => r.rows));
@@ -178,7 +199,7 @@ const scenarios = {
     const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
     const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
     routes = {'GET /': [manifest], 'GET /b': [refused], 'GET /a': [refused],
-      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(), snapshots: {a: {columns: ['n'], rows: [[7]]}}, refused: {}}]],
       'POST /refresh?progressive=1': [refused], 'POST /refresh': [refused]};
     const Agnes = load();
     await settle();
@@ -1139,6 +1160,11 @@ def test_prepared_rows_are_never_served_after_an_audience_refusal():
         "third": [["new"]],
         "reads": 0,
     }
+    expired = _run("expired_prepared_rows_go_back_to_live_data")
+    assert expired["before"] == [["kept"]]
+    assert expired["after"] == [["live"]]
+    assert expired["reads"] >= 1
+    assert expired["prepared"] is None
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():
