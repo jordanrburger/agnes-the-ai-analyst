@@ -42,9 +42,26 @@ bge-m3 and Qwen3-Reranker-4B on the shared GPU host, top 20 re-ranked, 0 fallbac
 | Bulk uploads (500 docs) | question | 500, 1.000 | 218, 0.477 |
 
 The re-ranker wins on paraphrases and loses on exact terms, the failure ADR 0015 warns about. On the bulk corpus,
-where documents differ only by an identifier, it loses half the hits. `features.collections_rerank` therefore
-stays off. A rule such as skipping the re-ranker when the query holds an identifier, or fusing its score with the
-lexical one instead of replacing the order, needs its own run of this harness first.
+where documents differ only by an identifier, it loses half the hits.
+
+### Variants, second run, 2026-12-01
+
+The same setup with variants that decide whether, or how strongly, the re-ranker acts (`hit@1` of 60 / 60 / 33 / 500):
+
+| Variant | EN paraphrase | keyword | identifier | bulk identifier |
+|---|---|---|---|---|
+| raw | 19 | 58 | 26 | 500 |
+| raw+rerank (replace) | 28 | 50 | 30 | 195 |
+| blend 0.5 (half min-max fused score, half raw re-ranker score) | 25 | 57 | 29 | 500 |
+| blend 0.7 | 30 | 57 | 31 | 319 |
+| raw+gate+rerank | 28 | 58 | 26 | 500 |
+
+The gate (`retrieval._is_lookup_query`) skips the re-ranker for a query with a digit, fewer than five words or mostly
+capitalised words. With it, replacing the order loses nothing on any set and file MRR on English paraphrases goes from
+0.469 to 0.597 (hit@10 48 to 52). A blend keeps losing: at 0.7 the bulk corpus falls to 319. The blends mixed the model score as returned, not rescaled, and are no longer in the harness. On Czech and Slovak
+paraphrases the gate lets 43 of 60 through and hit@1 goes from 4 to 6 (the candidate set, 28 to 29 of 60, is the
+ceiling there). The harness admits every chunk that shares a query term, while the product applies a relevance floor before re-ranking, so the passages the re-ranker sees differ a little. The gate was chosen after seeing these query sets, so run it on a set of your own before the switch is turned on.
+`features.collections_rerank` stays off by default and applies the gate.
 
 ## Query sets
 
