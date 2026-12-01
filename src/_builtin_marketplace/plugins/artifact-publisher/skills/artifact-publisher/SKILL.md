@@ -764,8 +764,9 @@ the screenshots and read the findings.
   `summary`, and for each query not `ready` its `state` and `reason`. Only
   `ready` (or `not_applicable`) means the numbers loaded; `timed_out` with
   `still_running` is a slow query, not a broken one. Never call a page done
-  while its live data is `partial`, `refused`, `failed`, `timed_out` or
-  `unobservable`.
+  while its live data is `partial`, `unstable`, `refused`, `failed`,
+  `timed_out` or `unobservable`. Read each viewport's `live_data` too: one
+  screen size can fail where another loaded.
 - A screenshot does not guarantee quality. It is one browser at a few sizes:
   say what you saw, never that the page "looks right" everywhere.
 

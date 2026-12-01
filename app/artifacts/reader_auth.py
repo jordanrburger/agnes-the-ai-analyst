@@ -1527,7 +1527,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
-    return _data_context(artifact, claims, request.method, renewal)
+    return _data_context(artifact, claims, request.method, renewal, path=request.url.path)
 
 
 def reverify_data_context(ctx: DataContext) -> DataContext:
@@ -1539,7 +1539,15 @@ def reverify_data_context(ctx: DataContext) -> DataContext:
     return _data_context(artifact, ctx.claims, "POST", False)
 
 
-def _data_context(artifact: dict, claims: dict, method: str, renewal: bool) -> DataContext:
+_FILTERED_RUN_PATH = re.compile(r"/p/[^/]+/data/[^/]+/runs")
+
+
+def render_bound(claims: dict) -> bool:
+    binding = claims.get("bnd")
+    return isinstance(binding, dict) and binding.get("sb") == "render"
+
+
+def _data_context(artifact: dict, claims: dict, method: str, renewal: bool, path: str = "") -> DataContext:
     from app.artifacts.access import at_least
     from src.artifacts.code_review import reader_view
     from src.artifacts.errors import ArtifactError
@@ -1594,7 +1602,8 @@ def _data_context(artifact: dict, claims: dict, method: str, renewal: bool) -> D
     if not at_least(level, "read"):
         raise NotFound("no such artifact")
     _require_password_epoch(artifact, level, claims)
-    if method in _MUTATING and not renewal and view_as_refresh_refused(artifact, claims):
+    filtered_run = rendering and bool(_FILTERED_RUN_PATH.fullmatch(path))
+    if method in _MUTATING and not renewal and not filtered_run and view_as_refresh_refused(artifact, claims):
         raise view_as_read_only_error()
 
     from src.artifacts.audience import require_audience
@@ -1615,15 +1624,25 @@ def _render_authority(artifact: dict, binding: dict, subject: str) -> tuple[Any,
     from app.render.grants import binding_authority
     from src.artifacts.errors import ArtifactError
 
+    from src.repositories import artifacts_repo
+
     authority = binding_authority(str(binding.get("job") or ""), subject, artifact)
     if authority is None:
         raise NotFound("no such artifact")
-    user, level = authority
+    user, level, job = authority
     if not isinstance(user, dict) and (artifact.get("data_mode") or "none") == "viewer":
         raise ArtifactError(
             "principal_not_supported",
             403,
             "viewer-mode live data belongs to each signed-in person; an agent's render cannot read it",
+        )
+    shown = artifacts_repo().get_version(str(artifact["id"]), int(job.get("version_number") or 0)) or {}
+    if str(shown.get("queries_hash") or "") != _head_queries_hash(artifact):
+        raise ArtifactError(
+            "version_not_current",
+            409,
+            "this render shows a version whose queries are not the ones its live data comes from",
+            hint="render the version readers see",
         )
     return user, level
 

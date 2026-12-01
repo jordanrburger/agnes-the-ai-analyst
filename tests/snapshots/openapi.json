@@ -132700,6 +132700,7 @@
             "enum": [
               "ready",
               "partial",
+              "unstable",
               "refused",
               "failed",
               "timed_out",

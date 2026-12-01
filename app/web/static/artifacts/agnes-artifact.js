@@ -1002,12 +1002,18 @@
     return null;
   }
 
-  var requestLog = { generation: 0, pending: 0, latest: Object.create(null), manifest: "pending", manifestReason: null };
+  var BINDING_MARK = "agnes-binding";
+  var requestLog = {
+    generation: 0, pending: 0, latest: Object.create(null), touched: Object.create(null),
+    manifest: "pending", manifestReason: null
+  };
   var REFUSED_CODES = {
     audience_exceeded: true, code_review_pending: true, principal_not_supported: true, disconnected: true,
-    sign_in_required: true, password_required: true, invalid_data_token: true
+    sign_in_required: true, password_required: true, invalid_data_token: true, version_not_current: true,
+    filter_not_allowed: true
   };
   var STATE_RANK = { ready: 0, timed_out: 1, failed: 2, refused: 3, pending: 4 };
+  var componentsRef = null;
 
   function requestOutcome(error) {
     var code = (error && error.code) || null;
@@ -1021,24 +1027,33 @@
     return error && error.status ? "http_" + error.status : "failed";
   }
 
-  function track(name, variant, promise) {
+  function bodyOutcome(body) {
+    if (!body || !Array.isArray(body.columns)) { return { state: "failed", reason: "data_unavailable", rows: null }; }
+    var rows = Array.isArray(body.rows) ? body.rows.length : null;
+    if (typeof body.error === "string" && body.error) { return { state: "failed", reason: body.error.slice(0, 64), rows: null }; }
+    if (body.columns.length === 0 && !(body.row_count > 0) && !rows && typeof body.last_error === "string" && body.last_error) {
+      return { state: "failed", reason: body.last_error.slice(0, 64), rows: null };
+    }
+    return { state: "ready", reason: null, rows: rows };
+  }
+
+  function track(name, variant, promise, mark) {
+    var key = String(name).slice(0, 64);
     requestLog.generation += 1;
+    requestLog.touched[key] = requestLog.generation;
+    if (mark === BINDING_MARK) { return promise; }
     requestLog.pending += 1;
-    var record = { name: String(name).slice(0, 64), generation: requestLog.generation, state: "pending", reason: null, rows: null };
-    var byName = requestLog.latest[record.name] || (requestLog.latest[record.name] = Object.create(null));
+    var record = { name: key, generation: requestLog.generation, state: "pending", reason: null, rows: null };
+    var byName = requestLog.latest[key] || (requestLog.latest[key] = Object.create(null));
     byName[variant] = record;
-    var done = function (state, reason, rows) {
-      record.state = state;
-      record.reason = reason;
-      record.rows = rows;
+    var done = function (outcome) {
+      record.state = outcome.state;
+      record.reason = outcome.reason;
+      record.rows = outcome.rows;
       requestLog.pending -= 1;
     };
-    promise.then(function (body) {
-      var failedBody = body && typeof body.error === "string" && body.error;
-      done(failedBody ? "failed" : "ready", failedBody ? body.error.slice(0, 64) : null,
-        body && Array.isArray(body.rows) ? body.rows.length : null);
-    }, function (error) {
-      done(requestOutcome(error), requestReason(error), null);
+    promise.then(function (body) { done(bodyOutcome(body)); }, function (error) {
+      done({ state: requestOutcome(error), reason: requestReason(error), rows: null });
     });
     return promise;
   }
@@ -1048,32 +1063,86 @@
     return "run:" + JSON.stringify([opts.filters || null, opts.time_range || null, opts.params || null]);
   }
 
-  function queryStates() {
-    var names = [];
-    var seen = Object.create(null);
-    ((manifest && manifest.queries) || []).concat(Object.keys(requestLog.latest).map(function (name) { return { name: name }; }))
-      .forEach(function (entry) {
-        var name = entry && typeof entry.name === "string" ? entry.name : "";
-        if (name && !seen[name]) { seen[name] = true; names.push(name); }
-      });
-    return names.map(function (name) {
-      var byName = requestLog.latest[name];
-      if (!byName) { return { name: name, state: "not_requested", reason: null, rows: null, generation: null }; }
-      var worst = null;
-      var generation = 0;
-      Object.keys(byName).forEach(function (variant) {
-        var record = byName[variant];
-        if (record.generation > generation) { generation = record.generation; }
-        if (!worst || STATE_RANK[record.state] > STATE_RANK[worst.state]) { worst = record; }
-      });
-      return { name: name, state: worst.state, reason: worst.reason, rows: worst.rows, generation: generation };
+  function componentsApi() {
+    if (!componentsRef) {
+      var found = window.AgnesComponents;
+      if (found && typeof found.bindings === "function") { componentsRef = found; }
+    }
+    return componentsRef;
+  }
+
+  function displayedBindings() {
+    var api = componentsApi();
+    if (!api) { return []; }
+    var listed;
+    try { listed = api.bindings(); } catch (err) { return []; }
+    if (!Array.isArray(listed)) { return []; }
+    return listed.filter(function (item) { return item && typeof item === "object"; }).map(function (item) {
+      return {
+        painted: item.painted === true,
+        queries: Array.isArray(item.queries) ? item.queries.map(String) : [],
+        outcomes: Array.isArray(item.outcomes) ? item.outcomes : []
+      };
     });
   }
 
-  function unpaintedComponents() {
-    var components = window.AgnesComponents;
-    if (!components || typeof components.unpainted !== "function") { return 0; }
-    try { return Number(components.unpainted()) || 0; } catch (err) { return 0; }
+  function worse(current, candidate) {
+    return !current || STATE_RANK[candidate.state] > STATE_RANK[current.state] ? candidate : current;
+  }
+
+  function queryStates(bindings) {
+    var names = [];
+    var seen = Object.create(null);
+    var add = function (name) {
+      var key = typeof name === "string" ? name.slice(0, 64) : "";
+      if (key && !seen[key]) { seen[key] = true; names.push(key); }
+    };
+    ((manifest && manifest.queries) || []).forEach(function (entry) { add(entry && entry.name); });
+    Object.keys(requestLog.latest).forEach(add);
+    bindings.forEach(function (binding) { binding.queries.forEach(add); });
+    return names.map(function (name) {
+      var worst = null;
+      var byName = requestLog.latest[name];
+      if (byName) {
+        Object.keys(byName).forEach(function (variant) { worst = worse(worst, byName[variant]); });
+      }
+      bindings.forEach(function (binding) {
+        if (binding.queries.indexOf(name) < 0) { return; }
+        if (!binding.painted) {
+          worst = worse(worst, { state: "pending", reason: "not_painted", rows: null });
+          return;
+        }
+        binding.outcomes.forEach(function (outcome) {
+          if (!outcome || String(outcome.name) !== name || !(outcome.state in STATE_RANK)) { return; }
+          worst = worse(worst, {
+            state: outcome.state,
+            reason: outcome.reason ? String(outcome.reason).slice(0, 64) : null,
+            rows: typeof outcome.rows === "number" ? outcome.rows : null
+          });
+        });
+      });
+      if (!worst) { return { name: name, state: "not_requested", reason: null, rows: null, generation: null }; }
+      return { name: name, state: worst.state, reason: worst.reason, rows: worst.rows, generation: requestLog.touched[name] || null };
+    });
+  }
+
+  function settledState() {
+    var bindings = displayedBindings();
+    var unpainted = bindings.filter(function (binding) { return !binding.painted; }).length;
+    var manifestDone = !hasData || requestLog.manifest !== "pending";
+    return {
+      runtime: true,
+      has_data: hasData,
+      mode: (manifest && manifest.mode) || null,
+      generation: requestLog.generation,
+      manifest: { state: hasData ? requestLog.manifest : "not_applicable", reason: requestLog.manifestReason },
+      disconnected: disconnected,
+      refreshing: !!refreshing,
+      pending: requestLog.pending,
+      unpainted: unpainted,
+      settled: manifestDone && requestLog.pending === 0 && !refreshing && unpainted === 0,
+      queries: hasData ? queryStates(bindings) : []
+    };
   }
 
   var Agnes = {
@@ -1385,31 +1454,15 @@
       }
     },
 
-    settled: function () {
-      var unpainted = unpaintedComponents();
-      var manifestDone = !hasData || requestLog.manifest !== "pending";
-      return {
-        runtime: true,
-        has_data: hasData,
-        mode: (manifest && manifest.mode) || null,
-        generation: requestLog.generation,
-        manifest: { state: hasData ? requestLog.manifest : "not_applicable", reason: requestLog.manifestReason },
-        disconnected: disconnected,
-        refreshing: !!refreshing,
-        pending: requestLog.pending,
-        unpainted: unpainted,
-        settled: manifestDone && requestLog.pending === 0 && !refreshing && unpainted === 0,
-        queries: hasData ? queryStates() : []
-      };
-    },
+    settled: settledState,
 
     share: share
   };
 
   var readQuery = Agnes.data;
   var runQuery = Agnes.run;
-  Agnes.data = function (name) { return track(name, "data", readQuery(name)); };
-  Agnes.run = function (name, options) { return track(name, runVariant(options), runQuery(name, options)); };
+  Agnes.data = function (name, mark) { return track(name, "data", readQuery(name), mark); };
+  Agnes.run = function (name, options, mark) { return track(name, runVariant(options), runQuery(name, options), mark); };
 
   if (window.Agnes && window.Agnes.composed === true && typeof window.Agnes.data !== "function") {
     Agnes.dataset = window.Agnes.dataset;
@@ -1428,6 +1481,8 @@
        fight over the global; the first one wins and this one stays inert. */
     return;
   }
+  componentsApi();
+  try { window.__agnesRenderProbe = settledState; } catch (err) { componentsApi(); }
 
   var ENTER_SUBMITS_TYPES = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number|checkbox|radio)$/;
 

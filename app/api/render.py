@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
@@ -42,7 +42,7 @@ class RenderLiveQueryOut(BaseModel):
 
 
 class RenderLiveDataOut(BaseModel):
-    state: Literal["ready", "partial", "refused", "failed", "timed_out", "unobservable", "not_applicable"]
+    state: Literal["ready", "partial", "unstable", "refused", "failed", "timed_out", "unobservable", "not_applicable"]
     reason: str | None = None
     summary: str | None = None
     queries: list[RenderLiveQueryOut] = Field(default_factory=list)
@@ -111,18 +111,20 @@ def _refused(exc: RenderRefused) -> HTTPException:
 
 
 @router.post("", status_code=202, response_model=RenderJobOut)
-def create_render_job(body: RenderJobCreate, user: Any = Depends(get_current_user)) -> dict:
+def create_render_job(body: RenderJobCreate, request: Request, user: Any = Depends(get_current_user)) -> dict:
     """Queue one render of a URL or an artifact version.
 
     Give exactly one of ``url`` or ``artifact_id`` (``version`` defaults to the
     newest live version). ``viewports`` are ``desktop``, ``tablet``, ``phone``
     or ``WIDTHxHEIGHT``, at most three. Poll ``GET /api/render-jobs/{id}``.
     """
+    from app.artifacts.reader_auth import origin_credential
     from app.render import service
 
     try:
         job = service.submit(
             user,
+            origin=origin_credential(request) if isinstance(user, dict) else None,
             url=body.url,
             artifact_id=body.artifact_id,
             version=body.version,

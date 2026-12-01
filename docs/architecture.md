@@ -2176,12 +2176,15 @@ and downloads them).
 **Live data.** An artifact render's page carries a read-only data token bound
 to the running job, answered with the caller's own authority (see
 [`artifacts.md` → Live data in a render](artifacts.md#live-data)). After the
-page loads, the driver polls `Agnes.settled()` until every data request has
+page loads, the driver polls the helper's settled signal (through a probe an
+init script registers before author code runs) until every data request has
 answered and every report component has drawn it, at a stable generation, or
 until the job deadline minus `render.capture_reserve_seconds` per viewport
-still to capture, and reports `live_data` per viewport; the app summarises it
-(`app/render/live_data.py`) and counts anything but `ready` or
-`not_applicable` as a finding.
+still to capture, rechecks the generation around each screenshot, and reports
+`live_data` per viewport; the app summarises it (`app/render/live_data.py`) and
+counts anything but `ready` or `not_applicable` as a finding. The job's
+absolute deadline (`deadline_at`, set when it is claimed) travels through the
+apps-runner to the driver, which caps every browser step by it.
 
 **Jobs.** Postgres only (`render_jobs`, `render_evidence`, revision
 `0569_render_jobs`; repository `render_jobs_repo()`), no Redis. Statuses

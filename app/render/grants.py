@@ -37,7 +37,16 @@ def mint(job: dict[str, Any], *, share_id: str, host: str, ttl_s: int) -> str:
     return token
 
 
-def job_level(job: dict[str, Any], artifact: dict) -> tuple[dict, str] | None:
+def _origin_holds(job: dict[str, Any], user: dict, *, for_data: bool) -> bool:
+    from app.artifacts.reader_auth import origin_credential_live
+
+    origin = (job.get("config") or {}).get("origin")
+    if not isinstance(origin, dict):
+        return not for_data
+    return origin_credential_live(origin, user)
+
+
+def job_level(job: dict[str, Any], artifact: dict, *, for_data: bool = False) -> tuple[dict, str] | None:
     from app.artifacts.access import effective_level
     from app.artifacts.reader_auth import account_usable, reader_level
     from app.render import principal as render_principal
@@ -49,6 +58,8 @@ def job_level(job: dict[str, Any], artifact: dict) -> tuple[dict, str] | None:
     if user is None or not account_usable(user):
         return None
     if job.get("principal") is None:
+        if not _origin_holds(job, user, for_data=for_data):
+            return None
         level = reader_level(user, artifact)
     else:
         current = render_principal.current(job["principal"])
@@ -110,12 +121,17 @@ def binding_level(job_id: str, subject: str, artifact: dict) -> str | None:
     return authority[1] if authority else None
 
 
-def _with_surface(user: dict, job: dict[str, Any]) -> dict:
-    surface = (job.get("config") or {}).get("surface")
-    return {**user, "credential_surface": "all" if surface == "all" else "stack"}
+def _with_context(user: dict, job: dict[str, Any]) -> dict:
+    from src.artifacts.audience import READER_SESSION_KEY
+
+    config = job.get("config") or {}
+    narrowed = {**user, "credential_surface": "all" if config.get("surface") == "all" else "stack"}
+    if config.get("reader_session_id"):
+        narrowed[READER_SESSION_KEY] = str(config["reader_session_id"])
+    return narrowed
 
 
-def binding_authority(job_id: str, subject: str, artifact: dict) -> tuple[Any, str] | None:
+def binding_authority(job_id: str, subject: str, artifact: dict) -> tuple[Any, str, dict] | None:
     from app.render import principal as render_principal
     from src.repositories import render_jobs_repo
 
@@ -128,16 +144,16 @@ def binding_authority(job_id: str, subject: str, artifact: dict) -> tuple[Any, s
         job = jobs.get(job_id)
         if job is None or str(job.get("user_id")) != subject:
             return None
-        access = job_level(job, artifact)
+        access = job_level(job, artifact, for_data=True)
         if access is None:
             return None
         user, level = access
         if job.get("principal") is None:
-            return _with_surface(user, job), level
+            return _with_context(user, job), level, job
         current = render_principal.current(job["principal"])
     except Exception:  # noqa: BLE001
         return None
-    return (current, level) if current is not None else None
+    return (current, level, job) if current is not None else None
 
 
 def binding_holds(job_id: str, subject: str) -> bool:

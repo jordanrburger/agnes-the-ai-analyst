@@ -219,3 +219,54 @@ def test_r13_a_job_claimed_before_the_switch_went_off_is_cancelled_without_runni
     assert jobs.finished == [
         {"status": "cancelled", "outcome": None, "error": "cancelled_switch_off", "report": [], "evidence": []}
     ]
+
+
+def _shot() -> str:
+    import base64
+
+    return base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+
+
+def test_item14_a_runner_older_than_the_app_reports_unobservable_without_failing_the_render(jobs):
+    base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": _shot()}
+
+    service._finish("j1", status="done", results=[{**base}], data_applicable=True)
+
+    (finished,) = jobs.finished
+    assert finished["outcome"] == "rendered"
+    assert finished["report"][0]["live_data"] == {
+        "state": "unobservable",
+        "reason": "runner_without_live_data",
+        "queries": [],
+    }
+
+
+def test_item1_a_render_whose_credential_cannot_be_followed_reports_its_data_as_refused(jobs):
+    base = {"label": "desktop", "width": 1280, "height": 800, "ready": True, "http_status": 200, "png_b64": _shot()}
+
+    service._finish(
+        "j1",
+        status="done",
+        results=[{**base, "live_data": {"runtime": False}}],
+        data_applicable=True,
+        data_unbound=True,
+    )
+
+    (finished,) = jobs.finished
+    assert finished["outcome"] == "errors_found"
+    assert finished["report"][0]["live_data"]["reason"] == "credential_not_bindable"
+
+
+def test_item9_the_runner_gets_the_jobs_absolute_deadline_and_the_capture_reserve(jobs, monkeypatch):
+    sent: list[dict] = []
+    monkeypatch.setattr(service, "_targets", lambda job, cfg: ([], service.plan_for_reader("https://hub.example.com")))
+    monkeypatch.setattr(
+        "app.render.runner_client.run", lambda spec, timeout: sent.append(spec) or {"ok": True, "results": []}
+    )
+
+    service.execute({"id": "j1", "config": {}, "deadline_at": "2026-12-01T12:00:00+00:00"})
+
+    from datetime import UTC, datetime
+
+    assert sent[0]["deadline_at"] == datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp()
+    assert sent[0]["capture_reserve_s"] == 10

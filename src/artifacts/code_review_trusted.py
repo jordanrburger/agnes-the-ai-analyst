@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "abcf3eb5e0e56be4ab379edbb10cd1fad23ab33dfcc08e582dc2ea4bf2f29a56",
+        "37ef3e104f4bd4eb16c4f1e0c40ac52de82e688366cf64dbcbaadc8e4a1c0502",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -43,7 +43,9 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "the agnes:data-disconnected document event, and marks a switched-off control with a fixed "
         "data-agnes-filter-off value (sign_in or disconnected). "
         "window.AgnesComponents.unpainted() returns how many connected components have not yet drawn their "
-        "latest request, a count only. "
+        "latest request, and window.AgnesComponents.bindings() lists, per connected component, whether it drew "
+        "its latest request, its query names and each query's outcome (state, reason code and row count, never "
+        "values). "
         "It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "

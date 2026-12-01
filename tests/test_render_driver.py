@@ -23,9 +23,11 @@ class _Clock:
 
 
 class _Page:
-    def __init__(self, clock: _Clock, observe) -> None:
+    def __init__(self, clock: _Clock, observe, hang: bool = False) -> None:
         self.clock = clock
         self.observe = observe
+        self.hang = hang
+        self.shots = 0
         self.url = "https://hub.agnes.example.com/p/s/v/1/embed"
         self.started = clock.now
 
@@ -36,8 +38,10 @@ class _Page:
         self.clock.now += 1
         return SimpleNamespace(status=200)
 
-    def wait_for_load_state(self, *_args, **_kwargs) -> None:
-        return None
+    def wait_for_load_state(self, *_args, timeout=0, **_kwargs) -> None:
+        if self.hang:
+            self.clock.now += timeout / 1000
+            raise TimeoutError("network never idle")
 
     def wait_for_timeout(self, ms) -> None:
         self.clock.now += ms / 1000
@@ -47,21 +51,29 @@ class _Page:
             return self.observe(self.clock.now - self.started)
         return {"horizontal_overflow": False, "text_chars": 10, "document_height": 800}
 
-    def screenshot(self, **_kwargs) -> bytes:
+    def screenshot(self, *, timeout, **_kwargs) -> bytes:
+        self.shots += 1
+        if self.hang:
+            self.clock.now += timeout / 1000
+            raise TimeoutError("screenshot hung")
         self.clock.now += 1
         return PNG
 
 
 class _Browser:
-    def __init__(self, clock: _Clock, observers: list) -> None:
+    def __init__(self, clock: _Clock, observers: list, hang: bool = False) -> None:
         self.clock = clock
         self.observers = list(observers)
+        self.hang = hang
         self.pages: list[_Page] = []
+        self.init_scripts: list[str] = []
 
     def new_context(self, **_kwargs):
-        page = _Page(self.clock, self.observers.pop(0))
+        page = _Page(self.clock, self.observers.pop(0), hang=self.hang)
         self.pages.append(page)
-        return SimpleNamespace(add_init_script=lambda script: None, new_page=lambda: page, close=lambda: None)
+        return SimpleNamespace(
+            add_init_script=lambda script: self.init_scripts.append(script), new_page=lambda: page, close=lambda: None
+        )
 
 
 def _state(*, settled: bool, generation: int, queries: list) -> dict:
@@ -135,7 +147,7 @@ def test_r12_a_page_without_the_runtime_is_unobservable_and_never_waits(clock):
 
 def test_r6_a_generation_that_keeps_changing_is_not_taken_as_settled(clock):
     query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
-    generations = [1, 2, 3, 4, 5, 5, 9]
+    generations = [1, 2, 3, 4, 5, 5]
     polls: list[int] = []
 
     def observe(elapsed: float) -> dict:
@@ -148,7 +160,8 @@ def test_r6_a_generation_that_keeps_changing_is_not_taken_as_settled(clock):
 
     assert result["live_data"]["timed_out"] is False
     assert result["live_data"]["observed"]["generation"] == 5
-    assert polls == [1, 2, 3, 4, 5, 5]
+    assert polls[:6] == [1, 2, 3, 4, 5, 5]
+    assert "unstable" not in result["live_data"]
 
 
 @pytest.mark.parametrize(
@@ -168,3 +181,93 @@ def test_a_settled_page_reports_its_worst_displayed_query(states, expected):
 
     assert summary["state"] == expected
     assert live_data.is_finding({"live_data": summary}) is (expected != "ready")
+
+
+def test_item8_generations_that_never_hold_still_are_unstable_not_settled(clock):
+    calls: list[int] = []
+    query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
+
+    def observe(elapsed: float) -> dict:
+        calls.append(len(calls) + 1)
+        return _state(settled=True, generation=calls[-1], queries=query)
+
+    browser = _Browser(clock, [observe])
+
+    (result,) = driver.render_all(browser, _spec(1), clock.now + 60, [])
+
+    assert result["live_data"]["timed_out"] is False
+    assert result["live_data"]["unstable"] is True
+    assert live_data.summarize(result["live_data"], applicable=True)["state"] == "unstable"
+
+
+def test_item8_a_change_between_the_last_check_and_the_screenshot_is_captured_again(clock):
+    calls: list[int] = []
+    query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
+
+    def observe(elapsed: float) -> dict:
+        calls.append(1)
+        return _state(settled=True, generation=1 if len(calls) <= 2 else 2, queries=query)
+
+    browser = _Browser(clock, [observe])
+
+    (result,) = driver.render_all(browser, _spec(1), clock.now + 60, [])
+
+    assert browser.pages[0].shots == 2
+    assert result["live_data"]["observed"]["generation"] == 2
+    assert "unstable" not in result["live_data"]
+
+
+def test_item9_a_hanging_page_still_returns_its_evidence_inside_the_job_deadline(clock):
+    never = [{"name": "a", "state": "pending", "rows": None, "generation": 1}]
+    browser = _Browser(
+        clock,
+        [lambda elapsed: _state(settled=False, generation=1, queries=never)] * 2,
+        hang=True,
+    )
+    deadline = clock.now + 60
+
+    results = driver.render_all(browser, _spec(2), deadline, [])
+
+    assert clock.now <= deadline
+    assert [r.get("skipped") for r in results] == [None, None]
+    assert all(r["live_data"]["timed_out"] for r in results)
+
+
+def test_item9_the_driver_deadline_follows_the_jobs_absolute_deadline(clock, monkeypatch):
+    monkeypatch.setattr(driver.time, "time", lambda: 5000.0)
+
+    assert driver.job_deadline({"deadline_s": 55}) == clock.now + 55
+    assert driver.job_deadline({"deadline_s": 55, "deadline_at": 5030.0}) == clock.now + 30 - driver.SAFETY_S
+
+
+def test_item15_tokens_are_redacted_from_console_text_and_request_urls():
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyZWFkZXIifQ.c2lnbmF0dXJlLXZhbHVl"
+
+    assert jwt not in driver._clip(f"author printed {jwt}")
+    assert jwt not in driver._clip(f"Authorization: Bearer {jwt}")
+    assert jwt not in driver.redact(f"https://hub.agnes.example.com/p/s/{jwt}/data")
+    assert jwt not in driver.redact(f"https://hub.agnes.example.com/x?token={jwt}&q=1")
+
+
+def test_item16_every_page_gets_the_render_probe_before_author_code(clock):
+    browser = _Browser(clock, [lambda elapsed: None])
+
+    driver.render_all(browser, _spec(1), clock.now + 60, [])
+
+    assert driver.RENDER_PROBE_JS in browser.init_scripts
+    assert "__agnesRenderProbe" in driver.SETTLED_JS and "window.Agnes.settled" not in driver.SETTLED_JS
+
+
+def test_item12_a_failed_manifest_stays_a_finding_even_when_a_query_answered():
+    observed = {
+        "has_data": True,
+        "settled": True,
+        "generation": 2,
+        "manifest": {"state": "failed", "reason": "http_500"},
+        "queries": [{"name": "a", "state": "ready", "rows": 1, "generation": 1}],
+    }
+
+    summary = live_data.summarize({"runtime": True, "observed": observed, "timed_out": False}, applicable=True)
+
+    assert (summary["state"], summary["reason"]) == ("failed", "http_500")
+    assert live_data.is_finding({"live_data": summary})

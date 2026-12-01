@@ -104,6 +104,7 @@ from app.artifacts.reader_auth import (
     encode_return_cookie,
     mint_csrf,
     mint_data_token,
+    render_bound,
     passage_fragment,
     renew_data_token,
     resolve_reader_context,
@@ -4512,6 +4513,10 @@ def _render_data_tail(ctx: ReaderContext, number: int, version: dict | None) -> 
         return None
     if ctx.actor is None or not ctx.actor.get("id"):
         return None
+    from app.render.grants import binding_authority
+
+    if binding_authority(job_id, str(ctx.actor["id"]), pub) is None:
+        return None
     data_number = reader_version(pub)
     head = version if (version or {}).get("number") == data_number else _version_for_token(ctx, data_number)
     ttl = settings().timeout_seconds + GRANT_SLACK_S
@@ -6564,7 +6569,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
     from starlette.concurrency import run_in_threadpool
 
     body = await _json_body(request)
-    if view_as_refresh_refused(ctx.artifact, ctx.claims):
+    if view_as_refresh_refused(ctx.artifact, ctx.claims) and not render_bound(ctx.claims):
         raise ArtifactError("view_as_read_only", 403, "a view-as session on a shared report cannot run filters")
     hold = _viewer_hold(ctx)
     if hold:

@@ -47941,7 +47941,7 @@ export interface components {
         RenderLiveDataOut: {
             queries?: components["schemas"]["RenderLiveQueryOut"][];
             reason?: string | null;
-            state: "ready" | "partial" | "refused" | "failed" | "timed_out" | "unobservable" | "not_applicable";
+            state: "ready" | "partial" | "unstable" | "refused" | "failed" | "timed_out" | "unobservable" | "not_applicable";
             summary?: string | null;
         };
         RenderLiveQueryOut: {

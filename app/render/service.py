@@ -26,6 +26,7 @@ from app.render.settings import (
 logger = logging.getLogger(__name__)
 
 TERMINAL = ("done", "failed", "cancelled")
+_CALLER_KEYS = frozenset({"surface", "origin", "reader_session_id"})
 RETRYABLE_RUNNER_ERRORS = frozenset({"render_runner_busy"})
 REQUEUE_DELAY_S = 3.0
 _MAX_PNG_BYTES = 12 * 1024 * 1024
@@ -84,8 +85,10 @@ def submit(
     wait_ms: int | None,
     color_scheme: str | None,
     full_page: bool,
+    origin: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from app.artifacts.access import human_id
+    from src.artifacts.audience import READER_SESSION_KEY
     from src.rbac import _credential_surface
 
     _require_available()
@@ -103,7 +106,11 @@ def submit(
     wait = DEFAULT_WAIT_MS if wait_ms is None else int(wait_ms)
     if not 0 <= wait <= MAX_WAIT_MS:
         raise RenderRefused(422, "invalid_wait", f"wait_ms between 0 and {MAX_WAIT_MS}")
-    surface = {"surface": _credential_surface(user)} if isinstance(user, dict) else {}
+    caller: dict[str, Any] = {}
+    if isinstance(user, dict):
+        caller = {"surface": _credential_surface(user), "origin": origin if isinstance(origin, dict) else None}
+        if user.get(READER_SESSION_KEY):
+            caller["reader_session_id"] = str(user[READER_SESSION_KEY])
     job: dict[str, Any] = {
         "id": uuid.uuid4().hex,
         "caller_key": render_principal.caller_key(user),
@@ -115,7 +122,7 @@ def submit(
             "color_scheme": scheme,
             "full_page": bool(full_page),
             **({"ref": str(artifact_id)} if artifact_id else {}),
-            **surface,
+            **caller,
         },
         "retention_s": cfg.retention_minutes * 60,
     }
@@ -229,6 +236,7 @@ def _finish(
     error: str | None = None,
     results: list[dict] | None = None,
     data_applicable: bool = False,
+    data_unbound: bool = False,
 ) -> None:
     report: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
@@ -236,10 +244,13 @@ def _finish(
         if not isinstance(item, dict):
             continue
         png_b64 = str(item.pop("png_b64", "") or "")
+        reported = "live_data" in item
         raw_live = item.pop("live_data", None)
         entry = {k: item.get(k) for k in item}
         if not item.get("skipped"):
-            entry["live_data"] = live_data.summarize(raw_live, applicable=data_applicable)
+            entry["live_data"] = live_data.for_viewport(
+                raw_live, applicable=data_applicable, unbound=data_unbound, reported=reported
+            )
         png = b""
         if png_b64:
             try:
@@ -275,6 +286,20 @@ def _data_applicable(job: dict[str, Any]) -> bool:
     return artifact is not None and (artifact.get("data_mode") or "none") != "none"
 
 
+def _data_unbound(job: dict[str, Any]) -> bool:
+    return job.get("principal") is None and not isinstance((job.get("config") or {}).get("origin"), dict)
+
+
+def _deadline_epoch(job: dict[str, Any]) -> float | None:
+    raw = job.get("deadline_at")
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(str(raw)).timestamp()
+    except ValueError:
+        return None
+
+
 def execute(job: dict[str, Any]) -> str:
     cfg = settings()
     job_id = str(job["id"])
@@ -298,6 +323,7 @@ def execute(job: dict[str, Any]) -> str:
                 "color_scheme": config.get("color_scheme") or "light",
                 "full_page": bool(config.get("full_page")),
                 "capture_reserve_s": cfg.capture_reserve_seconds,
+                "deadline_at": _deadline_epoch(job),
                 "capacity": cfg.max_concurrent,
                 "limits": {
                     "memory_mb": cfg.browser_memory_mb,
@@ -329,9 +355,16 @@ def execute(job: dict[str, Any]) -> str:
             error=error,
             results=results if isinstance(results, list) else None,
             data_applicable=applicable,
+            data_unbound=_data_unbound(job),
         )
         return "failed"
-    _finish(job_id, status="done", results=results if isinstance(results, list) else [], data_applicable=applicable)
+    _finish(
+        job_id,
+        status="done",
+        results=results if isinstance(results, list) else [],
+        data_applicable=applicable,
+        data_unbound=_data_unbound(job),
+    )
     return "done"
 
 
@@ -395,7 +428,7 @@ def public_view(job: dict[str, Any]) -> dict[str, Any]:
         "outcome": job.get("outcome"),
         "error": job.get("error"),
         "target": target,
-        "config": {k: v for k, v in (job.get("config") or {}).items() if k != "surface"},
+        "config": {k: v for k, v in (job.get("config") or {}).items() if k not in _CALLER_KEYS},
         "viewports": viewports,
         "live_data": live_data.overall(viewports),
         "created_at": job.get("created_at"),

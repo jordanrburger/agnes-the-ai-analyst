@@ -20841,10 +20841,11 @@ def register_foundation_tools(
         ready or timed_out, horizontal overflow, text length, the version
         hash) followed by one PNG per viewport. An artifact with live data
         waits for its displayed queries to load within the render's time
-        budget and reports live_data (state ready, partial, refused, failed,
-        timed_out or unobservable, a summary, and per query its state,
-        reason and row count); anything but ready or not_applicable is
-        errors_found, so never call such a page done. status failed with an error
+        budget and reports live_data (state ready, partial, unstable,
+        refused, failed, timed_out or unobservable, a summary, and per
+        viewport and query its state, reason and row count); anything but
+        ready or not_applicable is errors_found, so never call such a page
+        done. status failed with an error
         means the render itself did not run (browser unavailable, timeout,
         queue full); it says nothing about the page. Look at the screenshots
         before you say the page is done and quote the findings; a screenshot

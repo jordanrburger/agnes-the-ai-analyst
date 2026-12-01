@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import re
+import time
 import uuid
 
 import pytest
 
 from app.auth.session_principal import AgentPrincipal
 from tests.db_pg import test_artifacts_data_reader_pg as data_reader
-from tests.db_pg.test_artifacts_data_reader_pg import HOST, READER, _viewer_with_approved_v1
+from tests.db_pg.test_artifacts_data_reader_pg import NEW_QUERIES, HOST, READER, _publish, _viewer_with_approved_v1
 
 stack = data_reader.stack
 client = data_reader.client
@@ -44,20 +45,28 @@ def _agent(artifact_id: str) -> AgentPrincipal:
     )
 
 
-def _render_page(client, stack, render_jobs, *, principal=None, surface: str = "all"):
+def _session_origin() -> dict:
+    now = int(time.time())
+    return {"k": "session", "iat": now - 5, "exp": now + 3600}
+
+
+def _render_page(
+    client, stack, render_jobs, *, principal=None, surface: str = "all", origin=None, version=None, extra=None
+):
     from app.render import grants
     from app.render import principal as render_principal
 
     artifact = stack["repo"].get(stack["artifact"]["id"])
+    config = {"surface": surface, "origin": _session_origin() if origin is None else (origin or None), **(extra or {})}
     job = {
         "id": uuid.uuid4().hex,
         "user_id": READER,
         "status": "running",
         "artifact_id": artifact["id"],
-        "version_number": int(artifact["head_version"]),
+        "version_number": int(version or artifact["head_version"]),
         "version_sha256": None,
         "principal": render_principal.snapshot(principal) if principal is not None else None,
-        "config": {"surface": surface},
+        "config": config if principal is None else {},
     }
     render_jobs.jobs[job["id"]] = job
     token = grants.mint(job, share_id=str(artifact["share_id"]), host=HOST, ttl_s=60)
@@ -185,3 +194,92 @@ def test_a_render_of_an_artifact_without_live_data_gets_no_data_token(client, st
 
     assert "data-token=" not in page.text
     assert "connect-src 'none'" in page.headers["content-security-policy"]
+
+
+class _Pats:
+    def __init__(self) -> None:
+        self.revoked = False
+
+    def get_by_id(self, token_id: str):
+        return {
+            "id": token_id,
+            "user_id": READER,
+            "revoked_at": "2026-12-01T00:00:00+00:00" if self.revoked else None,
+            "expires_at": None,
+            "scopes": None,
+            "surface": "all",
+        }
+
+
+def test_item1_revoking_the_pat_that_asked_for_the_render_ends_its_data(client, stack, render_jobs, monkeypatch):
+    share = stack["artifact"]["share_id"]
+    stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    pats = _Pats()
+    monkeypatch.setattr("src.repositories.access_token_repo", lambda: pats)
+    _job, page = _render_page(client, stack, render_jobs, origin={"k": "pat", "jti": "tok-render"})
+    auth = _token(page)
+    assert client.get(f"/p/{share}/data/revenue", headers=auth).status_code == 200
+
+    pats.revoked = True
+
+    revoked = client.get(f"/p/{share}/data/revenue", headers=auth)
+    assert revoked.status_code in (403, 404)
+    assert "rows" not in revoked.json()
+
+
+def test_item1_a_render_whose_caller_credential_cannot_be_followed_gets_no_data_token(client, stack, render_jobs):
+    stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+
+    _job, page = _render_page(client, stack, render_jobs, origin={})
+
+    assert "data-token=" not in page.text
+
+
+def test_item2_a_render_asked_from_a_conversation_keeps_the_conversation_audience(
+    client, stack, render_jobs, monkeypatch
+):
+    share = stack["artifact"]["share_id"]
+    stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    monkeypatch.setattr("src.artifacts.audience.session_readers", lambda session_id: frozenset())
+
+    _job, page = _render_page(client, stack, render_jobs, extra={"reader_session_id": "chat-session-1"})
+
+    response = client.get(f"/p/{share}/data/revenue", headers=_token(page))
+    assert response.status_code in (403, 409)
+    assert "rows" not in response.json()
+
+
+def test_item3_a_render_of_an_older_version_does_not_read_newer_queries(client, stack, render_jobs, monkeypatch):
+    share = stack["artifact"]["share_id"]
+    _publish(stack, NEW_QUERIES)
+    stack["live"].refresh_shared(stack["repo"].get(stack["artifact"]["id"]), actor_user_id=READER)
+
+    _job, page = _render_page(client, stack, render_jobs, version=1)
+
+    response = client.get(f"/p/{share}/data/revenue", headers=_token(page))
+    assert response.status_code == 409
+    assert response.json()["error"] == "version_not_current"
+
+
+def test_item4_a_render_may_run_a_shared_filtered_read_but_not_a_refresh(client, stack, render_jobs):
+    share = stack["artifact"]["share_id"]
+    stack["live"].refresh_shared(stack["artifact"], actor_user_id=READER)
+    _job, page = _render_page(client, stack, render_jobs)
+    auth = _token(page)
+
+    from app.api import artifacts_reader
+    from src.artifacts.errors import ArtifactError
+
+    class _Runs:
+        def admit(self, *args, **kwargs):
+            raise ArtifactError("filter_reached", 422, "the filtered read was admitted to the run step")
+
+    client.app.dependency_overrides[artifacts_reader.filtered_runs_dependency] = lambda: _Runs()
+    try:
+        filtered = client.post(f"/p/{share}/data/revenue/runs", json={"params": {}}, headers=auth)
+    finally:
+        client.app.dependency_overrides.pop(artifacts_reader.filtered_runs_dependency, None)
+    refresh = client.post(f"/p/{share}/data/refresh", headers=auth)
+
+    assert filtered.json()["error"] == "filter_reached"
+    assert refresh.status_code == 403

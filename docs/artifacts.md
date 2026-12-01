@@ -1252,26 +1252,59 @@ click-to-filter source carries `data-agnes-filter-off="sign_in"` or
 **Live data in a render.** A render of an artifact version (`artifact_render`,
 `agnes render`, `POST /api/render-jobs`) opens the page with a data token of
 its own: read-only, bound to the running render job (`bnd.sb = "render"`), and
-alive only while that job runs and its caller can still read the artifact.
-The data routes answer it with exactly the caller's authority: a person reads
-as themselves, narrowed to the credential surface recorded when the render was
-asked for (a `stack` PAT stays `stack`); an agent reads with its current
-authority intersection, and in `viewer` mode it is refused
+alive only while that job runs, its caller can still read the artifact and the
+credential that asked for the render is still live. The job records that
+credential when it is queued (the session or PAT behind the request, with its
+lineage) and every data call checks it again, so signing out, revoking the PAT
+or revoking an ancestor ends the render's data on the next call. A request made
+with a credential that cannot be followed this way (an MCP connector token, a
+Storage API token) gets no data token; its render reports live data as
+`refused` with `reason: credential_not_bindable`. The data routes answer the
+token with exactly the caller's authority: a person reads as themselves,
+narrowed to the credential surface recorded when the render was asked for (a
+`stack` PAT stays `stack`) and, when the request came from a conversation, to
+that conversation's audience (`reader_session_id`); an agent reads with its
+current authority intersection, and in `viewer` mode it is refused
 (`403 principal_not_supported`), as on `GET /api/artifacts/{id}/data/{name}`,
-because viewer rows belong to each person. It never refreshes a `shared`
-snapshot. The helper counts every `Agnes.data` and `Agnes.run` request as one
-generation and the report components acknowledge each draw;
-`Agnes.settled()` says whether every request has answered and every
-component has drawn it, and the state of each query (`ready`, `failed`,
-`refused`, `timed_out`, `pending`, `not_requested` for one the page never
-asked for). The render waits for that signal inside its own time limit,
-keeping `render.capture_reserve_seconds` for each viewport still to capture,
-and reports `live_data` per viewport and for the whole render: `ready`,
-`partial`, `refused`, `failed`, `timed_out` (queries still running carry
-`reason: still_running`), `unobservable` (the page has no helper) or
-`not_applicable` (no live data, or a URL render). Anything but `ready` or
-`not_applicable` makes the outcome `errors_found`. A finished render's report
-stays readable to its caller for its retention period, also after the
+because viewer rows belong to each person. The token reads only when the
+rendered version's query set is the one live data comes from; rendering an
+older version with other queries answers `409 version_not_current`, reported as
+`refused`, so a historical render never reads the current queries. It may run
+filtered reads (`POST /p/{s}/data/{name}/runs`) in both modes and never
+refreshes a `shared` snapshot.
+
+The helper counts every `Agnes.data` and `Agnes.run` request as one
+generation. The report components report, per element, whether they drew
+their latest request and each query's outcome, a refusal they decided on their
+own (a filter the query does not take) included; a request an element
+replaced is no longer counted. `Agnes.settled()` says whether every request of
+author code has answered and every component has drawn, and the state of each
+query (`ready`, `failed`, `refused`, `timed_out`, `pending` while an element
+that shows it has not drawn, `not_requested` for one the page never asked for);
+an answer that carries no rows because the snapshot is unavailable or withheld
+is `failed` with its reason. The render reads it through a reference the
+helper registers when it loads, which author code that replaces
+`window.Agnes.settled` later does not change. It is still the page's own
+account of itself, not a verification: author code runs in the same page.
+
+The render waits for two settled observations at the same generation inside
+one deadline, the job's own deadline from the moment it was claimed, which the
+runner passes to the browser; navigation, the network-idle wait, the data
+wait and each screenshot are capped by it, and `render.capture_reserve_seconds`
+stays free for each viewport still to capture. It checks the generation right
+before and after each screenshot and, when it moved, waits and captures once
+more. It reports `live_data` per viewport and for the whole render: `ready`,
+`partial`, `unstable` (the data kept changing), `refused`, `failed`,
+`timed_out` (queries still running carry `reason: still_running`),
+`unobservable` (the page has no helper) or `not_applicable` (no live data, or
+a URL render). A failed or refused manifest stays a finding even when single
+queries answered. Anything but `ready` or `not_applicable` makes the outcome
+`errors_found`, except `unobservable` with `reason: runner_without_live_data`:
+a render runner older than the app reports no live data, which is shown but
+not counted as a finding. Console messages and failed-request addresses the
+render collects have tokens (JWT-shaped values, bearer values, token query
+parameters) replaced with `REDACTED`. A finished render's report stays
+readable to its caller for its retention period, also after the
 `artifact_content_and_design_separation` switch is turned off; new renders are
 then refused, and a render claimed but not yet started is cancelled
 (`cancelled_switch_off`) without opening the page or storing screenshots.

@@ -1482,7 +1482,9 @@ browser at a few sizes can miss layouts, interactions and slow content.
 - Live data in a render reads with the same access: your own rows when the
   artifact shows each reader their own data, and never more. An agent's render
   shows shared data the agent may read; data that belongs to each reader is
-  reported as refused for an agent.
+  reported as refused for an agent. If you sign out or revoke the token you
+  asked with while a render runs, its data stops. A render of an older version
+  whose queries differ from the current ones reports its data as refused.
 - A web address opens with **no Agnes sign-in at all**, and only where your
   instance lets agent sandboxes reach: addresses inside your network and
   cloud metadata services are always refused. When sandbox internet access is

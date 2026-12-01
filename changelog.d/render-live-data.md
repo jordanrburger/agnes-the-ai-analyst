@@ -8,3 +8,8 @@
   `errors_found`. An agent's render reads shared data it may see and reports
   each reader's own (viewer) data as refused. New setting
   `render.capture_reserve_seconds` keeps time for the remaining viewports.
+- **A render's live data follows the credential that asked for it.** Signing out
+  or revoking the PAT ends the render's data on the next call; a render keeps
+  the asking conversation's audience, reads only the query set of the version it
+  shows (`version_not_current` otherwise), may run filtered reads, waits within
+  the job's own deadline, and reports `unstable` when the data kept changing.

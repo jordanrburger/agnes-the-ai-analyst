@@ -14,9 +14,24 @@ MAX_ITEMS = 50
 MAX_TEXT = 500
 MAX_FULL_PAGE_HEIGHT = 8000
 SETTLE_MS = 500
+NETWORK_IDLE_MS = 3000
+SCREENSHOT_MS = 10000
+MIN_SCREENSHOT_MS = 500
 DATA_POLL_MS = 250
+PROBE_LIMIT_MS = 1000
+SAFETY_S = 1.0
 DEFAULT_CAPTURE_RESERVE_S = 10.0
-SETTLED_JS = "() => (window.Agnes && typeof window.Agnes.settled === 'function') ? window.Agnes.settled() : null"
+RENDER_PROBE_JS = (
+    "(() => { let probe = null; try { Object.defineProperty(window, '__agnesRenderProbe', {"
+    " configurable: false, enumerable: false, get() { return probe; }, set(fn) {"
+    " if (probe || typeof fn !== 'function') { return; } let path = '';"
+    " try { const s = document.currentScript; path = s && s.src ? new URL(s.src).pathname : ''; } catch (e) {}"
+    " if (path === '/_static/agnes-artifact.js') { probe = fn; } } }); } catch (e) {} })();"
+)
+SETTLED_JS = (
+    "() => { const probe = window.__agnesRenderProbe; if (typeof probe !== 'function') { return null; }"
+    f" return Promise.race([Promise.resolve().then(() => probe()), new Promise(r => setTimeout(() => r(null), {PROBE_LIMIT_MS}))]); }}"
+)
 _BLOCK_SERVICE_WORKERS = (
     "try { if (navigator.serviceWorker) { navigator.serviceWorker.register = async () => undefined; } } catch (e) {}"
 )
@@ -34,6 +49,12 @@ _ARGS = [
     "--no-default-browser-check",
     "--disable-features=DnsOverHttps,MediaRouter,OptimizationHints",
 ]
+_JWT = re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*")
+_BEARER = re.compile(r"(bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
+
+
+def _scrub(text: str) -> str:
+    return _JWT.sub("REDACTED", _BEARER.sub(r"\1REDACTED", text))
 
 
 def redact(url: str) -> str:
@@ -42,18 +63,18 @@ def redact(url: str) -> str:
     except ValueError:
         return "[unparseable url]"
     if not parts.query:
-        return url[:MAX_TEXT]
+        return _scrub(url)[:MAX_TEXT]
     pairs = [
         (k, "REDACTED" if k.lower() in _SECRET_PARAMS else v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
     ]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), ""))[:MAX_TEXT]
+    return _scrub(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), "")))[:MAX_TEXT]
 
 
 _SECRET_IN_TEXT = re.compile(r"([?&;](?:" + "|".join(sorted(_SECRET_PARAMS)) + r")=)[^&#\s\"'<>]+", re.IGNORECASE)
 
 
 def redact_text(text: str) -> str:
-    return _SECRET_IN_TEXT.sub(r"\1REDACTED", str(text))
+    return _scrub(_SECRET_IN_TEXT.sub(r"\1REDACTED", str(text)))
 
 
 def _clip(text: str) -> str:
@@ -74,6 +95,19 @@ def _wait_for_proxy(proxy: str, deadline: float) -> bool:
         except OSError:
             time.sleep(0.2)
     return False
+
+
+def job_deadline(spec: dict) -> float:
+    now = time.monotonic()
+    deadline = now + float(spec.get("deadline_s") or 60)
+    at = spec.get("deadline_at")
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        deadline = min(deadline, now + float(at) - time.time() - SAFETY_S)
+    return deadline
+
+
+def _left_ms(deadline: float, keep_s: float = 0.0) -> int:
+    return int((deadline - keep_s - time.monotonic()) * 1000)
 
 
 def _observe(page) -> dict | None:
@@ -101,15 +135,55 @@ def wait_for_data(page, until: float) -> dict:
         steady = observed.get("generation") if settled else None
         left_ms = int((until - time.monotonic()) * 1000)
         if left_ms <= 0:
-            return {"runtime": True, "observed": _bounded(observed), "timed_out": not settled}
+            result = {"runtime": True, "observed": _bounded(observed), "timed_out": not settled}
+            if settled:
+                result["unstable"] = True
+            return result
         page.wait_for_timeout(min(DATA_POLL_MS, left_ms))
         observed = _observe(page) or observed
+
+
+def _shoot(page, shot_args: dict, deadline: float, page_errors: list) -> bytes:
+    timeout = min(SCREENSHOT_MS, _left_ms(deadline, SAFETY_S))
+    if timeout < MIN_SCREENSHOT_MS:
+        _push(page_errors, "screenshot skipped: render deadline")
+        return b""
+    try:
+        return page.screenshot(**{**shot_args, "timeout": timeout})
+    except Exception as exc:  # noqa: BLE001
+        _push(page_errors, _clip(f"screenshot failed: {type(exc).__name__}"))
+        return b""
+
+
+def _generation(page) -> object:
+    observed = _observe(page)
+    return None if observed is None else observed.get("generation")
+
+
+def capture(page, shot_args: dict, deadline: float, until: float, live: dict, page_errors: list) -> tuple[bytes, dict]:
+    if not live.get("runtime"):
+        return _shoot(page, shot_args, deadline, page_errors), live
+    png = b""
+    for attempt in range(2):
+        before = _generation(page)
+        png = _shoot(page, shot_args, deadline, page_errors)
+        after = _generation(page)
+        expected = (live.get("observed") or {}).get("generation")
+        if not png or before is None or after is None or before == after == expected:
+            return png, live
+        if attempt == 0:
+            live = wait_for_data(page, until)
+            if not live.get("runtime"):
+                return png, live
+    return png, {**live, "unstable": True}
 
 
 def render_one(browser, target: dict, spec: dict, deadline: float, remaining: int = 1) -> dict:
     console_errors: list[str] = []
     page_errors: list[str] = []
     failed: list[dict] = []
+    reserve = float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S)
+    later = reserve * max(0, int(remaining) - 1)
     context = browser.new_context(
         viewport={"width": int(target["width"]), "height": int(target["height"])},
         color_scheme=spec.get("color_scheme") or "light",
@@ -118,6 +192,7 @@ def render_one(browser, target: dict, spec: dict, deadline: float, remaining: in
     )
     try:
         context.add_init_script(script=_BLOCK_SERVICE_WORKERS)
+        context.add_init_script(script=RENDER_PROBE_JS)
         page = context.new_page()
 
         def on_console(msg) -> None:
@@ -138,32 +213,34 @@ def render_one(browser, target: dict, spec: dict, deadline: float, remaining: in
         page.on("pageerror", on_page_error)
         page.on("requestfailed", on_failed)
         page.on("response", on_response)
-        budget_ms = max(
-            1000,
-            min(
-                15000 if spec.get("wait_ms") is None else int(spec["wait_ms"]),
-                int((deadline - time.monotonic()) * 1000) - 3000,
-            ),
-        )
+        wait_ms = 15000 if spec.get("wait_ms") is None else int(spec["wait_ms"])
+        budget_ms = min(max(1000, wait_ms), _left_ms(deadline, later + SAFETY_S + MIN_SCREENSHOT_MS / 1000))
         ready, timed_out, status = False, False, None
-        try:
-            response = page.goto(target["url"], wait_until="load", timeout=budget_ms)
-            status = response.status if response is not None else None
-            ready = True
-        except Exception as exc:  # noqa: BLE001
-            timed_out = "Timeout" in type(exc).__name__
-            if not timed_out:
-                _push(page_errors, _clip(f"navigation failed: {exc}"))
-        if ready:
+        if budget_ms < MIN_SCREENSHOT_MS:
+            timed_out = True
+        else:
             try:
-                page.wait_for_load_state("networkidle", timeout=min(3000, budget_ms))
-            except Exception:  # noqa: BLE001
-                pass
-            page.wait_for_timeout(SETTLE_MS)
+                response = page.goto(target["url"], wait_until="load", timeout=budget_ms)
+                status = response.status if response is not None else None
+                ready = True
+            except Exception as exc:  # noqa: BLE001
+                timed_out = "Timeout" in type(exc).__name__
+                if not timed_out:
+                    _push(page_errors, _clip(f"navigation failed: {exc}"))
+        if ready:
+            idle_ms = min(NETWORK_IDLE_MS, _left_ms(deadline, later + reserve))
+            if idle_ms > 0:
+                try:
+                    page.wait_for_load_state("networkidle", timeout=idle_ms)
+                except Exception:  # noqa: BLE001
+                    pass
+            settle_ms = min(SETTLE_MS, _left_ms(deadline, later + reserve))
+            if settle_ms > 0:
+                page.wait_for_timeout(settle_ms)
+        until = deadline - reserve * max(1, int(remaining))
         live: dict = {"runtime": False}
         if ready:
-            reserve = float(spec.get("capture_reserve_s") or DEFAULT_CAPTURE_RESERVE_S)
-            live = wait_for_data(page, deadline - reserve * max(1, int(remaining)))
+            live = wait_for_data(page, until)
         metrics = {"horizontal_overflow": False, "text_chars": 0, "document_height": 0}
         try:
             metrics = page.evaluate(
@@ -173,15 +250,11 @@ def render_one(browser, target: dict, spec: dict, deadline: float, remaining: in
             )
         except Exception:  # noqa: BLE001
             pass
-        shot_args: dict = {"type": "png", "timeout": 10000}
+        shot_args: dict = {"type": "png"}
         if spec.get("full_page"):
             height = min(int(metrics.get("document_height") or target["height"]), MAX_FULL_PAGE_HEIGHT)
             shot_args.update({"full_page": True, "clip": {"x": 0, "y": 0, "width": target["width"], "height": height}})
-        png = b""
-        try:
-            png = page.screenshot(**shot_args)
-        except Exception as exc:  # noqa: BLE001
-            _push(page_errors, _clip(f"screenshot failed: {type(exc).__name__}"))
+        png, live = capture(page, shot_args, deadline, until, live, page_errors)
         return {
             "label": target["label"],
             "width": target["width"],
@@ -225,7 +298,7 @@ def main() -> int:
     except Exception:  # noqa: BLE001
         print(json.dumps({"ok": False, "error": "bad_spec"}))
         return 2
-    deadline = time.monotonic() + float(spec.get("deadline_s") or 60)
+    deadline = job_deadline(spec)
     if not os.path.exists(CHROMIUM):
         print(json.dumps({"ok": False, "error": "browser_missing"}))
         return 5

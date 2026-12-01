@@ -946,9 +946,95 @@ Object.assign(scenarios, {
     await settle();
     const during = pick();
     let guard = 0;
-    while (guard++ < 500 && window.Agnes.settled().pending && await runNext()) { }
+    while (guard++ < 500 && !window.Agnes.settled().settled && await runNext()) { }
     await settle();
     return {snapshot, during, after: pick()};
+  },
+
+  async withheld_snapshot_is_not_ready() {
+    const withheld = [200, {columns: [], row_count: null, last_error: 'snapshot_unavailable'}];
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}, {name: 'b'}]}]], 'GET /a': [withheld], 'GET /b': [withheld]};
+    const defined = loadComponents();
+    await settle();
+    await window.Agnes.data('a').catch(() => null);
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'b');
+    kpi.setAttribute('value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    const state = window.Agnes.settled();
+    return {settled: state.settled, queries: state.queries.map(q => [q.name, q.state, q.reason])};
+  },
+
+  async local_refusal_is_painted_as_refused() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: []}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]]}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    const before = window.Agnes.settled().queries.map(q => [q.name, q.state, q.reason]);
+    kpi.applyFilter('region', ['EU']);
+    await settle();
+    const state = window.Agnes.settled();
+    return {before, settled: state.settled, after: state.queries.map(q => [q.name, q.state, q.reason])};
+  },
+
+  async superseded_filter_does_not_poison_the_shown_one() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}],
+        [200, {run_key: 'k2', status: 'ready', columns: ['value'], rows: [[2]]}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    routes['GET /a/runs/k1'] = {get length() { return 2; }, shift: () =>
+      clock - 1000000 > 100000 ? [200, {run_key: 'k1', status: 'failed', error: 'boom'}] : [202, {run_key: 'k1', status: 'running'}]};
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    kpi.applyRange({last_days: 90});
+    await settle();
+    kpi.applyRange({last_days: 30});
+    await settle();
+    const pick = () => {
+      const state = window.Agnes.settled();
+      return {settled: state.settled, unpainted: state.unpainted, a: state.queries.map(q => [q.name, q.state, q.rows])};
+    };
+    const shown = pick();
+    let guard = 0;
+    while (guard++ < 200 && clock - 1000000 < 200000 && await runNext()) { }
+    await settle();
+    return {shown, later: pick(), polls: calls.filter(c => c.key === 'GET /a/runs/k1').length};
+  },
+
+  async unpainted_binding_keeps_its_query_pending() {
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {columns: ['n'], rows: [[1]]}]]};
+    window.AgnesComponents = {bindings: () => [{painted: false, queries: ['a'], outcomes: []}], unpainted: () => 1};
+    const Agnes = load();
+    await settle();
+    await Agnes.data('a');
+    const state = Agnes.settled();
+    const a = state.queries.find(q => q.name === 'a');
+    return {settled: state.settled, a: [a.state, a.reason]};
+  },
+
+  async probe_keeps_the_runtimes_own_check() {
+    routes = {'GET /': [MANIFEST]};
+    const Agnes = load();
+    await settle();
+    Agnes.settled = () => ({settled: true, fake: true});
+    const probed = typeof window.__agnesRenderProbe === 'function' ? window.__agnesRenderProbe() : null;
+    return {probe: !!probed && probed.runtime === true && !probed.fake, overwritten: !!Agnes.settled().fake};
   },
 
   async settled_reports_a_refused_credential() {
@@ -3015,7 +3101,7 @@ def test_r6_a_render_is_not_settled_while_a_displayed_filtered_run_is_still_runn
     assert result["snapshot"]["settled"] is True
     assert result["snapshot"]["queries"] == [["a", "ready", 1], ["b", "not_requested", None]]
     assert result["during"]["settled"] is False
-    assert result["during"]["pending"] == 1 and result["during"]["unpainted"] == 1
+    assert result["during"]["pending"] == 0 and result["during"]["unpainted"] == 1
     assert ["a", "pending", None] in result["during"]["queries"]
     assert result["after"]["settled"] is True and result["after"]["unpainted"] == 0
     assert result["after"]["generation"] > result["snapshot"]["generation"]
@@ -3027,3 +3113,31 @@ def test_r6_a_refused_credential_settles_as_refused_not_as_ready():
     assert result["settled"] is True
     assert result["manifest"] == {"state": "refused", "reason": "principal_not_supported"}
     assert result["queries"] == [["a", "refused", "principal_not_supported"]]
+
+
+def test_item5_a_withheld_snapshot_is_failed_not_ready():
+    result = _run("withheld_snapshot_is_not_ready")
+    assert result["queries"] == [["a", "failed", "snapshot_unavailable"], ["b", "failed", "snapshot_unavailable"]]
+
+
+def test_item6_a_filter_the_query_refuses_locally_is_painted_as_refused():
+    result = _run("local_refusal_is_painted_as_refused")
+    assert result["before"] == [["a", "ready", None]]
+    assert result["settled"] is True
+    assert result["after"] == [["a", "refused", "filter_not_allowed"]]
+
+
+def test_item7_a_superseded_slow_filter_neither_blocks_nor_fails_the_shown_one():
+    result = _run("superseded_filter_does_not_poison_the_shown_one")
+    assert result["shown"] == {"settled": True, "unpainted": 0, "a": [["a", "ready", 1]]}
+    assert result["polls"] > 0
+    assert result["later"] == {"settled": True, "unpainted": 0, "a": [["a", "ready", 1]]}
+
+
+def test_item11_a_binding_that_has_not_painted_keeps_its_query_not_ready():
+    result = _run("unpainted_binding_keeps_its_query_pending")
+    assert result == {"settled": False, "a": ["pending", "not_painted"]}
+
+
+def test_item16_the_render_probe_keeps_the_runtimes_own_check():
+    assert _run("probe_keeps_the_runtimes_own_check") == {"probe": True, "overwritten": True}

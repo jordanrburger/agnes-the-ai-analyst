@@ -28,6 +28,17 @@ def _detail(resp) -> str:
     return str(detail or f"HTTP {resp.status_code}")
 
 
+def _echo_live_data(live: Any, indent: str) -> None:
+    if not isinstance(live, dict) or live.get("state") == "not_applicable":
+        return
+    reason = f": {live['reason']}" if live.get("reason") else ""
+    typer.echo(f"{indent}live data: {live.get('state')}{reason}")
+    for query in live.get("queries") or []:
+        if query.get("state") != "ready":
+            why = f": {query['reason']}" if query.get("reason") else ""
+            typer.echo(f"{indent}  - {query.get('name')} {query.get('state')}{why}")
+
+
 def render_command(
     target: str = typer.Argument(..., help="An http(s) URL, or an artifact id, share id or reader link"),
     version: int | None = typer.Option(None, "--version", min=1, help="Artifact version (default: newest live)"),
@@ -124,13 +135,10 @@ def render_command(
         )
         for line in (item.get("page_errors") or [])[:5] + (item.get("console_errors") or [])[:5]:
             typer.echo(f"    - {line}")
+        _echo_live_data(item.get("live_data"), "    ")
     live = job.get("live_data") if isinstance(job.get("live_data"), dict) else None
     if live and live.get("state") != "not_applicable":
         typer.echo(f"  live data: {live.get('state')}" + (f" ({live['summary']})" if live.get("summary") else ""))
-        for query in live.get("queries") or []:
-            if query.get("state") not in ("ready", "not_requested"):
-                reason = f": {query['reason']}" if query.get("reason") else ""
-                typer.echo(f"    - {query.get('name')} {query.get('state')}{reason}")
     for path_saved in saved:
         typer.echo(f"  saved {path_saved}")
     typer.echo(job.get("notice") or "")
