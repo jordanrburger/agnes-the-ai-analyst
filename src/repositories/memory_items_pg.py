@@ -567,13 +567,20 @@ class MemoryItemsPgRepository:
                 for r in conn.execute(stmt)
             ]
 
-    def retired_since(self, since: datetime, *, limit: int, reader: MemoryReader) -> list[dict]:
+    def retired_since(
+        self, since: datetime, *, limit: int, reader: MemoryReader, until: datetime | None = None
+    ) -> list[dict]:
         reader.require_organisation()
         items = self._items
         stmt = (
             self._select_current()
             .add_columns(items.c.private_source_at)
-            .where(items.c.status == ITEM_RETIRED, items.c.retired_at >= since, reader.item_clause(items))
+            .where(
+                items.c.status == ITEM_RETIRED,
+                items.c.retired_at >= since,
+                items.c.retired_at <= until if until is not None else sa.true(),
+                reader.item_clause(items),
+            )
             .order_by(items.c.retired_at.desc(), items.c.id)
             .limit(limit)
         )

@@ -106,11 +106,15 @@ class DecisionRequestsPgRepository:
         with self._engine.connect() as conn:
             return self._one(conn, request_id)
 
-    def memory_conflicts(self, *, statuses: Sequence[str], since: datetime | None, limit: int) -> list[dict[str, Any]]:
+    def memory_conflicts(
+        self, *, statuses: Sequence[str], since: datetime | None, limit: int, until: datetime | None = None
+    ) -> list[dict[str, Any]]:
         t = self._t
         stmt = sa.select(t).where(t.c.origin == ORIGIN_MEMORY_CONFLICT, t.c.status.in_(list(statuses)))
         if since is not None:
             stmt = stmt.where(sa.func.coalesce(t.c.decided_at, t.c.closed_at, t.c.updated_at) >= since)
+        if until is not None:
+            stmt = stmt.where(t.c.requested_at <= until)
         stmt = stmt.order_by(t.c.requested_at.desc(), t.c.id).limit(limit)
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]

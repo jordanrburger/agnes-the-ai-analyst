@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -220,21 +220,37 @@ def _event(
     }
 
 
+def _scan(
+    fetch: Callable[[datetime | None], list[dict]], keep: Callable[[list[dict]], list[dict]], stamp_key: str
+) -> tuple[list[dict], bool]:
+    shown: list[dict] = []
+    seen: set[str] = set()
+    until: datetime | None = None
+    for _ in range(HISTORY_BATCHES):
+        batch = fetch(until)
+        rows = [r for r in batch if str(r["id"]) not in seen]
+        if not rows:
+            return shown, len(batch) >= SOURCE_LIMIT
+        seen |= {str(r["id"]) for r in rows}
+        for row in keep(rows):
+            shown.append(row)
+            if len(shown) >= SOURCE_LIMIT:
+                return shown, True
+        if len(batch) < SOURCE_LIMIT:
+            return shown, False
+        until = min(_stamp(r[stamp_key]) for r in rows)
+    return shown, True
+
+
 def _visible_revisions(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[str, dict], bool]:
     from src.repositories import memory_items_repo
 
     repo = memory_items_repo()
-    shown: list[dict] = []
     current: dict[str, dict] = {}
-    seen: set[str] = set()
-    until: datetime | None = None
-    for _ in range(HISTORY_BATCHES):
-        batch = repo.revisions_since(since, limit=SOURCE_LIMIT, reader=org_reader(), until=until)
-        rows = [r for r in batch if str(r["id"]) not in seen]
-        if not rows:
-            return shown, current, len(batch) >= SOURCE_LIMIT
-        seen |= {str(r["id"]) for r in rows}
+
+    def keep(rows: list[dict]) -> list[dict]:
         current.update(repo.current_many([str(r["item_id"]) for r in rows], reader=org_reader()))
+        kept = []
         for row in rows:
             item = current.get(str(row["item_id"]))
             if item is None:
@@ -245,13 +261,15 @@ def _visible_revisions(viewer: Viewer, since: datetime) -> tuple[list[dict], dic
                 str(row.get("statement") or "").split()
             ):
                 continue
-            shown.append(row)
-            if len(shown) >= SOURCE_LIMIT:
-                return shown, current, True
-        if len(batch) < SOURCE_LIMIT:
-            return shown, current, False
-        until = min(_stamp(r["created_at"]) for r in rows)
-    return shown, current, True
+            kept.append(row)
+        return kept
+
+    shown, cut = _scan(
+        lambda until: repo.revisions_since(since, limit=SOURCE_LIMIT, reader=org_reader(), until=until),
+        keep,
+        "created_at",
+    )
+    return shown, current, cut
 
 
 def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[str, dict], bool]:
@@ -288,8 +306,12 @@ def _revision_events(viewer: Viewer, since: datetime) -> tuple[list[dict], dict[
 def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.repositories import memory_items_repo
 
-    rows = memory_items_repo().retired_since(since, limit=SOURCE_LIMIT, reader=org_reader())
-    shown = [row for row in rows if _item_visible(viewer, row)]
+    repo = memory_items_repo()
+    shown, cut = _scan(
+        lambda until: repo.retired_since(since, limit=SOURCE_LIMIT, reader=org_reader(), until=until),
+        lambda rows: [row for row in rows if _item_visible(viewer, row)],
+        "retired_at",
+    )
     proposals = _proposals(str(r["retired_by_proposal_id"]) for r in shown if r.get("retired_by_proposal_id"))
     sources = _sources(viewer, proposals)
     events = []
@@ -308,7 +330,7 @@ def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
                 sources=sources.get(str(row.get("retired_by_proposal_id") or ""), []),
             )
         )
-    return events, _cut(viewer, rows, shown)
+    return events, cut
 
 
 def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
@@ -558,10 +580,24 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.repositories import company_decisions_repo, decision_requests_repo
     from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
 
-    fetched = decision_requests_repo().memory_conflicts(statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT)
-    proposals, items = _conflict_items(fetched)
-    rows = [r for r in fetched if r.get("status") == DECIDED or _agreed(r, proposals)]
-    shown = [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
+    repo = decision_requests_repo()
+    proposals: dict[str, dict] = {}
+    items: dict[str, dict] = {}
+
+    def keep(rows: list[dict]) -> list[dict]:
+        found_proposals, found_items = _conflict_items(rows)
+        proposals.update(found_proposals)
+        items.update(found_items)
+        eligible = [r for r in rows if r.get("status") == DECIDED or _agreed(r, proposals)]
+        return [r for r in eligible if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
+
+    shown, cut = _scan(
+        lambda until: repo.memory_conflicts(
+            statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT, until=until
+        ),
+        keep,
+        "requested_at",
+    )
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
     events = []
     for row in shown:
@@ -582,11 +618,7 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
                 else str(decision.get("decided_by_name") or "").strip() or None,
             )
         )
-    return events, _cut(viewer, fetched, shown)
-
-
-def _cut(viewer: Viewer, fetched: Sequence[Any], shown: Sequence[Any]) -> bool:
-    return len(fetched) >= SOURCE_LIMIT and (viewer.admin or len(shown) == len(fetched))
+    return events, cut
 
 
 def _attach_pages(viewer: Viewer, records: Sequence[dict]) -> None:

@@ -326,6 +326,8 @@ def decide(
     as_new_item: bool = False,
     skill_applied: dict[str, Any] | None = None,
 ) -> dict:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
     if policy_decision not in POLICY_DECISIONS:
@@ -383,7 +385,7 @@ def decide(
         else:
             if decision == "approve" and edits and "new_text" in edits:
                 raise ReviewError("fields_not_editable", 422)
-            if decision == "approve" or expected_statement is not None:
+            if decision == "approve" or actor_id == AUTOPILOT_ACTOR:
                 _require_unchanged(proposal, expected_statement, expected_title)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
