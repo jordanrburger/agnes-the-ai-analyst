@@ -944,6 +944,8 @@ class LiveDataService:
                 write = self._carried_write(query, prior, message, evidence)
                 if isinstance(exc, row_cap.PartialResult):
                     write = {**write, "truncated": over_cap, "source_tables": read}
+                elif prior is None and isinstance(exc, ArtifactError) and exc.code == "result_too_large":
+                    write = {**write, "source_tables": read}
                 writes.append(write)
                 continue
             self.store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())

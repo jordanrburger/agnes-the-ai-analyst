@@ -582,7 +582,9 @@ def test_a_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runne
     runner.default = FakeResult(columns=["n"], rows=[[i] for i in range(500)])
     out = live.refresh_shared(pub, actor_user_id="u1")
     assert "limit" in out["results"]["revenue"]["error"]
-    assert repos["data"].get(pub["id"], "revenue")["last_error"]
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["last_error"] and row["object_key"] == ""
+    assert row["source_tables"]
 
 
 # -- viewer mode ---------------------------------------------------------
