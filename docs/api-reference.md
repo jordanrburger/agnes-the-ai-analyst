@@ -7389,7 +7389,8 @@ still answers the original.
   (a retry treats it as done), `409 already_sent` once the report has gone on
   without it, `409 screenshot_too_late` past 14 minutes after filing,
   `415 unsupported_media_type`, `413 screenshot_too_large`,
-  `400 screenshot_not_image`. Audited as `issue.screenshot` with
+  `400 screenshot_not_image`; the report's own refusals come before the
+  body's. Audited as `issue.screenshot` with
   `connector_id`.
 - `POST /api/issue-connector/v1/comments` — body `{thread_ref | report_id,
   message_id, poster, body, attachment_count?, verdict?}`, exactly one of `thread_ref` and `report_id`.

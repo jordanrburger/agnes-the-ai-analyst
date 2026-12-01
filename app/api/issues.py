@@ -1207,7 +1207,7 @@ _FENCED = {
 }
 
 
-async def _record_upload(repo: Any, fenced: bool, **fields: Any) -> dict | None:
+async def _record_upload(repo: Any, fenced: bool, discard: Any, **fields: Any) -> dict | None:
     import anyio
 
     from src.repositories.issue_reports_pg import UploadFenced
@@ -1217,8 +1217,14 @@ async def _record_upload(repo: Any, fenced: bool, **fields: Any) -> dict | None:
             return await run_in_threadpool(lambda: _create_upload(repo, fenced=fenced, **fields))
         except UploadFenced as refused:
             if refused.reason != "claimed" or attempt == _FENCE_TRIES - 1:
+                await run_in_threadpool(discard)
                 raise _err(*_FENCED[refused.reason]) from None
-        await anyio.sleep(_FENCE_PAUSE_SECONDS)
+        try:
+            await anyio.sleep(_FENCE_PAUSE_SECONDS)
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(discard)
+            raise
     return None
 
 
@@ -1946,23 +1952,19 @@ async def store_comment_upload(
         if not size:
             raise _err(400, "empty_upload", "the upload body is empty")
 
-    try:
-        upload = await _record_upload(
-            repo,
-            fenced,
-            upload_id=upload_id,
-            comment_id=comment_id,
-            issue_id=row["id"],
-            filename=name,
-            media_type=_declared_media_type(media_type),
-            size_bytes=size,
-            stored_path=upload_rel_path(row["id"], upload_id),
-            max_uploads=_MAX_UPLOADS_PER_COMMENT,
-        )
-    except BaseException:
-        with anyio.CancelScope(shield=True):
-            await run_in_threadpool(lambda: (directory / upload_id).unlink(missing_ok=True))
-        raise
+    upload = await _record_upload(
+        repo,
+        fenced,
+        lambda: (directory / upload_id).unlink(missing_ok=True),
+        upload_id=upload_id,
+        comment_id=comment_id,
+        issue_id=row["id"],
+        filename=name,
+        media_type=_declared_media_type(media_type),
+        size_bytes=size,
+        stored_path=upload_rel_path(row["id"], upload_id),
+        max_uploads=_MAX_UPLOADS_PER_COMMENT,
+    )
     if upload is None:
         # The cap, decided under the comment's own row lock rather than by a
         # count this route took a moment earlier: two concurrent uploads both
