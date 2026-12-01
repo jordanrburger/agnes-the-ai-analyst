@@ -3,7 +3,7 @@ import { Button, ButtonInline, Collapsible, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RUN_STEPS_ANCHOR, RunStatus, type RunPicker } from './RunStrip'
+import { RUN_STEPS_ANCHOR, RunStatus, runName, type RunPicker } from './RunStrip'
 import { useNow } from './useNow'
 import type { ApiClient } from '../../api/client'
 import {
@@ -103,8 +103,12 @@ import { formatBytes } from '../../patterns/numberFormat'
 
 const POLL_MS = 4000
 
-export const STOP_RUN_BODY =
+const STOP_RUN_BODY =
   'Steps that have not started will not start. A step already sending may end up as not sure it was sent, and is never sent again.'
+
+export function stopRunBody(run: Pick<WorkflowRun, 'mode'>): string {
+  return `${run.mode === 'test' ? 'This is a test run: its writes are only simulated.' : 'This is a live run.'} ${STOP_RUN_BODY}`
+}
 
 export function SettleUnknown({
   invocation,
@@ -874,7 +878,7 @@ export function RunDetail({
   const sameActivation = show.active_activation_id === run.activation_id
   const canRerun = mayRunFromStep && sameActivation && !show.paused
   const canReplay =
-    isOwner &&
+    (isOwner || (show.instance === true && canStartRuns)) &&
     show.active_version != null &&
     show.active_activation_id != null &&
     run.parent_run_id == null &&
@@ -1223,8 +1227,8 @@ export function RunDetail({
       />
       <ConfirmAction
         open={cancelling}
-        title="Stop this run?"
-        body={STOP_RUN_BODY}
+        title={`Stop ${runName(run, now, picker?.runs)}?`}
+        body={stopRunBody(run)}
         confirmLabel="Yes, stop the run"
         busyLabel="Stopping…"
         busy={cancel.isPending}

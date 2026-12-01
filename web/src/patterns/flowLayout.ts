@@ -196,7 +196,15 @@ export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail' | 'no
 
 export function chipWidth(title: string | undefined): number {
   const line = ((title ?? '').trim().length * CHIP_CHAR * CHIP_WRAP) / 2
-  const wanted = Math.ceil((line + CHIP_CHROME) / CHIP_STEP) * CHIP_STEP
+  const longest = Math.max(
+    0,
+    ...(title ?? '')
+      .trim()
+      .split(/\s+/)
+      .map((word) => word.length),
+  )
+  const word = longest * CHIP_CHAR + CHIP_CHROME + CHIP_STEP
+  const wanted = Math.ceil(Math.max(line + CHIP_CHROME, word) / CHIP_STEP) * CHIP_STEP
   return Math.min(COMPACT_CARD_MAX, Math.max(COMPACT_CARD[0], wanted))
 }
 

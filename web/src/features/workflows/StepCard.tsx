@@ -151,7 +151,7 @@ function Outcome({ step, title, sentBack }: { step: RunStep; title: string; sent
   const approval = approvalOf(step)
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
-  const error = refusal && raw ? approvalCause(refusal, title) : raw
+  const error = refusal ? approvalCause(refusal, title) : raw
   const stopped = stepState(step) === 'cancelled'
   if (sentBack)
     return (
@@ -162,8 +162,16 @@ function Outcome({ step, title, sentBack }: { step: RunStep; title: string; sent
   if (!error) return null
   return (
     <Note
-      tone={stopped ? 'neutral' : 'danger'}
-      heading={stopped ? 'This step was stopped' : 'This step failed'}
+      tone={refusal ? 'warn' : stopped ? 'neutral' : 'danger'}
+      heading={
+        refusal
+          ? refusal.outcome === 'expired'
+            ? 'This approval ran out'
+            : 'This approval was refused'
+          : stopped
+            ? 'This step was stopped'
+            : 'This step failed'
+      }
       details={supportCode(stepErrorCode(step))}
     >
       {error}
@@ -185,6 +193,7 @@ function InThisRun({
 }) {
   const now = useNow()
   const last = steps[steps.length - 1]
+  const goesOn = last !== undefined && stepState(last) === 'succeeded'
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {last === undefined ? (
@@ -202,13 +211,13 @@ function InThisRun({
           <Output step={last} title={title} />
         </>
       )}
-      {(from.length > 0 || to.length > 0) && (
+      {(from.length > 0 || (goesOn && to.length > 0)) && (
         <dl
           aria-label="Where it sits"
           className="tw:m-0 tw:grid tw:grid-cols-[auto_1fr] tw:items-center tw:gap-x-2 tw:gap-y-2 tw:border-t tw:border-border tw:pt-2 tw:text-xs"
         >
           <Parties label="From" parties={from} />
-          <Parties label="To →" parties={to} />
+          {goesOn && <Parties label="To →" parties={to} />}
         </dl>
       )}
       {last !== undefined && (

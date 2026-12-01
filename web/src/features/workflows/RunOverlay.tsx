@@ -32,7 +32,7 @@ import { PassedBetweenSteps } from './PassedBetweenSteps'
 import { stepTitles, summarizeSteps } from './present'
 import { LaneSwitch } from './LaneSwitch'
 import { runLanes, useLaneMode, viewerOf } from './runLanes'
-import { isOpen, sentBackSteps } from './runs'
+import { approvalOf, isOpen, sentBackSteps, stepState } from './runs'
 import { drawnEdges, unrollRun } from './runUnroll'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard, type StepParty } from './StepCard'
@@ -81,6 +81,14 @@ export function overlayStatuses(
     const newest = meta?.stepKey ? last.get(meta.stepKey) : undefined
     if (newest && sentBack.has(newest.id))
       statuses[node.id] = { tone: 'stopped', label: STATUS_WORDS.stopped }
+    else if (newest && stepState(newest) !== 'succeeded') {
+      const approval = approvalOf(newest)
+      if (approval && approval.outcome !== 'approved')
+        statuses[node.id] = {
+          tone: 'stopped',
+          label: approval.outcome === 'expired' ? STATUS_WORDS.stopped : 'Refused',
+        }
+    }
   }
   for (const node of model.nodes) {
     const meta = model.info.get(node.id)

@@ -28,26 +28,21 @@ export function shortRunId(id: string): string {
   return id.replace(/^wfr_/, '').slice(0, 6)
 }
 
-function rejectionOf(output: unknown): string | null {
-  if (typeof output !== 'object' || output === null || Array.isArray(output)) return null
-  for (const [key, value] of Object.entries(output)) {
-    if (typeof value === 'string' && /^Rejected(:|$)/.test(value.trim())) return value.trim()
-    if (key === 'approved' && value === false) return 'Rejected'
-  }
-  return null
+type OutcomeStep = Partial<Pick<RunStep, 'state' | 'output'>> & {
+  approval?: { outcome: string; reason: string | null } | null
 }
 
 export function runOutcome(
   run: WorkflowRun,
-  steps: readonly Partial<Pick<RunStep, 'state' | 'output'>>[] | undefined,
+  steps: readonly OutcomeStep[] | undefined,
 ): string | null {
-  if (run.state !== 'succeeded') return null
+  if (run.state !== 'rejected') return null
   for (const step of [...(steps ?? [])].reverse()) {
-    if (step.state !== 'succeeded') continue
-    const rejected = rejectionOf(step.output)
-    if (rejected) return rejected
+    const approval = step.approval
+    if (approval && approval.outcome !== 'approved')
+      return approval.reason ? `Rejected: ${approval.reason}` : 'Rejected'
   }
-  return null
+  return 'Rejected'
 }
 
 export function runSentence(
@@ -66,6 +61,7 @@ export interface RunPicker {
   runHref: (runId: string) => string
   allRunsHref: string
   waiting?: ReadonlySet<string>
+  moreWaiting?: { count: number; href: string }
 }
 
 export function runMenu(picker: RunPicker, shownId: string, now: Date): OverflowMenuItem[] {
@@ -96,7 +92,7 @@ export function RunStatus({
   picker,
 }: {
   run: WorkflowRun
-  steps?: readonly (Pick<RunStep, 'waits_for'> & Partial<Pick<RunStep, 'state' | 'output'>>)[]
+  steps?: readonly (Pick<RunStep, 'waits_for'> & OutcomeStep)[]
   cost?: string | null
   designVersion?: number
   onShowVersion?: (version: number) => void
@@ -120,6 +116,11 @@ export function RunStatus({
         />
         {!waiting && sentence && <span>{sentence}</span>}
         {outcome && <span className="tw:font-medium">{outcome}</span>}
+        {picker?.moreWaiting && (
+          <AppLink href={picker.moreWaiting.href}>
+            {`${pluralize(picker.moreWaiting.count, 'more run')} ${pluralWord(picker.moreWaiting.count, 'needs', 'need')} you`}
+          </AppLink>
+        )}
         {picker ? (
           <OverflowMenu
             label="Show another run"
@@ -174,26 +175,22 @@ export function WaitingLine({
   runs,
   runIds,
   href,
-  more = false,
 }: {
   count: number
   runs?: readonly WorkflowRun[]
   runIds: readonly string[]
   href: string
-  more?: boolean
 }) {
   const now = useNow()
-  const first = runIds.length === 1 ? runs?.find((run) => run.id === runIds[0]) : undefined
-  const where = more
-    ? null
-    : first
-      ? runName(first, now, runs)
-      : runIds.length > 1
-        ? `${runIds.length} runs`
-        : null
+  const first = runIds[0] ? runs?.find((run) => run.id === runIds[0]) : undefined
+  const extra = runIds.length - 1
   const detail = [
-    where,
-    count > 1 ? pluralize(count, 'approval or task', 'approvals or tasks') : null,
+    first ? runName(first, now, runs) : null,
+    extra > 0
+      ? pluralize(extra, 'more run')
+      : count > 1
+        ? pluralize(count, 'approval or task', 'approvals or tasks')
+        : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -203,15 +200,7 @@ export function WaitingLine({
         href={href}
         className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:text-inherit tw:no-underline tw:hover:underline"
       >
-        <StatusMark
-          size="md"
-          tone="needs-you"
-          label={
-            more
-              ? `${pluralize(runIds.length, 'more run')} ${pluralWord(runIds.length, 'needs', 'need')} you`
-              : 'Waiting for you'
-          }
-        />
+        <StatusMark size="md" tone="needs-you" label="Waiting for you" />
         {detail && <span className="tw:text-muted-foreground">{detail}</span>}
       </AppLink>
     </div>

@@ -11,6 +11,7 @@ import {
   getSmoothStepPath,
   getViewportForBounds,
   useReactFlow,
+  useStore,
   type Edge,
   type EdgeProps,
   type Node,
@@ -523,8 +524,14 @@ function GroupTitle({ spec }: { spec: FlowNodeSpec }) {
   return (
     <>
       <Glyph size={14} aria-hidden />
-      <span className="flow-diagram__group-title">{spec.title}</span>
-      {spec.detail ? <span className="flow-diagram__group-detail">{spec.detail}</span> : null}
+      <span className="flow-diagram__group-title" title={spec.title}>
+        {spec.title}
+      </span>
+      {spec.detail ? (
+        <span className="flow-diagram__group-detail" title={`${spec.title} · ${spec.detail}`}>
+          {spec.detail}
+        </span>
+      ) : null}
     </>
   )
 }
@@ -756,6 +763,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
 
 function LaneNode({ data }: NodeProps<FlowLaneNode>) {
   const { lane, paint, labelWidth, compact } = data
+  const pinned = useStore((state) => Math.max(0, -state.transform[0] / state.transform[2]))
   return (
     <div
       className={compact ? 'flow-diagram__lane flow-diagram__chip-lane' : 'flow-diagram__lane'}
@@ -763,7 +771,11 @@ function LaneNode({ data }: NodeProps<FlowLaneNode>) {
       data-lane-id={lane?.id}
       aria-hidden
     >
-      <div className="flow-diagram__lane-label" style={{ width: labelWidth }}>
+      <div
+        className="flow-diagram__lane-label"
+        style={{ width: labelWidth, transform: pinned > 0 ? `translateX(${pinned}px)` : undefined }}
+        data-pinned={pinned > 0 ? 'true' : undefined}
+      >
         {lane?.avatar ? (
           <AgentAvatar seed={lane.avatar} size={24} />
         ) : compact ? (
@@ -921,7 +933,7 @@ function toFlow(
         position: { x: 0, y: band.y },
         width: Math.max(layout.width, props.bandWidth ?? 0),
         height: band.height,
-        zIndex: -1,
+        zIndex: 1,
         style: { pointerEvents: 'none' },
         draggable: false,
         selectable: false,

@@ -280,6 +280,10 @@ export interface RunFailure {
   reason: string | null
 }
 
+function specificReason(error: string): string | null {
+  return /budget cannot cover/.test(error) ? 'It reached its budget.' : null
+}
+
 export function runFailure(detail: WorkflowRunDetail): RunFailure {
   const run = detail.run
   const titles = stepTitles(detail.console?.definition as Definition | null | undefined)
@@ -305,7 +309,7 @@ export function runFailure(detail: WorkflowRunDetail): RunFailure {
       : budgetStep
         ? `${stepName(budgetStep, titles)} stopped at its budget: the next answer would have cost more than what was left.`
         : issue
-          ? plainRunError(issue.text, titles)
+          ? (specificReason(issue.text) ?? plainRunError(issue.text, titles))
           : null
   return {
     step: failed ? stepName(failed, titles) : null,

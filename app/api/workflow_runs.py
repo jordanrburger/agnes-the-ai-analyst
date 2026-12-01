@@ -622,6 +622,8 @@ def failure_reason(run: dict) -> str | None:
         return "An approval was refused."
     if "approval expired" in error:
         return "An approval ran out."
+    if "budget cannot cover" in error:
+        return "It reached its budget."
     if error.startswith("the engine could not process"):
         return "Agnes could not process the run."
     return "A step failed."

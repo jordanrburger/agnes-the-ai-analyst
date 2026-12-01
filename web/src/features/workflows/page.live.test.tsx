@@ -62,14 +62,17 @@ describe('workflow page after the live check', () => {
     expect(runElapsed(RUN_LIVE, now)).toMatch(/^running for/)
   })
 
-  it('names a rejected answer as the outcome of a finished run', () => {
-    const finished = run({ state: 'succeeded', finished_at: '2026-10-27T08:05:00Z' })
+  it('names a refusal only when the run itself ended rejected', () => {
+    const answered = run({ state: 'succeeded', finished_at: '2026-10-27T08:05:00Z' })
     expect(
-      runOutcome(finished, [
-        { state: 'succeeded', output: { answer: 'Rejected: wrong customer' } },
-        { state: 'succeeded', output: { ref: 'x' } },
+      runOutcome(answered, [{ state: 'succeeded', output: { answer: 'Rejected: x' } }]),
+    ).toBeNull()
+    const refused = run({ state: 'rejected', finished_at: '2026-10-27T08:05:00Z' })
+    expect(
+      runOutcome(refused, [
+        { state: 'failed', approval: { outcome: 'denied', reason: 'Risks section is too vague' } },
       ]),
-    ).toBe('Rejected: wrong customer')
-    expect(runOutcome(finished, [{ state: 'succeeded', output: { ref: 'x' } }])).toBeNull()
+    ).toBe('Rejected: Risks section is too vague')
+    expect(runOutcome(refused, [])).toBe('Rejected')
   })
 })

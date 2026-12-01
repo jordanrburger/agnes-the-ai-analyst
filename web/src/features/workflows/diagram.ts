@@ -24,8 +24,16 @@ import {
 } from './present'
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
+import { pluralize } from '../../patterns/pluralize'
 import { stepMark, stepState } from './runs'
 import type { Definition, RunStep } from './types'
+
+function repeatText(max: number | string, verb: string): string {
+  if (max === 1) return `${verb} once`
+  return typeof max === 'number'
+    ? `${verb} up to ${pluralize(max, 'time')}`
+    : `${verb} up to ${max} times`
+}
 
 export interface DiagramInfo {
   path: string
@@ -413,7 +421,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           tone: 'flow',
           glyph: 'repeat',
           title,
-          detail: `repeat up to ${max} times`,
+          detail: repeatText(max, 'repeat'),
           parent,
           ...selectable,
         },
@@ -441,7 +449,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           tone: 'flow',
           glyph: 'repeat',
           title,
-          detail: `Repeats up to ${max} times when rejected`,
+          detail: `${repeatText(max, 'Repeats')} when rejected`,
           parent,
           ...selectable,
         },

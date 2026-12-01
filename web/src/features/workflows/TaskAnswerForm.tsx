@@ -111,7 +111,8 @@ function DecisionForm({
 }) {
   const noteId = useId()
   const [note, setNote] = useState('')
-  const [noting, setNoting] = useState(false)
+  const [asked, setAsked] = useState(false)
+  const noting = asked || decision.kind === 'named'
   const [chosen, setChosen] = useState<boolean | string | undefined>()
   const decide = (value: boolean | string) => {
     setChosen(value)
@@ -135,7 +136,7 @@ function DecisionForm({
             value={note}
             disabled={busy}
             maxLength={10000}
-            autoFocus
+            autoFocus={asked}
             onValueChange={setNote}
           />
         </FormGroup>
@@ -155,7 +156,7 @@ function DecisionForm({
           </Button>
         ))}
         {takesNote(decision) && !noting && (
-          <ButtonInline color="muted" disabled={busy} onClick={() => setNoting(true)}>
+          <ButtonInline color="muted" disabled={busy} onClick={() => setAsked(true)}>
             Add a note
           </ButtonInline>
         )}

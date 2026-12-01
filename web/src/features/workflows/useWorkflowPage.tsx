@@ -5,11 +5,12 @@ import { useRouteContext, useRouter, useRouterState } from '@tanstack/react-rout
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from '../../patterns/toast'
 import { workflowError } from './errors'
-import { STOP_RUN_BODY } from './RunDetail'
+import { stopRunBody } from './RunDetail'
 import { ApiError } from '../../api/errors'
 import { forgetRun, newestRun, openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
-import { WaitingLine } from './RunStrip'
+import { WaitingLine, runName } from './RunStrip'
+import { useNow } from './useNow'
 import {
   askAbout,
   askedStep,
@@ -218,10 +219,11 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   }, [deputyRunElsewhere, goSearch])
   const deputyOnly = show?.viewer_is_deputy === true && show?.can_manage !== true
   const stoppable = shownDetail !== undefined && canCancel(shownDetail.run) && !deputyOnly
+  const now = useNow()
   const replayable =
     shownDetail !== undefined &&
     shownDetail.run.id === shownRunId &&
-    role === 'owner' &&
+    mayOperate(show, role, 'test_run') &&
     show?.active_version != null &&
     show?.active_activation_id != null &&
     shownDetail.run.parent_run_id == null
@@ -357,12 +359,11 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
       ? waiting.count
       : waiting.count - (waiting.perRun[shownWaitingRun] ?? 0)
   const waitingLine =
-    lineCount > 0 && !deputyView && (shownWaitingRun === null || lineRunIds.length > 0) ? (
+    lineCount > 0 && !deputyView && shownWaitingRun === null ? (
       <WaitingLine
         count={lineCount}
         runs={runs}
         runIds={lineRunIds}
-        more={shownWaitingRun !== null}
         href={
           show?.can_manage && lineRunIds[0]
             ? workflowRunHref(id, lineRunIds[0], show.instance)
@@ -836,6 +837,21 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                                       runHref: (runId) => workflowRunHref(id, runId, show.instance),
                                       allRunsHref: workflowRunsHref(id, show.instance),
                                       waiting: new Set(waiting.runIds),
+                                      moreWaiting:
+                                        shownWaitingRun !== null &&
+                                        lineRunIds.length > 0 &&
+                                        !deputyView &&
+                                        show.can_manage &&
+                                        lineRunIds[0]
+                                          ? {
+                                              count: lineRunIds.length,
+                                              href: workflowRunHref(
+                                                id,
+                                                lineRunIds[0],
+                                                show.instance,
+                                              ),
+                                            }
+                                          : undefined,
                                     }}
                                   />
                                 ) : !allRuns && show.can_manage && !runsSettled ? (
@@ -879,8 +895,8 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
         <CheckActionsProvider value={fixActions(true)}>{controls.dialogs}</CheckActionsProvider>
         <ConfirmAction
           open={stopping}
-          title="Stop this run?"
-          body={STOP_RUN_BODY}
+          title={shownDetail ? `Stop ${runName(shownDetail.run, now, runs)}?` : 'Stop this run?'}
+          body={shownDetail ? stopRunBody(shownDetail.run) : ''}
           confirmLabel="Yes, stop the run"
           busyLabel="Stopping…"
           busy={stop.isPending}

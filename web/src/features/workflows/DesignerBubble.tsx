@@ -284,7 +284,9 @@ export function DesignerBubble({
       const right = left + pill.offsetWidth
       const bottom = top + pill.offsetHeight
       let next = 0
-      for (const control of document.querySelectorAll('.react-flow__controls')) {
+      for (const control of document.querySelectorAll(
+        '.react-flow__controls, #voice-mode-button',
+      )) {
         const r = control.getBoundingClientRect()
         if (
           r.width === 0 ||
