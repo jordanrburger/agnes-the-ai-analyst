@@ -564,7 +564,7 @@ head saying the analysis completed (a status saying the review was skipped appro
   bullet) hands the PR to the queue; arm it in the `auto-merge-off` state,
   after Devin's verdict, so a send-back does not mean disarming it again. A
   clean verdict posts no comment and wakes no monitor: run
-  `pr_next_step.py <N> --watch` to learn when to arm. The sequence
+  `python3 scripts/dev/pr_next_step.py <N> --watch` to learn when to arm. The sequence
   is: ready → Devin review → findings addressed → clean verdict approves →
   queue. The bridge's approval holds only for a head Devin has analysed: a
   push dismisses it, and it comes back once Devin's `Devin Review` status on
