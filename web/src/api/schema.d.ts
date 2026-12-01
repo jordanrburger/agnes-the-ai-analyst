@@ -57538,6 +57538,7 @@ export interface operations {
         parameters: {
             query?: {
                 window?: string;
+                q?: string;
             };
             header?: {
                 authorization?: string | null;

@@ -371,6 +371,8 @@ def test_adoption_home_counts_people_opens_and_pins(env, monkeypatch):
     assert (analyst["days"], analyst["visits"], analyst["opens"]) == (1, 1, 3)
     assert analyst["user_id"] and analyst["last_seen"]
     assert len(body["persons"]) == 3 and body["persons_truncated"] is False
+    found = env.c.get("/api/admin/adoption/home?window=7d&q=" + analyst["email"].upper(), headers=env.admin).json()
+    assert [p["email"] for p in found["persons"]] == [analyst["email"]] and found["opens"] == 4
 
     monkeypatch.setattr("src.product_events.emit.enabled", lambda: False)
     off = env.c.get("/api/admin/adoption/home", headers=env.admin).json()

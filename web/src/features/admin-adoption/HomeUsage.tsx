@@ -1,11 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   IndexBody,
-  IndexSection,
   KpiTiles,
+  ListSearch,
   LoadFailed,
   StateView,
   Timestamp,
@@ -90,6 +89,8 @@ export function homeTiles(home: AdoptionHome): KpiTile[] {
 
 const DELETED = personLabel({ deleted: true })
 
+const PEOPLE = { one: 'person', other: 'people' }
+
 function Person({ row }: { row: AdoptionHomePerson }) {
   if (!row.email) return <span className="tw:text-muted-foreground">{DELETED}</span>
   const named = row.name && row.name !== row.email
@@ -131,45 +132,49 @@ const TURN_ON = (
   <AppLink href="/admin/server-config">Turn on product events in Instance settings</AppLink>
 )
 
-function personSearchText(row: AdoptionHomePerson): string[] {
-  return row.email ? [row.name ?? '', row.email] : [DELETED]
+export interface HomeSearch {
+  term: string
+  setTerm: (term: string) => void
+  committed: string
 }
 
-function HomePeople({ home }: { home: AdoptionHome }) {
-  const [search, setSearch] = useState('')
+function HomePeople({ home, search }: { home: AdoptionHome; search: HomeSearch }) {
+  const q = search.committed.trim()
   return (
-    <>
-      <IndexSection<AdoptionHomePerson>
-        title="People on Home"
-        headless
-        query={{ data: home.persons, isPending: false, isError: false, error: null }}
-        search={{
-          label: 'Search people',
-          value: search,
-          onChange: setSearch,
-          searchText: personSearchText,
-        }}
-        body={{
-          columns: PERSON_COLUMNS,
-          rowKey: (row) => row.user_id ?? `${row.last_seen}:${row.visits}:${row.opens}`,
-          tableClassName: 'ds-table',
-          messages: { ...TABLE_MESSAGES, nothingFound: `Nobody matches “${search}”` },
-        }}
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <ListSearch count={home.people} noun={PEOPLE} value={search.term} onChange={search.setTerm} />
+      <IndexBody<AdoptionHomePerson>
+        columns={PERSON_COLUMNS}
+        rows={home.persons}
+        rowKey={(row) => row.user_id ?? `${row.last_seen}:${row.visits}:${row.opens}`}
+        state={home.persons.length > 0 ? 'ready' : 'nothing_found'}
+        tableClassName="ds-table"
+        messages={{ ...TABLE_MESSAGES, nothingFound: `Nobody matches “${q}”` }}
       />
       {home.persons_truncated && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Showing the {formatNumber(home.persons.length)} people who used Home most. Pick a shorter
-          window to see the rest.
+          Showing the {formatNumber(home.persons.length)} people who used Home most. Search to find
+          someone else.
         </p>
       )}
-    </>
+    </div>
   )
 }
 
-export function HomeUsage({ api, window }: { api: ApiClient; window: AdoptionWindow }) {
+export function HomeUsage({
+  api,
+  window,
+  search,
+}: {
+  api: ApiClient
+  window: AdoptionWindow
+  search: HomeSearch
+}) {
+  const q = search.committed.trim()
   const query = useQuery({
-    queryKey: ['admin-adoption', 'home', window],
-    queryFn: () => adoptionApi(api).home(window),
+    queryKey: ['admin-adoption', 'home', window, q],
+    queryFn: () => adoptionApi(api).home(window, q),
+    placeholderData: keepPreviousData,
   })
   if (query.isPending) return <StateView state="loading" message="Loading Home usage…" />
   if (query.isError) return <LoadFailed what="Home usage" query={query} />
@@ -195,7 +200,7 @@ export function HomeUsage({ api, window }: { api: ApiClient; window: AdoptionWin
         </p>
       )}
       <KpiTiles label="Home usage in the selected window" tiles={homeTiles(home)} columns={4} />
-      {home.persons.length > 0 && <HomePeople home={home} />}
+      {(home.persons.length > 0 || q) && <HomePeople home={home} search={search} />}
       {home.kinds.length > 0 && (
         <IndexBody<AdoptionHomeKind>
           columns={KIND_COLUMNS}

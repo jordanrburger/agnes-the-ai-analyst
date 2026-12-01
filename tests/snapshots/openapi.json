@@ -191329,7 +191329,7 @@
     },
     "/api/admin/adoption/home": {
       "get": {
-        "description": "How people use Home in the window: who opened it and on how many days, who\nopened a number or a Needs you item from it, which kinds, and pins added or\nremoved. Read from the product events: ``available`` is false on an instance\nwithout Postgres, where nothing is recorded, and ``recording`` is false while\nproduct events are off (rows recorded before still count). ``persons`` lists\nat most 500 people, most days on Home first; ``persons_truncated`` is true\nwhen more used Home in the window.",
+        "description": "How people use Home in the window: who opened it and on how many days, who\nopened a number or a Needs you item from it, which kinds, and pins added or\nremoved. Read from the product events: ``available`` is false on an instance\nwithout Postgres, where nothing is recorded, and ``recording`` is false while\nproduct events are off (rows recorded before still count). ``persons`` lists\nat most 500 people, most days on Home first; ``persons_truncated`` is true\nwhen more used Home in the window. ``q`` narrows ``persons`` to people whose\nname or e-mail contains every word, ignoring case and accents; the totals\nand kinds always cover everyone.",
         "operationId": "adoption_home_api_admin_adoption_home_get",
         "parameters": [
           {
@@ -191339,6 +191339,17 @@
             "schema": {
               "default": "7d",
               "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
               "type": "string"
             }
           },

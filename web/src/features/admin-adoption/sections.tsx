@@ -28,7 +28,7 @@ import {
   type AdoptionWindow,
 } from './api'
 import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
-import { HomeUsage } from './HomeUsage'
+import { HomeUsage, type HomeSearch } from './HomeUsage'
 import { personLabel } from '../../patterns/personLabel'
 import { loadFailureReason } from '../../api/errorMessages'
 
@@ -284,11 +284,21 @@ export interface AdoptionContext {
   committedTerm: string
   skillTerm: string
   setSkillTerm: (term: string) => void
+  homeSearch: HomeSearch
 }
 
 export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): DetailSection[] {
-  const { api, window, onWindowChange, term, setTerm, committedTerm, skillTerm, setSkillTerm } =
-    context
+  const {
+    api,
+    window,
+    onWindowChange,
+    term,
+    setTerm,
+    committedTerm,
+    skillTerm,
+    setSkillTerm,
+    homeSearch,
+  } = context
   return [
     {
       id: 'overview',
@@ -302,7 +312,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
       title: 'Home',
       meta: 'Who opens Home, on how many days, and what they open from it',
       frame: false,
-      body: <HomeUsage api={api} window={window} />,
+      body: <HomeUsage api={api} window={window} search={homeSearch} />,
     },
     {
       id: 'trends',

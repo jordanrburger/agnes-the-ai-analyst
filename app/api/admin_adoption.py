@@ -20,6 +20,7 @@ import base64
 import json
 import logging
 import threading
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -832,8 +833,18 @@ _NO_HOME_USAGE: dict = {
 _HOME_PERSONS_CAP = 500
 
 
-def _home_persons(rows: list[dict]) -> list[dict]:
-    by_hash = {emit.person_id_for(u["email"]): u for u in users_repo().list_all() if u.get("email")}
+def _folded(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _home_matches(user: dict, terms: list[str]) -> bool:
+    haystack = _folded(f"{user.get('name') or ''} {user.get('email') or ''}")
+    return all(term in haystack for term in terms)
+
+
+def _home_persons(rows: list[dict], users: list[dict]) -> list[dict]:
+    by_hash = {emit.person_id_for(u["email"]): u for u in users if u.get("email")}
     named = []
     for r in rows:
         u = by_hash.get(r["person_id"]) or {}
@@ -854,6 +865,7 @@ def _home_persons(rows: list[dict]) -> list[dict]:
 @router.get("/home", response_model=AdoptionHomeResponse)
 def adoption_home(
     window: str = Query("7d"),
+    q: str = Query("", max_length=200),
     _user: dict = Depends(require_admin),
 ):
     """How people use Home in the window: who opened it and on how many days, who
@@ -862,18 +874,25 @@ def adoption_home(
     without Postgres, where nothing is recorded, and ``recording`` is false while
     product events are off (rows recorded before still count). ``persons`` lists
     at most 500 people, most days on Home first; ``persons_truncated`` is true
-    when more used Home in the window."""
+    when more used Home in the window. ``q`` narrows ``persons`` to people whose
+    name or e-mail contains every word, ignoring case and accents; the totals
+    and kinds always cover everyone."""
     window = _norm_window(window)
     if not use_pg():
         return {"window": window, "available": False, "recording": False, **_NO_HOME_USAGE}
-    usage = product_events_repo().home_usage(_cutoff(window), _HOME_PERSONS_CAP)
+    users = users_repo().list_all()
+    terms = _folded(q).split()
+    only = (
+        [emit.person_id_for(u["email"]) for u in users if u.get("email") and _home_matches(u, terms)] if terms else None
+    )
+    usage = product_events_repo().home_usage(_cutoff(window), _HOME_PERSONS_CAP, only=only)
     persons = usage["persons"]
     return {
         "window": window,
         "available": True,
         "recording": emit.enabled(),
         **usage,
-        "persons": _home_persons(persons[:_HOME_PERSONS_CAP]),
+        "persons": _home_persons(persons[:_HOME_PERSONS_CAP], users),
         "persons_truncated": len(persons) > _HOME_PERSONS_CAP,
     }
 

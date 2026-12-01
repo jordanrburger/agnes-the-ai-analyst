@@ -17,8 +17,12 @@ export function adoptionApi(api: ApiClient) {
   return {
     kpis: (window: AdoptionWindow): Promise<AdoptionKpis> =>
       unwrap(api.GET('/api/admin/adoption/kpis', { params: { query: { window } } })),
-    home: (window: AdoptionWindow): Promise<AdoptionHome> =>
-      unwrap(api.GET('/api/admin/adoption/home', { params: { query: { window } } })),
+    home: (window: AdoptionWindow, q = ''): Promise<AdoptionHome> =>
+      unwrap(
+        api.GET('/api/admin/adoption/home', {
+          params: { query: q ? { window, q } : { window } },
+        }),
+      ),
     series: (): Promise<AdoptionDay[]> =>
       unwrap(api.GET('/api/admin/adoption/series')).then((response) => response.days),
     topSkills: (window: AdoptionWindow): Promise<AdoptionSkillRow[]> =>

@@ -325,7 +325,7 @@ class ProductEventsPgRepository:
             ).all()
         return {r[0]: int(r[1]) for r in rows}
 
-    def home_usage(self, since: datetime, max_persons: int) -> dict[str, Any]:
+    def home_usage(self, since: datetime, max_persons: int, only: list[str] | None = None) -> dict[str, Any]:
         totals = sa.text(
             "WITH ev AS ("
             " SELECT event, person_id, attrs FROM product_events"
@@ -357,13 +357,16 @@ class ProductEventsPgRepository:
             " FROM product_events"
             " WHERE occurred_at >= :since AND actor_kind = 'person' AND person_id IS NOT NULL"
             " AND event IN ('home.viewed', 'home.item_opened')"
-            " GROUP BY person_id ORDER BY days DESC, opens DESC, last_at DESC"
+            + (" AND person_id = ANY(:only)" if only is not None else "")
+            + " GROUP BY person_id ORDER BY days DESC, opens DESC, last_at DESC"
             " LIMIT :cap"
         )
         with self._engine.connect() as conn:
             row = conn.execute(totals, {"since": since}).mappings().one()
             rows = conn.execute(kinds, {"since": since}).mappings().all()
-            persons = conn.execute(people, {"since": since, "cap": max_persons + 1}).mappings().all()
+            persons = (
+                conn.execute(people, {"since": since, "cap": max_persons + 1, "only": only or []}).mappings().all()
+            )
         return {
             **{k: int(v or 0) for k, v in row.items()},
             "persons": [

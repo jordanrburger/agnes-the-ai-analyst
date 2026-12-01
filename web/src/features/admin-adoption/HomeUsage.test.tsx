@@ -12,7 +12,11 @@ function renderWith(data: AdoptionHome) {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <HomeUsage api={api as unknown as ApiClient} window="7d" />
+      <HomeUsage
+        api={api as unknown as ApiClient}
+        window="7d"
+        search={{ term: '', setTerm: () => undefined, committed: '' }}
+      />
     </QueryClientProvider>,
   )
 }
