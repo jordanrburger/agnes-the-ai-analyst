@@ -325,6 +325,10 @@ class Decision:
         }
 
 
+def _devin_diff_too_large(s: Signals) -> bool:
+    return s.devin_on_head is not None and bool(DEVIN_TOO_LARGE_RE.search(s.devin_on_head.description))
+
+
 def _devin_is(state: str) -> Predicate:
     return lambda s, now: s.devin_on_head is not None and s.devin_on_head.state == state
 
@@ -521,11 +525,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         State.DEVIN_TOO_LARGE,
         Verdict.ACT,
-        lambda s, now: (
-            s.review_decision != "APPROVED"
-            and s.devin_on_head is not None
-            and bool(DEVIN_TOO_LARGE_RE.search(s.devin_on_head.description))
-        ),
+        lambda s, now: s.review_decision != "APPROVED" and _devin_diff_too_large(s),
         "Devin will not review {head}: the diff is over its size limit, and retrying or reopening the same diff "
         "changes nothing. Split PR #{n} into PRs that each pass CI and Devin and can merge on their own "
         "(CONTRIBUTING.md, 'Keep a PR small enough for Devin'), check the 'Devin Review' status of every part, "
@@ -535,7 +535,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         State.DEVIN_ERRORED,
         Verdict.ESCALATE,
-        lambda s, now: not _devin_is("SUCCESS")(s, now),
+        lambda s, now: not _devin_is("SUCCESS")(s, now) and not _devin_diff_too_large(s),
         "Devin's status on {head} is {devin_state} ({devin_description}). " + TELL + "'Devin failed on PR #{n}.'",
         author_can_clear=False,
     ),
