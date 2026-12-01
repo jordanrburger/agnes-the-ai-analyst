@@ -3423,7 +3423,7 @@ lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for words). When the
 index for the configured dimensions is valid, the closest artifacts come from the 400
 nearest sections of the index (`hnsw.ef_search` set for the transaction), the caller's
 access predicate is applied to that small set, and every section of the surviving
-artifacts is scored exactly; when fewer than 100 readable artifacts survive, it retries
+artifacts is scored exactly; when fewer than 30 readable artifacts survive, it retries
 with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
 `hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
 predicate, so no unreadable artifact ever reaches re-ranking or the answer. When the

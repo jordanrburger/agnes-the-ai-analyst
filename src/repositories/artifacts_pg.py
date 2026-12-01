@@ -431,6 +431,7 @@ def _row(mapping: Any) -> dict[str, Any] | None:
 
 _ANN_MAX_SECTIONS = 1000
 _ANN_MAX_INDEX_SECTIONS = 2000
+_ANN_ENOUGH_ARTIFACTS = 30
 
 
 _MEMORY_SIMS = (
@@ -1824,7 +1825,9 @@ class ArtifactsPgRepository:
                     )
                     statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
                     rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
-                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= min(
+                        params["limit"], _ANN_ENOUGH_ARTIFACTS
+                    ):
                         return _semantic_entries(rows)
             statement = _semantic_candidates_sql(where, None, pages=include_pages)
             remaining = statement_budget_ms()

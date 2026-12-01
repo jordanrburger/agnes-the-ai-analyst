@@ -1417,6 +1417,23 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
                 )
             assert exceeded_statement_bound(cut.value)
 
+        with monkeypatch.context() as enough:
+            enough.setattr(artifacts_pg, "_semantic_candidates_sql", slow_exact)
+            enough.setattr(artifacts_pg, "_ANN_ENOUGH_ARTIFACTS", 2)
+            enough.setattr(semantic_search, "deadline_ms", lambda: 2000)
+            body = c.get("/api/artifacts", params={"q": "alpha", "sort": "relevance"}, headers=me).json()
+            assert (body["search_mode"], body["partial"]) == ("semantic", False)
+            assert {row["id"] for row in body["data"]} == {source, secret, shared, far}
+            found = artifacts_repo().semantic_candidates(
+                "analyst1",
+                query_vector="[1,0,0,0]",
+                fingerprint=config.fingerprint,
+                dimensions=config.dimensions,
+                index_model=config.fingerprint,
+                include_everyone=False,
+            )
+            assert {entry["id"] for entry in found} == {source, secret, shared, far}
+
         with engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM search_documents WHERE owner_ref = :id"), {"id": shared})
         assert shared in {i for i, _ in _found(c, other, "zebra")}
