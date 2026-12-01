@@ -1803,7 +1803,7 @@ records the changed field names (`changed_fields`) and the before/after of
 purpose: `mutating` gates approvals, so an agent must not be able to clear it.
 
 `admin_read_only` is the admin's read-only mark that chat auto-allow
-(`chat_passthrough_read_only_autoallow`) and workflows rely on; a tool counts as
+and workflows rely on; a tool counts as
 read-only only when `mutating` is false and the mark is set. The tool list, the
 tool detail and the update response return it as a boolean. How a request sets it:
 
@@ -2300,8 +2300,8 @@ the person's own view, plus `evaluated_user_id`. `404 agent_not_found` /
 answer covers both chat engines; on the Docker engine membership is the tool
 list the sandbox's stdio server really registers (`source_name.exposed_name`,
 so two connections may expose the same tool name), and every connected-service
-tool needs approval on an `api` run, except one an admin marked read-only while
-`chat_passthrough_read_only_autoallow` is on (`asks_approval: false`). CLI:
+tool needs approval on an `api` run, except one an admin marked read-only
+(`asks_approval: false`) or one the agent's owner approved for unattended runs. CLI:
 `agnes admin mcp effective-tools <agent_id> --user <email|id>`; there is no MCP
 tool.
 
