@@ -1118,7 +1118,7 @@ def resolve_verified_claims(
     return user, None
 
 
-def _merge_survivor(merged: dict, payload: Mapping[str, Any], token: str) -> dict | None:
+def _merge_survivor(merged: dict, payload: Mapping[str, Any], token: str | None) -> dict | None:
     typ = payload.get("typ")
     oauth = typ == "session" and payload.get("scope") == "mcp-oauth"
     if typ not in _PAT_LIKE_TYPES and not oauth:
@@ -1131,7 +1131,12 @@ def _merge_survivor(merged: dict, payload: Mapping[str, Any], token: str) -> dic
         return None
     if not survivor_id:
         return None
-    holder = _oauth_token_holder(token) if oauth else _moved_token_holder(payload)
+    if oauth:
+        if token is None:
+            return None
+        holder = _oauth_token_holder(token)
+    else:
+        holder = _moved_token_holder(payload)
     if holder != survivor_id:
         return None
     return users_repo().get_by_id(survivor_id)
