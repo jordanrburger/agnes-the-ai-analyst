@@ -28,6 +28,7 @@ NOTIFICATION_MERGED = "superseded: the same notice of the account it was merged 
 REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share config, which lives in git"
 PREPARED_FOR_ACCOUNT = "encrypted for this account's id; the survivor's own numbers are prepared again"
 PREPARED_CONSENT = "a reader's own opt-in to keep their numbers; the survivor opts in again"
+READER_VERIFIED = "access verified through this account's own sign-in to the source; the survivor verifies again"
 
 
 @dataclass(frozen=True)
@@ -267,6 +268,9 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _handler("artifact_page_versions", "author_user_id", "artifact_authorship"),
     _handler("artifacts", "data_identity_user_id", "artifact_authorship"),
     *_keeps("artifact_prepared_consents", "user_id", PREPARED_CONSENT, "user_id"),
+    *_keeps("document_reader_access", "user_id", READER_VERIFIED, "user_id"),
+    *_not_refs("document_reader_access", "subject"),
+    *_keeps("document_reader_files", "user_id", READER_VERIFIED, "user_id"),
     *_keeps("artifact_prepared_results", "user_id", PREPARED_FOR_ACCOUNT, "user_id"),
     *_moves("artifact_access_requests", "decided_by"),
     *_moves("artifact_certified_locks", "locked_by"),
