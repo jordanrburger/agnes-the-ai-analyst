@@ -16,6 +16,7 @@ import {
   UrlTabs,
   momentText,
   shortDate,
+  type ActivityItem,
   type Fact,
   type FeedStatus,
 } from '../../patterns'
@@ -32,7 +33,7 @@ import {
   type Learned,
   type LearnedEvent,
 } from './api'
-import { delta, reachMeta, storyFollow, storyLine } from './story'
+import { CUT_NOTE, delta, reachMeta, storyFollow, storyLine } from './story'
 
 type Contradiction = Learned['contradictions'][number]
 type Question = Learned['questions'][number]
@@ -249,36 +250,51 @@ function contradictionFacts(row: Contradiction): Fact[] {
   ]
 }
 
-const contradictionHref = (row: Contradiction) => row.settle_url ?? row.page?.url ?? null
+function ContradictionSides({ row, open }: { row: Contradiction; open: (href: string) => void }) {
+  const settle = row.settle_url
+  return (
+    <>
+      <FactList layout="stacked" label={row.question} facts={contradictionFacts(row)} />
+      {settle ? (
+        <Button variant="primary" onClick={() => open(settle)}>
+          Settle it
+        </Button>
+      ) : null}
+    </>
+  )
+}
 
 function ContradictionLead({ row, open }: { row: Contradiction; open: (href: string) => void }) {
-  const href = contradictionHref(row)
   return (
     <LandingCard
       title={row.question}
       link={row.page ? { label: 'Open in the Brain', href: row.page.url } : undefined}
     >
-      <FactList layout="stacked" label={row.question} facts={contradictionFacts(row)} />
-      {href && row.settle_url ? (
-        <Button variant="primary" onClick={() => open(href)}>
-          Settle it
-        </Button>
-      ) : null}
+      <ContradictionSides row={row} open={open} />
     </LandingCard>
   )
 }
 
-function contradictionRows(rows: Contradiction[], now: Date, open: (href: string) => void) {
+function contradictionRows(
+  rows: Contradiction[],
+  now: Date,
+  open: (href: string) => void,
+  opened: string | null,
+  toggle: (id: string) => void,
+): ActivityItem[] {
   return rows.map((row) => {
-    const href = contradictionHref(row)
-    const base = {
+    const page = row.page
+    return {
       id: row.id,
-      tone: (row.settle_url ? 'needs-you' : 'waiting') as 'needs-you' | 'waiting',
+      tone: row.settle_url ? 'needs-you' : 'waiting',
       title: row.question,
       context: reachMeta(row) || undefined,
       when: row.last_seen ? momentText(row.last_seen, now) : undefined,
+      open: opened === row.id,
+      onToggle: () => toggle(row.id),
+      panel: <ContradictionSides row={row} open={open} />,
+      menu: page ? [{ label: 'Open in the Brain', onSelect: () => open(page.url) }] : undefined,
     }
-    return href ? { ...base, onOpen: () => open(href) } : base
   })
 }
 
@@ -328,16 +344,16 @@ function weekCards(data: Learned) {
     <MetricCardGrid label={LEARNED_COPY.week} columns={4}>
       <MetricCard
         label="Learned"
-        info={DEFINITIONS.learned}
+        info={data.events_cut ? `${DEFINITIONS.learned} ${CUT_NOTE}` : DEFINITIONS.learned}
         value={week.learned}
-        delta={delta(week.learned, before.learned)}
+        delta={data.events_cut ? undefined : delta(week.learned, before.learned)}
         spark={daily.map((d) => d.learned)}
       />
       <MetricCard
         label="Corrected"
-        info={DEFINITIONS.corrected}
+        info={data.events_cut ? `${DEFINITIONS.corrected} ${CUT_NOTE}` : DEFINITIONS.corrected}
         value={week.changed}
-        delta={delta(week.changed, before.changed)}
+        delta={data.events_cut ? undefined : delta(week.changed, before.changed)}
         spark={daily.map((d) => d.changed)}
       />
       <MetricCard
@@ -399,6 +415,7 @@ export function useLearnedPage(
   const queryClient = useQueryClient()
   const [undoing, setUndoing] = useState<LearnedEvent | null>(null)
   const [allContradictions, setAllContradictions] = useState(false)
+  const [openedContradiction, setOpenedContradiction] = useState<string | null>(null)
   const query = useQuery({
     queryKey: [...LEARNED_QUERY_KEY, 30],
     queryFn: () => client.learned(30),
@@ -468,7 +485,10 @@ export function useLearnedPage(
           {shownRest.length ? (
             <ActivityList
               label={LEARNED_COPY.contradictions}
-              items={contradictionRows(shownRest, now, open)}
+              layout="table"
+              items={contradictionRows(shownRest, now, open, openedContradiction, (id) =>
+                setOpenedContradiction((was) => (was === id ? null : id)),
+              )}
             />
           ) : null}
           {hiddenCount > 0 || allContradictions ? (

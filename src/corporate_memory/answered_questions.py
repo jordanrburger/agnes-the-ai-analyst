@@ -122,11 +122,37 @@ def _fact_text(item: dict) -> str:
     return f"{item.get('title') or ''}. {item.get('statement') or ''}"
 
 
+def _decided_since(question: Any, conn: Any) -> bool:
+    from src.repositories import memory_open_questions_repo
+
+    repo = memory_open_questions_repo()
+    known = question.decided_at
+    for wording in question.wordings:
+        row = repo.get(wording.question_key, conn=conn, reader=_reader()) or {}
+        decided = row.get("decided_at")
+        if decided is not None and (known is None or _aware(decided) > _aware(known)):
+            return True
+    return False
+
+
+def _still_current(item: dict, conn: Any) -> bool:
+    from src.repositories import memory_items_repo
+
+    repo = memory_items_repo()
+    repo.lock_items([str(item["id"])], conn=conn)
+    now = repo.get(str(item["id"]), conn=conn, reader=_reader())
+    return (
+        now is not None
+        and now.get("status") == "active"
+        and int(now.get("revision") or 0) == int(item.get("revision") or 0)
+    )
+
+
 def _close(question: Any, item: dict, reason: str) -> bool:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
     from src.corporate_memory.open_questions import close_group
     from src.repositories import memory_open_questions_repo
-    from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED, QUESTION_DECISIONS
+    from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED
 
     note = reason or f"Answered by: {item.get('statement') or ''}"
     repo = memory_open_questions_repo()
@@ -134,10 +160,8 @@ def _close(question: Any, item: dict, reason: str) -> bool:
         if not held:
             return False
         with repo.transaction() as conn:
-            for wording in question.wordings:
-                row = repo.get(wording.question_key, conn=conn, reader=_reader())
-                if row is not None and row.get("status") in QUESTION_DECISIONS:
-                    return False
+            if _decided_since(question, conn) or not _still_current(item, conn):
+                return False
             close_group(
                 question,
                 status=QUESTION_ANSWERED,
@@ -179,11 +203,32 @@ def _open_questions() -> list[Any]:
     return [g for g in open_groups() if getattr(g, "is_question", True)]
 
 
-def _mark(proposal_id: str | None) -> None:
+def _mark(proposal_id: str | None, at: datetime) -> None:
     from src.repositories import improvement_proposals_repo
 
     if proposal_id:
-        improvement_proposals_repo().mark_questions_checked(proposal_id, datetime.now(UTC))
+        improvement_proposals_repo().mark_questions_checked(proposal_id, at)
+
+
+def _checked_at(proposal: dict | None) -> datetime | None:
+    value = ((proposal or {}).get("payload") or {}).get(CHECKED_KEY)
+    try:
+        moment = datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+    if moment is not None and moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment
+
+
+def _asked_since(questions: list[Any], checked: datetime | None) -> list[Any]:
+    if checked is None:
+        return list(questions)
+    return [q for q in questions if q.last_seen_at is None or _aware(q.last_seen_at) > checked]
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def after_store(item_id: str, judging: Any) -> list[Answered]:
@@ -192,9 +237,12 @@ def after_store(item_id: str, judging: Any) -> list[Answered]:
     item = memory_items_repo().get(item_id, reader=_reader())
     if item is None:
         return []
+    loaded = datetime.now(UTC)
     questions = _open_questions()
-    found = check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest) if questions else []
-    _mark(item.get("proposal_id"))
+    if not questions:
+        return []
+    found = check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest)
+    _mark(item.get("proposal_id"), loaded)
     return found
 
 
@@ -204,27 +252,33 @@ def sweep(
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
     moment = now or datetime.now(UTC)
+    loaded = datetime.now(UTC)
+    questions = _open_questions()
+    if not questions:
+        return []
     items_repo = memory_items_repo()
     rows = items_repo.revisions_since(moment - SWEEP_WINDOW, limit=500, reader=_reader())
     proposal_ids = [str(r["proposal_id"]) for r in rows if r.get("proposal_id")]
     proposals = {str(p["id"]): p for p in improvement_proposals_repo().by_ids(proposal_ids, reader=_reader())}
     waiting = [
-        r
+        (r, asked)
         for r in rows
-        if r.get("proposal_id")
-        and str(r["proposal_id"]) in proposals
-        and not (proposals[str(r["proposal_id"])].get("payload") or {}).get(CHECKED_KEY)
+        if r.get("proposal_id") and str(r["proposal_id"]) in proposals
+        for asked in [_asked_since(questions, _checked_at(proposals[str(r["proposal_id"])]))]
+        if asked
     ][:limit]
     if not waiting:
         return []
-    questions = _open_questions()
-    current = items_repo.current_many([str(r["item_id"]) for r in waiting], reader=_reader())
+    current = items_repo.current_many([str(r["item_id"]) for r, _ in waiting], reader=_reader())
     found: list[Answered] = []
-    for row in waiting:
+    for row, asked in waiting:
         if deadline is not None and time.monotonic() >= deadline:
             break
         item = current.get(str(row["item_id"]))
-        if item is not None and questions and int(item.get("revision") or 0) == int(row["revision"]):
-            found += check_fact(item, questions, extractor=judging.model(), nearest=judging.nearest)
-        _mark(str(row["proposal_id"]))
+        if item is not None and int(item.get("revision") or 0) == int(row["revision"]):
+            answered = check_fact(item, asked, extractor=judging.model(), nearest=judging.nearest)
+            found += answered
+            for done in answered:
+                questions[:] = [q for q in questions if str(q.question_id) != done.question_id]
+        _mark(str(row["proposal_id"]), loaded)
     return found

@@ -100,6 +100,7 @@ class Judging:
     neighbours: Callable[[str], list] | None = None
     defined_terms: frozenset[str] | None = None
     results: list[Settled] = field(default_factory=list)
+    answered: int = 0
 
     def model(self):
         if self.extractor is None:
@@ -294,7 +295,7 @@ def _answer_questions(item_id: str, judging: Judging) -> None:
     from src.corporate_memory.answered_questions import after_store
 
     try:
-        after_store(item_id, judging)
+        judging.answered += len(after_store(item_id, judging))
     except Exception:
         logger.exception("brain: open questions answered by %s could not be checked; the next sweep retries", item_id)
 
@@ -437,7 +438,7 @@ def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=
     return {
         **_summary(judging, opened=len(ids), remaining=remaining),
         "repaired": repaired,
-        "questions_answered": _sweep_questions(judging, deadline),
+        "questions_answered": judging.answered + _sweep_questions(judging, deadline),
     }
 
 

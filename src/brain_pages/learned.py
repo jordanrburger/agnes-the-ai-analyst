@@ -28,6 +28,7 @@ REFUSED = "refused"
 SETTLED = "settled"
 ITEM_ACTIVE = "active"
 STATUS_REJECTED = "rejected"
+STATUS_APPLIED = "applied"
 RESOLVE_CONFLICT = "resolve_conflict"
 
 
@@ -314,12 +315,15 @@ def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
         lambda rows: [row for row in rows if _item_visible(viewer, row)],
         lambda row: row["retired_at"],
     )
-    proposals = _proposals(str(r["retired_by_proposal_id"]) for r in shown if r.get("retired_by_proposal_id"))
+    found = _proposals(str(r["retired_by_proposal_id"]) for r in shown if r.get("retired_by_proposal_id"))
+    proposals = {key: p for key, p in found.items() if _proposal_readable(viewer, p)}
     sources = _sources(viewer, proposals)
     events = []
     for row in shown:
         proposal = proposals.get(str(row.get("retired_by_proposal_id") or ""))
-        decider = (proposal or {}).get("decided_by") or row.get("retired_by")
+        decider = (found.get(str(row.get("retired_by_proposal_id") or "")) or {}).get("decided_by") or row.get(
+            "retired_by"
+        )
         events.append(
             _event(
                 REMOVED,
@@ -336,6 +340,7 @@ def _removed_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
 
 
 def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
     from src.repositories import improvement_proposals_repo
 
     if not viewer.admin:
@@ -346,7 +351,7 @@ def _refused_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     sources = _sources(viewer, (str(r["id"]) for r in rows))
     events = []
     for row in rows:
-        if row.get("action") == RESOLVE_CONFLICT:
+        if row.get("action") == RESOLVE_CONFLICT and row.get("decided_by") != AUTOPILOT_ACTOR:
             continue
         payload = row.get("payload") or {}
         events.append(
@@ -385,10 +390,11 @@ def _conflict_visible(
 ) -> bool:
     from src.company_decisions.requests import can_see
 
+    if not _item_visible(viewer, item):
+        return False
     if can_see(viewer.caller, dict(row)):
         return True
-    proposal = proposals.get(str(row.get("origin_ref") or ""))
-    return _item_visible(viewer, item) and _proposal_readable(viewer, proposal)
+    return _proposal_readable(viewer, proposals.get(str(row.get("origin_ref") or "")))
 
 
 def _evidence_reach(proposal_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -574,9 +580,14 @@ def _settled_at(row: Mapping[str, Any]) -> Any:
     return row.get("decided_at") or row.get("closed_at") or row.get("updated_at")
 
 
+def _settled_in_review(row: Mapping[str, Any], proposals: dict[str, dict]) -> bool:
+    proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
+    return proposal.get("status") in (STATUS_APPLIED, STATUS_REJECTED)
+
+
 def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     from src.repositories import company_decisions_repo, decision_requests_repo
-    from src.repositories.decision_requests_pg import DECIDED
+    from src.repositories.decision_requests_pg import DECIDED, WITHDRAWN
 
     repo = decision_requests_repo()
     proposals: dict[str, dict] = {}
@@ -586,11 +597,16 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
         found_proposals, found_items = _conflict_items(rows)
         proposals.update(found_proposals)
         items.update(found_items)
-        return [r for r in rows if _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)]
+        return [
+            r
+            for r in rows
+            if (r["status"] == DECIDED or _settled_in_review(r, proposals))
+            and _conflict_visible(viewer, r, _conflict_item(r, proposals, items), proposals)
+        ]
 
     shown, cut = _scan(
         lambda until: repo.memory_conflicts(
-            statuses=[DECIDED], since=since, limit=SOURCE_LIMIT, until=until, by_settled=True
+            statuses=[DECIDED, WITHDRAWN], since=since, limit=SOURCE_LIMIT, until=until, by_settled=True
         ),
         keep,
         _settled_at,
@@ -598,17 +614,27 @@ def _settled_events(viewer: Viewer, since: datetime) -> tuple[list[dict], bool]:
     decisions = company_decisions_repo().get_many(str(r["decision_id"]) for r in shown if r.get("decision_id"))
     events = []
     for row in shown:
-        decision = decisions.get(str(row.get("decision_id") or "")) or {}
         item = _conflict_item(row, proposals, items)
+        if row["status"] == DECIDED:
+            decision = decisions.get(str(row.get("decision_id") or "")) or {}
+            fact = decision.get("statement") or row.get("question") or ""
+            reason = decision.get("rationale") or row.get("close_note")
+            decider = str(decision.get("decided_by_name") or "").strip() or None
+        else:
+            proposal = proposals.get(str(row.get("origin_ref") or "")) or {}
+            applied = proposal.get("status") == STATUS_APPLIED
+            fact = (proposal.get("payload") or {}).get("statement") if applied else (item or {}).get("statement")
+            reason = row.get("close_note")
+            decider = _decider(viewer, proposal.get("decided_by") or row.get("closed_by"))
         events.append(
             _event(
                 SETTLED,
                 event_id=f"settled:{row['id']}",
                 at=_settled_at(row),
-                fact=decision.get("statement") or row.get("question") or "",
+                fact=fact or row.get("question") or "",
                 item_id=str(item["id"]) if item else None,
-                reason=decision.get("rationale") or row.get("close_note"),
-                decided_by=str(decision.get("decided_by_name") or "").strip() or None,
+                reason=reason,
+                decided_by=decider,
             )
         )
     return events, cut

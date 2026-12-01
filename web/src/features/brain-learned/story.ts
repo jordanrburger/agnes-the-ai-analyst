@@ -7,6 +7,9 @@ export function joinWords(parts: string[]): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
+export const CUT_NOTE =
+  'There were more changes than the page reads, so these counts are at least this many.'
+
 export function storyLine(data: Learned, brand: string): string {
   const { week } = data
   const parts: string[] = []
@@ -16,7 +19,8 @@ export function storyLine(data: Learned, brand: string): string {
   if (parts.length === 0) return 'The Brain learned nothing new this week.'
   const from = week.people ? ` from ${pluralize(week.people, 'person', 'people')}` : ''
   const refused = week.refused ? ` ${brand} refused ${pluralize(week.refused, 'statement')}.` : ''
-  return `This week ${brand} ${parts[0]}${from}${parts.length > 1 ? `, ${joinWords(parts.slice(1))}` : ''}.${refused}`
+  const floor = data.events_cut ? ` ${CUT_NOTE}` : ''
+  return `This week ${brand} ${parts[0]}${from}${parts.length > 1 ? `, ${joinWords(parts.slice(1))}` : ''}.${refused}${floor}`
 }
 
 export function storyFollow(data: Learned): string | null {
