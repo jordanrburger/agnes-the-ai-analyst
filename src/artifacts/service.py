@@ -1833,7 +1833,7 @@ class ArtifactsService:
         identity_user_id: str | None,
         candidate: Manifest | None,
         head: Callable[[], Manifest | None] | None,
-        before_run: Callable[[], None] | None = None,
+        before_run: Callable[[], object] | None = None,
         check: bool = True,
         artifact: dict | None = None,
     ) -> list[dict[str, Any]]:

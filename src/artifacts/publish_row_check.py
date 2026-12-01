@@ -72,7 +72,7 @@ def check(
     identity_user_id: str | None,
     candidate: Manifest | None,
     head: Manifest | None,
-    before_run: Callable[[], None] | None = None,
+    before_run: Callable[[], object] | None = None,
     artifact: dict | None = None,
 ) -> list[dict[str, Any]]:
     if data_mode not in ("shared", "viewer"):
