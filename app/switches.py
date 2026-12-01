@@ -413,6 +413,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_builder_retired",
+        purpose="rollout",
+        issue=8799,
+        introduced="2026-11-30",
+        config_keys=("features", "agent_builder_retired"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "On, together with agent_chat_setup, agent conversations and agent profiles: + on the Agents page creates an agent at once, which asks for its "
+            "job and names itself after it; the agent panel sets the agent up (about, what it works with, when "
+            "it runs, where you reach it), the rest is changed by asking the agent, there are no agent templates, "
+            "and /agents/build links open the agent's chat. It has no effect while agent_chat_setup is off, "
+            "because chat setup is what replaces the builder. Off: the agent builder as before. Read on every "
+            "request."
+        ),
+    ),
+    Switch(
         name="person_initials_avatars",
         purpose="rollout",
         issue=7252,
@@ -5482,8 +5503,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
             "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
-            "artifact does not change. Only a copy that matches the section now is returned, so an artifact whose "
-            "copy into the index has not finished is not found by meaning. Applies once the index over search_vectors "
+            "artifact does not change. The index picks the candidates and the section table scores them. An artifact "
+            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it when "
+            "it falls through to the exact pass. Applies once the index over search_vectors "
             "is built, which the artifact index job does; until then the section index answers. Needs "
             "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
             "before. Read on every search."

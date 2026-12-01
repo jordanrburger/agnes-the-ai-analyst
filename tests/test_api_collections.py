@@ -941,7 +941,13 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     granted = repo.create(name="SP Granted", slug="sp-granted", description=None, created_by="admin1")
     other = repo.create(name="SP Other", slug="sp-other", description=None, created_by="admin1")
 
-    principal = AgentPrincipal(session_id="chat_sp", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({granted})})
+    principal = AgentPrincipal(
+        session_id="chat_sp",
+        agent_id="agent-restricted",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"collection": frozenset({granted})},
+    )
     result = list_collections(user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
@@ -1939,6 +1945,94 @@ def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(se
     meta = dict(reader.execute("SELECT table_name, rows FROM fresh._meta").fetchall())
     reader.close()
     assert meta == {tables[first]: 3, tables[second]: 2}
+
+
+def test_reingest_keeps_the_schema_of_a_preexisting_workbook(seeded_app, tmp_path, monkeypatch):
+    from src.ingest.spreadsheet import XLSX_SCHEMAS_KEY, open_xlsx
+    from src.repositories import corpus_files_repo
+    from tests.spreadsheet_fixtures import write_late_text_workbook
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    collection = client.post("/api/collections", json={"name": "Legacy workbook"}, headers=headers).json()
+    corpus_id = collection["id"]
+    book = write_late_text_workbook(tmp_path / "operations.xlsx")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(
+            "src.ingest.tabular.open_xlsx", lambda conn, path, *, sheet: open_xlsx(conn, path, sheet=sheet, legacy=True)
+        )
+        uploaded = client.post(
+            f"/api/collections/{corpus_id}/files",
+            headers=headers,
+            files={
+                "files": (
+                    book.name,
+                    book.read_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert uploaded.status_code == 201, uploaded.text
+    file_id = uploaded.json()[0]["file_id"]
+    repo = corpus_files_repo()
+    detail = repo.get(file_id)["processing_detail"]
+    table_id = detail["derived_table_id"]
+    assert detail.pop(XLSX_SCHEMAS_KEY)[table_id]["column_types"] == {"id": "VARCHAR", "note": "VARCHAR"}
+    repo.set_status(file_id, status="indexed", detail=detail)
+
+    reingest = client.post(f"/api/collections/{corpus_id}/files/{file_id}/reingest", headers=headers)
+    assert reingest.status_code == 202, reingest.text
+    row = repo.get(file_id)
+    assert row["processing_status"] == "indexed"
+    assert row["processing_detail"][XLSX_SCHEMAS_KEY][table_id]["column_types"] == {"id": "VARCHAR", "note": "VARCHAR"}
+
+
+def test_incompatible_xlsx_replacement_keeps_the_existing_table(seeded_app, tmp_path):
+    from openpyxl import Workbook
+
+    from src.repositories import corpus_files_repo
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    collection = client.post("/api/collections", json={"name": "Replacement workbook"}, headers=headers).json()
+    corpus_id = collection["id"]
+    book = tmp_path / "amounts.xlsx"
+
+    def upload(value):
+        workbook = Workbook()
+        workbook.active.append(["amount"])
+        workbook.active.append([value])
+        workbook.save(book)
+        response = client.post(
+            f"/api/collections/{corpus_id}/files",
+            headers=headers,
+            files={
+                "files": (
+                    book.name,
+                    book.read_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            data={"paths": book.name},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()[0]["file_id"]
+
+    file_id = upload(12)
+    detail = corpus_files_repo().get(file_id)["processing_detail"]
+    table_id = detail["derived_table_id"]
+    assert upload("n/a") == file_id
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "needs_review"
+    assert (
+        "Column 'amount' contains a value that does not fit its existing DOUBLE type"
+        in row["processing_detail"]["reason"]
+    )
+    assert "The previous table is still available" in row["processing_detail"]["reason"]
+    assert row["processing_detail"]["derived_table_ids"] == [table_id]
+    query = client.post("/api/query", json={"sql": f"SELECT sum(amount) FROM {table_id}"}, headers=headers)
+    assert query.status_code == 200, query.text
+    assert query.json()["rows"] == [[12]]
 
 
 def test_reingest_resets_status_and_reruns(seeded_app, tmp_path):
@@ -3244,7 +3338,13 @@ class TestFilePreview:
         fid_out = corpus_files_repo().add(
             corpus_id=outside, filename="out.txt", sha256="s", file_type="txt", size_bytes=1, storage_path=None
         )
-        principal = AgentPrincipal(session_id="chat_sp_preview", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({inside})})
+        principal = AgentPrincipal(
+            session_id="chat_sp_preview",
+            agent_id="agent-restricted",
+            owner_user_id="analyst1",
+            owner_email="analyst@test.com",
+            intersection={"collection": frozenset({inside})},
+        )
 
         # Inside the intersection: reached. These rows carry no blob, and a
         # textual row without one degrades to the explanatory shape rather than

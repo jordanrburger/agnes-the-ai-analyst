@@ -95,7 +95,7 @@ export function useFixingRows({
       const page = (offset: number) =>
         reportingLines({
           depth: 0,
-          highlight: 'needs_fixing',
+          highlights: ['needs_fixing'],
           reveal: true,
           includeAgents,
           ...(unit && { unit }),

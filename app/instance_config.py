@@ -1388,6 +1388,14 @@ def get_agent_first_prompts_enabled() -> bool:
     return bool(switch_value("agent_first_prompts"))
 
 
+def get_agent_builder_retired() -> bool:
+    from app.switches import switch_value
+
+    from src.agent_chat_setup.switch import available
+
+    return bool(switch_value("agent_builder_retired")) and available()
+
+
 def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
