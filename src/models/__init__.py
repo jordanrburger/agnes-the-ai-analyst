@@ -393,6 +393,7 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
+from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentAdminTools, UserAgentApprovalLevel, UserPreference
@@ -898,6 +899,7 @@ __all__ = [
     "UserPhoneNumber",
     "UserAgentAdminTools",
     "UserAgentApprovalLevel",
+    "UserAgentListing",
     "UserPreference",
     "DailyBudgetTopup",
     "VoiceCall",
