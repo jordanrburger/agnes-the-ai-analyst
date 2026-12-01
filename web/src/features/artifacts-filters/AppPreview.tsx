@@ -1,5 +1,5 @@
 import { ArtifactCover } from '../../patterns'
-import { PREVIEW_RATIO } from './ArtifactPreview'
+import { PREVIEW_RATIO, isScreenshot } from './ArtifactPreview'
 import type { ArtifactRowData } from './types'
 
 export function AppPreview({ row }: { row: ArtifactRowData }) {
@@ -23,7 +23,7 @@ export function AppPreview({ row }: { row: ArtifactRowData }) {
           width: '100%',
           height: '100%',
           objectFit: 'cover',
-          objectPosition: 'left top',
+          objectPosition: isScreenshot(row) ? 'top center' : 'left top',
         }}
       />
     </div>
