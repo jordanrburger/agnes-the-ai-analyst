@@ -223,10 +223,10 @@ collection it joined get it.
 
 **Share one file** from the file's own page when one more group needs one
 document. Like a collection, a file is shared with groups or *Everyone*, by
-its owner or an admin. This lets them open and download that file. It does not show the
-file in their search results and does not share the rest of the collection.
-Use it for exceptions. If you share many single files, split the collection
-instead.
+its owner or an admin. Recipients can find the file in the Library and in
+search, then open or download it. The rest of the collection still requires a
+collection grant. If you share many single files, consider splitting the
+collection.
 
 **Agents** read at most what their owner can read, and an admin's agent does
 not get the admin's access to everything. When someone else uses a shared

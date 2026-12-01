@@ -603,7 +603,7 @@ def knowledge_search(
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)
     if shared_files:
-        payload["searched_shared_files"] = shared_files
+        payload["shared_files_in_scope"] = shared_files
     if not results:
         payload["searched_collections"] = len(corpus_ids)
         payload["searched_tables"] = len(tables)

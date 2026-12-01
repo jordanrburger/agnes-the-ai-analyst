@@ -9807,8 +9807,8 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 and without it a page boundary would repeat or skip rows.
 
 Both `GET /api/collections/search` and `GET /api/knowledge/search` include
-individually shared files in document search. `searched_shared_files` counts
-these files when present. `searched_collections` and `searched_in` count
+individually shared files in document search. `shared_files_in_scope` counts
+these files before any path or format filters. `searched_collections` and `searched_in` count
 collections the caller can browse. An explicit `corpus_id` restricts the
 search to that collection and any individually shared files in it.
 

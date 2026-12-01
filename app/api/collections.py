@@ -384,6 +384,7 @@ def _empty_search_hint(
     still_indexing: int = 0,
     formats: list[str] | None = None,
     shared_files: int = 0,
+    path_prefix: str | None = None,
 ) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
@@ -415,7 +416,7 @@ def _empty_search_hint(
     if searched:
         sources.append("the selected collection" if corpus_id else f"{searched} accessible collection(s)")
     if shared_files:
-        sources.append(f"{shared_files} individually shared file(s)")
+        sources.append("individually shared files")
     scope = " and ".join(sources)
     indexing = (
         f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
@@ -423,27 +424,39 @@ def _empty_search_hint(
         if still_indexing
         else ""
     )
+    location = f"under the selected folder in {scope}" if path_prefix else f"in {scope}"
     if formats:
         listed = ", ".join(ext.upper() for ext in formats)
-        searched_scope = (
-            f"Searched {scope} for {listed} files" if shared_files else f"Searched only {listed} files in {scope}"
+        outcome = (
+            f"Searched for {listed} documents {location}"
+            if shared_files
+            else f"Searched only {listed} files {location}"
         )
         return indexing + (
-            f"{searched_scope} and found no match. Files in other "
+            f"{outcome} and found no match. Files in other "
             "formats were not searched, so the document may be one of them: search again "
             "without the format filter before concluding it is not there."
         )
-    return indexing + (
-        f"Searched {scope} and found no match. Everything shared with this account "
-        "was searched, so an empty result is NOT evidence that access is missing — "
-        "far more often it is the wording. (This cannot speak for anything that "
-        "has not been shared with you: a term naming that will not match here "
-        "either.) "
-        "Note: matching is whole word (`test` will not find "
-        "`Testovaci`) and there is no wildcard (`*` and an empty query return nothing). "
-        "File names are searched too, as a fallback when no document body matches — so "
-        "nothing here matched either. Try a distinctive word you expect inside the "
-        "document, or call collection_get to list the files first."
+    if path_prefix:
+        outcome = f"Found no match {location}. Try searching without the folder filter. "
+    else:
+        outcome = (
+            f"Searched {scope} and found no match. Everything shared with this account "
+            "was searched, so an empty result is NOT evidence that access is missing — "
+            "far more often it is the wording. (This cannot speak for anything that "
+            "has not been shared with you: a term naming that will not match here "
+            "either.) "
+        )
+    return (
+        indexing
+        + outcome
+        + (
+            "Note: matching is whole word (`test` will not find "
+            "`Testovaci`) and there is no wildcard (`*` and an empty query return nothing). "
+            "File names are searched too, as a fallback when no document body matches — so "
+            "nothing here matched either. Try a distinctive word you expect inside the "
+            "document, or call collection_get to list the files first."
+        )
     )
 
 
@@ -659,7 +672,7 @@ async def search_collections(
     payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix, formats)
     shared_files = len(scope.direct_search_files)
     if shared_files:
-        payload["searched_shared_files"] = shared_files
+        payload["shared_files_in_scope"] = shared_files
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -693,7 +706,12 @@ async def search_collections(
             payload["still_indexing"] = len(syncing)
             payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
         payload["hint"] = _empty_search_hint(
-            len(allowed), corpus_id, still_indexing=len(syncing), formats=formats, shared_files=shared_files
+            len(allowed),
+            corpus_id,
+            still_indexing=len(syncing),
+            formats=formats,
+            shared_files=shared_files,
+            path_prefix=path_prefix,
         )
     return payload
 
