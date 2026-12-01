@@ -1599,6 +1599,7 @@
         resetCache();
         announce();
         autoRefresh();
+        refreshOnOpen();
         screenSoon();
       }, screenSoon);
     };
