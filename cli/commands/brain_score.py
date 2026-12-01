@@ -723,7 +723,8 @@ def list_runs(
 def _attempt_lines(attempt: dict) -> list[str]:
     head = (
         f"Answer {_plain(attempt['id'])}: {_plain(attempt['status'])}, grade {_plain(attempt['answer_grade'])}, "
-        f"path {_plain(attempt['path_grade'])}, steps {'unknown' if attempt['steps'] is None else attempt['steps']}, cost {_usd(attempt['cost_usd'])}"
+        f"path {_plain(attempt['path_grade'])}, steps {'unknown' if attempt['steps'] is None else attempt['steps']}, "
+        f"cost {_usd(attempt['cost_usd'])}"
     )
     lines = [head]
     if attempt.get("drift_state"):
