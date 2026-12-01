@@ -3171,6 +3171,25 @@ def test_an_editor_who_may_not_read_the_live_data_gets_no_row_check(svc, repos, 
     )
 
 
+def test_an_agent_publishing_shared_data_gets_no_row_check(svc, runner, limits):
+    from src.artifacts.queries import parse_manifest
+
+    limits["max_rows_per_query"] = 1
+    runner.results["SELECT 3 AS n FROM orders"] = FakeResult(truncated=True)
+    runner.calls.clear()
+
+    out = svc._publish_row_check(
+        "shared",
+        "svc",
+        parse_manifest([{"name": "revenue", "sql": "SELECT 3 AS n FROM orders"}]),
+        None,
+        publisher={"id": "u1", "agent_id": "agent-1"},
+    )
+
+    assert runner.calls == []
+    assert [(w["query"], w["reason_code"]) for w in out] == [("revenue", "not_started")]
+
+
 def test_an_oversized_document_is_refused_for_its_size_before_any_query_runs(svc, repos, runner, limits):
     pub = _artifact(svc, repos, mode="shared")
     limits["max_rows_per_query"] = 1

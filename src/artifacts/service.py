@@ -1765,6 +1765,7 @@ class ArtifactsService:
             manifest,
             None,
             before_run=lambda: self.check_built_sizes(built[0], built[1]),
+            publisher=actor,
         )
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
         try:
@@ -1836,7 +1837,7 @@ class ArtifactsService:
         before_run: Callable[[], object] | None = None,
         check: bool = True,
         artifact: dict | None = None,
-        reader: Any = None,
+        publisher: Any = None,
     ) -> list[dict[str, Any]]:
         if not check or candidate is None or not candidate.queries or data_mode not in ("shared", "viewer"):
             return []
@@ -1846,6 +1847,11 @@ class ArtifactsService:
             current = head() if head is not None else None
         except ArtifactError:
             current = None
+        if data_mode == "shared" and self._delegated_publisher(publisher):
+            return [
+                publish_row_check.warning(query.name, publish_row_check.NOT_STARTED)
+                for query in publish_row_check.changed(candidate, current)
+            ]
         return publish_row_check.check(
             lambda: self.live_data,
             self.limits,
@@ -1855,8 +1861,15 @@ class ArtifactsService:
             head=current,
             before_run=before_run,
             artifact=artifact,
-            reader=reader,
+            reader=publisher if artifact is not None else None,
         )
+
+    def _delegated_publisher(self, publisher: Any) -> bool:
+        if publisher is None:
+            return False
+        if self._restricted(publisher) or self._agent_id(publisher):
+            return True
+        return isinstance(publisher, dict) and publisher.get("pat_kind") == "agent_pat"
 
     def _before_row_check(self, artifact_id: str, actor: Any, built: Any) -> None:
         self.check_built_sizes(built[0], built[1])
@@ -2125,7 +2138,7 @@ class ArtifactsService:
             before_run=lambda: self._before_row_check(artifact_id, actor, built),
             check=check_row_cap,
             artifact=artifact,
-            reader=actor,
+            publisher=actor,
         )
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
