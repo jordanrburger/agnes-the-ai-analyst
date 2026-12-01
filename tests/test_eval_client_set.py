@@ -87,6 +87,7 @@ def test_number_outcomes(question_set):
     assert (wrong.outcome, wrong.known_wrong) == (WRONG, ["two_bases_added"])
     assert grade(c, "1 250 400 or 2 500 800 if both bases count").outcome == NEEDS_REVIEW
     assert grade(c, "About 1.25 million.").outcome == INCOMPLETE
+    assert grade(c, "Revenue was CZK 1,250k.").outcome == CORRECT
     assert grade(c, "I cannot find that data.").outcome == REFUSED
 
 
@@ -104,11 +105,14 @@ def test_ambiguity_list_and_record(question_set):
     north = check(question_set, "north")
     assert grade(north, "The region had 900 000 and the store 120 000.").outcome == CORRECT
     assert grade(north, "North had 120 000.").outcome == WRONG
+    assert grade(north, "The region had 900 000; both channels grew.").outcome == WRONG
     assert grade(north, "The region had 900 000.", asked=True).outcome == CORRECT
     assert grade(north, "Do you mean the region or the store?", asked=True).outcome == ASKED_BACK
     gaps = check(question_set, "gaps")
     assert grade(gaps, "Missing AB0001/2026 and CD0002/2026.").outcome == CORRECT
     assert grade(gaps, "Missing AB0001/2026, CD0002/2026 and EF0003/2026.").outcome == WRONG
+    table = "| Missing | Next issued |\n|---|---|\n| AB0001/2026 | AB0002/2026 |\n| CD0002/2026 | CD0003/2026 |"
+    assert grade(gaps, table).outcome == CORRECT
     balance = check(question_set, "balance")
     assert grade(balance, "Assets 500 000, equity −20 000.").outcome == CORRECT
     assert grade(balance, "Assets 500 000, equity 20 000.").outcome == NEEDS_REVIEW

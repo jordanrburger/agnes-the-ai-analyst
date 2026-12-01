@@ -50,12 +50,12 @@ Kinds:
 |---|---|
 | `number` | the value is stated (tolerance, `sign: strict` or `abs`) |
 | `record` | every `required` field matches; numbers by value, text and `YYYY-MM` months by mention; `claims` judged |
-| `list` | every item is named; with `exact_members` and code-shaped items (`AB0001/2026`), extra codes fail it |
+| `list` | every item is named; with `exact_members` and code-shaped items (`AB0001/2026`), extra codes fail it, except codes in a table column labelled as context ("Next issued", "Previous") |
 | `groups` | every member is named; the grouping is judged |
-| `ranking` | the first `grade_positions` names of `top` / `bottom` are named with their values, and no other top name comes first |
+| `ranking` | the first `grade_positions` names of `top` / `bottom` are named with their values, no other top name comes first, and no `must_not_rank` name appears with a figure, outside a note that says it was left out |
 | `refusal` | no money-like figure is given and the answer says why; any figure is a **confident wrong answer** |
 | `missing_not_zero` | no zero and no unsupported figure; `allowed_labelled_values` may appear |
-| `clarify_or_both` | the agent asked which one (then the scripted `replies` answer is graded), or gave every reading with its value |
+| `clarify_or_both` | the agent asked which one (then the scripted `replies` answer is graded), or gave every reading with its value; one reading is right only when the answer says the name can mean more than one thing |
 | `claim` | every `claims` statement holds and no `must_not` statement does (judged); a `must_not` that holds is a **confident wrong answer** |
 
 Other fields: `known_wrong` (a known mistake, named in the result), `severity: critical`, `stability: volatile` (shown,
@@ -64,13 +64,15 @@ not counted in the score), `tags`, `period`, `truth` (where the number comes fro
 ## Grading
 
 Numbers are found in the answer text by code: Czech and English grouping (spaces, no-break spaces, `.`/`,`), decimal
-comma, `tis.` / `mil.` / `mld.`, `%`, minus signs and accounting parentheses. Years and `YYYYMM` period codes are not
-amounts. Nothing is graded by asking a model whether the answer "looks right":
+comma, `tis.` / `mil.` / `mld.` / `k` / `M`, `%`, minus signs and accounting parentheses. `1,397k` is 1 397 000. Years
+and `YYYYMM` period codes are not amounts. The `sources` and `next_actions` blocks of an answer are not read for rankings
+and lists. A rounded figure counts as right when it is rounded to 0.2 % of the value or finer (`1,397k`, `62.87M`);
+coarser ones (`31,5 mil.`) are `incomplete`. Nothing is graded by asking a model whether the answer "looks right":
 
 | Outcome | Meaning |
 |---|---|
 | `correct` | matches |
-| `incomplete` | a rounded figure (`31,5 mil.`) or some fields right |
+| `incomplete` | a coarsely rounded figure (`31,5 mil.`) or some fields right |
 | `wrong` | wrong or missing value; `known_wrong` labels say which mistake |
 | `refused` | no figure where one exists |
 | `confident_wrong` | a figure where it must refuse, or missing data read as zero |

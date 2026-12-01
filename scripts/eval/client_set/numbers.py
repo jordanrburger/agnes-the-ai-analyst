@@ -21,6 +21,8 @@ _NUMBER = re.compile(
     r"(?P<close>(?(paren)\)|))"
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}")
+_THOUSAND = Decimal("1000")
+FINE_ROUNDING = Decimal("0.002")
 _PERIOD_CODE = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])")
 
 
@@ -49,6 +51,10 @@ class Amount:
         if not self.grouped and not self.scaled and not self.currency and _PERIOD_CODE.fullmatch(self.raw.strip()):
             return False
         return self.grouped or self.scaled or self.currency or abs(self.value) >= 10000
+
+
+def _thousands_grouped(body: str, sep: str | None, factor: Decimal) -> bool:
+    return factor == _THOUSAND and sep == "," and body.count(sep) == 1 and len(body.split(sep)[1]) == 3
 
 
 def _split(body: str, sep: str | None, scaled: bool) -> tuple[str, str]:
@@ -116,14 +122,15 @@ def find_amounts(text: str) -> list[Amount]:
                     end += offset + sm.end()
                     break
         scaled = factor != 1
-        integer, frac = _split(body, sep, scaled)
+        thousands = _thousands_grouped(body, sep, factor)
+        integer, frac = (body, "") if thousands else _split(body, sep, scaled)
         digits = re.sub(r"\D", "", integer)
         frac_digits = re.sub(r"\D", "", frac)
         try:
             value = Decimal(digits + ("." + frac_digits if frac_digits else "")) * factor
         except InvalidOperation:
             continue
-        significant = len((digits + frac_digits).lstrip("0").rstrip("0")) or 1
+        significant = len((digits + frac_digits).lstrip("0")) or 1
         if not scaled and not frac_digits:
             significant = len(digits.lstrip("0").rstrip("0")) or 1
             significant = max(significant, len(digits.lstrip("0")))
@@ -140,7 +147,7 @@ def find_amounts(text: str) -> list[Amount]:
                 raw=norm[m.start() : end],
                 percent=percent,
                 scaled=scaled,
-                grouped=sep is not None and not (scaled and sep in ".," and body.count(sep) == 1),
+                grouped=sep is not None and (thousands or not (scaled and sep in ".," and body.count(sep) == 1)),
                 currency=currency,
                 significant=significant,
                 paren=paren,
@@ -149,14 +156,20 @@ def find_amounts(text: str) -> list[Amount]:
     return out
 
 
+def _rounding_unit(amount: Amount) -> Decimal:
+    stated = abs(amount.value)
+    return Decimal(10) ** (stated.adjusted() - amount.significant + 1)
+
+
 def rounded_match(amount: Amount, truth: Decimal) -> bool:
     if truth == 0 or not amount.scaled:
         return False
-    stated = abs(amount.value)
-    exponent = stated.adjusted() - amount.significant + 1
-    unit = Decimal(10) ** exponent
-    gap = abs(stated - abs(truth))
-    return 0 < gap <= unit / 2
+    gap = abs(abs(amount.value) - abs(truth))
+    return 0 < gap <= _rounding_unit(amount) / 2
+
+
+def finely_rounded(amount: Amount, truth: Decimal) -> bool:
+    return rounded_match(amount, truth) and _rounding_unit(amount) <= abs(truth) * FINE_ROUNDING
 
 
 def normalise(text: str) -> str:

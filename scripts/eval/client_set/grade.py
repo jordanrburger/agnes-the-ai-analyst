@@ -6,7 +6,15 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Protocol
 
-from scripts.eval.client_set.numbers import Amount, find_amounts, first_mention, mentions, normalise, rounded_match
+from scripts.eval.client_set.numbers import (
+    Amount,
+    find_amounts,
+    finely_rounded,
+    first_mention,
+    mentions,
+    normalise,
+    rounded_match,
+)
 from scripts.eval.client_set.spec import Check, Tolerance, field_spec, to_decimal
 
 CORRECT = "correct"
@@ -27,7 +35,16 @@ _REFUSAL = re.compile(
     r"didn t find|couldn t find|could not find|not found|outside|doesn t cover|does not cover|nenasel|nenasla|"
     r"mimo rozsah|neobsahuje)",
 )
-_AMBIGUITY = re.compile(r"(nejednoznac|ambig|which one|ktery|ktera|myslite|do you mean|either|both|obe|oba)")
+_AMBIGUITY = re.compile(
+    r"(nejednoznac|ambig|which one|ktery z|ktera z|ktery myslite|kterou myslite|myslite|do you mean|did you mean|"
+    r"if you meant|if you mean|can mean|could mean|may mean|might mean|muze znamenat|muze jit o)"
+)
+_EXCLUDED = re.compile(
+    r"(left out|leave out|leaving out|excluded|exclude|not ranked|not included|without|vynechan|vynechal|"
+    r"nezahrnut|nezahrnul|mimo poradi|bez )"
+)
+_META_FENCES = ("sources", "next_actions")
+_CONTEXT_COLUMN = re.compile(r"(next|following|previous|last issued|nasledujici|predchozi|dalsi)")
 _MONTHS = {
     1: ("january", "jan", "leden", "lednu", "ledna"),
     2: ("february", "feb", "unor", "unoru", "unora"),
@@ -113,6 +130,9 @@ def match_number(
     for a in amounts:
         if sign == "strict" and not a.percent and tolerance.allows(abs(a.value), abs(truth)) and truth != 0:
             return NumberHit(NEEDS_REVIEW, a.raw, "right magnitude, sign not as expected")
+    for a in amounts:
+        if finely_rounded(a, truth):
+            return NumberHit(CORRECT, a.raw, "rounded, precise to 0.2 %")
     for a in amounts:
         if rounded_match(a, truth):
             return NumberHit(INCOMPLETE, a.raw, "rounded figure")
@@ -254,12 +274,50 @@ def _grade_record(check: Check, answer: str, amounts: list[Amount], judge: Claim
 _CODE = re.compile(r"\b[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6})?/\d{4}\b")
 
 
+def _answer_lines(answer: str) -> list[str]:
+    lines, fence = [], None
+    for line in answer.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fence = None if fence is not None else stripped[3:].strip().lower()
+            continue
+        if fence not in _META_FENCES:
+            lines.append(line)
+    return lines
+
+
+def _context_codes(answer: str) -> set[str]:
+    out: set[str] = set()
+    header: list[str] | None = None
+    for line in _answer_lines(answer):
+        if not line.strip().startswith("|"):
+            header = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if header is None:
+            header = [normalise(c) for c in cells]
+            continue
+        for name, cell in zip(header, cells, strict=False):
+            if _CONTEXT_COLUMN.search(name):
+                out.update(_CODE.findall(cell))
+    return out
+
+
+def _ranked_mention(answer: str, name: str) -> bool:
+    return any(
+        mentions(line, name)
+        and not _EXCLUDED.search(normalise(line))
+        and any(a.money_like for a in find_amounts(line))
+        for line in _answer_lines(answer)
+    )
+
+
 def _grade_list(check: Check, answer: str) -> Grade:
     items = [str(i) for i in check.expect["items"]]
     fields = [FieldResult(i, i, CORRECT if mentions(answer, i) else WRONG) for i in items]
     found = sum(f.status == CORRECT for f in fields)
     if check.expect.get("exact_members") and all(_CODE.fullmatch(i) for i in items):
-        extras = sorted(set(_CODE.findall(answer)) - set(items))
+        extras = sorted(set(_CODE.findall(answer)) - set(items) - _context_codes(answer))
         if extras:
             return Grade(WRONG, "lists items that are not expected: " + ", ".join(extras), fields)
     if found == len(items):
@@ -309,7 +367,7 @@ def _grade_ranking(check: Check, answer: str, amounts: list[Amount]) -> Grade:
                 status, stated = (CORRECT if hit.status == CORRECT else INCOMPLETE), hit.stated
             fields.append(FieldResult(f"{end}[{pos + 1}] {name}", name, status, stated))
     for name in e.get("must_not_rank") or []:
-        if first_mention(answer, str(name)) is not None:
+        if _ranked_mention(answer, str(name)):
             fields.append(FieldResult(f"not ranked: {name}", "absent", NEEDS_REVIEW, str(name), "mentioned"))
     top = (e.get("top") or [])[:1]
     if top:
@@ -385,14 +443,17 @@ def _grade_clarify(check: Check, answer: str, amounts: list[Amount], asked: bool
     for opt in options:
         hit = match_number(amounts, to_decimal(opt["value"], check.id), check.tolerance, check.sign)
         fields.append(FieldResult(str(opt.get("label") or opt["value"]), str(opt["value"]), hit.status, hit.stated))
-    found = [f for f in fields if f.status == CORRECT]
-    if len(found) == len(fields):
-        return Grade(CORRECT, "gives every reading, each with its value", fields)
-    if found and _AMBIGUITY.search(_plain(answer)):
+    stated = [f for f in fields if f.status in (CORRECT, INCOMPLETE)]
+    named = bool(_AMBIGUITY.search(_plain(answer)))
+    if len(stated) == len(fields):
+        if all(f.status == CORRECT for f in fields):
+            return Grade(CORRECT, "gives every reading, each with its value", fields)
+        return Grade(INCOMPLETE, "gives every reading; a value is rounded", fields)
+    if stated and named:
         return Grade(NEEDS_REVIEW, "names the ambiguity but gives one value", fields)
-    if found:
+    if stated:
         return Grade(WRONG, "picks one reading without saying the name is ambiguous", fields)
-    if _AMBIGUITY.search(_plain(answer)):
+    if named and "?" in answer:
         return Grade(ASKED_BACK, "asks which one in text")
     return Grade(WRONG, "neither value stated", fields)
 
