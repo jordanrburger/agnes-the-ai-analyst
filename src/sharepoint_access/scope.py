@@ -343,6 +343,7 @@ class ReadScope:
     extra_corpora: frozenset[str] = frozenset()
     anchors: SourceAnchorGate | None = None
     managing: bool = False
+    direct_search_files: tuple[tuple[str, str], ...] = ()
 
     @property
     def sp_active(self) -> bool:
@@ -647,7 +648,10 @@ class ReadScope:
     def narrowed(self, corpus_ids) -> ReadScope:
         wanted = frozenset(corpus_ids)
         narrow = wanted if self.narrow_to is None else self.narrow_to & wanted
-        return dataclasses.replace(self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow)
+        direct_files = tuple(pair for pair in self.direct_search_files if pair[1] in wanted)
+        return dataclasses.replace(
+            self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow, direct_search_files=direct_files
+        )
 
     def widened_by_file_grant(self, corpus_id: str) -> ReadScope:
         if is_anchor_collection(corpus_id):
@@ -831,16 +835,19 @@ class ReadScope:
     def readable_files(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         if self.sp_active:
-            return self._sharepoint_rows("corpus_files", "id", alias, [collection])
-        if collection.text == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_files) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
+            rows = self._sharepoint_rows("corpus_files", "id", alias, [collection])
+        elif collection.text == "TRUE":
+            rows = Sql(f"(SELECT * FROM corpus_files) AS {alias}")
+        else:
+            rows = Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
+        return self._include_direct_search_files(rows, "corpus_files", "id", alias)
 
     def readable_chunks(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         withheld = self._text_withheld_clause("rs_i.corpus_id")
         if self.sp_active:
-            return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+            rows = self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+            return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias)
         return self.chunks_in_readable_collections(alias)
 
     def chunks_in_readable_collections(self, alias: str) -> Sql:
@@ -848,8 +855,23 @@ class ReadScope:
         withheld = self._text_withheld_clause("rs_i.corpus_id")
         where = _and(collection.text, withheld.text)
         if where == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld))
+            rows = Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
+        else:
+            rows = Sql(
+                f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld)
+            )
+        return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias)
+
+    def _include_direct_search_files(self, rows: Sql, table: str, file_column: str, alias: str) -> Sql:
+        if not self.direct_search_files:
+            return rows
+        files, corpora = zip(*self.direct_search_files, strict=True)
+        return Sql(
+            f"(SELECT * FROM {rows.text} UNION ALL SELECT rs_d.* FROM {table} rs_d "
+            f"JOIN unnest(CAST(:rs_direct_files AS text[]), CAST(:rs_direct_corpora AS text[])) AS rs_g(file_id, corpus_id) "
+            f"ON rs_d.{file_column} = rs_g.file_id AND rs_d.corpus_id = rs_g.corpus_id) AS {alias}",
+            {**rows.params, "rs_direct_files": list(files), "rs_direct_corpora": list(corpora)},
+        )
 
     def _text_withheld_clause(self, column: str) -> Sql:
         withheld = self.text_withheld_collections
@@ -1573,14 +1595,16 @@ class ReadScope:
         return Sql(f"({alias}.sp_origin <> 'sharepoint' OR {bound.text})", bound.params)
 
     def sp_allows_file(self, file_id: str, conn: Any = None) -> bool:
-        if not self.sp_active:
-            return True
+        return file_id in self.sp_readable_file_ids([file_id], conn)
+
+    def sp_readable_file_ids(self, file_ids: list[str], conn: Any = None) -> set[str]:
+        if not file_ids or not self.sp_active:
+            return set(file_ids)
         rule = self.file_visible("f")
-        query = sa.text(f"SELECT 1 FROM corpus_files f WHERE f.id = :rs_file_id AND {rule.text}")
-        params = {**rule.params, "rs_file_id": file_id}
-        if conn is not None:
-            return conn.execute(query, params).first() is not None
-        return bool(self._execute(query, params))
+        query = sa.text(f"SELECT f.id FROM corpus_files f WHERE f.id = ANY(:rs_requested_files) AND {rule.text}")
+        params = {**rule.params, "rs_requested_files": file_ids}
+        rows = conn.execute(query, params).all() if conn is not None else self._execute(query, params)
+        return {row[0] for row in rows}
 
     def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
         if not node_ids and not edge_ids:

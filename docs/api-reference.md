@@ -9810,6 +9810,12 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 `id ASC` tie-break, because files uploaded in one batch share a `created_at`
 and without it a page boundary would repeat or skip rows.
 
+Both `GET /api/collections/search` and `GET /api/knowledge/search` include
+individually shared documents in search. `shared_documents_in_scope` counts
+these documents before any path or format filters. `searched_collections` and `searched_in` count
+collections the caller can browse. An explicit `corpus_id` restricts the
+search to that collection and any individually shared files in it.
+
 **`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
 longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
 (`collections.search_max_chunks`, default 25000) on how many chunks of the
@@ -11569,7 +11575,11 @@ is the single derivation both the page and this API call; `agnes library
 list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
 `library_add`/`library_remove` are its MCP tool siblings.
 
-- `GET /api/library` — the caller's Library. Query params: `tab`
+- `GET /api/library` — the caller's Library. A document shared on its own
+  from a collection the caller cannot browse appears as a `files` row with
+  its file ID and `backing.type: corpus_file`. Its detail path opens it and its
+  access block offers no Stack action. The row detail includes `collection_id`
+  and `collection_slug` for clients that open the file through the API. Query params: `tab`
   (`knowledge` | `capabilities`, omit for both), `section` (a section key,
   e.g. `data_package`), `query` (server-side search over the caller's rows
   — the ONLY name the route reads; a `q` parameter is silently ignored, not
