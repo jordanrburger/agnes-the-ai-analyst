@@ -119,7 +119,7 @@ holds the Finance Reader grant (read-only), while the `wallet` switch is on or o
 ever been set up on this instance, so finance can still follow and freeze an
 old wallet after the switch goes off. If the switch is off and no wallet has
 been set up, a direct link explains that the Agent Wallet is off. When the
-wallet is available, a direct link requires the same access as the rail item.
+wallet is available, the same access rules apply to direct links.
 
 A header on every page says whether the wallet holds real or test funds, on
 which network, whether it is active or frozen and how recently reconciliation
