@@ -1808,9 +1808,18 @@
         if (touched.indexOf(target) < 0) { touched.push(target); }
       });
     });
+    var reached = [];
+    steps.forEach(function (step) { reached = reached.concat(step.drivers); });
     cleared.forEach(function (name) {
       delete reportParams[name];
       delete reportTypes[name];
+      declaredDrivers(name).forEach(function (driver) {
+        if (isFilterDriver(driver) || reached.indexOf(driver) >= 0) { return; }
+        csv(attr(driver, "drill-for")).filter(Boolean).forEach(function (id) {
+          explicitChoices.set(id + "\u0000" + name, { has: false, value: undefined });
+        });
+        syncDriver(driver, undefined, false);
+      });
     });
     steps.forEach(function (step) {
       step.drivers.forEach(function (driver) {

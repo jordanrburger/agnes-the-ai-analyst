@@ -2461,6 +2461,32 @@ const scenarios = {
     return {before, after, notes, drill: noteOf(table).indexOf('Reload the page to filter') >= 0};
   },
 
+  async a_cascade_retires_the_choice_of_a_detached_child_target() {
+    const CAMP = {name: 'campaigns', type: 'string[]', default: [], all: true};
+    entries = {acc: {parameters: []}, camp: {parameters: [LIST]}, kq: {parameters: [LIST, CAMP]}};
+    tables = {acc: {columns: ['account'], rows: [['a1'], ['a2']]}, camp: {columns: ['campaign'], rows: [['c1'], ['c2']]}};
+    window.Agnes.run = (name, options) => {
+      runs.push({name, options: JSON.parse(JSON.stringify(options))});
+      return Promise.resolve(Object.assign({columns: ['value'], rows: [[2]]}, tables[name], {filters_echo: {params: options.params || {}}}));
+    };
+    const parent = make('agnes-table', {query: 'acc', drill: 'accounts', 'drill-clears': 'campaigns'}, 'p1');
+    const child = make('agnes-table', {query: 'camp', drill: 'campaigns', 'drill-for': 'k1'}, 'c1');
+    const panel = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    await settle();
+    await tap(parent, 'a1');
+    await tap(child, 'c1');
+    panel.isConnected = false;
+    delete byId.k1;
+    panel.disconnectedCallback();
+    await tap(parent, 'a2');
+    const from = runs.length;
+    panel.isConnected = true;
+    byId.k1 = panel;
+    panel.connectedCallback();
+    await settle();
+    return {sent: sent(from, 'kq'), childPicked: picks(child).filter(b => b.attrs['aria-pressed'] === 'true').length};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2903,3 +2929,8 @@ def test_controls_turn_off_when_the_page_disconnects():
     assert result["before"] == [False, False, False, 1]
     assert result["after"] == [True, True, True, 0]
     assert result["notes"] == [True, True, True] and result["drill"] is True
+
+
+def test_a_cascade_retires_the_choice_of_a_detached_child_target():
+    result = _filter("a_cascade_retires_the_choice_of_a_detached_child_target")
+    assert result == {"sent": [{"accounts": ["a2"]}], "childPicked": 0}
