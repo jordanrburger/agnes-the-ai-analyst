@@ -1513,8 +1513,8 @@ async def _bridge_ws(
             if guard is None:
                 await pumps
             else:
-                await _pump_until_guard_ends(websocket, upstream, pumps, guard)
-                guard = None
+                owned, guard = guard, None
+                await _pump_until_guard_ends(websocket, upstream, pumps, owned)
     except Exception:
         # Broad on purpose: covers plain connect failures (OSError — refused/
         # unreachable/DNS) as well as the `websockets` library's own
@@ -1547,3 +1547,4 @@ async def _pump_until_guard_ends(websocket: WebSocket, upstream: Any, pumps: asy
             await pumps
     finally:
         watcher.cancel()
+        await _settled(watcher)

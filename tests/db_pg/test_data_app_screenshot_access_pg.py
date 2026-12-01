@@ -406,3 +406,81 @@ def test_a_screenshot_request_reads_its_timeout_off_the_event_loop(world, shot, 
 
     assert _get(world, shot.grant.token).status_code == 200
     assert seen == [False]
+
+
+class _QuietUpstream:
+    subprotocol = None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc) -> bool:
+        return False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        await asyncio.Event().wait()
+
+    async def send(self, message) -> None:
+        pass
+
+    async def close(self) -> None:
+        pass
+
+
+class _QuietClient:
+    def __init__(self) -> None:
+        self.url = SimpleNamespace(query="")
+        self.scope: dict = {}
+
+    async def accept(self, subprotocol=None) -> None:
+        pass
+
+    async def receive(self) -> dict:
+        await asyncio.Event().wait()
+        return {"type": "websocket.disconnect"}
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        pass
+
+
+def test_cancelling_a_screenshot_websocket_while_its_listener_registers_ends_cleanly(monkeypatch):
+    import inspect
+
+    import websockets
+
+    from app.api.data_apps_proxy import _bridge_ws, _screenshot_ws_guard
+    from app.render import app_screenshot_grants
+
+    real_watch = app_screenshot_grants.watch_ws
+    registering = threading.Event()
+    release = threading.Event()
+
+    def slow_watch(token, on_revoke):
+        registering.set()
+        release.wait(5)
+        return real_watch(token, on_revoke)
+
+    monkeypatch.setattr(app_screenshot_grants, "watch_ws", slow_watch)
+    monkeypatch.setattr(websockets, "connect", lambda *args, **kwargs: _QuietUpstream())
+    guard = _screenshot_ws_guard("as.bridge-token", lambda: True, 30)
+
+    async def cancel_while_registering() -> None:
+        bridge = asyncio.ensure_future(_bridge_ws(_QuietClient(), SLUG, "", {}, guard=guard))
+
+        async def started() -> None:
+            while not registering.is_set():
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(started(), timeout=5)
+        bridge.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(bridge, timeout=5)
+
+    asyncio.run(cancel_while_registering())
+
+    assert inspect.getcoroutinestate(guard) == inspect.CORO_CLOSED
+    assert app_screenshot_grants._ws_listeners == {}
