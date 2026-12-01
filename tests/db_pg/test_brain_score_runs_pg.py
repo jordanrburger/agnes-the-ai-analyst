@@ -256,6 +256,25 @@ def test_a_reclaim_after_a_budget_stop_keeps_the_run_stopped(scored_set, monkeyp
     assert again.calls == []
 
 
+def test_a_reclaim_returns_exactly_what_the_lost_attempt_held(scored_set, monkeypatch):
+    _settings(monkeypatch)
+    run_id = _confirmed_run(scored_set)
+    repo = brain_score_repo()
+    repo.transition_run(run_id, ("queued",), "running")
+    slot = repo.claim_next_slot(run_id, scored_set["persona_ids"][0])
+    for usd in (Decimal("0.43"), Decimal("0.123457")):
+        assert repo.reserve_for_attempt(run_id, slot["id"], claimed_at=slot["started_at"], usd=usd)
+    repo.record_attempt(slot["id"], chat_id="chat_lost")
+    assert repo.reserve(run_id, Decimal("0.10"))
+    executor = StubExecutor(ANSWERS)
+    run_brain_score(run_id, executor=executor, judge=StubJudge(), diagnoser=StubDiagnoser())
+    run = repo.get_run(run_id)
+    assert run["status"] == "finished"
+    assert Decimal(str(run["reserved_usd"])) == Decimal("0.10")
+    assert len(executor.calls) == 4
+    assert all(Decimal(str(a["reserved_usd"])) == 0 for a in repo.list_attempts(run_id))
+
+
 def _attempt(run_id, *, persona, question, scored_set):
     personas = {p["id"]: p["user_id"] for p in brain_score_repo().list_personas(scored_set["set_id"])}
     question_id = scored_set["questions"][question]

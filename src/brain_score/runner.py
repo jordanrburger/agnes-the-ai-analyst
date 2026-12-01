@@ -6,7 +6,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Any, Protocol
 
 from app import instance_config
@@ -36,6 +36,7 @@ SWITCH = "brain_score"
 CANCELLED_ERROR = "cancelled"
 ATTEMPT_FAILED = "attempt_failed"
 RUN_ENDED = "run_ended"
+_MICRO = Decimal("0.000001")
 _DIAGNOSED = frozenset({"wrong", "leak", "asked_back"})
 _UNSUPPORTED_RIGHT = frozenset({"improvised", "none"})
 _UNGRADED = frozenset({"error", "skipped_budget"})
@@ -79,7 +80,7 @@ def session_cost_usd(chat_id: str | None) -> Decimal:
     from app.chat.copilot_background_runs import session_spend
 
     try:
-        return Decimal(str(session_spend(chat_id)))
+        return Decimal(str(session_spend(chat_id))).quantize(_MICRO, rounding=ROUND_CEILING)
     except Exception:
         logger.exception("brain score: reading the cost of session %s failed", chat_id)
         return Decimal(0)
@@ -170,18 +171,13 @@ def _coverage(run_id: str, planned: int) -> dict:
 def _recover_reclaim(ctx: _Run) -> None:
     repo = brain_score_repo()
     orphans = [a for a in repo.list_attempts(ctx.run_id) if a["status"] == "running" and a["answer_grade"] is None]
-    spent = Decimal(0)
     for attempt in orphans:
         if attempt["chat_id"]:
             try:
                 ctx.executor.kill(attempt["chat_id"])
             except Exception:
                 logger.exception("brain score: closing the orphaned session %s failed", attempt["chat_id"])
-            spent += session_cost_usd(attempt["chat_id"])
-        repo.release_slot(attempt["id"])
-    reserved = Decimal(str(ctx.run.get("reserved_usd") or 0))
-    if orphans or reserved:
-        repo.settle(ctx.run_id, reserved, spent)
+        repo.release_slot(attempt["id"], claimed_at=attempt["started_at"], spent=session_cost_usd(attempt["chat_id"]))
 
 
 def _expectation(ctx: _Run, question_id: str, persona_id: str) -> dict:
@@ -201,7 +197,7 @@ def _run_ended(ctx: _Run) -> tuple[str, str] | None:
     return None
 
 
-def _blocked(ctx: _Run, binding: ScoringBinding, hold: _Hold) -> tuple[str, str] | None:
+def _blocked(ctx: _Run, slot: dict, binding: ScoringBinding, hold: _Hold) -> tuple[str, str] | None:
     if not switch_value(SWITCH):
         return "incomplete", "switched_off"
     ended = _run_ended(ctx)
@@ -211,18 +207,19 @@ def _blocked(ctx: _Run, binding: ScoringBinding, hold: _Hold) -> tuple[str, str]
         scoring_identity.revalidate(binding)
     except ScoringAuthorityLost as lost:
         return "stopped_authority", lost.reason
-    if not brain_score_repo().reserve(ctx.run_id, ctx.plan.per_attempt_usd):
+    first = ctx.plan.per_attempt_usd.quantize(_MICRO, rounding=ROUND_CEILING)
+    if not brain_score_repo().reserve_for_attempt(ctx.run_id, slot["id"], claimed_at=slot["started_at"], usd=first):
         return "stopped_budget", "budget"
-    hold.usd = ctx.plan.per_attempt_usd
+    hold.usd = first
     return None
 
 
-def _covered(ctx: _Run, chat_id: str, hold: _Hold) -> bool:
+def _covered(ctx: _Run, slot: dict, chat_id: str, hold: _Hold) -> bool:
     spent = session_cost_usd(chat_id)
     if spent <= hold.usd:
         return True
-    extra = spent - hold.usd
-    if not brain_score_repo().reserve(ctx.run_id, extra):
+    extra = (spent - hold.usd).quantize(_MICRO, rounding=ROUND_CEILING)
+    if not brain_score_repo().reserve_for_attempt(ctx.run_id, slot["id"], claimed_at=slot["started_at"], usd=extra):
         return False
     hold.usd += extra
     return True
@@ -243,7 +240,7 @@ def _answered(ctx: _Run, slot: dict, binding: ScoringBinding, question: str, hol
         if ended is not None:
             ctx.stop.set(*ended)
             return True
-        if created and not _covered(ctx, created[0], hold):
+        if created and not _covered(ctx, slot, created[0], hold):
             ctx.stop.set("stopped_budget", "budget")
             return True
         return False
@@ -333,7 +330,7 @@ def _write_coverage(ctx: _Run) -> None:
         logger.exception("brain score: writing the coverage of run %s failed", ctx.run_id)
 
 
-def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome, hold: _Hold) -> None:
+def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> None:
     key = planning.pair_key(slot["question_id"], slot["persona_id"])
     question = ctx.questions[slot["question_id"]]
     try:
@@ -349,10 +346,8 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome, hold:
         diagnosis = None
     path_grade = graded.path.grade if graded.path else None
     brain_score_repo().finish_attempt(
-        ctx.run_id,
         slot["id"],
         claimed_at=slot["started_at"],
-        reserved=hold.usd,
         actual=max(outcome.cost_usd, session_cost_usd(outcome.chat_id)),
         status=graded.status,
         answer=graded.answer,
@@ -373,17 +368,15 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome, hold:
     _write_coverage(ctx)
 
 
-def _fail_attempt(ctx: _Run, slot: dict, hold: _Hold) -> None:
+def _fail_attempt(ctx: _Run, slot: dict) -> None:
     repo = brain_score_repo()
     try:
         chat_id = (repo.get_attempt(slot["id"]) or {}).get("chat_id")
         if chat_id:
             ctx.executor.kill(chat_id)
         repo.finish_attempt(
-            ctx.run_id,
             slot["id"],
             claimed_at=slot["started_at"],
-            reserved=hold.usd,
             actual=session_cost_usd(chat_id),
             status="error",
             answer_grade="error",
@@ -404,20 +397,20 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
     )
     hold = _Hold()
     try:
-        blocked = _blocked(ctx, binding, hold)
+        blocked = _blocked(ctx, slot, binding, hold)
         if blocked is not None:
             ctx.stop.set(*blocked)
-            brain_score_repo().release_slot(slot["id"])
+            brain_score_repo().release_slot(slot["id"], claimed_at=slot["started_at"])
             return
         outcome = _answered(ctx, slot, binding, ctx.questions[slot["question_id"]]["question"], hold)
         if ctx.lease_lost():
             return
-        _record(ctx, slot, persona, outcome, hold)
+        _record(ctx, slot, persona, outcome)
     except Exception:
         logger.exception("brain score: attempt %s failed", slot["id"])
         ctx.stop.set("incomplete", ATTEMPT_FAILED)
         if not ctx.lease_lost():
-            _fail_attempt(ctx, slot, hold)
+            _fail_attempt(ctx, slot)
 
 
 def _persona_loop(ctx: _Run, persona_id: str) -> None:

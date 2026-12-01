@@ -145,6 +145,7 @@ def upgrade() -> None:
         sa.Column("leak", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("steps", sa.Integer(), nullable=True),
         sa.Column("cost_usd", sa.Numeric(12, 6), nullable=False, server_default=sa.text("0")),
+        sa.Column("reserved_usd", sa.Numeric(12, 6), nullable=False, server_default=sa.text("0")),
         sa.Column("tools", postgresql.JSONB(), nullable=True),
         sa.Column("diagnosis", postgresql.JSONB(), nullable=True),
         sa.Column("drift", postgresql.JSONB(), nullable=True),

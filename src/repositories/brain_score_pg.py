@@ -716,6 +716,39 @@ class BrainScoreRepository:
             ).first()
             return row is not None
 
+    def reserve_for_attempt(self, run_id: str, attempt_id: str, *, claimed_at: Any, usd: Decimal) -> bool:
+        with self._engine.connect() as conn, conn.begin() as tx:
+            if self._claimed(conn, attempt_id, claimed_at) is None:
+                return False
+            reserved = conn.execute(
+                sa.text(
+                    "UPDATE brain_score_runs SET reserved_usd = reserved_usd + :usd "
+                    "WHERE id = :id AND cost_usd + reserved_usd + :usd <= budget_usd RETURNING id"
+                ),
+                {"id": run_id, "usd": usd},
+            ).first()
+            if reserved is None:
+                tx.rollback()
+                return False
+            conn.execute(
+                sa.text("UPDATE brain_score_attempts SET reserved_usd = reserved_usd + :usd WHERE id = :id"),
+                {"id": attempt_id, "usd": usd},
+            )
+        return True
+
+    @staticmethod
+    def _claimed(conn: Connection, attempt_id: str, claimed_at: Any) -> dict | None:
+        return _one(
+            conn.execute(
+                sa.text(
+                    "SELECT id, run_id, reserved_usd FROM brain_score_attempts "
+                    "WHERE id = :id AND status = 'running' AND answer_grade IS NULL AND started_at = :claimed "
+                    "FOR UPDATE"
+                ),
+                {"id": attempt_id, "claimed": claimed_at},
+            )
+        )
+
     def settle(self, run_id: str, reserved: Decimal, actual: Decimal) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -764,42 +797,34 @@ class BrainScoreRepository:
                 )
             )
 
-    def finish_attempt(
-        self,
-        run_id: str,
-        attempt_id: str,
-        *,
-        claimed_at: Any,
-        reserved: Decimal,
-        actual: Decimal,
-        **fields: Any,
-    ) -> bool:
+    def finish_attempt(self, attempt_id: str, *, claimed_at: Any, actual: Decimal, **fields: Any) -> bool:
         values = _checked(fields, _ATTEMPT_FIELDS)
         with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.update(self._attempts)
-                .where(
-                    self._attempts.c.id == attempt_id,
-                    self._attempts.c.status == "running",
-                    self._attempts.c.started_at == claimed_at,
-                )
-                .values(cost_usd=actual, **values)
-                .returning(self._attempts.c.id)
-            ).first()
-            if row is None:
+            held = self._claimed(conn, attempt_id, claimed_at)
+            if held is None:
                 return False
-            conn.execute(_SETTLE_SQL, {"id": run_id, "reserved": reserved, "actual": actual})
+            conn.execute(
+                sa.update(self._attempts)
+                .where(self._attempts.c.id == attempt_id)
+                .values(cost_usd=actual, reserved_usd=0, **values)
+            )
+            conn.execute(_SETTLE_SQL, {"id": held["run_id"], "reserved": held["reserved_usd"], "actual": actual})
         return True
 
-    def release_slot(self, attempt_id: str) -> None:
+    def release_slot(self, attempt_id: str, *, claimed_at: Any, spent: Decimal = Decimal(0)) -> bool:
         with self._engine.begin() as conn:
+            held = self._claimed(conn, attempt_id, claimed_at)
+            if held is None:
+                return False
             conn.execute(
                 sa.text(
-                    "UPDATE brain_score_attempts SET status = 'pending', started_at = NULL, chat_id = NULL "
-                    "WHERE id = :id AND status = 'running' AND answer_grade IS NULL"
+                    "UPDATE brain_score_attempts SET status = 'pending', started_at = NULL, chat_id = NULL, "
+                    "reserved_usd = 0 WHERE id = :id"
                 ),
                 {"id": attempt_id},
             )
+            conn.execute(_SETTLE_SQL, {"id": held["run_id"], "reserved": held["reserved_usd"], "actual": spent})
+        return True
 
     def scrub_sessions(self, chat_ids: list[str]) -> int:
         if not chat_ids:

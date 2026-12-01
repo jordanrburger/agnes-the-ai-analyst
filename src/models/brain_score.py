@@ -156,6 +156,7 @@ class BrainScoreAttempt(Base):
     leak: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     steps: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False, server_default=text("0"))
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False, server_default=text("0"))
     tools: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
     diagnosis: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     drift: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
