@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import enum
 import logging
 import re
 from collections import defaultdict
 from decimal import Decimal
 from typing import Any
 
+from app.auth.access import is_user_admin
 from app.auth.super_admin import group_display_name, holds_full_data_access, super_admin_mode
+from app.auth.view_as import viewer_still_permitted
 from app.instance_config import get_brain_score_settings
 from src.brain_score.access import may_use_persona, visible_fields
 from src.brain_score.checks import NoCheckableClaim, derive_checks
@@ -41,6 +44,14 @@ CHECKS_UNAVAILABLE_MESSAGE = "Agnes could not read the expected answer right now
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 _LINE_BREAK = re.compile(r"[\t\n\r]")
 _PATH_KEYS = {"certified_query": "certified_query_id", "metric": "metric_id"}
+QUERY_MAX = 200
+
+
+class Unset(enum.Enum):
+    UNSET = "unset"
+
+
+UNSET = Unset.UNSET
 
 
 class BrainScoreRefusal(Exception):
@@ -194,6 +205,15 @@ def _definition_name(kind: str, found: dict | None) -> str | None:
     if kind == "certified_query":
         return found.get("title")
     return found.get("display_name") or found.get("name")
+
+
+def _sent_path(trusted_path: dict) -> dict | None:
+    kind = trusted_path.get("kind")
+    ident = trusted_path.get("id")
+    key = _PATH_KEYS.get(kind) if isinstance(kind, str) else None
+    if key is None or not isinstance(ident, str) or not ident:
+        return None
+    return {key: ident}
 
 
 def _stored_path(trusted_path: dict | None) -> dict | None:
@@ -440,7 +460,7 @@ def set_detail(caller: dict, set_id: str) -> dict:
     }
 
 
-def _asked_by(persona_ids: list[str], per_persona: dict[str, str], personas: dict[str, dict]) -> list[str]:
+def _asked_by(persona_ids: list[str], personas: dict[str, dict]) -> list[str]:
     asked = list(dict.fromkeys(persona_ids))
     if not asked:
         raise BrainScoreRefusal(
@@ -454,6 +474,10 @@ def _asked_by(persona_ids: list[str], per_persona: dict[str, str], personas: dic
         raise BrainScoreRefusal(
             422, "unknown_persona", "Choose people who are personas of this set.", field="persona_ids"
         )
+    return asked
+
+
+def _refuse_stray_answers(per_persona: dict[str, str], asked: list[str]) -> None:
     if any(pid not in asked for pid in per_persona):
         raise BrainScoreRefusal(
             422,
@@ -461,7 +485,10 @@ def _asked_by(persona_ids: list[str], per_persona: dict[str, str], personas: dic
             "Give a separate answer only for people who ask this question.",
             field="per_persona",
         )
-    return asked
+
+
+def _usable(caller_id: str, persona_ids: set[str], personas: dict[str, dict]) -> dict[str, bool]:
+    return {pid: may_use_persona(caller_id, personas[pid]["user_id"]) for pid in persona_ids if pid in personas}
 
 
 def _answer_for(persona_id: str, expected_text: str | None, per_persona: dict[str, str]) -> tuple[str, str]:
@@ -547,10 +574,12 @@ def add_question(
             409, "too_many_questions", f"A set holds at most {MAX_QUESTIONS} questions. Remove one first."
         )
     personas = {p["id"]: p for p in repo.list_personas(set_id)}
-    asked = _asked_by(persona_ids, per_persona, personas)
-    for pid in asked:
-        if not may_use_persona(caller["id"], personas[pid]["user_id"]):
+    asked = _asked_by(persona_ids, personas)
+    usable = _usable(caller["id"], {*asked, *per_persona}, personas)
+    for pid in [*asked, *per_persona]:
+        if not usable.get(pid, True):
             raise _not_permitted(pid)
+    _refuse_stray_answers(per_persona, asked)
     answers = {pid: _answer_for(pid, expected_text, per_persona) for pid in asked}
     stored_path = _stored_path(trusted_path)
     derived = _derive(question, [answers[pid] for pid in asked])
@@ -558,6 +587,16 @@ def add_question(
     fields = {"question": question, "trusted_path": stored_path, "repeats": repeats}
     saved = _save(repo, set_id, None, fields, expectations, [], caller["id"])
     return _saved_question_out(repo, saved, dict.fromkeys(asked, True))
+
+
+def _edited_path(trusted_path: dict | None | Unset, stored: dict | None) -> dict | None | Unset:
+    if trusted_path is UNSET:
+        return UNSET
+    if trusted_path is None:
+        return None if stored is not None else UNSET
+    if _sent_path(trusted_path) == stored:
+        return UNSET
+    return _stored_path(trusted_path)
 
 
 def edit_question(
@@ -568,7 +607,7 @@ def edit_question(
     expected_text: str | None,
     per_persona: dict[str, str],
     persona_ids: list[str],
-    trusted_path: dict | None,
+    trusted_path: dict | None | Unset = UNSET,
     repeats: int | None,
     versions: dict[str, int],
 ) -> dict:
@@ -581,12 +620,14 @@ def edit_question(
     set_id = current["set_id"]
     _writable_set(repo, set_id)
     personas = {p["id"]: p for p in repo.list_personas(set_id)}
-    asked = _asked_by(persona_ids, per_persona, personas)
+    asked = _asked_by(persona_ids, personas)
     existing = {e["persona_id"]: e for e in repo.list_expectations(set_id) if e["question_id"] == question_id}
-    usable = {pid: may_use_persona(caller["id"], personas[pid]["user_id"]) for pid in {*asked, *existing}}
-    for pid in asked:
-        if not usable[pid] and (pid in per_persona or pid not in existing):
+    usable = _usable(caller["id"], {*asked, *existing, *per_persona}, personas)
+    for pid in [*asked, *per_persona]:
+        if not usable.get(pid, True) and (pid in per_persona or pid not in existing):
             raise _not_permitted(pid)
+    _refuse_stray_answers(per_persona, asked)
+    question_changed = question != current["question"]
     changes: list[tuple[str, tuple[str, str], int | None]] = []
     for pid in asked:
         if not usable[pid]:
@@ -595,25 +636,25 @@ def edit_question(
         old = existing.get(pid)
         if old is None:
             changes.append((pid, answer, None))
-            continue
-        if old["expected_text"] == answer[0]:
-            continue
-        if pid not in versions:
-            raise BrainScoreRefusal(
-                422,
-                "version_required",
-                "Send the version of each expected answer you change.",
-                field="versions",
-                persona_id=pid,
-            )
-        changes.append((pid, answer, versions[pid]))
+        elif old["expected_text"] != answer[0]:
+            if pid not in versions:
+                raise BrainScoreRefusal(
+                    422,
+                    "version_required",
+                    "Send the version of each expected answer you change.",
+                    field="versions",
+                    persona_id=pid,
+                )
+            changes.append((pid, answer, versions[pid]))
+        elif question_changed:
+            changes.append((pid, answer, old["version"]))
     removed = [pid for pid in existing if pid not in asked and usable[pid]]
-    stored_path = _stored_path(trusted_path)
+    path = _edited_path(trusted_path, current["trusted_path"])
     fields: dict[str, Any] = {}
-    if question != current["question"]:
+    if question_changed:
         fields["question"] = question
-    if stored_path != current["trusted_path"]:
-        fields["trusted_path"] = stored_path
+    if path is not UNSET:
+        fields["trusted_path"] = path
     if repeats is not None and repeats != current["repeats"]:
         fields["repeats"] = repeats
     derived = _derive(question, [answer for _, answer, _ in changes])
@@ -694,14 +735,19 @@ def remove_persona(caller: dict, persona_id: str) -> None:
     if found is None:
         raise BrainScoreRefusal(404, "persona_not_found", "There is no persona with this id.")
     _writable_set(repo, found["set_id"])
-    if not may_use_persona(caller["id"], found["user_id"]):
+    if not is_user_admin(caller["id"]) or not viewer_still_permitted(caller["id"], found["user_id"]):
         raise _not_permitted(persona_id)
     if found["archived_at"] is None:
         repo.remove_persona(persona_id)
 
 
 def find_people(caller: dict, q: str) -> list[dict]:
-    rows = users_repo().search_people(q, exclude_user_id="", limit=PEOPLE_READ)
-    kept = [r for r in rows if may_use_persona(caller["id"], r["user_id"])]
+    query = _checked_text(q, "q", QUERY_MAX, multiline=False)
+    if not is_user_admin(caller["id"]):
+        return []
+    rows = users_repo().search_people(query, exclude_user_id="", limit=PEOPLE_READ)
+    kept = [
+        r for r in rows if is_person({"email": r.get("email")}) and viewer_still_permitted(caller["id"], r["user_id"])
+    ]
     kept.sort(key=lambda r: ((r.get("name") or r.get("email") or "").casefold(), r.get("email") or ""))
     return [{"user_id": r["user_id"], "name": r.get("name"), "email": r.get("email")} for r in kept[:PEOPLE_SHOWN]]
