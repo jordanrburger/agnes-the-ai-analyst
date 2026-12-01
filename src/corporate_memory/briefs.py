@@ -21,6 +21,7 @@ from src.repositories import improvement_proposals_repo, memory_items_repo, memo
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
     REOPENS_PROPOSAL_KEY,
+    STATUS_APPLIED,
     STATUS_EVALUATING,
     TARGET_KIND_SOURCE_GAP,
 )
@@ -31,7 +32,7 @@ BRIEF_PURPOSE = "brief_write"
 MAX_BRIEF_TOKENS = 1500
 MAX_BRIEF_CHARS = 4000
 MAX_SHORTLIST = 5
-PROPOSAL_NOT_OPEN = "proposal_not_open"
+FOLLOWS_BRIEF_KEY = "follows_brief"
 _DELIMITER = re.compile(r"\b(?:BEGIN|END)\s+DATA\b", re.IGNORECASE)
 _BLANK_LINES = re.compile(r"\n{3,}")
 
@@ -204,6 +205,7 @@ def _combine_brief(
     scope: str,
     entities: Sequence[str],
     adopt: Mapping[str, Any],
+    route: Mapping[str, Any],
     evidence: Sequence[dict[str, Any]],
 ) -> bool:
     proposals = improvement_proposals_repo()
@@ -222,9 +224,21 @@ def _combine_brief(
         }
         if not payload.get(BRIEF_SUBJECT):
             rewritten.update(adopt)
+            for key, value in route.items():
+                rewritten.setdefault(key, value)
         if rewritten != payload:
             findings = [f.to_dict() for f in scan_for_agent_directives(brief.statement)]
-            proposals.rewrite_payload(proposal_id, payload=rewritten, directive_findings=findings, conn=conn)
+            if not proposals.rewrite_payload(proposal_id, payload=rewritten, directive_findings=findings, conn=conn):
+                return False
+        proposals.add_evidence(proposal_id, evidence, conn=conn)
+    return True
+
+
+def _keep_evidence(proposals: Any, proposal_id: str, *, scope: str, evidence: Sequence[dict[str, Any]]) -> bool:
+    with memory_items_repo().transaction() as conn:
+        proposal = proposals.lock(proposal_id, conn=conn)
+        if proposal is None or not _open_gap(proposal) or _scope(proposal.get("payload") or {}) != scope:
+            return False
         proposals.add_evidence(proposal_id, evidence, conn=conn)
     return True
 
@@ -271,11 +285,8 @@ def _join(
     reader = MemoryReader.organisation()
     proposal_id = str(candidate["id"])
     entities = agent._entities(signal)
-    adopt = {
-        BRIEF_SUBJECT: placement.subject,
-        BRIEF_KIND: placement.subject_kind,
-        **agent._gap_route(STATEMENT_FINDING, entities, placement.subject_kind),
-    }
+    adopt = {BRIEF_SUBJECT: placement.subject, BRIEF_KIND: placement.subject_kind}
+    route = agent._gap_route(STATEMENT_FINDING, entities, placement.subject_kind)
     evidence = [agent._evidence(signal)]
     target: dict | None = candidate
     for attempt in range(2):
@@ -289,6 +300,7 @@ def _join(
             scope=scope,
             entities=entities,
             adopt=adopt,
+            route=route,
             evidence=evidence,
         ):
             run.stats["combined"] += 1
@@ -297,20 +309,20 @@ def _join(
         if attempt:
             break
         target = run.proposals.get(proposal_id, reader=reader)
-        if target is None:
+        if target is None or not _open_gap(target) or _scope(target.get("payload") or {}) != scope:
             break
         fresh = _call(run, agent, signal, placement, [target])
         if fresh is None or fresh.proposal_id != proposal_id:
             break
         brief = fresh
-    try:
-        run.proposals.add_evidence(proposal_id, evidence)
-    except ValueError as exc:
-        if str(exc) != PROPOSAL_NOT_OPEN:
-            raise
+    if not _keep_evidence(run.proposals, proposal_id, scope=scope, evidence=evidence):
         return None
     run.stats["attached"] += 1
     return proposal_id
+
+
+def _same_brief(proposal: Mapping[str, Any], placement: Placement, scope: str) -> bool:
+    return _same_subject(proposal, placement) and _scope(proposal.get("payload") or {}) == scope
 
 
 def _rejected_brief(run: Any, placement: Placement, scope: str) -> str | None:
@@ -320,15 +332,21 @@ def _rejected_brief(run: Any, placement: Placement, scope: str) -> str | None:
         limit=REJECTED_CANDIDATE_LIMIT, target_kind=TARGET_KIND_SOURCE_GAP, reader=MemoryReader.organisation()
     )
     for proposal in rows:
-        payload = proposal.get("payload") or {}
-        if (
-            proposal["id"] not in run.reopened
-            and payload.get(BRIEF_SUBJECT) == placement.subject
-            and payload.get(BRIEF_KIND) == placement.subject_kind
-            and _scope(payload) == scope
-        ):
+        if proposal["id"] not in run.reopened and _same_brief(proposal, placement, scope):
             return str(proposal["id"])
     return None
+
+
+def _applied_brief(run: Any, placement: Placement, scope: str) -> str | None:
+    if not placement.subject:
+        return None
+    rows = run.proposals.list(
+        target_kind=TARGET_KIND_SOURCE_GAP,
+        status=STATUS_APPLIED,
+        limit=REJECTED_CANDIDATE_LIMIT,
+        reader=MemoryReader.organisation(),
+    )
+    return next((str(p["id"]) for p in rows if _same_brief(p, placement, scope)), None)
 
 
 def _create(run: Any, agent: Any, signal: dict, placement: Placement, brief: BriefText, scope: str) -> str:
@@ -345,6 +363,9 @@ def _create(run: Any, agent: Any, signal: dict, placement: Placement, brief: Bri
         CONFLICT_AWARE_KEY: True,
         **agent._gap_route(STATEMENT_FINDING, entities, placement.subject_kind),
     }
+    applied = _applied_brief(run, placement, scope)
+    if applied is not None:
+        payload[FOLLOWS_BRIEF_KEY] = applied
     rejected = _rejected_brief(run, placement, scope)
     if rejected is not None:
         deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
@@ -385,7 +406,7 @@ def _same_subject(proposal: Mapping[str, Any], placement: Placement) -> bool:
 def _fallback(signal: dict, placement: Placement) -> BriefText:
     filed = fallback_decision(signal, placement.reason)
     title = filed.title or redact_contact_details(collapse(placement.subject, MAX_TITLE_CHARS))
-    return BriefText(None, title, f"What is wrong or missing\n- {filed.statement}")
+    return BriefText(None, title, redact_contact_details(f"What is wrong or missing\n- {filed.statement}"))
 
 
 def _record(signal: dict, placement: Placement, scope: str, proposal_id: str) -> None:
@@ -422,8 +443,12 @@ def join_brief(run: Any, signal: dict, placement: Placement) -> str | None:
     )
     brief = _call(run, agent, signal, placement, candidates)
     picked = next((c for c in candidates if brief is not None and str(c["id"]) == brief.proposal_id), None)
-    if brief is None:
-        picked = next((c for c in candidates if _same_subject(c, placement)), None)
+    if picked is None:
+        picked = next((c for c in candidates if _same_brief(c, placement, scope)), None)
+        if picked is not None and brief is not None:
+            brief = _call(run, agent, signal, placement, [picked])
+            if brief is not None and brief.proposal_id != str(picked["id"]):
+                brief = None
     proposal_id = _join(run, agent, signal, placement, brief, picked, scope) if picked is not None else None
     if proposal_id is None:
         if picked is not None:

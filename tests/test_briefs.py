@@ -1,3 +1,4 @@
+import contextlib
 import time
 from unittest import mock
 
@@ -33,6 +34,9 @@ class FakeProposals:
     def get(self, proposal_id, *, reader):
         return self.rows.get(proposal_id)
 
+    def lock(self, proposal_id, *, conn):
+        return self.rows.get(proposal_id)
+
     def add_evidence(self, proposal_id, evidence, *, conn=None):
         self.calls.append("add_evidence")
         return 1
@@ -50,6 +54,12 @@ class FixedIndex:
     def rank_scored(self, query, k=20, *, admits=None):
         found = [Candidate("proposal", i, "", "", (), "all") for i in self.ids]
         return [(c, 1.0) for c in found if admits is None or admits(c)], False
+
+
+class FakeItems:
+    @contextlib.contextmanager
+    def transaction(self):
+        yield None
 
 
 class FakePlacements:
@@ -80,6 +90,7 @@ def run_join_with_combine_results(results):
         mock.patch.object(briefs, "write_brief", return_value=BriefText("g1", "Budget changes", "new brief")),
         mock.patch.object(briefs, "_combine_brief", side_effect=combine),
         mock.patch.object(briefs, "memory_signal_placements_repo", return_value=FakePlacements()),
+        mock.patch.object(briefs, "memory_items_repo", return_value=FakeItems()),
     ):
         briefs.join_brief(run, signal, placement)
     return calls
