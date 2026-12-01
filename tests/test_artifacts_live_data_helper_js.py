@@ -22,8 +22,8 @@ COMPONENTS = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-compone
 
 _HARNESS = r"""
 const vm = require('node:vm');
-const SOURCE = __SOURCE__;
-const COMPONENTS = __COMPONENTS__;
+const SOURCE = require('node:fs').readFileSync(__SOURCE__, 'utf8');
+const COMPONENTS = require('node:fs').readFileSync(__COMPONENTS__, 'utf8');
 const SCENARIO = __SCENARIO__;
 
 const calls = [];
@@ -301,6 +301,9 @@ const scenarios = {
     const reads = count('GET /a');
     const seeded = await Agnes.data('a').then(() => null, e => e.code);
     const seedReads = count('GET /a') - reads;
+    const bytes = "query 'a' reached the 200 byte result limit before it was complete; live data is never shown in part";
+    routes['POST /a/runs'] = [[200, {status: 'failed', error_code: 'result_too_large', error: bytes}]];
+    const tooLarge = await Agnes.run('a', {}).then(() => null, e => ({code: e.code, message: e.message}));
     routes = {'GET /': [MANIFEST], 'GET /a': [capped]};
     const defined = loadComponents();
     await settle();
@@ -309,7 +312,7 @@ const scenarios = {
     kpi.setAttribute('value', 'n');
     kpi.connectedCallback();
     await settle();
-    return {failed, verification, sibling, seeded, seedReads, kpi: kpi.textContent,
+    return {failed, verification, sibling, seeded, seedReads, tooLarge, kpi: kpi._results && kpi._results[0].rowCap,
       disconnected: Agnes.freshness().disconnected, renewals: count('POST /token')};
   },
 
@@ -668,8 +671,8 @@ def _run(scenario: str) -> dict:
     if not node:
         pytest.skip("Node is needed to execute the live-data helper")
     script = (
-        _HARNESS.replace("__SOURCE__", json.dumps(HELPER.read_text()))
-        .replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text()))
+        _HARNESS.replace("__SOURCE__", json.dumps(str(HELPER)))
+        .replace("__COMPONENTS__", json.dumps(str(COMPONENTS)))
         .replace("__SCENARIO__", json.dumps(scenario))
     )
     run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
@@ -708,14 +711,23 @@ def test_parallel_cold_panels_share_one_refresh():
 
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():
-    result = _run("row_cap_refusal")
     message = "query 'a' returns more than 5 rows; live data is never shown in part"
-    assert result["failed"] == {"code": "row_cap_exceeded", "message": message, "status": 422}
-    assert result["verification"] == "row_cap_exceeded"
-    assert result["sibling"] == [[2]]
-    assert result["seeded"] == "row_cap_exceeded" and result["seedReads"] == 0
-    assert message in result["kpi"]
-    assert result["disconnected"] is False and result["renewals"] == 0
+    bytes_message = (
+        "query 'a' reached the 200 byte result limit before it was complete; live data is never shown in part"
+    )
+    expected = {
+        "failed": {"code": "row_cap_exceeded", "message": message, "status": 422},
+        "verification": "row_cap_exceeded",
+        "sibling": [[2]],
+        "seeded": "row_cap_exceeded",
+        "seedReads": 0,
+        "tooLarge": {"code": "result_too_large", "message": bytes_message},
+        "kpi": True,
+        "disconnected": False,
+        "renewals": 0,
+    }
+    result = _run("row_cap_refusal")
+    assert result == expected
 
 
 def test_the_token_is_renewed_before_it_expires():
@@ -827,8 +839,8 @@ STATUS_BAR = Path(__file__).parents[1] / "app/web/static/artifacts/status-bar.js
 
 _CHROME_HARNESS = r"""
 const vm = require('node:vm');
-const STATUS = __STATUS__;
-const HELPER = __HELPER__;
+const STATUS = require('node:fs').readFileSync(__STATUS__, 'utf8');
+const HELPER = require('node:fs').readFileSync(__HELPER__, 'utf8');
 
 function node(tag) {
   return {
@@ -901,8 +913,8 @@ def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_re
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to execute the reader chrome")
-    script = _CHROME_HARNESS.replace("__STATUS__", json.dumps(STATUS_BAR.read_text())).replace(
-        "__HELPER__", json.dumps(HELPER.read_text())
+    script = _CHROME_HARNESS.replace("__STATUS__", json.dumps(str(STATUS_BAR))).replace(
+        "__HELPER__", json.dumps(str(HELPER))
     )
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
@@ -930,3 +942,637 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
     # A rebind to another query without a key drops the earlier key.
     assert result["stale"] == {"data-agnes-query": "revenue_by_region"}
     assert result["nothing"] is True
+
+
+_FILTER_HARNESS = r"""
+const vm = require('node:vm');
+const COMPONENTS = require('node:fs').readFileSync(__COMPONENTS__, 'utf8');
+const SCENARIO = __SCENARIO__;
+const DATA = __DATA__;
+
+class El {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {};
+    this.className = ''; this.text = ''; this.value = ''; this.checked = false; this.disabled = false;
+    this.title = ''; this.type = ''; this.isConnected = true; this.style = {};
+  }
+  get firstChild() { return this.children[0] || null; }
+  appendChild(c) { this.children.push(c); return c; }
+  removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return k in this.attrs; }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  fire(type) { (this.listeners[type] || []).forEach(fn => fn({type})); }
+  set textContent(v) { this.text = String(v); this.children = []; }
+  get textContent() { return [this.text].concat(this.children.map(c => c.textContent)).filter(Boolean).join(' | '); }
+}
+
+const byId = {};
+const defined = {};
+const runs = [];
+const reads = [];
+const dataListeners = [];
+let entries = {};
+let tables = {};
+const document = {
+  head: new El('head'), documentElement: new El('html'), readyState: 'complete',
+  createElement: tag => new El(tag), getElementById: id => byId[id] || null, addEventListener() {},
+};
+const window = {
+  document, setTimeout: () => 0, clearTimeout() {}, addEventListener() {},
+  customElements: {define: (name, cls) => { defined[name] = cls; }},
+};
+window.window = window;
+window.Agnes = {
+  query: name => entries[name] || null,
+  data: name => { reads.push(name); return Promise.resolve(tables[name] || {columns: ['value'], rows: [[1]]}); },
+  run: (name, options) => {
+    runs.push({name, options: JSON.parse(JSON.stringify(options))});
+    const params = Object.assign({}, options.params || {});
+    if (params.from) { params.from = '2026-11-23'; params.to = '2026-11-29'; }
+    return Promise.resolve({columns: ['value'], rows: [[2]], filters_echo: {params}});
+  },
+  onData: fn => { dataListeners.push(fn); fn({}); },
+};
+class HTMLElement extends El { constructor() { super('custom'); } }
+vm.runInNewContext(COMPONENTS, {window, document, HTMLElement, JSON, Map, Promise, Object, Array, String, Number,
+  Math, Date, Intl, isFinite, isNaN, encodeURIComponent, decodeURIComponent, parseInt});
+
+const settle = () => new Promise(r => setTimeout(r, 10));
+function make(tag, attrs, id) {
+  const el = new defined[tag]();
+  Object.keys(attrs).forEach(k => el.setAttribute(k, attrs[k]));
+  if (id) { byId[id] = el; }
+  el.connectedCallback();
+  return el;
+}
+const walk = (el, out = []) => { out.push(el); el.children.forEach(c => walk(c, out)); return out; };
+const find = (el, pred) => walk(el).filter(pred);
+const selectOf = el => find(el, n => n.tagName === 'SELECT')[0];
+const optionTexts = el => find(selectOf(el), n => n.tagName === 'OPTION').map(n => n.text);
+const rows = el => find(el, n => n.className === 'agnes-filter-option');
+const rowTexts = el => rows(el).map(r => r.children[1].text);
+const tick = (el, text) => { const box = rows(el).find(r => r.children[1].text === text).children[0]; box.checked = !box.checked; box.fire('change'); };
+const button = (el, text) => find(el, n => n.tagName === 'BUTTON' && n.text === text)[0];
+const pick = async (el, text) => {
+  const select = selectOf(el);
+  select.value = find(select, n => n.tagName === 'OPTION' && n.text === text)[0].value;
+  select.fire('change');
+  await settle();
+};
+const click = async (el, text) => { button(el, text).fire('click'); await settle(); };
+const last = () => runs[runs.length - 1];
+const LIST = {name: 'accounts', type: 'string[]', default: [], all: true};
+const DATES = [{name: 'from', type: 'date', default: '2026-01-01'}, {name: 'to', type: 'date', default: '2026-01-31'}];
+
+const scenarios = {
+  async param_with_period() {
+    entries = {a: {parameters: DATES.concat([LIST])}};
+    const kpi = make('agnes-kpi', {query: 'a', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    await settle();
+    kpi.applyRange({last_days: 7});
+    await settle();
+    await pick(filter, 'A');
+    return {offered: optionTexts(filter), sent: last().options, shown: kpi.textContent};
+  },
+
+  async report_period_keeps_params() {
+    entries = {b: {parameters: [LIST]}};
+    const kpi = make('agnes-kpi', {query: 'b', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    const before = {runs: runs.length, reads: reads.length};
+    kpi.applyRange({last_days: 7, report: true});
+    await settle();
+    return {sent: last().options, newRuns: runs.length - before.runs, newReads: reads.length - before.reads};
+  },
+
+  async reset_and_empty_list() {
+    entries = {c: {parameters: DATES.concat([LIST, {name: 'region', type: 'string', default: 'EU'}])}, d: {parameters: [LIST]}};
+    const kpi = make('agnes-kpi', {query: 'c', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 'd', value: 'value'}, 'k2');
+    const accounts = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B,C', multiple: ''});
+    const region = make('agnes-filter', {param: 'region', for: 'k1', options: 'EU,US'});
+    const plain = make('agnes-filter', {param: 'accounts', for: 'k2', options: 'A,B', multiple: ''});
+    await settle();
+    const initialRegion = selectOf(region).value;
+    kpi.applyRange({from: '2026-01-01', to: '2026-01-15'});
+    await settle();
+    await click(accounts, 'Apply');
+    const empty = last().options.params;
+    await pick(region, 'US');
+    const both = last().options.params;
+    await click(accounts, 'Reset');
+    const afterReset = last().options.params;
+    await click(plain, 'Apply');
+    const plainEmpty = last();
+    const before = {runs: runs.length, reads: reads.filter(n => n === 'd').length};
+    await click(plain, 'Reset');
+    return {initialRegion, empty, both, afterReset, plainEmpty,
+      resetRuns: runs.length - before.runs, resetReads: reads.filter(n => n === 'd').length - before.reads};
+  },
+
+  async disagreeing_targets() {
+    entries = {s: {parameters: [LIST]}, i: {parameters: [{name: 'accounts', type: 'int', default: 1}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 'i', value: 'value'}, 'k2');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: '1,2'});
+    const multi = make('agnes-filter', {param: 'accounts', for: 'k2', options: '1,2', multiple: ''});
+    const both = make('agnes-filter', {param: 'accounts', dimension: 'account', for: 'k1', options: '1'});
+    await settle();
+    return {text: filter.textContent, disabled: selectOf(filter).disabled, why: selectOf(filter).title,
+      multi: multi.textContent, both: both.textContent, runs: runs.length};
+  },
+
+  async all_needs_every_target() {
+    entries = {s: {parameters: [LIST]}, t: {parameters: [{name: 'accounts', type: 'string[]', default: [], all: false}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 't', value: 'value'}, 'k2');
+    const report = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    const one = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    const multi = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B', multiple: ''});
+    await settle();
+    const apply = button(multi, 'Apply');
+    return {report: optionTexts(report), one: optionTexts(one), applyDisabled: apply.disabled, applyWhy: apply.title};
+  },
+
+  async limits_before_apply() {
+    entries = {e: {parameters: [LIST]}};
+    const values = Array.from({length: 150}, (_, i) => ['v' + String(i).padStart(3, '0') + 'x'.repeat(96)]);
+    values.push(['back\\slash']);
+    tables = {opts: {columns: ['acc'], rows: values}};
+    make('agnes-kpi', {query: 'e', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', 'options-query': 'opts', 'options-column': 'acc', multiple: ''});
+    await settle();
+    const apply = button(filter, 'Apply');
+    const labels = rowTexts(filter);
+    const state = () => ({disabled: apply.disabled, why: apply.title});
+    labels.slice(0, 101).forEach(t => tick(filter, t));
+    const over = state();
+    labels.slice(40, 101).forEach(t => tick(filter, t));
+    const long = state();
+    labels.slice(30, 40).forEach(t => tick(filter, t));
+    const fine = state();
+    labels.slice(0, 30).forEach(t => tick(filter, t));
+    tick(filter, 'back\\slash');
+    const slash = state();
+    return {over, long, fine, slash, runs: runs.length};
+  },
+
+  async typed_options_survive_refresh() {
+    entries = {n: {parameters: [{name: 'ids', type: 'int[]', default: [], all: true}]}, s: {parameters: [LIST]}};
+    tables = {ids: {columns: ['id'], rows: [[3], [1], [3], [null], ['7']]}, names: {columns: ['name'], rows: [['A'], [{x: 1}]]}};
+    make('agnes-kpi', {query: 'n', value: 'value'}, 'k1');
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k2');
+    const filter = make('agnes-filter', {param: 'ids', for: 'k1', 'options-query': 'ids', 'options-column': 'id', multiple: ''});
+    const names = make('agnes-filter', {param: 'accounts', for: 'k2', 'options-query': 'names', 'options-column': 'name'});
+    await settle();
+    const offered = rowTexts(filter);
+    tick(filter, '1');
+    await click(filter, 'Apply');
+    const sent = last().options.params;
+    tables.ids = {columns: ['id'], rows: [[3]]};
+    dataListeners.slice().forEach(fn => fn({}));
+    await settle();
+    const kept = rows(filter).map(r => [r.children[1].text, r.children[0].checked]);
+    tables.ids = {columns: ['id'], rows: [[3], [9007199254740993]]};
+    dataListeners.slice().forEach(fn => fn({}));
+    await settle();
+    return {offered, sent, kept, unsafe: filter.textContent, objects: names.textContent};
+  },
+
+  async search_narrows_options() {
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', multiple: '',
+      options: '\u0160koda Auto,skoda parts,Tesla,Tatra,Ford,Fiat,Opel'});
+    await settle();
+    tick(filter, 'Tesla');
+    const search = find(filter, n => n.tagName === 'INPUT' && n.type === 'search')[0];
+    search.value = 'SKODA  auto';
+    search.fire('input');
+    const narrowed = rowTexts(filter);
+    tick(filter, '\u0160koda Auto');
+    await click(filter, 'Apply');
+    search.value = 'zzz';
+    search.fire('input');
+    return {narrowed, sent: last().options.params, none: filter.textContent};
+  },
+
+  async encoded_like_the_server() {
+    const sets = {
+      ascii: Array.from({length: 90}, (_, i) => ('v' + i).padEnd(42, 'x')),
+      pairs32: Array.from({length: 32}, (_, i) => '\ud83d\ude00'.repeat(10) + String(i).padStart(2, '0')),
+      pairs33: Array.from({length: 33}, (_, i) => '\ud83d\ude00'.repeat(10) + String(i).padStart(2, '0')),
+    };
+    entries = {s: {parameters: [LIST]}};
+    const filters = {};
+    Object.keys(sets).forEach(key => {
+      make('agnes-kpi', {query: 's', value: 'value'}, 'k_' + key);
+      filters[key] = make('agnes-filter', {param: 'accounts', for: 'k_' + key, multiple: '', options: sets[key].join(',')});
+    });
+    await settle();
+    const out = {};
+    Object.keys(sets).forEach(key => {
+      sets[key].forEach(o => tick(filters[key], o));
+      out[key] = button(filters[key], 'Apply').disabled;
+    });
+    return out;
+  },
+
+  async late_component_of_another_type() {
+    entries = {s: {parameters: [LIST]}, i: {parameters: [{name: 'accounts', type: 'int[]', default: [], all: true}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'i', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
+  async late_date_target() {
+    entries = {s: {parameters: [{name: 'accounts', type: 'string', default: 'Z'}]}, d: {parameters: [{name: 'accounts', type: 'date', default: '2026-01-01'}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'd', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
+  async late_date_target_impossible_day() {
+    entries = {s: {parameters: [{name: 'accounts', type: 'string', default: 'Z'}]}, d: {parameters: [{name: 'accounts', type: 'date', default: '2026-01-01'}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: '2026-02-30,2026-02-28'});
+    await settle();
+    await pick(filter, '2026-02-30');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'd', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
+  async kpi_target_keeps_its_period() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: DATES}};
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    const period = make('agnes-time-filter', {scope: 'report', presets: '7'});
+    await settle();
+    await pick(filter, 'A');
+    await pick(period, 'Last 7 days');
+    const target = runs.filter(r => r.name === 't');
+    const value = runs.filter(r => r.name === 'v');
+    return {pickerHidden: !!period.hidden, target: target.length ? target[target.length - 1].options : null,
+      value: value[value.length - 1].options};
+  },
+
+  async size_check_counts_each_real_request() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: DATES}};
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const period = make('agnes-time-filter', {scope: 'report', presets: '7'});
+    const ids = Array.from({length: 99}, (_, i) => 'id' + String(i).padStart(2, '0') + 'x'.repeat(34));
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: ids.join(','), multiple: ''});
+    await settle();
+    await pick(period, 'Last 7 days');
+    ids.forEach(id => tick(filter, id));
+    const apply = button(filter, 'Apply');
+    const state = {disabled: apply.disabled, why: apply.title};
+    const before = runs.length;
+    await click(filter, 'Apply');
+    const sent = runs.slice(before).map(r => ({name: r.name, params: r.options.params}));
+    return Object.assign(state, {sent});
+  },
+
+  async explicit_picker_follows_the_value_query() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: DATES}};
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const period = make('agnes-time-filter', {for: 'k1', presets: '7'});
+    await settle();
+    return {pickerHidden: !!period.hidden};
+  },
+
+  async reattached_panel_follows_the_report() {
+    entries = {s: {parameters: [LIST]}};
+    const kpi = make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    await pick(filter, 'A');
+    kpi.isConnected = false;
+    kpi.disconnectedCallback();
+    await pick(filter, 'B');
+    kpi.isConnected = true;
+    kpi.connectedCallback();
+    await settle();
+    return {sent: last().options, shown: kpi.textContent};
+  },
+
+  async late_panel_declares_another_type() {
+    entries = {s: {parameters: [{name: 'cutoff', type: 'date', default: '2026-01-01'}]}, n: {parameters: [{name: 'cutoff', type: 'string', default: 'current'}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'cutoff', scope: 'report', options: '2026-11-30'});
+    await settle();
+    await pick(filter, '2026-11-30');
+    const before = runs.length;
+    const late = make('agnes-kpi', {query: 'n', value: 'value'}, 'k2');
+    await settle();
+    return {newRuns: runs.slice(before), late: late.textContent};
+  },
+
+  async all_needs_the_kpi_target_query() {
+    entries = {v: {parameters: [LIST]}, t: {parameters: [{name: 'accounts', type: 'string[]', default: ['A'], all: false}]}};
+    make('agnes-kpi', {query: 'v', value: 'value', 'target-query': 't'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    await settle();
+    return {offered: optionTexts(filter)};
+  },
+
+  async one_data_listener_for_all_param_filters() {
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    await settle();
+    const before = dataListeners.length;
+    const first = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    await settle();
+    first.isConnected = false;
+    first.disconnectedCallback();
+    make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B'});
+    make('agnes-filter', {param: 'accounts', for: 'k1', options: 'A,B', multiple: ''});
+    await settle();
+    return {added: dataListeners.length - before};
+  },
+
+  async filter_wakes_when_its_panel_mounts() {
+    entries = {s: {parameters: [LIST]}};
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    const early = filter.textContent;
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    await settle();
+    return {early, disabled: selectOf(filter).disabled, offered: optionTexts(filter)};
+  },
+
+  async float_bytes() {
+    DATA.forEach((c, i) => {
+      entries['q' + i] = {parameters: [{name: 'f', type: 'float', default: 0.5}, {name: 'p', type: 'string[]', default: [], all: true}]};
+      tables['f' + i] = {columns: ['v'], rows: [[c.x]]};
+    });
+    const pairs = DATA.map((c, i) => {
+      make('agnes-kpi', {query: 'q' + i, value: 'value'}, 'k' + i);
+      const f = make('agnes-filter', {param: 'f', for: 'k' + i, 'options-query': 'f' + i, 'options-column': 'v'});
+      const p = make('agnes-filter', {param: 'p', for: 'k' + i, options: c.members.join(','), multiple: ''});
+      return {f, p, c};
+    });
+    await settle();
+    const out = [];
+    for (const {f, p, c} of pairs) {
+      await pick(f, String(c.x));
+      c.members.forEach(m => tick(p, m));
+      out.push(button(p, 'Apply').disabled);
+    }
+    return out;
+  },
+
+  async default_outside_options() {
+    entries = {s: {parameters: [{name: 'accounts', type: 'string[]', default: ['A'], all: true}]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const multi = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'B', multiple: ''});
+    const single = make('agnes-filter', {param: 'accounts', for: 'k1', options: 'B'});
+    await settle();
+    const listed = rows(multi).map(r => [r.children[1].text, r.children[0].checked]);
+    const shown = find(selectOf(single), n => n.tagName === 'OPTION' && n.value === selectOf(single).value)[0].text;
+    await click(multi, 'Apply');
+    return {listed, shown, sent: last().options.params};
+  },
+
+  async sync_keeps_the_control() {
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', multiple: '', options: 'a,b,c,d,e,f,g,h'});
+    await settle();
+    const first = find(filter, n => n.tagName === 'INPUT' && n.type === 'search')[0];
+    first.value = 'a';
+    first.fire('input');
+    tick(filter, 'a');
+    dataListeners.slice().forEach(fn => fn({}, 'sync'));
+    await settle();
+    const second = find(filter, n => n.tagName === 'INPUT' && n.type === 'search')[0];
+    return {same: first === second, checked: rows(filter).map(r => [r.children[1].text, r.children[0].checked])};
+  },
+
+  async single_select_stays_within_the_cap() {
+    entries = {s: {parameters: [LIST]}};
+    make('agnes-kpi', {query: 's', value: 'value'}, 'k1');
+    const options = Array.from({length: 250}, (_, i) => 'v' + String(i).padStart(3, '0'));
+    const filter = make('agnes-filter', {param: 'accounts', for: 'k1', options: options.join(',')});
+    await settle();
+    const search = find(filter, n => n.tagName === 'INPUT' && n.type === 'search')[0];
+    search.value = 'v240';
+    search.fire('input');
+    await pick(filter, 'v240');
+    search.value = '';
+    search.fire('input');
+    const texts = optionTexts(filter).filter(t => t !== 'All' && t !== 'Default');
+    return {count: texts.length, kept: texts.indexOf('v240') >= 0};
+  },
+};
+
+scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
+"""
+
+
+def _filter(scenario: str, data: object = None) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to execute the report components")
+    script = (
+        _FILTER_HARNESS.replace("__DATA__", json.dumps(data))
+        .replace("__COMPONENTS__", json.dumps(str(COMPONENTS)))
+        .replace("__SCENARIO__", json.dumps(scenario))
+    )
+    run = subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_a_param_filter_sends_its_values_with_the_period_in_one_params_object():
+    result = _filter("param_with_period")
+    assert result["offered"] == ["All", "A", "B"]
+    assert result["sent"] == {"params": {"from": {"days_ago": 7}, "to": {"days_ago": 1}, "accounts": ["A"]}}
+    assert "Filtered by accounts: A; period: 2026-11-23 to 2026-11-29" in result["shown"]
+
+
+def test_a_report_period_change_keeps_param_choices_on_a_query_without_dates():
+    result = _filter("report_period_keeps_params")
+    assert result["sent"] == {"params": {"accounts": ["A"]}}
+    assert result["newRuns"] == 1 and result["newReads"] == 0
+
+
+def test_reset_clears_only_its_param_and_an_empty_list_is_its_own_choice():
+    result = _filter("reset_and_empty_list")
+    assert result["initialRegion"] == "o0"
+    period = {"from": "2026-01-01", "to": "2026-01-15"}
+    assert result["empty"] == {**period, "accounts": []}
+    assert result["both"] == {**period, "accounts": [], "region": "US"}
+    assert result["afterReset"] == {**period, "region": "US"}
+    assert result["plainEmpty"] == {"name": "d", "options": {"params": {"accounts": []}}}
+    assert result["resetRuns"] == 0 and result["resetReads"] == 1
+
+
+def test_targets_must_agree_on_the_param_and_all_needs_every_target():
+    clash = _filter("disagreeing_targets")
+    assert "This filter's targets disagree on accounts" in clash["text"]
+    assert clash["disabled"] is True and clash["why"] == "This filter's targets disagree on accounts"
+    assert "multiple needs a list parameter" in clash["multi"]
+    assert "Use either param or dimension, not both" in clash["both"]
+    assert clash["runs"] == 0
+
+    mixed = _filter("all_needs_every_target")
+    assert mixed["report"] == ["Default", "A", "B"]
+    assert mixed["one"] == ["All", "A", "B"]
+    assert mixed["applyDisabled"] is True and mixed["applyWhy"] == "Pick at least one value"
+
+
+def test_a_selection_the_server_would_refuse_cannot_be_applied():
+    result = _filter("limits_before_apply")
+    assert result["over"] == {"disabled": True, "why": "Pick at most 100 values (101 picked)"}
+    assert result["long"]["disabled"] is True and "too long" in result["long"]["why"]
+    assert result["fine"] == {"disabled": False, "why": ""}
+    assert result["slash"]["disabled"] is True and "backslash" in result["slash"]["why"]
+    assert result["runs"] == 0
+
+
+def test_options_from_a_query_are_typed_and_applied_values_survive_a_refresh():
+    result = _filter("typed_options_survive_refresh")
+    assert result["offered"] == ["3", "1", "7"]
+    assert result["sent"] == {"ids": [1]}
+    assert result["kept"] == [["3", False], ["1", True]]
+    assert "Options unavailable" in result["unsafe"]
+    assert "Options unavailable" in result["objects"]
+
+
+def test_search_narrows_options_ignoring_case_and_accents_and_keeps_hidden_choices():
+    result = _filter("search_narrows_options")
+    assert result["narrowed"] == ["Škoda Auto"]
+    assert result["sent"] == {"accounts": ["Škoda Auto", "Tesla"]}
+    assert "No option matches" in result["none"]
+
+
+def _server_bytes(values):
+    return len(json.dumps({"accounts": sorted(values)}, sort_keys=True, separators=(",", ":")))
+
+
+def test_the_size_check_encodes_params_exactly_like_the_server():
+    result = _filter("encoded_like_the_server")
+    sets = {
+        "ascii": [f"v{i}".ljust(42, "x") for i in range(90)],
+        "pairs32": ["\U0001f600" * 10 + f"{i:02d}" for i in range(32)],
+        "pairs33": ["\U0001f600" * 10 + f"{i:02d}" for i in range(33)],
+    }
+    assert {key: _server_bytes(values) > 4096 for key, values in sets.items()} == {
+        "ascii": False,
+        "pairs32": False,
+        "pairs33": True,
+    }
+    assert result == {"ascii": False, "pairs32": False, "pairs33": True}
+
+
+@pytest.mark.parametrize(
+    ("scenario", "refusal"),
+    [
+        ("late_component_of_another_type", "This number does not support Accounts filtering"),
+        ("late_date_target", "This number does not support Accounts filtering"),
+        ("late_panel_declares_another_type", "This number does not support Cutoff filtering"),
+        ("late_date_target_impossible_day", "This number does not support Accounts filtering"),
+    ],
+)
+def test_a_late_panel_refuses_a_report_value_that_does_not_fit_its_declaration(scenario, refusal):
+    result = _filter(scenario)
+    assert result["newRuns"] == []
+    assert refusal in result["late"]
+
+
+def test_a_published_default_missing_from_the_options_is_shown_and_kept_on_apply():
+    result = _filter("default_outside_options")
+    assert result["listed"] == [["B", False], ["A", True]]
+    assert result["shown"] == "A"
+    assert result["sent"] == {"accounts": ["A"]}
+
+
+def test_a_data_sync_with_the_same_options_keeps_the_control_and_its_focus():
+    result = _filter("sync_keeps_the_control")
+    assert result["same"] is True
+    assert result["checked"] == [["a", True]]
+
+
+def test_a_single_select_never_lists_more_than_the_cap():
+    result = _filter("single_select_stays_within_the_cap")
+    assert result == {"count": 200, "kept": True}
+
+
+def test_a_kpi_target_keeps_the_period_its_value_query_does_not_take():
+    result = _filter("kpi_target_keeps_its_period")
+    assert result["pickerHidden"] is False
+    assert result["target"] == {"params": {"from": {"days_ago": 7}, "to": {"days_ago": 1}}}
+    assert result["value"] == {"params": {"accounts": ["A"]}}
+
+
+def test_the_size_check_measures_each_request_a_query_would_really_get():
+    ids = [f"id{i:02d}" + "x" * 34 for i in range(99)]
+    value = len(json.dumps({"accounts": ids}, separators=(",", ":")))
+    combined = len(json.dumps({"accounts": ids, "from": {"days_ago": 7}, "to": {"days_ago": 1}}, separators=(",", ":")))
+    assert value <= 4096 < combined
+    result = _filter("size_check_counts_each_real_request")
+    assert (result["disabled"], result["why"]) == (False, "")
+    sent = {request["name"]: request["params"] for request in result["sent"]}
+    assert sent == {"v": {"accounts": sorted(ids)}, "t": {"from": {"days_ago": 7}, "to": {"days_ago": 1}}}
+    for params in sent.values():
+        assert len(json.dumps(params, sort_keys=True, separators=(",", ":"))) <= 4096
+
+
+def test_an_explicit_period_picker_follows_the_kpi_value_query_only():
+    assert _filter("explicit_picker_follows_the_value_query") == {"pickerHidden": True}
+
+
+def test_a_reattached_panel_follows_the_current_report_choice():
+    result = _filter("reattached_panel_follows_the_report")
+    assert result["sent"] == {"params": {"accounts": ["B"]}}
+    assert "Filtered by accounts: B" in result["shown"]
+
+
+def test_all_is_offered_only_when_the_kpi_target_query_reads_all_too():
+    assert _filter("all_needs_the_kpi_target_query")["offered"] == ["Default", "A", "B"]
+
+
+def test_param_filters_share_one_data_subscription():
+    assert _filter("one_data_listener_for_all_param_filters")["added"] == 1
+
+
+def test_a_filter_enables_itself_when_its_first_panel_mounts():
+    result = _filter("filter_wakes_when_its_panel_mounts")
+    assert "No number on this page takes accounts" in result["early"]
+    assert result["disabled"] is False and result["offered"] == ["All", "A", "B"]
+
+
+def test_the_size_check_encodes_numbers_exactly_like_the_server():
+    cases = []
+    expected = []
+    for x in (1e-7, 1e16, 2.5, 0.1, 123456789.123, 1.5e-5, 1e21, 0.0001):
+        sent = int(x) if x.is_integer() and abs(x) < 1e21 else x
+        base = ["a" * 1000, "b" * 1000, "c" * 1000, "d" * 1000]
+
+        def size(k, sent=sent, base=base):
+            return len(json.dumps({"f": sent, "p": [*base, "e" * k]}, sort_keys=True, separators=(",", ":")))
+
+        k = next(k for k in range(1, 1000) if size(k) == 4096)
+        for extra in (0, 1):
+            cases.append({"x": x, "members": [*base, "e" * (k + extra)]})
+            expected.append(size(k + extra) > 4096)
+    assert _filter("float_bytes", cases) == expected

@@ -71,6 +71,12 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _error_code(exc: BaseException) -> str | None:
+    if isinstance(exc, ArtifactError) and exc.code in (row_cap.CODE, row_cap.BYTES_CODE):
+        return exc.code
+    return None
+
+
 class FilteredRuns:
     def __init__(self, live: LiveDataService) -> None:
         self.live = live
@@ -688,7 +694,7 @@ class FilteredRuns:
                 "principal": plan.principal,
                 "error": message,
                 "authorization": _is_authorization_failure(exc),
-                **({"error_code": exc.code} if isinstance(exc, row_cap.PartialResult) else {}),
+                **({"error_code": code} if (code := _error_code(exc)) else {}),
             }
             self._save(plan.run_key, entry, min(plan.ttl_s, _FAILURE_TTL_S))
             return entry

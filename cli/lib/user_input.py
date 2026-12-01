@@ -15,6 +15,18 @@ def bad_byte(exc: UnicodeDecodeError) -> str:
     return f"byte 0x{exc.object[exc.start : exc.start + 1].hex()}"
 
 
+def bad_argument_byte(exc: UnicodeEncodeError) -> str | None:
+    failed = exc.object[exc.start : exc.end]
+    if (
+        exc.encoding == "utf-8"
+        and failed
+        and all("\udc80" <= char <= "\udcff" for char in failed)
+        and any(failed in argument for argument in sys.argv[1:])
+    ):
+        return f"byte 0x{ord(failed[0]) - 0xDC00:02x}"
+    return None
+
+
 def not_utf8(name: str, exc: UnicodeDecodeError) -> NoReturn:
     typer.echo(f"Error: {name} is not UTF-8 text ({bad_byte(exc)}); save it as UTF-8 and try again", err=True)
     raise typer.Exit(1) from None

@@ -19106,7 +19106,11 @@ def register_foundation_tools(
         ``{"from": "2026-01-01", "to": "2026-03-31"}``: typed as declared,
         within each parameter's min and max, ``from`` not after ``to``; a date
         may also be ``"today"``, ``{"days_ago": N}``, ``{"months_ago": N}``,
-        ``{"month_end_ago": N}`` or ``{"year_start": N}`` (UTC). Parameters you
+        ``{"month_end_ago": N}`` or ``{"year_start": N}`` (UTC). A ``string[]``
+        or ``int[]`` parameter takes a JSON array, for example
+        ``{"accounts": ["A", "B"]}``: a set (order and repeats do not matter),
+        at most 100 values, ``[]`` for none, which reads every row only where
+        the entry's ``parameters`` show ``"all": true``. Parameters you
         leave out take their defaults. The result is the author's own SQL,
         so it stays unverified.
 

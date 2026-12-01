@@ -90,6 +90,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
     live_data_caps = {
         "max_rows_per_query",
+        "max_parameters_per_query",
         "max_result_bytes",
         "max_refreshes_per_day",
         "viewer_query_concurrency_per_reader",
@@ -215,6 +216,9 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
         pytest.param({"limits": {"max_result_bytes": 33554433}}, id="limits-8"),
         pytest.param({"limits": {"publish_row_check_s": 90}}, id="row-check-0"),
         pytest.param({"limits": {"publish_row_check_s": 0}}, id="row-check-1"),
+        pytest.param({"limits": {"max_parameters_per_query": 0}}, id="parameters-0"),
+        pytest.param({"limits": {"max_parameters_per_query": 101}}, id="parameters-1"),
+        pytest.param({"limits": {"max_parameters_per_query": True}}, id="parameters-2"),
         pytest.param({"limits": {"max_html_bytes": 1048575}}, id="html-0"),
         pytest.param({"limits": {"max_html_bytes": 104857601}}, id="html-1"),
         pytest.param({"limits": {"max_html_bytes": True}}, id="html-2"),

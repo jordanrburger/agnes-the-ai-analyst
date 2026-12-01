@@ -3751,6 +3751,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     # setting can raise lives in `src/artifacts/queries.py`.
     "max_rows_per_query": 5000,
     "publish_row_check_s": 20,
+    "max_parameters_per_query": 20,
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,

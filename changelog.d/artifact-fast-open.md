@@ -1,2 +1,0 @@
-### Changed
-- **Artifacts open faster from a link.** A signed-in open of `/artifacts/{id}` starts loading the document together with the page instead of after the page's own requests, and the comments, versions, Space list, presence and sidebar requests wait until the document has loaded (at most 4 seconds, or the first click or key press). Access checks, passwords, read counting and view-as are unchanged; a link that asks for something else (a version, a comment, a Space page, an unpublished draft, a full-page artifact) opens as before.

@@ -1960,6 +1960,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that names no "
         "max_rows gets this many; one that does gets the lower of the two.",
     },
+    "artifacts.limits.max_parameters_per_query": {
+        "label": "Reader parameters per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many reader parameters (filters a reader sets) one live-data SQL query of an artifact may "
+        "declare, 1 to 100. Checked when an author publishes; artifacts already published keep working after "
+        "it is lowered.",
+    },
     "artifacts.limits.max_result_bytes": {
         "label": "Largest live-data result",
         "area": "server",

@@ -582,7 +582,9 @@ def test_a_result_over_the_byte_cap_is_refused_per_query(svc, repos, live, runne
     runner.default = FakeResult(columns=["n"], rows=[[i] for i in range(500)])
     out = live.refresh_shared(pub, actor_user_id="u1")
     assert "limit" in out["results"]["revenue"]["error"]
-    assert repos["data"].get(pub["id"], "revenue")["last_error"]
+    row = repos["data"].get(pub["id"], "revenue")
+    assert row["last_error"] and row["object_key"] == ""
+    assert row["source_tables"]
 
 
 # -- viewer mode ---------------------------------------------------------
@@ -1621,6 +1623,7 @@ def test_viewer_mode_runs_under_the_viewer_row_whose_groups_resolve_live(svc, re
 def test_a_shared_run_over_its_row_cap_fails_with_no_rows_and_drops_the_last_ones(svc, repos, live, runner, limits):
     pub = _artifact(svc, repos, mode="shared")
     live.refresh_shared(pub, actor_user_id="u1")
+    tables = repos["data"].get(pub["id"], "revenue")["source_tables"]
     _age_snapshots(repos, pub["id"], seconds=7200)
     limits["max_rows_per_query"] = 3
     runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2], [3]], truncated=True)
@@ -1631,6 +1634,7 @@ def test_a_shared_run_over_its_row_cap_fails_with_no_rows_and_drops_the_last_one
     assert "more than 3 rows" in out["results"]["revenue"]["error"]
     row = repos["data"].get(pub["id"], "revenue")
     assert (row["object_key"], row["result_id"], row["truncated"], row["refreshed_at"]) == ("", None, True, None)
+    assert tables and row["source_tables"] == tables
     snapshot = live.snapshot(pub, "revenue")
     assert snapshot["rows"] == [] and snapshot["row_count"] is None and snapshot["truncated"] is False
     assert snapshot["error_code"] == "row_cap_exceeded" and "more than 3 rows" in snapshot["last_error"]
@@ -1672,6 +1676,17 @@ def test_exactly_the_cap_succeeds_and_a_byte_cut_below_it_names_the_byte_limit(s
     row = repos["data"].get(pub["id"], "regions")
     assert (row["object_key"], row["truncated"]) == ("", False)
     assert live.snapshot(pub, "regions")["rows"] == []
+
+
+def test_a_catalog_row_ceiling_below_the_cap_is_reported_as_the_row_cap(svc, repos, live, runner, monkeypatch):
+    monkeypatch.setenv("AGNES_MAX_QUERY_ROWS", "2")
+    pub = _artifact(svc, repos, mode="shared")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[[1], [2]], truncated=True)
+
+    out = live.refresh_shared(pub, actor_user_id="u1")
+
+    assert out["results"]["revenue"]["error_code"] == "row_cap_exceeded"
+    assert "more than 2 rows" in out["results"]["revenue"]["error"]
 
 
 def test_an_over_cap_refresh_that_lost_the_fence_writes_nothing(svc, repos, live, runner, limits):
