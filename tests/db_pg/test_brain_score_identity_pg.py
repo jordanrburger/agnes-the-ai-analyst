@@ -645,3 +645,28 @@ def test_data_app_ticket_and_direct_broker_paths_are_refused(scoring_world):
     write = {"method": "POST", "path": "/api/artifacts", "body": {"title": "x"}}
     r = client.post("/api/broker/agnes-api", headers=scoring_world.ticket_headers("main"), json=write)
     assert r.status_code == 403 and r.json()["error"] == REFUSAL_CODE
+
+
+def test_query_audit_row_names_initiator_persona_run_and_quota_charges_runner(scoring_world, monkeypatch):
+    import app.api.v2_quota as v2_quota
+    from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+    from src.repositories import audit_repo, data_packages_repo, table_registry_repo
+
+    client = scoring_world.client
+    response = client.post("/api/query", headers=scoring_world.chat_headers(), json={"sql": "SELECT 1"})
+    assert response.status_code == 200, response.text
+    (row,), _ = audit_repo().query(action="query.local", limit=1)
+    assert row["user_id"] == INITIATOR
+    assert row["params"]["viewed_as"] == PERSONA and row["params"]["brain_score_run"] == "run1"
+    assert row["params"]["brain_score_attempt"] == "att1"
+
+    monkeypatch.setattr(v2_quota, "_quota_singleton", None, raising=False)
+    table_registry_repo().register(
+        id="bq.finance.ue", name="ue", source_type="bigquery", bucket="finance", source_table="ue", query_mode="remote"
+    )
+    data_packages_repo().add_table(data_packages_repo().get_by_slug("orders-pkg")["id"], "bq.finance.ue", added_by="t")
+    tracker = v2_quota._build_quota_tracker()
+    tracker.record_bytes(BRAIN_SCORE_RUNNER_USER_EMAIL, tracker._max_daily_bytes + 1)
+    capped = client.post("/api/query", headers=scoring_world.chat_headers(), json={"sql": "SELECT count(*) FROM ue"})
+    assert capped.status_code == 429, capped.text
+    assert tracker.bytes_used_today("analyst@test.com") == 0

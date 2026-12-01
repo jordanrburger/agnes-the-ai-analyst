@@ -238,16 +238,24 @@ def apply_view_as_attribution(user_id: "str | None", params: "dict | None") -> "
     No-op outside a view-as, which is every request on an instance that never
     uses the feature.
     """
+    from app.auth.scoring_identity import active_binding
     from app.auth.view_as import active_ticket
 
     ticket = active_ticket()
-    if ticket is None:
-        return user_id, params
-    if user_id is not None and user_id != ticket.target_user_id:
+    if ticket is not None:
+        if user_id is not None and user_id != ticket.target_user_id:
+            return user_id, params
+        enriched = dict(params or {})
+        enriched.setdefault("viewed_as", ticket.target_user_id)
+        return ticket.viewer_user_id, enriched
+    binding = active_binding()
+    if binding is None or user_id not in (None, binding.acting_user_id):
         return user_id, params
     enriched = dict(params or {})
-    enriched.setdefault("viewed_as", ticket.target_user_id)
-    return ticket.viewer_user_id, enriched
+    enriched.setdefault("viewed_as", binding.acting_user_id)
+    enriched.setdefault("brain_score_run", binding.run_id)
+    enriched.setdefault("brain_score_attempt", binding.attempt_id)
+    return binding.initiator_user_id, enriched
 
 
 @contextmanager

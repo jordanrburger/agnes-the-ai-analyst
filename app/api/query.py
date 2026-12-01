@@ -530,6 +530,16 @@ def _identity_for_audit(user) -> tuple:
     return user.get("id"), user.get("email")
 
 
+def _quota_key(user) -> str:
+    from app.auth.scoring_identity import is_scoring_caller
+    from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+
+    if is_scoring_caller(user):
+        return BRAIN_SCORE_RUNNER_USER_EMAIL
+    audit_uid, audit_email = _identity_for_audit(user)
+    return audit_email or audit_uid or "anon"
+
+
 def _extra_deny(layer: str, sql: str, check) -> None:
     try:
         check()
@@ -2967,8 +2977,7 @@ def run_catalog_query(
         # ".get" — resolve via _identity_for_audit (owner identity for an
         # AgentPrincipal, "anon" for a SessionPrincipal's shared bucket;
         # this is bookkeeping, not an authorization decision).
-        _audit_uid, _audit_email = _identity_for_audit(user)
-        user_id = _audit_email or _audit_uid or "anon"
+        user_id = _quota_key(user)
         if dry_run_set:
             _passthrough = _passthrough_bq_or_none(
                 user,
@@ -6139,8 +6148,7 @@ def _materialize_databricks_select(
         if policy_info is not None:
             policy_info["policied_table_ids"] = list(policied_table_ids)
 
-    _audit_uid, _audit_email = _identity_for_audit(user)
-    user_id = _audit_email or _audit_uid or "anon"
+    user_id = _quota_key(user)
     try:
         if estimate_only:
             return _estimate_databricks_select(plan, quota=quota, user_id=user_id)
@@ -7012,8 +7020,7 @@ def run_remote_select_to_arrow(
             _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
 
         # See _identity_for_audit — a restricted principal has no ".get".
-        _audit_uid, _audit_email = _identity_for_audit(user)
-        user_id = _audit_email or _audit_uid or "anon"
+        user_id = _quota_key(user)
         if dry_run_set or _engine == "bigquery":
             _bq_rows = _bigquery_rows_in(_bq_referenced) or referenced_remote_rows(sql, sql_lower).get("bigquery", [])
             refuse_local_copy_in_passthrough(user, _bq_rows)

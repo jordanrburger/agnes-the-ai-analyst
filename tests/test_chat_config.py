@@ -495,6 +495,31 @@ def test_the_check_runner_alone_may_hold_as_many_sessions_as_parallel_check_atte
     assert concurrency_cap_for(ChatConfig(concurrency_per_user=12), MEMORY_CHECK_RUNNER_USER_EMAIL) == 12
 
 
+def test_scoring_runner_caps(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import src.repositories
+    from app.auth.system_users import BRAIN_SCORE_RUNNER_USER_EMAIL
+    from app.chat.config import ChatConfig, concurrency_cap_for, daily_spend_cap_for, daily_topup_usd
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _reset_instance_config_cache()
+    monkeypatch.setattr(
+        src.repositories,
+        "daily_budget_topups_repo",
+        lambda: SimpleNamespace(amount_for_email=lambda email, day: 7.5),
+    )
+    config = ChatConfig(concurrency_per_user=2, daily_anthropic_spend_usd=25.0)
+
+    assert concurrency_cap_for(config, BRAIN_SCORE_RUNNER_USER_EMAIL) >= 4
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=9), BRAIN_SCORE_RUNNER_USER_EMAIL) == 9
+    assert daily_spend_cap_for(config, BRAIN_SCORE_RUNNER_USER_EMAIL) == 0.0
+    assert daily_topup_usd(BRAIN_SCORE_RUNNER_USER_EMAIL) == 0.0
+    assert concurrency_cap_for(config, "analyst@example.com") == 2
+    assert daily_spend_cap_for(config, "analyst@example.com") == 25.0
+    assert daily_topup_usd("analyst@example.com") == 7.5
+
+
 def test_concurrency_cap_ignores_a_value_that_would_refuse_everything(tmp_path, monkeypatch):
     """0 or a negative number would 429 every new conversation on the
     instance, reading like a quota bug rather than a setting. Turning chat off
