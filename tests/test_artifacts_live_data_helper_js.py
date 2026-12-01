@@ -181,6 +181,28 @@ const scenarios = {
     return {before, verified, readsAfterNote, after, prepared: Agnes.freshness().prepared_at};
   },
 
+  async a_prepared_read_settling_after_expiry_is_not_cached() {
+    const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
+    const expires = new Date(clock + 5000).toISOString();
+    routes = {
+      'GET /': [manifest],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: expires,
+        snapshots: {a: {columns: ['n'], rows: [['kept']], verification: {status: 'prepared'}}}, refused: {}}]],
+      'GET /a': [[200, {columns: ['n'], rows: [['live']], verification: {status: 'live'}}]],
+      'GET /b': [[200, {columns: ['n'], rows: [['b']]}]],
+    };
+    const Agnes = load();
+    await settle();
+    clock += 4000;
+    const pending = Agnes.data('a').then(r => r.rows);
+    clock += 2000;
+    const other = Agnes.data('b').then(r => r.rows);
+    const settled = await pending;
+    await other;
+    const verified = await Agnes.verification('a').then(v => (v && v.status) || null, e => e.code);
+    return {settled, verified, liveReads: count('GET /a'), prepared: Agnes.freshness().prepared_at};
+  },
+
   async prepared_rows_serve_every_reader_of_a_query() {
     const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
     const manifest = [200, {...MANIFEST[1], prepared: {available: true, consent: true, state: 'active'}}];
@@ -1167,6 +1189,11 @@ def test_prepared_rows_are_never_served_after_an_audience_refusal():
     assert expired["readsAfterNote"] == 1
     assert expired["after"] == [["live"]]
     assert expired["prepared"] is None
+    raced = _run("a_prepared_read_settling_after_expiry_is_not_cached")
+    assert raced["settled"] == [["live"]]
+    assert raced["verified"] == "live"
+    assert raced["liveReads"] >= 1
+    assert raced["prepared"] is None
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():

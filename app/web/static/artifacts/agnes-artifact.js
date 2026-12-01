@@ -802,6 +802,7 @@
     if (!(Date.now() >= preparedUntil)) { return; }
     for (var name in preparedRows) {
       if (!Object.prototype.hasOwnProperty.call(preparedRows, name)) { continue; }
+      entryGeneration[name] = (entryGeneration[name] || 0) + 1;
       delete cache[name];
       delete fetchedAt[name];
     }
