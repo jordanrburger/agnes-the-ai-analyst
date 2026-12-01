@@ -495,47 +495,56 @@ def test_latest_models_are_read_from_the_factory_without_importing_it():
     assert latest_models(source) == ("claude-opus-5-5", "claude-haiku-5-5")
 
 
+def _like_findings(source: str, added: list[int] | None = None):
+    lines = source.splitlines()
+    numbers = added if added is not None else list(range(1, len(lines) + 1))
+    path = "src/repositories/foo_pg.py"
+    return check_like_escape({path: [(n, lines[n - 1]) for n in numbers]}, {path: source})
+
+
 @pytest.mark.parametrize(
-    ("text", "flagged"),
+    ("source", "flagged"),
     [
-        ("    clauses.append(\"action LIKE :prefix || '%'\")", True),
-        ('    query += " AND title ILIKE :search"', True),
-        ('    query += " AND title ilike %(query)s"', True),
-        ("    sql = \"text like '%' || :q || '%'\"", True),
-        ('    clause = f"text ILIKE :{key}"', True),
-        ("    sql = \"title ILIKE :q OR owner ILIKE :q ESCAPE '!'\"", True),
-        ('    sql = "title ILIKE :escape"', True),
-        ("    stmt = stmt.where(t.c.title.ilike(pattern))", True),
-        ("    clauses.append(\"title ILIKE :q ESCAPE '\\\\'\")", False),
-        ("    stmt = stmt.where(t.c.title.ilike(pattern, escape='\\\\'))", False),
-        ('    stmt = stmt.where(t.c.title.like( "fixed%"))', False),
-        ("    clauses.append(\"source LIKE 'sync:%' AND owner = :owner\")", False),
-        ("    clauses.append(\"path LIKE 'what?%'\")", False),
-        ('    clauses.append("starts_with(action, :prefix)")', False),
-        ('    clauses.append("NOT path ILIKE  ANY(:likes)")', False),
-        ('    clauses.append("path ILIKE all(:likes)")', False),
-        ('    """Best effort, like :func:`_cap_memory` or :ref:`guide`."""', False),
-        ('    raise ValueError("A range must be text like A1:C10, or look like?")', False),
+        ("q = \"action LIKE :prefix || '%'\"\n", True),
+        ('q = " AND title ilike %(query)s"\n', True),
+        ('q = "name ILIKE :like"\n', True),
+        ("q = \"name LIKE 'end' || :suffix\"\n", True),
+        ('q = "select id from t where name like ?"\n', True),
+        ('q = f"text ILIKE :{key}"\n', True),
+        ("q = \"title ILIKE :q OR owner ILIKE :q ESCAPE '!'\"\n", True),
+        ('q = "title ILIKE :escape"\n', True),
+        ("q = \"WHERE name LIKE :q\"  # ESCAPE '!'\n", True),
+        ('x = or_(a.ilike(p), b.ilike(q, escape="!"))\n', True),
+        ('x = column.ilike("%" + query + "%")\n', True),
+        ("x = column.ilike(\n    pattern\n)\n", True),
+        ("q = \"title ILIKE :q ESCAPE '\\\\'\"\n", False),
+        ('q = ("path LIKE :pattern "\n     "ESCAPE \'\\\\\'")\n', False),
+        ("q = \"WHERE name LIKE 'fixed%' OFFSET :offset\"\n", False),
+        ("q = \"source LIKE 'sync:%' AND owner = :owner\"\n", False),
+        ("q = \"path LIKE 'what?%'\"\n", False),
+        ('q = "path ILIKE  ANY(:likes)"\n', False),
+        ('q = "starts_with(action, :prefix)"\n', False),
+        ('x = column.like("O\'Reilly%")\n', False),
+        ('x = column.ilike(pattern, escape="\\\\")\n', False),
+        ('"""Best effort, like :func:`_cap` or :py:func:`run`."""\n', False),
+        ('raise ValueError("A range must be text like A1:C10, or look like?")\n', False),
     ],
 )
-def test_bound_like_pattern_without_escape_warns_in_shipped_code(text, flagged):
-    findings = check_like_escape(_lines("src/repositories/foo_pg.py", text), {})
-    assert [f.severity for f in findings] == ([WARN] if flagged else [])
+def test_bound_like_pattern_without_escape_warns_in_shipped_code(source, flagged):
+    assert [f.severity for f in _like_findings(source)] == ([WARN] if flagged else [])
 
 
-def test_escape_clause_on_the_next_source_line_counts():
-    added, sources = _py(
-        "src/repositories/foo_pg.py",
-        """\
-        sql = (
-            "SELECT id FROM t WHERE path LIKE :like "
-            "ESCAPE '\\\\'"
-        )
-        """,
-        added=[2],
-    )
-    assert check_like_escape(added, sources) == []
+def test_escape_on_the_next_line_counts_only_for_the_predicate_ending_its_line():
+    escaped = 'sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ESCAPE \'\\\\\'"\n)\n'
+    assert _like_findings(escaped, added=[2]) == []
+    unescaped = 'sql = (\n    "SELECT id FROM t WHERE path LIKE :pattern "\n    "ORDER BY id"\n)\n'
+    assert [f.line for f in _like_findings(unescaped, added=[2])] == [2]
+
+
+def test_a_like_inside_multiline_sql_is_reported_on_its_own_line():
+    source = 'q = """\n    SELECT id\n    FROM t\n    WHERE name ILIKE :q\n"""\n'
+    assert [f.line for f in _like_findings(source, added=[4])] == [4]
 
 
 def test_tests_are_outside_the_like_check():
-    assert check_like_escape(_lines("tests/test_foo.py", '    query += " AND title ILIKE :search"'), {}) == []
+    assert check_like_escape({"tests/test_foo.py": [(1, 'q = " AND title ILIKE :search"')]}, {}) == []

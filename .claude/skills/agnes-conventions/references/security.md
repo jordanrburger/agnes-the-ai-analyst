@@ -326,13 +326,16 @@ in SQLAlchemy); the clause alone fixes nothing. A filter documented as a
 pattern a person types keeps their wildcards and still gets the `ESCAPE`
 clause.
 
-Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns on each
-`LIKE`/`ILIKE` predicate of an added line whose pattern holds a bound value
-and that has no `ESCAPE '...'` clause of its own (or on the next line when the
-predicate ends the line), and on an SQLAlchemy `.like()`/`.ilike()` whose
-pattern is not a string literal and that has no `escape=`. It is a line heuristic, so it is a warning, not a block; review
-checks that literal input is escaped and that a documented user pattern keeps
-its wildcards.
+Check: `scripts/verify_syncmap.py` (`check_like_escape`) warns once for each
+added line that holds an offending predicate. In Python string literals (not
+comments), a `LIKE`/`ILIKE` predicate whose operand holds a bound value
+(`:name`, an f-string `:{key}`, `%s`, `%(name)s`, or `?` in SQL) and that has
+no `ESCAPE '...'` clause of its own warns; a predicate that ends its string may
+take the clause from the string that continues it. An SQLAlchemy
+`.like()`/`.ilike()` call whose pattern is not a string constant and that has
+no `escape=` warns too. It is a heuristic, so it is a warning, not a block;
+review checks that literal input is escaped and that a documented user pattern
+keeps its wildcards.
 
 ---
 
