@@ -76,6 +76,7 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
             "tests/remote/../codex/test_00_smoke.py::test_x",
             "tests//remote/./codex/test_00_smoke.py::test_x",
             "/codex/test_00_smoke.py::test_x",
+            "tests/remote/../../test_mix.py::test_x",
             "tests/remote/test_new.py::test_x",
         )
     }
@@ -100,6 +101,7 @@ def test_the_longest_prefix_wins_and_an_unmapped_test_falls_back_flagged(tmp_pat
         "tests/remote/../codex/test_00_smoke.py::test_x": ("domain:shared", False),
         "tests//remote/./codex/test_00_smoke.py::test_x": ("domain:agents", True),
         "/codex/test_00_smoke.py::test_x": ("domain:shared", False),
+        "tests/remote/../../test_mix.py::test_x": ("domain:shared", False),
         "tests/remote/test_new.py::test_x": ("domain:shared", False),
     }
 

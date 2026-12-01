@@ -119,17 +119,20 @@ def normalize(test_id: str) -> str:
 def _suite_path(path: str) -> str:
     absolute = _is_absolute(path)
     drive, path = (path[:2], path[2:]) if absolute and not path.startswith("/") else ("", path)
-    path = posixpath.normpath(path) if path else path
+    path = "/".join(segment for segment in path.split("/") if segment != ".")
+    path = ("/" if path.startswith("/") else "") + "/".join(segment for segment in path.split("/") if segment)
     marker = "/" + SUITE_PREFIX
     local_suite = posixpath.normpath(REPO_ROOT.as_posix()).rstrip("/") + marker
     if absolute:
+        path = posixpath.normpath(path)
         if not drive and path.startswith(local_suite):
             return SUITE_PREFIX + path.removeprefix(local_suite)
         if marker not in path + "/":
             return drive + path
         return SUITE_PREFIX + (path + "/").rsplit(marker, 1)[1].rstrip("/")
     if not (path + "/").startswith(SUITE_PREFIX):
-        path = posixpath.normpath(SUITE_PREFIX + path)
+        path = SUITE_PREFIX + path
+    path = posixpath.normpath(path)
     if not (path + "/").startswith(SUITE_PREFIX):
         return "../" + path
     return path
