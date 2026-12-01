@@ -4,6 +4,7 @@ import type { components } from '../../api/schema'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { Bootstrap } from '../../bootstrap'
+import type { TranscriptEvent } from '../../patterns/TranscriptView'
 
 type Schemas = components['schemas']
 
@@ -19,6 +20,31 @@ export type AttemptDetail = Schemas['BrainScoreAttemptOut']
 export type DefinitionOption = Schemas['BrainScoreDefinitionListOut']['data'][number]
 export type Person = Schemas['BrainScorePeopleListOut']['data'][number]
 export type RunPlan = Schemas['BrainScoreRunPlanOut']
+export type DriftDecision = Schemas['BrainScoreDriftDecisionIn']['action']
+
+export interface AttemptTool {
+  tool: string
+  ok: boolean
+  ids: Record<string, string>
+  params: Record<string, unknown>
+  terms: string[]
+}
+
+export interface AttemptDrift {
+  label?: string
+  old_value?: string
+  new_value?: string
+  new_value_text: string
+  unit?: string | null
+  period: string
+  kind: 'certified_query' | 'metric'
+  definition_name: string
+  returned_text: string
+}
+
+export interface ReviewSent {
+  proposal_id: string
+}
 
 export const brainScoreAvailable = (bootstrap: Pick<Bootstrap, 'switches' | 'user'>): boolean =>
   bootstrap.user.is_admin === true &&
@@ -37,6 +63,10 @@ export const brainScoreKeys = {
 }
 
 export const SETS_PREFIX = ['brain-score', 'sets'] as const
+export const ATTEMPTS_PREFIX = ['brain-score', 'attempt'] as const
+
+const isOpenAttempt = (status: string | undefined): boolean =>
+  status === 'pending' || status === 'running'
 
 export const isActiveRun = (status: string): boolean => status === 'queued' || status === 'running'
 
@@ -94,6 +124,7 @@ export function useRun(api: ApiClient, runId?: string) {
       void queryClient.invalidateQueries({ queryKey: brainScoreKeys.set(setId) })
       void queryClient.invalidateQueries({ queryKey: SETS_PREFIX })
       void queryClient.invalidateQueries({ queryKey: brainScoreKeys.summary })
+      void queryClient.invalidateQueries({ queryKey: ATTEMPTS_PREFIX })
     }
   }, [status, setId, queryClient])
   return query
@@ -109,7 +140,42 @@ export function useAttempt(api: ApiClient, attemptId?: string) {
         }),
       ),
     enabled: Boolean(attemptId),
+    refetchInterval: (q) => (isOpenAttempt(q.state.data?.status) ? 3000 : false),
   })
+}
+
+export const attemptTools = (attempt: AttemptDetail): AttemptTool[] | null =>
+  Array.isArray(attempt.tools) ? (attempt.tools as unknown as AttemptTool[]) : null
+
+export const attemptDrift = (attempt: AttemptDetail): AttemptDrift | null =>
+  attempt.drift ? (attempt.drift as unknown as AttemptDrift) : null
+
+export const attemptTranscript = (attempt: AttemptDetail): TranscriptEvent[] | null =>
+  Array.isArray(attempt.transcript) ? (attempt.transcript as unknown as TranscriptEvent[]) : null
+
+export function sendToReview(api: ApiClient, attemptId: string): Promise<ReviewSent> {
+  return unwrap(
+    api.POST(
+      '/api/admin/brain-score/attempts/{attempt_id}/review' as never,
+      {
+        params: { path: { attempt_id: attemptId } },
+      } as never,
+    ) as unknown as Promise<{ data?: ReviewSent; error?: unknown; response: Response }>,
+  )
+}
+
+export function decideDrift(
+  api: ApiClient,
+  attemptId: string,
+  action: DriftDecision,
+  expectationVersion: number,
+) {
+  return unwrap(
+    api.POST('/api/admin/brain-score/attempts/{attempt_id}/drift', {
+      params: { path: { attempt_id: attemptId } },
+      body: { action, expectation_version: expectationVersion },
+    }),
+  )
 }
 
 export function useDefinitions(api: ApiClient, term: string) {

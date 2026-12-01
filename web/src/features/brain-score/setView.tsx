@@ -284,16 +284,26 @@ function costFacts(set: SetDetail): Fact[] {
   ]
 }
 
-function runItems(set: SetDetail, now: Date, ctx: SetAsideContext): ActivityRowItem[] {
-  return set.runs.slice(0, SHOWN_RUNS).map((run) => ({
+export function runActivityItems(
+  runs: RunRow[],
+  now: Date,
+  selectedRunId: string | undefined,
+  onPick: (runId: string) => void,
+): ActivityRowItem[] {
+  return runs.map((run) => ({
     id: run.id,
     title: run.started_at ? momentText(run.started_at, now, { withDay: true }) : 'Queued',
     tone: runTone(run),
     when: runOutcome(run),
-    current: run.id === ctx.selectedRunId,
-    onOpen: () => ctx.open({ run: run.id }),
+    current: run.id === selectedRunId,
+    onOpen: () => onPick(run.id),
   }))
 }
+
+const runItems = (set: SetDetail, now: Date, ctx: SetAsideContext): ActivityRowItem[] =>
+  runActivityItems(set.runs.slice(0, SHOWN_RUNS), now, ctx.selectedRunId, (run) =>
+    ctx.open({ run }),
+  )
 
 function PersonRow({
   persona,

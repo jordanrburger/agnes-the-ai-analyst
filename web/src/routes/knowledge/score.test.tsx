@@ -201,4 +201,21 @@ describe('Brain Score set page', () => {
     expect(within(panel).getByText('Leak')).toBeInTheDocument()
     expect(router.state.location.search).toMatchObject({ attempt: 'a3' })
   })
+
+  it('shows the hidden line instead of an answer the viewer may not see', async () => {
+    const content = new Set(['answer', 'leaked', 'expected_text', 'transcript', 'diagnosis'])
+    const graded = Object.entries(world.attempts.a3 as Record<string, unknown>).filter(
+      ([key]) => !content.has(key),
+    )
+    world.attempts.a3 = { ...Object.fromEntries(graded), content_hidden: true }
+    mount('/knowledge/score/s1?attempt=a3')
+    const panel = await screen.findByRole('dialog', { name: SALARIES })
+    expect(
+      await within(panel).findByText(
+        "You can't see Petr's answers: you may not view Agnes as Petr. You see the grade and the path.",
+      ),
+    ).toBeInTheDocument()
+    expect(within(panel).queryByText(/412,000/)).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Conversation' })).toBeNull()
+  })
 })

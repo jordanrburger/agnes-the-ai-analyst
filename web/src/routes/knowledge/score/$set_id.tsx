@@ -4,6 +4,7 @@ import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useRun, useSet, type SetDetail } from '../../../features/brain-score/api'
 import { AttemptPanel } from '../../../features/brain-score/AttemptPanel'
 import { runSection } from '../../../features/brain-score/RunGrid'
+import { RunsPanel } from '../../../features/brain-score/RunsPanel'
 import { validateSetSearch, type SetSearch } from '../../../features/brain-score/search'
 import {
   AddPersonDialog,
@@ -128,7 +129,22 @@ function BrainScoreSetRoute() {
             onClose={() => setDialog(null)}
           />
           {search.attempt && (
-            <AttemptPanel api={api} set={set} attemptId={search.attempt} onClose={() => open({})} />
+            <AttemptPanel
+              api={api}
+              bootstrap={bootstrap}
+              set={set}
+              attemptId={search.attempt}
+              onClose={() => open({})}
+              onEditQuestion={(question) => open({ question })}
+            />
+          )}
+          {search.runs && (
+            <RunsPanel
+              set={set}
+              selectedRunId={selectedRunId}
+              onPick={(run) => open({ run })}
+              onClose={() => open({})}
+            />
           )}
           <RemovePersonConfirm
             api={api}
