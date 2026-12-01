@@ -1236,6 +1236,13 @@ read-only (`can_refresh: false` and `next_allowed_at: null`, since
 this reader can never refresh; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
+Filtered runs also need a token, so the helper reports
+`freshness().can_filter: false` to this reader and every reader control
+follows it: `<agnes-filter>` (param and dimension), `<agnes-time-filter>`
+and click-to-filter sources are shown disabled with "Sign in to filter these
+numbers" (a drill source: "... by clicking"), and the published numbers stay.
+Every reader with a data token (shared and viewer modes, password links,
+embeds) is unaffected.
 
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and

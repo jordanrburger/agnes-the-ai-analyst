@@ -2361,6 +2361,36 @@ const scenarios = {
     return {sent: sent(from, 'kq'), shown: panel.textContent.indexOf('Filtered by') < 0};
   },
 
+  async a_param_filter_on_a_signed_out_snapshot() {
+    window.Agnes.freshness = () => ({mode: 'viewer', queries: [{name: 'kq'}], can_filter: DATA.can});
+    entries = {kq: {parameters: [LIST]}};
+    const kpi = make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {param: 'accounts', scope: 'report', options: 'A,B'});
+    await settle();
+    return {disabled: !!selectOf(filter).disabled, note: filter.textContent.indexOf('Sign in to filter') >= 0, runs: runs.length,
+      shown: kpi.textContent.indexOf('Filtered by') < 0};
+  },
+
+  async a_dimension_filter_on_a_signed_out_snapshot() {
+    window.Agnes.freshness = () => ({mode: 'viewer', queries: [{name: 'kq'}], can_filter: DATA.can});
+    entries = {kq: {reader_filters: ['region']}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const filter = make('agnes-filter', {dimension: 'region', for: 'k1', options: 'EU,US'});
+    await settle();
+    return {disabled: !!selectOf(filter).disabled, note: filter.textContent.indexOf('Sign in to filter') >= 0,
+      reset: !!button(filter, 'Reset').disabled};
+  },
+
+  async a_time_filter_on_a_signed_out_snapshot() {
+    window.Agnes.freshness = () => ({mode: 'viewer', queries: [{name: 'kq'}], can_filter: DATA.can});
+    entries = {kq: {parameters: DATES}};
+    make('agnes-kpi', {query: 'kq', value: 'value'}, 'k1');
+    const period = make('agnes-time-filter', {scope: 'report', presets: '7'});
+    await settle();
+    return {disabled: !!selectOf(period).disabled, note: period.textContent.indexOf('Sign in to filter') >= 0,
+      reset: !!button(period, 'Reset').disabled};
+  },
+
   async a_filter_waits_for_the_report_before_saying_nothing_takes_it() {
     let loaded = false;
     window.Agnes.freshness = () => (loaded ? {mode: 'viewer', queries: [{name: 's'}]} : {mode: 'none', queries: []});
@@ -2784,3 +2814,14 @@ def test_plain_explicit_filters_keep_a_reattached_panel_as_before():
 def test_a_report_reset_clears_a_remembered_explicit_choice():
     result = _filter("a_report_reset_clears_a_remembered_explicit_choice")
     assert result == {"sent": [], "shown": True}
+
+
+def test_every_filter_on_a_signed_out_snapshot_is_off_with_a_sign_in_note():
+    off = {"disabled": True, "note": True}
+    on = {"disabled": False, "note": False}
+    param = _filter("a_param_filter_on_a_signed_out_snapshot", {"can": False})
+    assert param == {**off, "runs": 0, "shown": True}
+    assert _filter("a_param_filter_on_a_signed_out_snapshot", {"can": True}) == {**on, "runs": 0, "shown": True}
+    for scenario in ("a_dimension_filter_on_a_signed_out_snapshot", "a_time_filter_on_a_signed_out_snapshot"):
+        assert _filter(scenario, {"can": False}) == {**off, "reset": True}
+        assert _filter(scenario, {"can": True}) == {**on, "reset": False}

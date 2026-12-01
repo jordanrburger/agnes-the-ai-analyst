@@ -1794,7 +1794,8 @@ group, add `drill-clears="campaigns"` to the account chart so picking
 another account also clears the campaign choice. Each click runs the
 affected queries again with the same access, cache and hourly limit as any
 other filter. A signed-out reader of a public snapshot sees the published
-numbers and a note that filtering by clicking needs sign-in.
+numbers with every filter, period picker and clickable chart or table
+turned off and a note to sign in to filter them.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the

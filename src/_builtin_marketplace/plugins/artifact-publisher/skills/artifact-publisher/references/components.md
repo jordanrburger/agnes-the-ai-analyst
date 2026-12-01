@@ -254,6 +254,11 @@ Rules for `param` filters:
   result serves the same selection again, and runs count against the
   artifact's hourly limit (`artifacts.limits.max_filtered_runs_per_hour`,
   default 60; an admin raises it for a busy report).
+- **Signed-in readers only.** Filtered runs need a signed-in reader. On a
+  public snapshot (a public link read without signing in) every filter,
+  period picker and click-to-filter chart or table is shown turned off with
+  "Sign in to filter these numbers", and the published numbers stay. Write
+  a public report so it reads well at its published defaults.
 - *Reset* restores the published default of that one parameter; other filters
   and the period stay.
 
@@ -294,6 +299,9 @@ same parameter on the same components, both show the same choice.
 - Each click is a filtered run for each affected component, against the
   artifact's hourly limit like any filter; clicks are coalesced for a quarter
   of a second, but a run already started still counts.
+- Like every filter it needs a signed-in reader; on a public snapshot the
+  bars and rows are not clickable and the line above says "Sign in to filter
+  these numbers by clicking".
 
 Full worked example: `references/report-example.md`.
 

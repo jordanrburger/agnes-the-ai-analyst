@@ -32,6 +32,7 @@
   var MAX_LIST_ITEMS = 100;
   var MAX_PARAMS_BYTES = 4096;
   var UNSENDABLE = /[\u0000-\u001f\u007f\\]/;
+  var SIGN_IN = "Sign in to filter these numbers";
   var DRILL_DELAY_MS = 250;
   var held = [];
   var flushTimer = null;
@@ -1317,6 +1318,20 @@
     });
   }
 
+  function lockFilter(el) {
+    var box = el.firstChild;
+    if (!box || box._locked) { return; }
+    box._locked = true;
+    (function disable(item) {
+      var kids = item.children || [];
+      for (var i = 0; i < kids.length; i++) {
+        if (kids[i].tagName === "SELECT" || kids[i].tagName === "INPUT" || kids[i].tagName === "BUTTON") { kids[i].disabled = true; }
+        disable(kids[i]);
+      }
+    })(box);
+    box.appendChild(node("span", "agnes-note", SIGN_IN));
+  }
+
   function filterBox(el, labelText, control, onReset, note, extra) {
     var box = node("div", "agnes-filter-box");
     var label = node("label");
@@ -2576,6 +2591,10 @@
       problemBox(el, shape.loading ? "Loading options" : shape.error);
       return;
     }
+    if (!filteringAvailable()) {
+      problemBox(el, SIGN_IN);
+      return;
+    }
     if (el.hasAttribute("multiple") && !shape.list) {
       problemBox(el, "multiple needs a list parameter (string[] or int[]); " + shape.name + " takes one value");
       return;
@@ -2653,6 +2672,9 @@
       var optionsQuery = attr(this, "options-query");
       if (!optionsQuery) {
         this.build(csv(attr(this, "options")).filter(Boolean), null);
+        whenReady().then(function () {
+          if (self.isConnected && !filteringAvailable()) { lockFilter(self); }
+        });
         return;
       }
       this.build([], "Loading options");
@@ -2694,6 +2716,7 @@
         Array.prototype.forEach.call(select.options, function (option) { option.selected = !multiple && option.value === ""; });
         emit();
       }, dimension ? note : "Set param or dimension");
+      if (!filteringAvailable()) { lockFilter(this); }
     }
   });
 
@@ -2820,6 +2843,9 @@
         custom.hidden = true;
         emit(null);
       }, null, custom);
+      whenReady().then(function () {
+        if (self.isConnected && !filteringAvailable()) { lockFilter(self); }
+      });
     }
   });
 

@@ -81,7 +81,10 @@ public_snapshot_allowed=True)` they receive the stored shared snapshot
 (read-only, no refresh) — only while the link is public, has no password,
 the instance allows public links, and the service account's audience still
 covers the artifact. Turn it on only when the user means to publish those
-rows to anyone with the link.
+rows to anyone with the link. Filters, period pickers and click-to-filter
+need a signed-in reader: on a public snapshot they show "Sign in to filter
+these numbers" and the published numbers stay, so a report meant for public
+readers must say what it shows without them.
 
 **BigQuery read as each person.** On an instance where BigQuery tables are
 read under each person's own Google account, `shared` cannot read them yet:
