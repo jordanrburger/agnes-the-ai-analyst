@@ -214,7 +214,7 @@ def normalize_parameters(
                 "invalid_parameter_spec", f"parameter '{name}' is a list, use allowed values instead of min and max"
             )
         param_format = item.get("format")
-        if param_format is not None:
+        if "format" in item:
             if not isinstance(param_format, str) or param_format not in PARAM_FORMATS:
                 raise CertifiedQueryError(
                     "invalid_parameter_spec",

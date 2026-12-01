@@ -500,6 +500,7 @@ def test_r10_year_month_refuses_every_other_shape(value):
     [
         ({"name": "m", "type": "string", "format": "^.*$"}, "must be one of year_month"),
         ({"name": "m", "type": "string", "format": "month"}, "must be one of year_month"),
+        ({"name": "m", "type": "string", "format": None}, "must be one of year_month"),
         ({"name": "m", "type": "date", "format": "year_month"}, "applies only to string and string[]"),
         ({"name": "m", "type": "string", "format": "year_month", "required": False, "default": "2026-13"}, "YYYY-MM"),
         ({"name": "m", "type": "string", "format": "year_month", "allowed": ["2026-01", "2026-1"]}, "YYYY-MM"),
