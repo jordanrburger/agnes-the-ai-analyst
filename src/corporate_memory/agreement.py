@@ -284,10 +284,12 @@ def settle_by_agreement(item_id: str, *, extractor: Any = None) -> Outcome | Non
     chosen = winner(stored, versions)
     if chosen is None:
         return None
-    note = (
-        f"{_people_word(len(chosen.people))} independently said this, in their own conversations; "
+    behind = (
         f"what the Brain said came from {_people_word(len(stored))}."
+        if stored
+        else "nobody had said what the Brain said in a conversation."
     )
+    note = f"{_people_word(len(chosen.people))} independently said this, in their own conversations; {behind}"
     done = _apply(chosen, proposals, len(stored), note)
     if done is None:
         return None
