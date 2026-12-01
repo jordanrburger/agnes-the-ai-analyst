@@ -2120,7 +2120,7 @@ def _echo_merge_report(body: dict) -> None:
     for field, outcome in sorted(body["user_fields"].items()):
         typer.echo(f"  field {field}: {outcome}")
     for column, count in sorted(body["unhandled_json"].items()):
-        typer.echo(f"  unhandled mention in {column}: {count}")
+        typer.echo(f"  unhandled mention in {column}: {'not scanned, took too long' if count < 0 else count}")
     preview = body["dry_run"] and not replay
     groups = {
         key: value if isinstance(value, dict) else {"name": key, "privileged": bool(value)}

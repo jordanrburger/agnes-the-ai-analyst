@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from src.accounts.errors import is_conflict
 from src.accounts.references import HANDLERS, Ref
@@ -126,6 +127,11 @@ def _like_escape(needle: str) -> str:
     return needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+NOT_SCANNED = -1
+SCAN_COLUMN_TIMEOUT_MS = 5000
+SCAN_BUDGET_SECONDS = 60.0
+
+
 def scan_unhandled_json(
     conn: Connection,
     needles: list[str],
@@ -136,12 +142,24 @@ def scan_unhandled_json(
         return {}
     params = {f"n{i}": _like_escape(needle) for i, needle in enumerate(needles)}
     found: dict[str, int] = {}
+    deadline = time.monotonic() + SCAN_BUDGET_SECONDS
     for table, column in json_cols:
         if table == "audit_log" or table in exclude or f"{table}.{column}" in exclude:
             continue
+        if time.monotonic() > deadline:
+            found[f"{table}.{column}"] = NOT_SCANNED
+            continue
         cast = f"CAST({quote(conn, column)} AS text)"
         predicate = " OR ".join(f"{cast} ILIKE '%' || :{name} || '%' ESCAPE '\\'" for name in params)
-        count = conn.execute(sa.text(f"SELECT count(*) FROM {quote(conn, table)} WHERE {predicate}"), params).scalar()
+        try:
+            with conn.begin_nested() if conn.in_transaction() else conn.begin():
+                conn.execute(sa.text(f"SET LOCAL statement_timeout = {SCAN_COLUMN_TIMEOUT_MS}"))
+                count = conn.execute(
+                    sa.text(f"SELECT count(*) FROM {quote(conn, table)} WHERE {predicate}"), params
+                ).scalar()
+        except OperationalError:
+            found[f"{table}.{column}"] = NOT_SCANNED
+            continue
         if count:
             found[f"{table}.{column}"] = count
     return found

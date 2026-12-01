@@ -653,6 +653,25 @@ def test_a_chat_token_minted_in_the_same_second_as_the_merge_is_accepted(env):
     assert user["id"] == "analyst1"
 
 
+def test_the_mention_scan_marks_a_column_it_could_not_finish_in_time(env, monkeypatch):
+    from src.accounts import moves
+
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE slow_mentions (payload jsonb)"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO slow_mentions SELECT jsonb_build_object('n', g, 'pad', repeat('x', 200)) "
+                "FROM generate_series(1, 300000) g"
+            )
+        )
+    monkeypatch.setattr(moves, "SCAN_COLUMN_TIMEOUT_MS", 1)
+
+    with env.engine.connect() as conn:
+        found = moves.scan_unhandled_json(conn, ["dup1"], [("slow_mentions", "payload")], set())
+
+    assert found == {"slow_mentions.payload": moves.NOT_SCANNED}
+
+
 def _agent_pat(env) -> str:
     from app.auth.jwt import create_access_token
 
