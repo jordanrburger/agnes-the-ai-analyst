@@ -97,6 +97,10 @@ export function runLanes(input: {
       ? { id: 'person:you', label: 'You', color: 'violet', glyph: 'person' }
       : personLane(name, subtitle)
   if (mode === 'none') {
+    if (input.loops !== undefined) {
+      const flat = laneGraph(model.nodes, model.edges, { loops: input.loops })
+      return { rows: false, lanes: [], ...flat }
+    }
     return {
       rows: false,
       lanes: [],

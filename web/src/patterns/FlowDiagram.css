@@ -725,6 +725,7 @@ a.flow-diagram__node:focus-visible {
   display: -webkit-box;
   overflow: hidden;
   min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 11.5px;
   line-height: 14px;
   font-weight: var(--fw-500, 500);
