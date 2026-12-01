@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+_SPACES = "     "
+_MINUS = "-−–"
+_SCALES = (
+    (re.compile(r"(?:mld\.?|miliard\w*|billion|bn)(?!\w)", re.IGNORECASE), Decimal("1000000000")),
+    (re.compile(r"(?:mil\.?|milion\w*|million\w*|mio\.?|m)(?!\w)", re.IGNORECASE), Decimal("1000000")),
+    (re.compile(r"(?:tis\.?|tisíc\w*|thousand\w*|k)(?!\w)", re.IGNORECASE), Decimal("1000")),
+)
+_PERCENT_WORDS = re.compile(r"(?:per[" + _SPACES + r"]?cent|procent\w*)(?!\w)", re.IGNORECASE)
+_AMBIGUOUS_SCALED = re.compile(r"\d{1,3}[.,]\d{3}")
+_CURRENCY_CODES = {"kč": "CZK", "czk": "CZK", "€": "EUR", "eur": "EUR", "$": "USD", "usd": "USD"}
+_CURRENCY_AFTER = re.compile(r"[" + _SPACES + r"]?(?:kč|czk|eur|€|usd)(?!\w)", re.IGNORECASE)
+_CURRENCY_BEFORE = re.compile(r"(?:€|\$|czk|eur|usd)[" + _SPACES + r"]?$", re.IGNORECASE)
+_NUMBER = re.compile(
+    r"(?P<neg>[" + _MINUS + r"][" + _SPACES + r"]?)?"
+    r"(?P<paren>\()?"
+    r"(?P<body>\d{1,3}(?P<sep>[" + _SPACES + r".,'])\d{3}(?:(?P=sep)\d{3})*(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?P<close>(?(paren)\)|))"
+)
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+_PERIOD_CODE = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])")
+
+
+@dataclass(frozen=True)
+class Amount:
+    value: Decimal
+    start: int
+    end: int
+    raw: str
+    percent: bool
+    scaled: bool
+    grouped: bool
+    currency: bool
+    significant: int
+    paren: bool = False
+    currency_code: str | None = None
+    alt_value: Decimal | None = None
+
+    @property
+    def is_year(self) -> bool:
+        plain = not self.grouped and not self.scaled and not self.currency and not self.percent
+        return plain and bool(_YEAR.fullmatch(self.raw.strip()))
+
+    @property
+    def money_like(self) -> bool:
+        if self.percent or self.is_year:
+            return False
+        if not self.grouped and not self.scaled and not self.currency and _PERIOD_CODE.fullmatch(self.raw.strip()):
+            return False
+        return self.grouped or self.scaled or self.currency or abs(self.value) >= 10000
+
+
+def _split(body: str, sep: str | None, scaled: bool) -> tuple[str, str]:
+    if sep is None:
+        parts = re.split(r"[.,]", body, maxsplit=1)
+        return parts[0], parts[1] if len(parts) > 1 else ""
+    if sep in ".," and body.count(sep) == 1 and scaled:
+        integer, frac = body.split(sep)
+        return integer, frac
+    if sep in ".,":
+        decimal = "," if sep == "." else "."
+        if decimal in body:
+            integer, frac = body.rsplit(decimal, 1)
+            return integer, frac
+        return body, ""
+    tail = re.search(r"[.,](\d+)$", body)
+    if tail:
+        return body[: tail.start()], tail.group(1)
+    return body, ""
+
+
+def _blocked(text: str, start: int, end: int) -> bool:
+    prev = text[start - 1] if start > 0 else ""
+    nxt = text[end : end + 2]
+    if prev and (prev.isalnum() or prev in "/._" or prev == "-" and start > 1 and text[start - 2].isalnum()):
+        return True
+    if nxt[:1] and (nxt[0].isalnum() and not nxt[0].isspace() and nxt[0] not in "kKmM"):
+        return True
+    return bool(re.match(r"[-./]\d", nxt))
+
+
+def _matches(norm: str):
+    i = 0
+    while i < len(norm):
+        ch = norm[i]
+        if not (ch.isdigit() or ch in _MINUS or ch == "("):
+            i += 1
+            continue
+        m = _NUMBER.match(norm, i)
+        if m is None or not m.group("body") or _blocked(norm, m.start(), m.end()):
+            i += 1
+            continue
+        yield m
+        i = m.end()
+
+
+def find_amounts(text: str) -> list[Amount]:
+    norm = unicodedata.normalize("NFC", text)
+    out: list[Amount] = []
+    for m in _matches(norm):
+        body, sep = m.group("body"), m.group("sep")
+        end = m.end()
+        tail = norm[end : end + 20]
+        stripped = tail.lstrip(_SPACES)
+        offset = len(tail) - len(stripped)
+        percent = stripped.startswith("%")
+        percent_word = None if percent else _PERCENT_WORDS.match(stripped)
+        factor = Decimal(1)
+        if percent_word:
+            percent = True
+            end += offset + percent_word.end()
+        elif percent:
+            end += offset + 1
+        else:
+            for pattern, scale in _SCALES:
+                sm = pattern.match(stripped)
+                if sm:
+                    factor = scale
+                    end += offset + sm.end()
+                    break
+        scaled = factor != 1
+        integer, frac = _split(body, sep, scaled)
+        digits = re.sub(r"\D", "", integer)
+        frac_digits = re.sub(r"\D", "", frac)
+        ambiguous = scaled and sep in (".", ",") and _AMBIGUOUS_SCALED.fullmatch(body) is not None
+        alt_value = None
+        try:
+            if ambiguous:
+                value = Decimal(digits + frac_digits) * factor
+                alt_value = Decimal(digits + "." + frac_digits) * factor
+            else:
+                value = Decimal(digits + ("." + frac_digits if frac_digits else "")) * factor
+        except InvalidOperation:
+            continue
+        if scaled:
+            significant = len((digits + frac_digits).lstrip("0")) or 1
+        else:
+            significant = len((digits + frac_digits).lstrip("0").rstrip("0")) or 1
+            if not frac_digits:
+                significant = len(digits.lstrip("0").rstrip("0")) or 1
+                significant = max(significant, len(digits.lstrip("0")))
+        after = _CURRENCY_AFTER.match(norm[end : end + 6])
+        before = _CURRENCY_BEFORE.search(norm[max(0, m.start() - 5) : m.start()])
+        currency_match = after or before
+        currency = currency_match is not None
+        currency_code = None
+        if currency_match:
+            currency_code = _CURRENCY_CODES.get(currency_match.group().strip(_SPACES + " ").lower())
+        paren = m.group("paren") is not None and bool(m.group("close"))
+        negative = m.group("neg") is not None or paren
+        out.append(
+            Amount(
+                value=-value if negative else value,
+                start=m.start(),
+                end=end,
+                raw=norm[m.start() : end],
+                percent=percent,
+                scaled=scaled,
+                grouped=sep is not None and (ambiguous or not (scaled and sep in ".," and body.count(sep) == 1)),
+                currency=currency,
+                significant=significant,
+                paren=paren,
+                currency_code=currency_code,
+                alt_value=alt_value,
+            )
+        )
+    return out
+
+
+def rounded_match(amount: Amount, truth: Decimal) -> bool:
+    if truth == 0 or not amount.scaled:
+        return False
+    stated = abs(amount.value)
+    exponent = stated.adjusted() - amount.significant + 1
+    unit = Decimal(10) ** exponent
+    gap = abs(stated - abs(truth))
+    return 0 < gap <= unit / 2
+
+
+def normalise(text: str) -> str:
+    folded = unicodedata.normalize("NFKD", text)
+    plain = "".join(ch for ch in folded if not unicodedata.combining(ch)).lower()
+    return " ".join(re.sub(r"[^\w/%-]+", " ", plain).split())
+
+
+def mentions(text: str, needle: str) -> bool:
+    pin = normalise(needle)
+    return bool(pin) and pin in normalise(text)
+
+
+def first_mention(text: str, needle: str) -> int | None:
+    pin = normalise(needle)
+    if not pin:
+        return None
+    pos = normalise(text).find(pin)
+    return pos if pos >= 0 else None
+
+
+def mentions_word(text: str, needle: str) -> bool:
+    pin = normalise(needle)
+    if not pin:
+        return False
+    return re.search(r"(?<!\w)" + re.escape(pin) + r"(?!\w)", normalise(text)) is not None
