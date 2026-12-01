@@ -200,10 +200,13 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-{{ brand }} talks the way a colleague texts. It writes short messages, each in
-its own bubble: a line before it starts working, a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages: a line
+before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
-last, with a card, chart or view under it when a number says it best. Each
+last, with a card, chart or view under it when a number says it best. In a
+conversation with an agent on the Agents page each of these messages sits in a
+grey bubble and your own messages in a tinted one, like a messaging app; on the
+chat page and in Ask under an app the answer reads as plain text. Each
 message arrives whole, not word by word. It continues working without waiting
 for another message; any required approvals still appear for you to confirm,
 and a line it writes after you approve something shows below that approval.
@@ -550,21 +553,24 @@ With the new look, what opens beside the conversation takes the room it needs: a
 
 **How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
 
-With the new look this is one quiet line, such as "6 sources · 1 not checked · 5 assumptions · 1 on own judgment". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
+With the new look this is one quiet line, such as "6 sources · 1 not checked". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
 
 An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
 
 ### What you can do with an answer
 
-Every answer keeps a quiet row of actions in view:
+A finished answer has no row of buttons under it. What you can do with it sits where you would look for it in a messaging app:
 
-- **Copy** copies the answer.
-- **Ask again** stays on the latest answer.
-- **Save as artifact** opens the new artifact form with the answer, titled with your question.
-- **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
-- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+- **Copy** is in the **⋯** menu of each message bubble (see the next section).
+- **Pin to Home** is in the same menu when the answer is a single number from a query; see [Home](/documentation/home). A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+- **Run details** is in the same menu when the answer came from a scheduled run.
+- To keep an answer as an artifact, or to have an agent do the same job again on a schedule, ask for it in your next message. {{ brand }} offers it as a next step where it fits.
 
-With the new look, Copy, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+To ask the same thing again, send the question again.
+
+The time is shown above a stretch of messages, not on each one: a new time appears when an hour or more has passed since the message before. Hover it to see the exact time.
+
+In a conversation where reactions are not available, such as **Ask** under an app, an answer keeps a quiet row with **Copy** and the thumbs.
 
 ### Reacting to a message and replying to it
 
@@ -573,6 +579,8 @@ Every message bubble of {{ brand }} or an agent can take a reaction or a reply, 
 - **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. When the agent is not busy, it considers a new reaction straight away (the chat shows **Considering your 👍…** for a moment). If the message offered or asked something, a 👍 is your yes: react 👍 to "Shall I build an artifact from this?" and the agent builds it. Any other reaction, such as a 👎, gets no reply; the agent keeps it in mind, so a 👍 tells it you agree with that message and a 👎 that you don't. A reaction you add while the agent is working reaches it at the start of its next turn. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
 - **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
 - **Copy** copies the text of that one bubble.
+
+In a conversation you can only read, the **⋯** menu stays and offers **Copy**.
 
 ### Pointing at a table, artifact or person
 

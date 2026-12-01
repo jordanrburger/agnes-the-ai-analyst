@@ -91,7 +91,7 @@ describe('AnswerProvenance in the new look', () => {
         />
       </TooltipProvider>,
     )
-    expect(line()).toHaveTextContent(/judgment/)
+    expect(line()).not.toHaveTextContent(/judgment/)
     await user.click(line())
     const groups = within(await screen.findByRole('dialog', { name: 'Sources' }))
     expect(groups.getByRole('region', { name: 'Based on' })).toHaveTextContent('September 2026')

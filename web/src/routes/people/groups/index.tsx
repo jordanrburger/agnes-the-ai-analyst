@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { IndexPage } from '../../../patterns'
 import { useGroupsPage } from '../../../features/people/useGroupsPage'
 import { GROUPS_PATH } from '../../../features/people/model'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type GroupsSearch = { q?: string }
 
@@ -12,7 +13,7 @@ export const Route = createFileRoute('/people/groups/')({
 })
 
 function GroupsRoute() {
-  const { q } = Route.useSearch()
+  const { q } = useValidatedSearch(Route)
   const navigate = useNavigate()
   const page = useGroupsPage({
     q: q ?? '',

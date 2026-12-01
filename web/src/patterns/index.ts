@@ -257,7 +257,7 @@ export {
   type ScoreTone,
   type ScoreValue,
 } from './ScoreBadge'
-export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
+export { MetricCard, MetricCardGrid, type MetricCardProps, type MetricTrack } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
 export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'
 export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
@@ -582,6 +582,7 @@ export {
   ChatAnswerFoot,
   ChatCardEyebrow,
   ChatAnswerActions,
+  ChatTimeMark,
   ChatAnswerFrame,
   ChatDataTable,
   ChatFootPanel,

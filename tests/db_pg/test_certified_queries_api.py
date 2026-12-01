@@ -122,9 +122,37 @@ def test_certification_runs_as_the_owner_not_the_admin(cq_env, monkeypatch):
     assert response.json()["certification"]["admin_override"] is True
 
 
-def test_mismatch_and_execution_failure_are_distinct_refusals(cq_env):
+def test_mismatch_and_execution_failure_are_distinct_refusals(cq_env, monkeypatch):
     client, admin_token, _ = cq_env
     query = _owned(client, admin_token)
+
+    with monkeypatch.context() as environment:
+        environment.setenv("AGNES_MAX_QUERY_ROWS", "1")
+        capped = _certify(client, admin_token, query)
+    assert capped.status_code == 422, capped.text
+    assert capped.json()["detail"]["code"] == "result_too_large"
+    assert "query.max_rows of 1" in capped.json()["detail"]["message"]
+
+    large = _create(
+        client,
+        admin_token,
+        slug="large-reference-run",
+        sql="SELECT range AS x FROM range(1005) WHERE range >= $n ORDER BY x",
+    )
+    assert large.status_code == 201, large.text
+    large_query = large.json()
+    assigned = client.put(
+        f"/api/admin/certified-query-owners/{large_query['id']}",
+        json={"owner": "admin@test.com"},
+        headers=_h(admin_token),
+    )
+    assert assigned.status_code == 200
+    with monkeypatch.context() as environment:
+        environment.setenv("AGNES_MAX_QUERY_ROWS", "1000")
+        tied = _certify(client, admin_token, large_query)
+    assert tied.status_code == 422, tied.text
+    assert tied.json()["detail"]["code"] == "result_too_large"
+    assert "fixed limit of 1,000 rows" in tied.json()["detail"]["message"]
 
     mismatch = _certify(client, admin_token, query, rows=[[5], [8]])
     assert mismatch.status_code == 422

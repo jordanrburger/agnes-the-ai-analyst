@@ -268,6 +268,7 @@ interface SectionsContext {
   canChat: boolean
   agentAccess: boolean
   openShare?: () => void
+  codeSearch?: { file?: string; view?: string }
   codeOpen?: boolean | null
   onCodeOpenChange?: (open: boolean) => void
   summaries?: SectionSummaries
@@ -1585,9 +1586,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
   }
   if (app.kind === 'hosted') {
     const codeAtFirst =
-      !app.deployed_sha ||
-      Boolean(new URLSearchParams(window.location.search).get('file')) ||
-      window.location.hash === '#code'
+      !app.deployed_sha || Boolean(ctx.codeSearch?.file) || window.location.hash === '#code'
     const codeOpen = ctx.codeOpen ?? codeAtFirst
     sections.push({
       id: 'code',
@@ -1602,6 +1601,8 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           api={ctx.api}
           app={app}
           active={codeOpen}
+          initialPath={ctx.codeSearch?.file}
+          initialView={ctx.codeSearch?.view}
           below={
             ctx.canManage && !app.is_draft && app.repo_mode === 'internal' ? (
               <PushAccessSection api={ctx.api} app={app} />

@@ -369,7 +369,22 @@ def add_home_pin(
             resource=resource,
             params={"pin_id": row["id"], **params},
         )
+        record_pin_change(user, row, "added")
     return row, created
+
+
+def record_pin_change(user: Any, row: dict, change: str) -> None:
+    from src.product_events import emit as product_events
+
+    kind = row.get("kind") or "artifact"
+    target = row.get("artifact_id") if kind == "artifact" else row.get("query_name")
+    product_events.record(
+        "home.pin_changed",
+        actor=user,
+        object_id=str(target) if target else None,
+        source_ref=("home_pin", f"{row['id']}:{change}"),
+        attrs={"change": change, "kind": kind},
+    )
 
 
 def _sync_monitored_pins(user_id: str) -> None:
@@ -651,6 +666,7 @@ def create_pin_from_query(
             resource=f"artifact:{pub['id']}",
             params={"pin_id": row["id"], "query_name": CHAT_PIN_QUERY, "from": "chat"},
         )
+        record_pin_change(user, row, "added")
     else:
         response.status_code = 200
     _prime_value(user, pub, request)
@@ -697,6 +713,7 @@ def delete_pin(pin_id: str, user: Any = Depends(get_current_user), svc: Any = De
         raise HTTPException(status_code=404, detail={"error": "pin_not_found"})
     cleanup_removed_home_pins(user, [row], svc=svc)
     log_safe(user_id=uid, action="home.pin.remove", resource=f"user:{uid}", params={"pin_id": pin_id})
+    record_pin_change(user, row, "removed")
     _sync_monitored_pins(uid)
     return Response(status_code=204)
 

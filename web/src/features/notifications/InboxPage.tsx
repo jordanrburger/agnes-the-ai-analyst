@@ -974,6 +974,7 @@ export function InboxPage({
       onMarkRead={markReadNow}
       onRemove={remove}
       onLeave={onLeave}
+      find={search.find}
       onChanged={refreshNotifications}
     />
   ) : null

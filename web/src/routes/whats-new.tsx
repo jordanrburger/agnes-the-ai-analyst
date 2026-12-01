@@ -15,6 +15,7 @@ import {
   type WhatsNewVersion,
 } from '../features/whats-new/api'
 import { CurrentVersionTag, EntryTag } from '../features/whats-new/tags'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 type WhatsNewSearch = { page?: number }
 
@@ -78,7 +79,7 @@ function versionSection(
 
 function WhatsNewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { page = 1 } = Route.useSearch()
+  const { page = 1 } = useValidatedSearch(Route)
   const client = useMemo(() => whatsNewApi(api), [api])
   const news = useMemo(() => newsApi(api), [api])
   const changelog = useQuery({ queryKey: ['whats-new', page], queryFn: () => client.page(page) })

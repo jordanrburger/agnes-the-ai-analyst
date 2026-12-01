@@ -131,6 +131,10 @@ class AgentAccessStateOut(BaseModel):
         default=None,
         description="The agents allowed to read the app, for its owner and admins; null means every agent, and is also what everyone else sees.",
     )
+    append_agents: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="The agents allowed to write to the app's own tables, for its owner and admins; empty means none, and is also what everyone else sees. Separate from allowed_agents, which only lets an agent read.",
+    )
     untrusted_data: bool = True
     notice: str | None = None
 
@@ -728,6 +732,18 @@ class _AgentAccessBody(BaseModel):
         default=None,
         description="Agent ids allowed to read the app; null lets every agent read it. Omit to leave it unchanged.",
     )
+    append_agents: list[str] | None = Field(
+        default=None,
+        description="Agent ids or slugs allowed to write to the app's own tables; an empty list or null lets none. Separate from allowed_agents: reading never grants writing. Omit to leave it unchanged.",
+    )
+    append_agents_add: list[str] | None = Field(
+        default=None,
+        description="Agent ids or slugs to add to the write list, applied to the list as it is stored now, so a grant saved meanwhile is kept. Not with append_agents.",
+    )
+    append_agents_remove: list[str] | None = Field(
+        default=None,
+        description="Agent ids or slugs to remove from the write list, applied to the list as it is stored now. Not with append_agents.",
+    )
 
 
 def _authorize_manage(user: dict, row: dict) -> dict:
@@ -757,6 +773,7 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
             return {
                 **state,
                 "allowed_agents": None,
+                "append_agents": [],
                 "untrusted_data": True,
                 "notice": views_service.UNTRUSTED_NOTICE,
             }
@@ -792,15 +809,45 @@ async def set_data_app_agent_access(
     row = _get_row_or_404(slug, user=user)
     actor = _authorize_manage(user, row)
     agents_given = "allowed_agents" in payload.model_fields_set
-    if payload.enabled is None and not agents_given:
+    append_given = (
+        "append_agents" in payload.model_fields_set
+        or payload.append_agents_add is not None
+        or payload.append_agents_remove is not None
+    )
+    if "append_agents" in payload.model_fields_set and (
+        payload.append_agents_add is not None or payload.append_agents_remove is not None
+    ):
         raise HTTPException(
             status_code=422,
-            detail={"error": "nothing_to_change", "message": "Send `enabled`, `allowed_agents` or both."},
+            detail={
+                "error": "conflicting_append_agents",
+                "message": "Send `append_agents` alone, or `append_agents_add` and `append_agents_remove`.",
+            },
+        )
+    if payload.enabled is None and not agents_given and not append_given:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "nothing_to_change",
+                "message": "Send `enabled`, `allowed_agents`, `append_agents`, `append_agents_add`, `append_agents_remove` or any of them.",
+            },
         )
     agents = payload.allowed_agents if agents_given else views_service.UNSET
+    unset = views_service.UNSET
+    append_agents = payload.append_agents if "append_agents" in payload.model_fields_set else unset
+    append_add = payload.append_agents_add if payload.append_agents_add is not None else unset
+    append_remove = payload.append_agents_remove if payload.append_agents_remove is not None else unset
     try:
         state = await run_in_threadpool(
-            lambda: views_service.set_agent_access(row, payload.enabled, actor["id"], agents=agents)
+            lambda: views_service.set_agent_access(
+                row,
+                payload.enabled,
+                actor["id"],
+                agents=agents,
+                append_agents=append_agents,
+                append_add=append_add,
+                append_remove=append_remove,
+            )
         )
     except views_service.ViewAccessError as exc:
         raise _access_error(exc) from exc
@@ -814,6 +861,7 @@ async def set_data_app_agent_access(
             "enabled": payload.enabled,
             "status": state["status"],
             "agents": None if allowed is None else len(allowed),
+            "append_agents": len(state.get("append_agents") or []) if append_given else None,
             "surface": _surface(user, client_kind),
         },
         result="success",

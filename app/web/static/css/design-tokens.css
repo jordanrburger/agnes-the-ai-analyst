@@ -211,6 +211,7 @@
     --ds-state-selected-line: var(--ds-primary);
     --ds-focus-halo: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 25%, transparent);
     --ds-disabled-opacity: 0.5;
+    --ds-message-user: #eef0ff;
 
     --hover: var(--ds-state-hover);
     --hover-foreground: currentColor;
@@ -226,6 +227,7 @@
     --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 11%, transparent);
     --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-surface));
     --ds-surface-raised: color-mix(in srgb, var(--ds-text-primary) 10%, var(--ds-surface));
+    --ds-message-user: #2b2e57;
 }
 
 /* ─── Categorical "kind" vocabulary + assistant accent ─────────────

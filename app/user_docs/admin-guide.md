@@ -748,7 +748,8 @@ save configuration changes.
 
 For API patches, unknown settings and unknown keys inside declared
 objects are refused with HTTP 422. You can still remove a previously
-saved unknown key by sending `null`.
+saved unknown key by sending `null`. When a numeric setting is outside
+its allowed range, the save error names the setting and the values it accepts.
 
 If the overview lists stored settings that need attention, choose
 **Review stored settings**. In **Server & operations**, choose **Remove**
@@ -1325,7 +1326,8 @@ The knowledge graph can hold one client under several spellings, or fuse two
 different things into one entity. With **Knowledge Graph merge tools** on in
 **Server configuration**, you can repair both by hand. A merge keeps every name,
 quote and relationship, and each person still sees only what their collections
-allow.
+allow. A new instance created from the instance module starts with the setting
+on.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
 they work on entities whatever collection they came from. The token `agnes login`
@@ -1374,8 +1376,9 @@ undo.
 
 ### Keep one entity on one Node as documents are extracted
 
-Two settings in **Server configuration**, both off by default, stop duplicates
-from forming in the first place:
+Two settings in **Server configuration**, both off by default and both on for a
+new instance created from the instance module, stop duplicates from forming in
+the first place:
 
 - **Join new names to the Node they belong to.** When extraction writes a name
   the graph has not seen, it joins the existing entity whose name is the same
@@ -1404,7 +1407,7 @@ from forming in the first place:
   member; the groups that result become review items against each other.
 
 A third setting, **Match names that only start from a different word**, also
-off by default, adds one rule to both: a name of three or more words matches
+off by default and on for such a new instance, adds one rule to both: a name of three or more words matches
 one that differs only in which word it starts from, such as "Grade-B Ripstop
 Polyester" and "Ripstop Polyester Grade-B", or "West Orchard Garden Store" and
 "Garden Store West Orchard". Swapped inner words ("Rubber Cork Grade-B" against
@@ -1678,6 +1681,21 @@ same. Nothing about who called or what was sent is stored, only route
 templates and numbers. Turn the switch off again when you are done: while it
 is off nothing is measured. It needs a Postgres-backed instance.
 
+## How large a server you need
+
+For an instance that holds many documents in Collections and the knowledge
+graph, plan the server by document count. Pass this to whoever runs the server.
+
+| Documents | vCPU / memory | Data disk |
+|---|---|---|
+| 10,000 | 8 / 32 GB | 50 GB |
+| 100,000 | 8 / 64 GB | 250 GB |
+| 500,000 | 16 / 128 GB | 1 TB |
+| 1,000,000 | 32 / 256 GB | 2 TB |
+
+These are estimates from one measured instance of about 370,000 files. Watch the
+**Server resources** card and grow the disk before it fills.
+
 ## After setup: keep an eye on things
 
 - [Audit log](/admin/activity): every admin action and every action that
@@ -1729,7 +1747,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
   part of a name to narrow the list. With super admin mode on, this page and
   Session analysis need Transcript access, like every other way of reading
   other people's conversations.
-- [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
+- [Adoption](/admin/adoption): who is using {{ brand }}, and how often, including
+  who opens Home and acts from it.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
   Tokens, cost and prompts are the ones each person sees on their own
   Activity page, counted on the day they happened (on an instance that keeps
@@ -1880,7 +1899,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Candidates are a starting point to look at, not a confirmed count. Searched and cited are told apart only
   in chat, and the searched, cited and candidate numbers need transcript access.
   With **Memory use judge** on, a super admin can check those numbers with a model:
-  `agnes admin memory use-judge --max-usd 2` says how many calls a run would make and what they cost at most,
+  `agnes admin memory use-judge --max-usd 2` (a cap from 0.01 to 50 US dollars) says how many calls a run would make and what they cost at most,
   and adding `--confirm` starts it. The run stops before it would pass the cap, reads only each
   conversation's summary and final answer, never a private conversation, and changes nothing in memory.
   `agnes admin memory use-judge-result JOB_ID` shows, per item, how often it applied and was used when it

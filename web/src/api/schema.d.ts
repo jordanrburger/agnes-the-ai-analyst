@@ -495,6 +495,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/adoption/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["adoption_home_api_admin_adoption_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/adoption/kpis": {
         parameters: {
             query?: never;
@@ -13823,6 +13839,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/screenshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_data_app_screenshot_api_data_apps__slug__screenshot_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/secrets": {
         parameters: {
             query?: never;
@@ -17017,6 +17049,22 @@ export interface paths {
         get: operations["get_external_identity_api_me_external_identity_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_home_event_api_me_home_events_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22329,22 +22377,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{agent_id}/listing": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_agent_listing_api_v1_agents__agent_id__listing_put"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29469,6 +29501,35 @@ export interface components {
             tokens: number;
             wall_hours: number;
         };
+        AdoptionHomeKind: {
+            item: "number" | "needs_you";
+            kind: string | null;
+            opens: number;
+            people: number;
+        };
+        AdoptionHomePerson: {
+            days: number;
+            email: string | null;
+            last_seen: string | null;
+            name: string | null;
+            opens: number;
+            user_id: string | null;
+            visits: number;
+        };
+        AdoptionHomeResponse: {
+            acted_people: number;
+            available: boolean;
+            kinds: components["schemas"]["AdoptionHomeKind"][];
+            opens: number;
+            people: number;
+            persons: components["schemas"]["AdoptionHomePerson"][];
+            persons_truncated: boolean;
+            pins_added: number;
+            pins_removed: number;
+            recording: boolean;
+            visits: number;
+            window: "24h" | "7d" | "30d";
+        };
         AdoptionKpisResponse: {
             active_hours: number;
             active_seconds: number;
@@ -29615,6 +29676,9 @@ export interface components {
                 [key: string]: unknown;
             }[] | null;
             app: string;
+            append_agents?: {
+                [key: string]: unknown;
+            }[];
             charts?: {
                 [key: string]: unknown;
             }[];
@@ -29761,7 +29825,6 @@ export interface components {
             id: string;
             ingredients: string[];
             is_default: boolean;
-            listed: boolean;
             mine: boolean;
             name: string;
             ownership: components["schemas"]["AgentIndexOwnership"];
@@ -29791,13 +29854,6 @@ export interface components {
             id: string;
             name: string;
             unit_path: string[];
-        };
-        AgentListingRequest: {
-            listed: boolean;
-        };
-        AgentListingResponse: {
-            agent_id: string;
-            listed: boolean;
         };
         AgentMessageBody: {
             message: string;
@@ -30100,6 +30156,7 @@ export interface components {
         AgentScheduleListItemOut: {
             enabled: boolean;
             id: string;
+            last_run?: components["schemas"]["ScheduleLastRunOut"] | null;
             last_run_at?: string | null;
             last_status?: string | null;
             name: string;
@@ -30306,7 +30363,6 @@ export interface components {
             can_chat: boolean;
             chat_enabled: boolean;
             is_admin: boolean;
-            listing_available: boolean;
             run_cancel_enabled: boolean;
         };
         AiKeyBody: {
@@ -36609,6 +36665,7 @@ export interface components {
             alerts_available?: boolean | null;
             can_author?: boolean | null;
             can_edit: boolean;
+            cover_source?: ("author" | "rendered") | null;
             cover_url?: string | null;
             cpu_limit?: string | null;
             created_at?: string | null;
@@ -36822,6 +36879,7 @@ export interface components {
         };
         DataAppOut: {
             can_edit: boolean;
+            cover_source?: ("author" | "rendered") | null;
             cover_url?: string | null;
             cpu_limit?: string | null;
             created_at?: string | null;
@@ -40659,6 +40717,12 @@ export interface components {
             icon_url: string | null;
             id: string;
             label: string;
+        };
+        HomeEventRecord: {
+            event: "home.viewed" | "home.item_opened";
+            item?: ("number" | "needs_you") | null;
+            kind?: ("artifact" | "metric" | "usage" | "check" | "approval" | "question" | "finding" | "task" | "review" | "mention" | "access" | "agent" | "meeting" | "signal" | "other") | null;
+            layout?: ("focus" | "classic") | null;
         };
         HomeLayoutBody: {
             if_updated_at?: string | null;
@@ -46951,11 +47015,13 @@ export interface components {
         };
         ProposeScheduleRequest: {
             action: "create" | "update" | "pause" | "resume" | "delete";
+            apps?: string[] | null;
             name?: string | null;
             prompt?: string | null;
             schedule?: string | null;
             schedule_id?: string | null;
             timezone?: string | null;
+            tools?: string[] | null;
         };
         ProposedOrganisationMerge: {
             canonical_id: string;
@@ -47246,6 +47312,8 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             truncated: boolean;
+            truncated_limit?: number | null;
+            truncated_reason?: ("limit" | "row_ceiling" | "size_cap") | null;
         };
         QuestionAnswerBody: {
             answers?: {
@@ -49052,6 +49120,17 @@ export interface components {
             decisions: components["schemas"]["ScalingDecision"][];
             total: number;
         };
+        ScheduleLastRunOut: {
+            attention_reason?: string | null;
+            content_withheld: boolean;
+            finished_at?: string | null;
+            headline?: string | null;
+            needs_attention: boolean;
+            report_kind?: string | null;
+            run_id: string;
+            started_at?: string | null;
+            status: string;
+        };
         ScheduleOut: {
             agent_id: string;
             created_at?: string | null;
@@ -49095,6 +49174,8 @@ export interface components {
             status: string;
             target_schedule_id?: string | null;
             timezone: string;
+            tools: components["schemas"]["ScheduleToolOut"][];
+            tools_granted: string[];
             undoable: boolean;
             undone_at?: string | null;
         };
@@ -49152,6 +49233,13 @@ export interface components {
             schedule: string;
             schedule_label?: string | null;
             timezone: string;
+        };
+        ScheduleToolOut: {
+            key: string;
+            mutating: boolean;
+            name: string;
+            source: string;
+            standing: boolean;
         };
         SchedulerJobRow: {
             area: string;
@@ -56257,6 +56345,9 @@ export interface components {
         };
         _AgentAccessBody: {
             allowed_agents?: string[] | null;
+            append_agents?: string[] | null;
+            append_agents_add?: string[] | null;
+            append_agents_remove?: string[] | null;
             enabled?: boolean | null;
         };
         _AppendRowsBody: {
@@ -57550,6 +57641,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivitySyncResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoption_home_api_admin_adoption_home_get: {
+        parameters: {
+            query?: {
+                window?: string;
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptionHomeResponse"];
                 };
             };
             401: {
@@ -103787,6 +103922,55 @@ export interface operations {
             };
         };
     };
+    get_data_app_screenshot_api_data_apps__slug__screenshot_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_data_app_secrets_api_data_apps__slug__secrets_get: {
         parameters: {
             query?: never;
@@ -113956,6 +114140,49 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_home_event_api_me_home_events_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeEventRecord"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -131131,53 +131358,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionDetail"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_agent_listing_api_v1_agents__agent_id__listing_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentListingRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentListingResponse"];
                 };
             };
             401: {

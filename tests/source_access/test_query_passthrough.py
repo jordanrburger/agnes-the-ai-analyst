@@ -42,9 +42,11 @@ def test_passthrough_without_credential_refuses(passthrough):
 
 
 def test_passthrough_executes_with_user_client_not_analytics(passthrough):
+    from src.result_rows import result_bytes_budget
+
     r = passthrough.client.post(
         "/api/query",
-        json={"sql": "SELECT count(*) FROM ue WHERE country = 'CZ'", "limit": 100},
+        json={"sql": "SELECT count(*) FROM ue WHERE country = 'CZ'", "limit": 2},
         headers=_auth(passthrough.token),
     )
 
@@ -52,6 +54,7 @@ def test_passthrough_executes_with_user_client_not_analytics(passthrough):
     body = r.json()
     assert body["columns"] == ["n"]
     assert body["rows"] == [[1], [2]]
+    assert (body["truncated"], body["truncated_reason"]) == (False, None)
     assert body["bytes_scanned"] == 2048
     assert body["bytes_scanned_basis"] == "job"
     [call] = passthrough.runner.calls
@@ -60,10 +63,21 @@ def test_passthrough_executes_with_user_client_not_analytics(passthrough):
     sql = call["sql"]
     assert "`test-data-prj.fin.ue`" in sql
     assert "country = 'CZ'" in sql
-    assert "_bqq_outer" in sql and sql.rstrip().endswith("LIMIT 101")
+    assert "_bqq_outer" in sql and sql.rstrip().endswith("LIMIT 3")
     assert "bigquery_query(" not in sql
     assert call["labels"]
     _no_bigquery_on_analytics(passthrough.analytics)
+
+    with result_bytes_budget(15):
+        capped = passthrough.client.post(
+            "/api/query",
+            json={"sql": "SELECT count(*) FROM ue WHERE country = 'CZ'", "limit": 2},
+            headers=_auth(passthrough.token),
+        )
+    assert capped.status_code == 200, capped.text
+    capped_body = capped.json()
+    assert capped_body["rows"] == [[1]]
+    assert (capped_body["truncated_reason"], capped_body["truncated_limit"]) == ("size_cap", 15)
 
 
 def test_dry_run_uses_user_credential(passthrough):

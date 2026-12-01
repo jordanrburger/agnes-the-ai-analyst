@@ -45,9 +45,9 @@ Most knobs resolve in this order — **first non-empty wins**:
 > The UI warns you only for the fields listed under
 > [Locked fields](#locked-fields). For every other env-pinned knob — the
 > feature switches included — the save succeeds and changes nothing; the
-> *Feature flags* table then shows the switch's source as `env`. The one
-> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
-> (see the ownership map below), so the save does take effect.
+> *Feature flags* table then shows the switch's source as `env`. Saving
+> `data_source.type` or `query.max_rows` takes effect even when the legacy
+> environment variable is still set (see the ownership map below).
 
 ### Locked fields
 
@@ -281,10 +281,12 @@ change stick" has one place to check. Four owner shapes:
 | `instance.{brand,brand_short,subtitle,copyright,logo_svg,favicon,custom_scripts}` | first-boot-seed (unchanged — the pattern D1 extends) | `/admin/server-config` (after day 1); the matching `prod_instance`/`dev_instances[]` fields (day-1 seed only) | env (per-field, if hand-set) > `instance.yaml` > default |
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |
-| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — the one knob in this doc where the overlay outranks env, not the other way around (see `get_data_source_type()`); protects against a stale `.env`/already-running-container env from before this change |
+| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — protects against stale environment values from before the migration (see `get_data_source_type()`) |
+| `query.max_rows` (server query row ceiling) | UI | `/admin/server-config` or `instance.yaml` | `instance.yaml` > legacy `AGNES_MAX_QUERY_ROWS` > default |
 | `instance.slug` | first-boot-seed (when the module is given `instance_slug`) | `/admin/server-config` (after day 1); `POST /auth/llm/provision` also sets it when sent; `prod_instance.instance_slug` or `dev_instances[].instance_slug` (day-1 seed only) | `instance.yaml` > default (unset) |
 | `ai.provider`, `ai.vertex.project_id`, `ai.vertex.region`, `ai.model`; `chat.llm.provider`, `chat.llm.vertex.project_id`, `chat.llm.vertex.region`, `chat.llm.model`; `chat.vertex_background_model` | first-boot-seed (when the module is given `llm_vertex`) | `/admin/server-config` (after day 1), the only way to replace a model or leave Vertex; `POST /auth/llm/provision` re-points the Vertex project and region and fills a model only while it is unset; `prod_instance.llm_vertex` or `dev_instances[].llm_vertex` (day-1 seed only) | unchanged: the overlay over the static `instance.yaml`; the routing keys apply live |
-| `features.better_search` (the Terraform seed writes `true`; a Compose install never runs it and keeps the application default, off; `features.bge_m3_default` is not seeded, because bge-m3 needs about 2.3 GB in the API process and the module's default VM has 2 GiB) | first-boot-seed | `/admin/server-config` (after day 1); module-wide, no variable (day-1 seed only, so an instance whose `instance.yaml` exists keeps its own values) | `instance.yaml` > default (off) |
+| `features.{better_search,search_index_mirror,library_knowledge_map,graph_merge_tools,graph_write_time_resolution,graph_auto_reconcile,graph_word_order_key}`, `graph.{source_anchors,record_route,record_organisations,record_unknown_sources,typed_values,exact_answers,document_status}`, `extraction.facts.coverage_manifest_enabled` (the Terraform seed writes `true`; a Compose install never runs it and keeps the application defaults; `features.bge_m3_default` is not seeded, because bge-m3 needs about 2.3 GB in the API process and the module's default VM has 2 GiB) | first-boot-seed | `/admin/server-config` (after day 1); module-wide, no variable (day-1 seed only, so an instance whose `instance.yaml` exists keeps its own values) | `instance.yaml` > application default |
+| `search.embeddings.{url,model,dimensions,timeout_ms}`, `search.reranker.{url,model,prompt_template,timeout_ms}` (the API key is not seeded: it is the vault row `search/api_key`) | first-boot-seed (when the module is given `search_models`) | `/admin/server-config` or `agnes admin config apply` (after day 1); `prod_instance.search_models` or `dev_instances[].search_models` (day-1 seed only) | `instance.yaml` > default (the built-in model, no re-ranker) |
 | `chat.enabled` (the seed writes only `true`, for `llm_vertex.chat_enabled = true`) | first-boot-seed | `/admin/server-config` (after day 1; a change needs a restart); `POST /auth/llm/provision` turns it on but never overrides an explicit `false` | `AGNES_CHAT_ENABLED` env > the writable overlay > `false` (the static `instance.yaml` is not read for it) |
 | Per-connection `data_source.{keboola,bigquery,snowflake,databricks}.*` settings (credentials, stack URL, etc.) | bootstrap-env / `instance.yaml` (mixed) | `.env` (self-contained infra) or the relevant Terraform variable + re-apply; `/admin/server-config` also writes `instance.yaml` | env > `instance.yaml` > default — **unchanged, see D2** (a connection model for derived sources) |
 | `SERVER_URL` / `AGNES_BASE_URL` / `DOMAIN` | bootstrap-env | `.env` (self-contained infra) or the module's `domain`/TLS variables + re-apply | env only (no `instance.yaml` path) — **unchanged, out of scope for D1** |
@@ -566,11 +568,22 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
-### Query answer size
+### Query answer limits
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Maximum rows returned by `POST /api/query` | `query.max_rows` | `1000000` | `app.api.query._max_query_rows()` |
 | Approximate size of the rows one query answer carries, in bytes | `query.max_result_bytes` | `268435456` (256 MiB) | `src.result_rows.max_result_bytes()` |
+
+`query.max_rows` clamps the request's `limit`. The same ceiling applies to
+callers of the catalog runner, including artifact live data, workflows and
+certified-query reference runs. It must be a positive integer. When the key is unset or invalid, existing deployments still use
+`AGNES_MAX_QUERY_ROWS` with its original parsing, then the built-in default
+if needed. An invalid value in `instance.yaml` logs a warning once per
+process. Set `query.max_rows` in Server config or in `instance.yaml` to take
+over live, then remove the legacy variable from the deployment configuration.
+Server config offers the legacy fallback or the built-in default as the
+reset value when the static file leaves this key unset.
 
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, `agnes query` on the server, artifact live data, certified
@@ -584,10 +597,12 @@ cap, Agnes stops taking rows and the answer holds the rows that fit with
 Agnes builds (row list, response model, JSON body), not the engine's own
 result: DuckDB holds a statement's whole result before the first row is
 taken, and a BigQuery or Databricks result arrives whole. That is bounded by
-the row limit and `query.timeout_s` (and the remote engines' own caps). `agnes query` then says the result reached a server
-limit. A single row larger than the cap gives an empty, truncated answer.
-Read on every request, so a change in `/admin/server-config` applies without
-a restart. A non-positive, non-numeric or boolean value falls back to the default.
+the row limit and `query.timeout_s` (and the remote engines' own caps). A single
+row larger than the cap gives an empty, truncated answer. The REST response
+includes the limiting setting and its effective value, and the CLI and MCP
+tool explain what to change. Both settings are read on every request, so a
+change in `/admin/server-config` applies without a restart. A non-positive,
+non-numeric or boolean byte cap falls back to the default.
 `/api/v2/scan` has its own cap, `api.scan.max_result_bytes`.
 
 ### CLAUDE.local.md uploads

@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { DetailPage } from '../../../../../patterns'
 import { useMarketplaceDetailPage } from '../../../../../features/marketplace-detail/page'
+import { useValidatedSearch } from '../../../../../useValidatedSearch'
 
 export const Route = createFileRoute('/marketplace/curated/$marketplace_id/$plugin_name/')({
   validateSearch: (search: Record<string, unknown>): { from?: string } =>
@@ -10,7 +11,7 @@ export const Route = createFileRoute('/marketplace/curated/$marketplace_id/$plug
 
 function MarketplaceDetailRoute() {
   const { marketplace_id, plugin_name } = Route.useParams()
-  const { from } = Route.useSearch()
+  const { from } = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const { page, dialogs } = useMarketplaceDetailPage({
     api,

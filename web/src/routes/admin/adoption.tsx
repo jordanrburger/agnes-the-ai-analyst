@@ -10,12 +10,18 @@ import {
 import { adoptionSections } from '../../features/admin-adoption/sections'
 import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
-type AdoptionSearch = { window?: AdoptionWindow; people_q?: string; skills_q?: string }
+type AdoptionSearch = {
+  window?: AdoptionWindow
+  people_q?: string
+  skills_q?: string
+  home_q?: string
+}
 
 export const Route = createFileRoute('/admin/adoption')({
   validateSearch: (raw: Record<string, unknown>): AdoptionSearch => ({
-    ...termParams(raw, ['people_q', 'skills_q']),
+    ...termParams(raw, ['people_q', 'skills_q', 'home_q']),
     window: ADOPTION_WINDOWS.includes(raw.window as AdoptionWindow)
       ? (raw.window as AdoptionWindow)
       : undefined,
@@ -24,11 +30,12 @@ export const Route = createFileRoute('/admin/adoption')({
 })
 
 function AdminAdoptionRoute() {
-  const { window = '7d' } = Route.useSearch()
+  const { window = '7d' } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const { term, setTerm, committed: committedTerm } = useUrlSearchTerm('people_q')
   const { term: skillTerm, setTerm: setSkillTerm } = useUrlSearchTerm('skills_q')
+  const home = useUrlSearchTerm('home_q')
   const query = useQuery({
     queryKey: ['admin-adoption', 'kpis', window],
     queryFn: () => adoptionApi(api).kpis(window),
@@ -58,6 +65,7 @@ function AdminAdoptionRoute() {
           committedTerm,
           skillTerm,
           setSkillTerm,
+          homeSearch: home,
         })
       }
       wide

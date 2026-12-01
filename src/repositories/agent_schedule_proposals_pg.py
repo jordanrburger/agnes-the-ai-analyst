@@ -8,13 +8,15 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.agent_pauses_pg import is_paused_on, lock_agent_shared_on
+from src.repositories.data_app_agent_access_pg import add_append_agent_on, append_agent_held_on
 from src.repositories.agent_schedules_pg import ScheduleConflict, delete_on, insert_within_cap_on, update_on
 
 _COLUMNS = (
     "id, agent_id, owner_user_id, session_id, name, schedule, timezone, prompt, status, schedule_id, "
     "action, target_schedule_id, expected_revision, before, applied_revision, applied_in_turn, undone_at, "
-    "created_at, expires_at, decided_at"
+    "created_at, expires_at, decided_at, tool_names, tool_grants, granted_keys, tool_apps"
 )
+APP_GRANT_PREFIX = "app_append:"
 RETRY_WINDOW = timedelta(minutes=2)
 LENIENT_ACTIONS = frozenset({"pause", "delete"})
 INVERSE_ACTION = {"create": "delete", "update": "update", "pause": "resume", "resume": "pause", "delete": "create"}
@@ -34,8 +36,9 @@ def _decode(row: Any, now: datetime) -> dict[str, Any] | None:
     out = dict(row)
     if out["status"] == "created":
         out["status"] = "applied"
-    if isinstance(out.get("before"), str):
-        out["before"] = json.loads(out["before"])
+    for column in ("before", "tool_names", "tool_grants", "granted_keys", "tool_apps"):
+        if isinstance(out.get(column), str):
+            out[column] = json.loads(out[column])
     if out["status"] == "pending" and out["expires_at"] <= now:
         out["status"] = "expired"
     return out
@@ -110,15 +113,21 @@ def _insert_on(conn: Any, fields: dict[str, Any], now: datetime) -> dict[str, An
             """
             INSERT INTO agent_schedule_proposals
               (id, agent_id, owner_user_id, session_id, name, schedule, timezone, prompt,
-               status, action, target_schedule_id, expected_revision, before, created_at, expires_at)
+               status, action, target_schedule_id, expected_revision, before, tool_names, tool_grants, tool_apps,
+               created_at, expires_at)
             VALUES
               (:id, :agent_id, :owner_user_id, :session_id, :name, :schedule, :timezone, :prompt,
-               'pending', :action, :target, :revision, CAST(:before AS JSONB), :now, :expires_at)
+               'pending', :action, :target, :revision, CAST(:before AS JSONB), CAST(:tool_names AS JSONB),
+               CAST(:tool_grants AS JSONB), CAST(:tool_apps AS JSONB),
+               :now, :expires_at)
             """
         ),
         {
             **fields,
             "before": json.dumps(fields["before"]) if fields["before"] is not None else None,
+            "tool_names": json.dumps(fields["tool_names"]) if fields.get("tool_names") is not None else None,
+            "tool_grants": json.dumps(fields["tool_grants"]) if fields.get("tool_grants") is not None else None,
+            "tool_apps": json.dumps(fields["tool_apps"]) if fields.get("tool_apps") is not None else None,
             "now": now,
         },
     )
@@ -142,6 +151,69 @@ def _revision_on(conn: Any, schedule_id: str) -> int:
 
 def _conflict_code(exc: ScheduleConflict) -> str:
     return "schedule_name_taken" if exc.code == "name_taken" else "schedule_changed"
+
+
+def _app_id(key: str) -> str:
+    return key[len(APP_GRANT_PREFIX) :]
+
+
+def _deployed_app_on(conn: Any, app_id: str) -> bool:
+    row = conn.execute(
+        sa.text(
+            "SELECT 1 FROM data_apps WHERE id = :id AND trashed_at IS NULL AND is_draft IS NOT TRUE "
+            "AND repo_mode <> 'linked' AND COALESCE(deployed_sha, '') <> '' FOR SHARE"
+        ),
+        {"id": app_id},
+    ).first()
+    return row is not None
+
+
+def _grant_tools_on(conn: Any, proposal: dict[str, Any], owner_user_id: str) -> list[str]:
+    grants = proposal.get("tool_grants") or []
+    if not grants:
+        return []
+    agent_id = proposal["agent_id"]
+    conn.execute(sa.text("SELECT id FROM agents WHERE id = :a FOR SHARE"), {"a": agent_id})
+    standing = {str(grant["key"]) for grant in grants if grant.get("standing")}
+    standing_tools = sorted(key for key in standing if not key.startswith(APP_GRANT_PREFIX))
+    if standing_tools:
+        held = set(
+            conn.execute(
+                sa.text("SELECT grant_key FROM agent_tool_approvals WHERE agent_id = :a AND grant_key = ANY(:keys)"),
+                {"a": agent_id, "keys": standing_tools},
+            ).scalars()
+        )
+        if held != set(standing_tools):
+            raise ProposalRefusal("schedule_tools_changed")
+    new = {str(grant["key"]) for grant in grants if not grant.get("standing")}
+    keys = sorted(key for key in new if not key.startswith(APP_GRANT_PREFIX))
+    app_grants = {
+        str(grant["key"]): bool(grant.get("standing"))
+        for grant in grants
+        if str(grant["key"]).startswith(APP_GRANT_PREFIX)
+    }
+    added: list[str] = []
+    for key in sorted(app_grants, key=_app_id):
+        app_id = _app_id(key)
+        if app_grants[key]:
+            if not append_agent_held_on(conn, app_id, agent_id):
+                raise ProposalRefusal("schedule_tools_changed")
+            continue
+        if not _deployed_app_on(conn, app_id):
+            raise ProposalRefusal("schedule_tools_changed")
+        if add_append_agent_on(conn, app_id, agent_id, owner_user_id):
+            added.append(key)
+    if keys:
+        inserted = conn.execute(
+            sa.text(
+                "INSERT INTO agent_tool_approvals (agent_id, grant_key, created_by) "
+                "SELECT CAST(:a AS VARCHAR), k, CAST(:u AS VARCHAR) FROM unnest(CAST(:keys AS VARCHAR[])) AS k "
+                "ON CONFLICT (agent_id, grant_key) DO NOTHING RETURNING grant_key"
+            ),
+            {"a": agent_id, "u": owner_user_id, "keys": keys},
+        ).scalars()
+        added.extend(str(key) for key in inserted)
+    return sorted(added)
 
 
 class AgentScheduleProposalsPgRepository:
@@ -171,6 +243,9 @@ class AgentScheduleProposalsPgRepository:
         target_schedule_id: str | None = None,
         expected_revision: int | None = None,
         before: dict[str, Any] | None = None,
+        tool_names: list[str] | None = None,
+        tool_grants: list[dict[str, Any]] | None = None,
+        tool_apps: list[str] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(UTC)
         fields = {
@@ -186,6 +261,9 @@ class AgentScheduleProposalsPgRepository:
             "target": target_schedule_id,
             "revision": expected_revision,
             "before": before,
+            "tool_names": tool_names,
+            "tool_grants": tool_grants,
+            "tool_apps": tool_apps,
             "expires_at": expires_at,
         }
         with self._engine.begin() as conn:
@@ -199,6 +277,9 @@ class AgentScheduleProposalsPgRepository:
                         "AND target_schedule_id IS NOT DISTINCT FROM :target "
                         "AND expected_revision IS NOT DISTINCT FROM :revision "
                         "AND name = :name AND schedule = :schedule AND timezone = :timezone AND prompt = :prompt "
+                        "AND tool_names IS NOT DISTINCT FROM CAST(:tool_names AS JSONB) "
+                        "AND tool_grants IS NOT DISTINCT FROM CAST(:tool_grants AS JSONB) "
+                        "AND tool_apps IS NOT DISTINCT FROM CAST(:tool_apps AS JSONB) "
                         "ORDER BY created_at DESC LIMIT 1"
                     ),
                     {
@@ -213,6 +294,9 @@ class AgentScheduleProposalsPgRepository:
                         "schedule": schedule,
                         "timezone": timezone,
                         "prompt": prompt,
+                        "tool_names": json.dumps(tool_names) if tool_names is not None else None,
+                        "tool_grants": json.dumps(tool_grants) if tool_grants is not None else None,
+                        "tool_apps": json.dumps(tool_apps) if tool_apps is not None else None,
                     },
                 )
                 .mappings()
@@ -253,6 +337,9 @@ class AgentScheduleProposalsPgRepository:
         target_schedule_id: str | None = None,
         expected_revision: int | None = None,
         before: dict[str, Any] | None = None,
+        tool_names: list[str] | None = None,
+        tool_grants: list[dict[str, Any]] | None = None,
+        tool_apps: list[str] | None = None,
     ) -> dict[str, Any]:
         now = datetime.now(UTC)
         fields = {
@@ -268,6 +355,9 @@ class AgentScheduleProposalsPgRepository:
             "target": target_schedule_id,
             "revision": expected_revision,
             "before": before,
+            "tool_names": tool_names,
+            "tool_grants": tool_grants,
+            "tool_apps": tool_apps,
             "expires_at": expires_at,
         }
         with self._engine.begin() as conn:
@@ -275,7 +365,8 @@ class AgentScheduleProposalsPgRepository:
             _supersede_on(conn, agent_id, owner_user_id, target_schedule_id, name, now)
             proposal = _insert_on(conn, fields, now)
             applied_id, revision = self._apply_on(conn, proposal, owner_user_id, cap, schedule_id, default_allowed, now)
-            return self._stamp(conn, id, "applied", now, applied_id, revision, in_turn=True)
+            granted = _grant_tools_on(conn, proposal, owner_user_id)
+            return self._stamp(conn, id, "applied", now, applied_id, revision, in_turn=True, granted=granted)
 
     def list_recent(self, agent_id: str, owner_user_id: str, limit: int = 10) -> list[dict[str, Any]]:
         now = datetime.now(UTC)
@@ -356,11 +447,13 @@ class AgentScheduleProposalsPgRepository:
         schedule_id: str | None = None,
         revision: int | None = None,
         in_turn: bool = False,
+        granted: list[str] | None = None,
     ) -> dict[str, Any]:
         conn.execute(
             sa.text(
                 "UPDATE agent_schedule_proposals SET status = :status, schedule_id = :schedule_id, decided_at = :now, "
-                "applied_revision = :revision, applied_in_turn = :in_turn "
+                "applied_revision = :revision, applied_in_turn = :in_turn, "
+                "granted_keys = COALESCE(CAST(:granted AS JSONB), granted_keys) "
                 "WHERE id = :id"
             ),
             {
@@ -370,6 +463,7 @@ class AgentScheduleProposalsPgRepository:
                 "id": id,
                 "revision": revision,
                 "in_turn": in_turn,
+                "granted": json.dumps(granted) if granted is not None else None,
             },
         )
         row = (
@@ -394,7 +488,13 @@ class AgentScheduleProposalsPgRepository:
             return self._stamp(conn, id, "declined", now)
 
     def confirm(
-        self, id: str, owner_user_id: str, cap: int, schedule_id: str, default_allowed: bool = False
+        self,
+        id: str,
+        owner_user_id: str,
+        cap: int,
+        schedule_id: str,
+        default_allowed: bool = False,
+        tool_grants: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
@@ -409,8 +509,15 @@ class AgentScheduleProposalsPgRepository:
                 raise ProposalRefusal("proposal_expired")
             if proposal["status"] == "superseded":
                 raise ProposalRefusal("proposal_superseded")
+            if tool_grants is not None:
+                conn.execute(
+                    sa.text("UPDATE agent_schedule_proposals SET tool_grants = CAST(:g AS JSONB) WHERE id = :id"),
+                    {"g": json.dumps(tool_grants), "id": id},
+                )
+                proposal = {**proposal, "tool_grants": tool_grants}
             applied_id, revision = self._apply_on(conn, proposal, owner_user_id, cap, schedule_id, default_allowed, now)
-            return self._stamp(conn, id, "applied", now, applied_id, revision), True
+            granted = _grant_tools_on(conn, proposal, owner_user_id)
+            return self._stamp(conn, id, "applied", now, applied_id, revision, granted=granted), True
 
     def undo(
         self, id: str, owner_user_id: str, cap: int, schedule_id: str, default_allowed: bool = False

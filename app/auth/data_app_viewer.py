@@ -74,6 +74,8 @@ VIEWER_TOKEN_TYP = "data_app_viewer"
 VIEWER_TOKEN_LINEAGE_CLAIM = "parent_token_ids"
 
 VIEWER_ASSERTION_TTL_S = 300
+SCREENSHOT_SUBJECT = "agnes:screenshot"
+SCREENSHOT_VIA = "screenshot"
 VIEWER_TOKEN_TTL_S = 600
 
 #: Key-derivation label — bump the version on any change to the derivation.
@@ -360,6 +362,30 @@ def build_viewer_headers(
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
         headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id, credential_claims)
     return headers
+
+
+def build_screenshot_viewer_headers(row: Mapping[str, Any]) -> dict[str, str]:
+    import jwt
+
+    from app.auth.jwt import ALGORITHM
+
+    token_id = row.get("service_token_id") or ""
+    slug = row.get("slug") or ""
+    if not token_id or not slug:
+        return {}
+    now = int(time.time())
+    payload: dict[str, Any] = {
+        "sub": SCREENSHOT_SUBJECT,
+        "email": "",
+        "typ": VIEWER_ASSERTION_TYP,
+        "aud": f"data-app:{slug}",
+        "iat": now,
+        "exp": now + VIEWER_ASSERTION_TTL_S,
+        "via": SCREENSHOT_VIA,
+        "purpose": SCREENSHOT_VIA,
+        "groups": [],
+    }
+    return {VIEWER_HEADER: jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)}
 
 
 def refuse_viewer_data_for_a_refused_session(chat_session_id: str | None, user: Any) -> None:

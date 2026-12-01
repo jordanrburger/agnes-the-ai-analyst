@@ -46,6 +46,7 @@ import {
 } from '../../../features/knowledge/definitionGroups'
 import { knowledgeHeader } from '../../../features/knowledge/tabs'
 import { useFolded } from '../../../features/knowledge/useFolded'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 interface DefinitionsSearch {
   q?: string
@@ -100,7 +101,7 @@ const columnsFor = (
 
 function KnowledgeDefinitionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const kindParam = search.kind
   const definitionsPage =

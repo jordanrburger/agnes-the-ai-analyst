@@ -36,6 +36,8 @@ Each row says whether your agents use it:
 
 Each agent uses only what you attach to it in the agent's settings; the details of an item list the agents that use it under **Used by**.
 
+An agent's Library listing shows the data packages and memory domains its session can access.
+
 The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, open **Filter** and choose **Agents use it**.
 
 Your admin decides which data you can reach. You decide what your agents do with it.
@@ -205,6 +207,10 @@ identifier reuse one Entity. Opposite-direction Relationships can be ingested
 concurrently. Different spellings may still need a reviewed merge.
 
 ### Exact numbers from the knowledge graph
+
+A new instance created from the instance module starts with the settings this
+section and **The knowledge map** below name already turned on, except the one for
+reading permissions per document.
 
 If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:
 

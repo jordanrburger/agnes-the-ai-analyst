@@ -33,6 +33,8 @@ const row = (status: string, extra: Partial<ScheduleProposal> = {}): SchedulePro
   status,
   schedule_id: status === 'applied' ? 's1' : null,
   changed_fields: [],
+  tools: [],
+  tools_granted: [],
   stale: false,
   applied_in_turn: false,
   undoable: false,
@@ -100,7 +102,7 @@ describe('ScheduleProposalCard', () => {
     await screen.findByText('Daily report')
     fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
-    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
+    fireEvent.click(await screen.findByRole('button', { expanded: false }))
     expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
   })
 
@@ -118,6 +120,68 @@ describe('ScheduleProposalCard', () => {
     expect(screen.getByRole('img', { name: /^Now: .* at 9:00/ })).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalled())
+  })
+
+  it('says a data app grant adds rows to that app, apart from the tools', async () => {
+    renderCard('pending', {
+      tools: [
+        {
+          key: 'agnes:data_app_table_append',
+          name: 'data_app_table_append',
+          source: 'Agnes',
+          mutating: true,
+          standing: false,
+        },
+        {
+          key: 'app_append:app1',
+          name: 'sales-board',
+          source: 'Data app',
+          mutating: true,
+          standing: false,
+        },
+      ],
+    })
+    expect(
+      await screen.findByText('Can change data with Agnes: data_app_table_append'),
+    ).toBeTruthy()
+    expect(screen.getByText('Can add rows to the tables of sales-board')).toBeTruthy()
+  })
+
+  it('names each blocked tool and its remedy when confirming is refused', async () => {
+    const { toast } = await import('../../patterns/toast')
+    const client = {
+      detail: async () => row('pending'),
+      confirm: vi.fn(async () => {
+        throw {
+          detail: {
+            code: 'schedule_tools_blocked',
+            message: 'Nothing was applied.',
+            tools: [
+              {
+                name: 'list_events',
+                source: 'Calendar',
+                message: 'You are not signed in.',
+                remedy: 'Connect Calendar.',
+              },
+            ],
+          },
+        }
+      }),
+      decline: vi.fn(),
+      undo: vi.fn(),
+    } as unknown as ScheduleProposalsClient
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleProposalCard client={client} proposalId="p1" confirmUrl={null} />
+      </QueryClientProvider>,
+    )
+    await screen.findByText('Daily report')
+    fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringMatching(/list_events[\s\S]*Connect Calendar/),
+      ),
+    )
   })
 
   it('offers nothing to press when the schedule changed since the proposal', async () => {

@@ -1025,10 +1025,10 @@ row past the query's effective cap. When that row exists, the run fails with
 `row_cap_exceeded` ("query '<name>' returns more than <cap> rows; live data is
 never shown in part") and no row of it reaches anyone; a result of exactly
 the cap succeeds, so a top-N list is `ORDER BY … LIMIT N` with N at most the
-cap. When the query path's own row ceiling (`AGNES_MAX_QUERY_ROWS`) is
+cap. When the query path's own row ceiling (`query.max_rows`) is
 lower than the cap, that ceiling is the cap the error names. When the byte
 budget cut the rows before the cap, the run fails with
-`result_too_large`, naming the byte limit. There is no count query and no
+`result_too_large`, naming the byte limit recorded during that run. There is no count query and no
 second run, and no per-query opt-in to partial rows. The rule
 (`src/artifacts/row_cap.py`) covers every run path: shared refresh, viewer
 runs, filtered and parameter runs, certified entries with MCP inputs and
@@ -1236,6 +1236,18 @@ read-only (`can_refresh: false` and `next_allowed_at: null`, since
 this reader can never refresh; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
+Filtered runs also need a token, so the helper reports
+`freshness().can_filter: false` to this reader and every reader control
+follows it: `<agnes-filter>` (param and dimension), `<agnes-time-filter>`
+and click-to-filter sources are shown disabled with "Sign in to filter these
+numbers" (a drill source: "... by clicking"), and the published numbers stay.
+Every reader with a data token (shared and viewer modes, password links,
+embeds) is unaffected. When the token can no longer be renewed the page
+disconnects: `can_filter` turns `false` as well, and on the
+`agnes:data-disconnected` event every control switches off the same way
+with "Reload the page to filter these numbers". A switched-off control or
+click-to-filter source carries `data-agnes-filter-off="sign_in"` or
+`"disconnected"`.
 
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and
@@ -1289,7 +1301,7 @@ snapshot.
 
 **Reader parameters of SQL entries.** A `sql` entry may declare `parameters` in the certified query
 format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
-`default`, `min`/`max` or `allowed`) and use them as `$name` placeholders:
+`default`, `min`/`max` or `allowed`, `format`) and use them as `$name` placeholders:
 
 ```json
 {"name": "gb_by_vertical",
@@ -1388,6 +1400,25 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   Every reader string value on an artifact SQL entry (list member or scalar,
   defaults and `allowed` included) with a backslash or a control character
   is refused, because the two engines also read backslashes differently.
+- **Formats.** A `string` or `string[]` parameter of a `sql` entry may
+  declare `format`, a name from `certified_query.PARAM_FORMATS`; the only
+  one is `year_month` (`^[0-9]{4}-(0[1-9]|1[0-2])$`, ASCII digits only, so
+  `2026-13`, `2026-1`, `26-01` and non-ASCII digits fail). There is no
+  author-supplied regex, so a declaration cannot make the validator slow.
+  At publish an unknown name, a format on any other type, or a default or
+  `allowed` value that does not match is refused as `422 invalid_queries`
+  with the reason in that query's `findings[].error` (for example "parameter
+  'm' format must be one of year_month"). A reader or agent run with a value
+  that does not match, list members included, is refused by `resolve_values`
+  before the query is bound, as `422 invalid_parameter_value`. Certified
+  queries share the normalizer and accept `format` on `string` parameters
+  (they take no list types); there `POST /api/certified-queries` answers
+  `422 invalid_parameter_spec` for an unknown name or wrong type and `422
+  invalid_parameter_value` for a default that does not match.
+  `ParamSpec.as_dict` adds the key only when it is set, so existing certified
+  definition hashes do not change. The manifest projection carries `format`,
+  and `<agnes-filter>` refuses a value that does not match with the server's
+  own message before sending it.
 - **`<agnes-filter param>`.** Drives one declared parameter on the components
   in `for` or, with `scope="report"`, every registered component whose query
   declares it (components connected later inherit it). Its targets must agree
@@ -1402,7 +1433,82 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   100-member cap, the 4,096-byte encoded size of the combined `params` object
   (dates included, encoded as the server does) and backslashes; the server
   stays the authority. The selection is sent as one `params` object with the
-  period's `from`/`to`.
+  period's `from`/`to`. Before the reader manifest has loaded the control
+  says *Loading options* (never "No number on this page takes ..."), and it
+  re-evaluates its targets when the manifest arrives.
+- **Click to filter (`drill`).** A bar `<agnes-chart>` or an `<agnes-table>`
+  with `drill="<param>"` sets that reader parameter from the mark or row the
+  reader clicks; `drill-column` names the raw result column the value comes
+  from (default: the chart's `x`, the table's `key`, else its first shown
+  column), never the formatted label. Targets are every registered
+  component whose query declares the parameter, or the ids in `drill-for`;
+  a visible `<agnes-filter>` is not required. All writes, filter changes
+  and clicks alike, go through one client transaction: it computes the
+  final selection including `drill-clears` (params reset to their default
+  when this source's parameter changes; a loop or a name nothing on the
+  page sets disables the source), checks it against every affected target
+  (type, `allowed`, date `min`/`max` and calendar validity, 100 members,
+  4,096 bytes, backslashes; a value, from a click or a filter, outside a
+  declaring target's declaration is refused with a message and nothing is
+  written, while a target in an explicit `for` whose query does not
+  declare the parameter is not checked and keeps saying it does not
+  support that filter), checks, for the parameter a click sets and every
+  parameter a `drill-clears` cascade resets, every filter and drill source
+  declared for it on the page, valid or not and however late it joined:
+  any disabled drill (one whose targets are all detached does not count)
+  or any two of them covering partly overlapping sets of numbers refuses
+  the whole change (a `drill-clears` cascade follows every declared drill
+  source of a cleared parameter, mounted or not, so it passes through a
+  drill whose targets are detached; two plain filters with partly
+  overlapping `for` and no drill involved keep working as before), and
+  refuses a click when another multi-select filter whose value would
+  change holds unapplied ticks (a filter's own *Reset* always discards its
+  own ticks; a change made from a filter is never blocked by another
+  filter, and on a parameter no drill drives it does not rewrite other
+  filters, as before; where a drill drives it every filter on those numbers
+  takes the committed value and the change is compared with that committed
+  value), writes everything, drops every affected component's in-flight
+  answer at once, and runs each affected component once after a 250 ms
+  trailing pause; a period change or data event on a held component joins
+  that same run, so no intermediate combination is ever requested. A filter
+  or drill source connected or re-attached later takes the current choice
+  of the drill controls it shares numbers with, and a component (re)attached
+  under an id named in an explicit `for` or `drill-for` of a parameter a
+  drill drives takes the latest choice or removal committed for that id;
+  a removal retires the remembered choice of the ids that control reaches,
+  and a report-wide change retires every remembered choice of that
+  parameter, so a later report Reset is never undone by a reattach (pages
+  with only plain filters keep the component's own choice, as before). While a source waits for a new result its
+  value buttons are withdrawn (Reset stays), so only values of the current
+  result can be picked. Where filtered runs are unavailable (a signed-out
+  reader of a public snapshot: `freshness().can_filter` is `false` without
+  a data token) the source is not clickable, says filtering needs sign-in
+  and keeps the published numbers. A source never filters itself by the
+  parameter it drives (persistent: request construction, report replay on
+  reconnect and filter writes all skip it); it highlights the picked marks
+  instead (outline in `--agnes-selected-line`/`--ds-state-selected-line`,
+  repainted when the theme changes, and pressed state, not colour alone);
+  the state line and the status name the picked mark by its shown label
+  while the request carries the raw value. Other sources whose choice the
+  change moved get an empty status line, never a stale one. A click sets one
+  value, a click on the only picked value clears it, Ctrl/Cmd-click toggles
+  a member of a list parameter, and removing the last member returns to the
+  declared default (`[]` is never sent by a click). A drill and an
+  `<agnes-filter>` on the same parameter must drive the same targets or
+  none in common (partial overlap disables the drill). A disabled drill
+  (author mistake, overlap, missing column) shows only its note and is
+  filtered by its own parameter like any other component; when they share
+  targets they show the same value, and a single-select filter holding
+  several clicked values says *N selected*. Null, unconvertible or
+  out-of-bounds values and a chart label that hides rows with different
+  values are not clickable. The source keeps a stable bar outside its
+  result (state, *Reset*, author notes, a `role="status"` line, and on a
+  chart a *Choose values* list with search, 200 buttons at a time with
+  *Show more*), so resetting works after an error or an empty result, and
+  focus moves into that bar when the focused result or *Reset* goes away. Ask Agnes pick mode takes precedence over a
+  click. Each click is a filtered run per affected component through the
+  same admission, cache and hourly limit as any filter (shared and viewer
+  modes alike); a superseded run that was already admitted still counts.
 - **Artifacts or Apps.** A read-only report whose readers pick values the
   author declared (a period, a region from a fixed list) is an artifact with
   reader parameters; a hosted data app is for free-form input, write-back or
@@ -2004,7 +2110,8 @@ allowlist with no author callbacks.
 - **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
   `options` or from an `options-query` entry, at most 200 distinct values,
   `multiple` for several; `param=...` drives a SQL reader parameter instead,
-  see *Reader parameters of SQL entries*) and `<agnes-time-filter for=...>` set a selection
+  see *Reader parameters of SQL entries*; a bar chart or table with
+  `drill=...` sets the same parameter from a click) and `<agnes-time-filter for=...>` set a selection
   on the listed components; each re-requests through `Agnes.run(name,
   {filters, time_range})`, which admits a filtered run and follows it
   (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves

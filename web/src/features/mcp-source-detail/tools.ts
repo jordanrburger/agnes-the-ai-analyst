@@ -237,7 +237,7 @@ export const TOOL_ACCESS_TEXT: Record<
   'admin-read-only': {
     label: 'Marked read-only',
     title:
-      'An admin marked it read-only. Workflows may read with it, and while the setting "Read-only connected tools run without asking" is on it runs in chat without an approval card.',
+      'An admin marked it read-only. Workflows may read with it, and it runs in chat without an approval card, also in runs nobody watches.',
     color: 'blue-inverse',
   },
 }

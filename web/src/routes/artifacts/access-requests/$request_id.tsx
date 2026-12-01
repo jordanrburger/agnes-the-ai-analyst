@@ -4,6 +4,7 @@ import { useAccessDecisionPage } from '../../../features/artifact-access-decisio
 import { requestRole } from '../../../features/artifact-detail/shareTargets'
 import type { AccessRequestDetail } from '../../../features/artifact-detail/api'
 import { DetailPage } from '../../../patterns'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type DecisionSearch = { role?: string; decision?: string }
 
@@ -18,7 +19,7 @@ export const Route = createFileRoute('/artifacts/access-requests/$request_id')({
 
 function AccessDecisionRoute() {
   const { request_id } = Route.useParams()
-  const { role, decision } = Route.useSearch()
+  const { role, decision } = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   useEffect(() => {
     document.title = `Access request — ${bootstrap.instance.name}`

@@ -10,6 +10,7 @@ import {
 } from '../../../features/wallet/mandates/search'
 import { useWalletShell } from '../../../features/wallet/shell/useWalletShell'
 import { IndexPage } from '../../../patterns'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/wallet/mandates/')({
   validateSearch: validateMandateSearch,
@@ -18,7 +19,7 @@ export const Route = createFileRoute('/wallet/mandates/')({
 
 function WalletMandatesRoute() {
   const { api } = Route.useRouteContext()
-  const search = validateMandateSearch(Route.useSearch())
+  const search = validateMandateSearch(useValidatedSearch(Route))
   const navigate = Route.useNavigate()
   const client = useMemo(() => mandatesApi(api), [api])
   const fundingUsers = useMemo(() => fundingUsersApi(api), [api])
