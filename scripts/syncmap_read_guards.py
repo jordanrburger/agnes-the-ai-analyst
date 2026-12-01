@@ -40,6 +40,9 @@ _CORPUS_FILES_UNSCOPED = _Methods(
 _CORPUS_CHUNKS_UNSCOPED = _Methods(
     (
         "delete_for_file",
+        "reusable_vectors",
+        "park_vectors",
+        "clear_parked_vectors",
         "list_for_file",
         "list_text_for_file",
         "list_for_corpus",

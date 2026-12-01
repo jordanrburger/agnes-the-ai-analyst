@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0702_chunks_missing_embed_index"
+    "0702_chunks_missing_embed_index",
+    "0703_corpus_chunk_embed_model"
   ],
-  "stamp": "0704_document_reader_workbooks"
+  "stamp": "0705_document_reader_workbooks"
 }

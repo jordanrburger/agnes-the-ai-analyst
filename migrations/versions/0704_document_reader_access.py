@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0703_document_reader_access"
-down_revision = "0702_chunks_missing_embed_index"
+revision = "0704_document_reader_access"
+down_revision = "0703_corpus_chunk_embed_model"
 branch_labels = None
 depends_on = None
 

@@ -152,6 +152,15 @@ class CorpusChunksRepository:
             )
         return len(chunks)
 
+    def reusable_vectors(self, file_id: str, model: str) -> dict[str, list[float]]:
+        return {}
+
+    def park_vectors(self, file_id: str) -> None:
+        return None
+
+    def clear_parked_vectors(self, file_id: str) -> None:
+        return None
+
     def delete_for_file(self, file_id: str) -> None:
         """Remove all chunks for the given file (idempotent)."""
         self.conn.execute("DELETE FROM corpus_chunks WHERE file_id = ?", [file_id])
