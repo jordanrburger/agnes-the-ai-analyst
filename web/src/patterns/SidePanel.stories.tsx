@@ -60,8 +60,12 @@ function StackedPanels(args: ComponentProps<typeof SidePanel>) {
     <>
       <Button onClick={() => setOpen(true)}>Open panel</Button>
       <SidePanel {...args} open={open} onOpenChange={setOpen} size="wide">
-        {args.children}
-        <Button onClick={() => setTableOpen(true)}>Open table details</Button>
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
+          {args.children}
+          <Button variant="secondary" onClick={() => setTableOpen(true)}>
+            Open table details
+          </Button>
+        </div>
       </SidePanel>
       <SidePanel
         open={tableOpen}
