@@ -1227,7 +1227,15 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   `check_declarations` (every placeholder declared, every declaration used).
   On top of it every parameter needs a default (a default implies
   `required: false`), every date parameter a `min`, and `from` and `to` go
-  together as dates with the default `from` not after the default `to`. The
+  together as dates with the default `from` not after the default `to`. A
+  query declares at most `artifacts.limits.max_parameters_per_query`
+  parameters (default 20, admin-editable up to the code ceiling
+  `HARD_MAX_PARAMETERS` = 100 in `src/semantic/certified_query.py`). The
+  setting is checked only here, when an author sends queries; snapshots,
+  reader runs and `artifact_data` accept up to the ceiling, so lowering the
+  setting never breaks an artifact already published. A reader's `params`
+  object takes at most 100 values and 4096 bytes. Certified queries keep their
+  own cap of 20. The
   SELECT-only guard and the remote-table refusal run on `dependency_sql` (the
   template with `NULL` in every placeholder), at publish and on every
   re-validation. The stored `queries.json` keeps the declaration as written, so
@@ -1272,6 +1280,48 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   page whose query takes a period and is applied to components connected
   later. A run with an empty `params` is refused (`422 no_filters`), as
   an empty metric filter is: the defaults alone are the published result.
+- **List parameters.** `string[]` and `int[]` are reader-parameter types only
+  (`normalize_parameters(..., allow_lists=True)` from `reader_params.specs`;
+  certified queries keep refusing them). A value is a JSON array of members,
+  each coerced by its element type; lists are sets (deduped and sorted on
+  coercion, so the cache key and the echo are order-free), at most 100
+  members, `[]` allowed, a lone scalar taken as a one-member list; `allowed`
+  constrains each member and `min`/`max` are refused. A list placeholder is
+  accepted in two positions only, checked at declaration and at bind: the
+  whole list of `col [NOT] IN ($p)` (rendered as scalar literals, `NULL`
+  for `[]`) and the operand of `$p IS [NOT] NULL` spelled out with `IS`
+  (`ISNULL` and `NOTNULL` are refused; `NULL` for `[]`, else the first
+  member). `($p IS NULL OR col IN ($p))` makes an empty selection mean all;
+  the manifest marks a list parameter `"all": true` only when it has an `IN`
+  occurrence and every other occurrence sits in the other branch of an `OR`
+  that has `$p IS NULL` as a direct operand and is reached from the main
+  query's own `WHERE` or `HAVING` through `AND` and parentheses only (not a
+  CTE body, a derived table, a `UNION` branch or any subquery; there readers
+  only lose *All*, and Reset to the default still works). On an artifact SQL entry
+  (`bind(..., portable_strings=True)` from `reader_params.bind_entry`, so
+  defaults too) a string value containing an apostrophe is rendered as
+  `CONCAT('O', CHR(39), 'Brien')`, so no emitted literal holds a quote
+  character: DuckDB and BigQuery read doubled quotes differently (BigQuery
+  has triple-quoted strings), and whole-statement BigQuery pushdown submits
+  the SQL untranspiled. Certified queries keep the doubled-quote literal.
+  Every reader string value on an artifact SQL entry (list member or scalar,
+  defaults and `allowed` included) with a backslash or a control character
+  is refused, because the two engines also read backslashes differently.
+- **`<agnes-filter param>`.** Drives one declared parameter on the components
+  in `for` or, with `scope="report"`, every registered component whose query
+  declares it (components connected later inherit it). Its targets must agree
+  on the type, else it is disabled; it offers *All* (`[]`) only when every
+  target says `all`, otherwise *Default* (no override); it initialises from
+  the targets' default only when they share one. `multiple` (list
+  parameters only) is a searchable checkbox list with *Apply* and *Reset*;
+  *Reset* removes that one parameter's override. Options come from `options`,
+  the parameters' common `allowed`, or `options-query`/`options-column` read
+  from the published result (at most 5,000 rows, converted strictly to the
+  element type, re-read on every data refresh). Before *Apply* it checks the
+  100-member cap, the 4,096-byte encoded size of the combined `params` object
+  (dates included, encoded as the server does) and backslashes; the server
+  stays the authority. The selection is sent as one `params` object with the
+  period's `from`/`to`.
 - **Artifacts or Apps.** A read-only report whose readers pick values the
   author declared (a period, a region from a fixed list) is an artifact with
   reader parameters; a hosted data app is for free-form input, write-back or
@@ -1329,6 +1379,7 @@ instance limit lifts every query that names no limit of its own:
 | Limit | Default |
 |---|---|
 | rows per query (`max_rows_per_query`) | 5000 |
+| reader parameters one SQL query may declare (`max_parameters_per_query`, 1 to 100, checked at publish) | 20 |
 | query timeout (`query_timeout_s`) | 60s |
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
@@ -1870,7 +1921,8 @@ allowlist with no author callbacks.
   or filter instead of any rows.
 - **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
   `options` or from an `options-query` entry, at most 200 distinct values,
-  `multiple` for several) and `<agnes-time-filter for=...>` set a selection
+  `multiple` for several; `param=...` drives a SQL reader parameter instead,
+  see *Reader parameters of SQL entries*) and `<agnes-time-filter for=...>` set a selection
   on the listed components; each re-requests through `Agnes.run(name,
   {filters, time_range})`, which admits a filtered run and follows it
   (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves
@@ -10620,11 +10672,13 @@ only.
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Eleven of them are also editable in `/admin/server-config` (or
-`agnes admin config apply`) and are read on every call, so a save applies
-without a restart: `form_response_max_bytes` (1024 to 204800),
+section). These live-data limits are among those also editable in
+`/admin/server-config` (or `agnes admin config apply`) and are read on every
+call, so a save applies without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
-`max_rows`), `max_result_bytes` (65536 to 33554432),
+`max_rows`), `max_parameters_per_query` (1 to 100, the code ceiling;
+checked when an author publishes queries, never against artifacts already
+published), `max_result_bytes` (65536 to 33554432),
 `viewer_results_per_query` (1 to 50),
 `viewer_query_concurrency_per_reader` (1 to 16),
 `viewer_query_concurrency_total` (1 to 64; see

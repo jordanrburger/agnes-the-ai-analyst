@@ -298,6 +298,7 @@ class AgentSettingsChangesPgRepository:
         to_status: str,
         by_user_id: str,
         patch: dict[str, Any] | None = None,
+        before: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
@@ -305,7 +306,7 @@ class AgentSettingsChangesPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE agent_settings_changes SET status = :to, decided_at = :now, decided_by_user_id = :by, "
-                        "patch = COALESCE(CAST(:patch AS jsonb), patch) "
+                        "patch = COALESCE(CAST(:patch AS jsonb), patch), before = COALESCE(CAST(:before AS jsonb), before) "
                         "WHERE id = :id AND status = :from "
                         "AND (:from <> 'pending' OR expires_at IS NULL OR expires_at > :now) "
                         f"RETURNING {_COLUMNS}"
@@ -317,6 +318,7 @@ class AgentSettingsChangesPgRepository:
                         "now": now,
                         "by": by_user_id,
                         "patch": None if patch is None else json.dumps(patch, ensure_ascii=False, default=str),
+                        "before": None if before is None else json.dumps(before, ensure_ascii=False, default=str),
                     },
                 )
                 .mappings()

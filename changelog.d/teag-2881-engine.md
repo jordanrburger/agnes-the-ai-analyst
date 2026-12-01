@@ -1,3 +1,0 @@
-### Fixed
-- **A workflow agent step without output fields is now caught when you save and in the readiness check**, wherever it sits (inside a parallel, a loop, a branch or a rework block), with "Agent step 'X' needs output fields: say what it answers with." instead of passing readiness and stopping the run. Imported BPMN agent steps now start with an `answer` output field.
-- **An agent step that finds the owner's agent session limit full now waits instead of failing the run.** It tries again after 30 seconds, then 1, 2 and every 5 minutes, and gives up after 30 minutes with "No agent session was free for 30 minutes (the owner's limit is 3 at once)."
