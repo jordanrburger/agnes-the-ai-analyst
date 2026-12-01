@@ -1268,7 +1268,7 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
 
     from app.artifacts.similar import SimilarReader, results
     from src.artifacts import links, search_mirror, semantic_search
-    from src.db_pg import bounded_statements
+    from src.db_pg import bounded_statements, exceeded_statement_bound
     from src.repositories import (
         artifact_search_sections_repo,
         artifacts_pg,
@@ -1385,7 +1385,7 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
                 ),
                 {"id": shared},
             )
-        assert "Copy" in matched_headings(_nearby(c, other, source).json())
+        assert matched_headings(_nearby(c, other, source).json()) == {"Here", "Copy"}
 
         with engine.begin() as conn:
             conn.execute(
@@ -1398,28 +1398,22 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
         def slow_exact(where, dims, **kw):
             return real(where, dims, **kw) if dims else "SELECT pg_sleep(3)"
 
-        cuts = []
-
-        def candidates(user_id: str) -> set:
-            with bounded_statements(1500):
-                found = artifacts_repo().semantic_candidates(
-                    user_id,
+        with monkeypatch.context() as slow:
+            slow.setattr(artifacts_pg, "_semantic_candidates_sql", slow_exact)
+            slow.setattr(semantic_search, "deadline_ms", lambda: 2000)
+            body = c.get("/api/artifacts", params={"q": "alpha", "sort": "relevance"}, headers=me).json()
+            assert (body["search_mode"], body["partial"]) == ("semantic", True)
+            assert {row["id"] for row in body["data"]} == {source, secret, shared, far}
+            with pytest.raises(sa.exc.DBAPIError) as cut, bounded_statements(1000):
+                artifacts_repo().semantic_candidates(
+                    "nobody",
                     query_vector="[1,0,0,0]",
                     fingerprint=config.fingerprint,
                     dimensions=config.dimensions,
                     index_model=config.fingerprint,
-                    on_exact_cut=lambda: cuts.append(user_id),
                     include_everyone=False,
                 )
-            return {entry["id"] for entry in found}
-
-        with monkeypatch.context() as slow:
-            slow.setattr(artifacts_pg, "_semantic_candidates_sql", slow_exact)
-            assert candidates("analyst1") == {source, secret, shared, far}
-            assert cuts == ["analyst1"]
-            with pytest.raises(sa.exc.DBAPIError):
-                candidates("nobody")
-            assert cuts == ["analyst1"]
+            assert exceeded_statement_bound(cut.value)
 
     assert sections.ensure_vector_index(config.dimensions)
     theirs, found, _ = answers()[1]
