@@ -896,6 +896,8 @@ def resolve_token_to_user(
         user = _merge_survivor(user, payload, token) or user
     if not bool(user.get("active", True)):
         return None, "deactivated"
+    if chat_session_id and _minted_before_merge(payload, [user["id"]]):
+        return None, "invalid_token"
 
     if channel_session is not None:
         from src.source_access.channel_reach import channel_principal

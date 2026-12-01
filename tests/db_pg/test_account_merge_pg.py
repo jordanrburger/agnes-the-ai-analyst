@@ -545,6 +545,35 @@ def test_agent_session_token_minted_before_a_merge_stays_refused(env, monkeypatc
     assert (principal.owner_user_id, principal.caller_user_id) == ("analyst1", "analyst1")
 
 
+def test_survivor_chat_session_token_minted_before_a_merge_is_refused(env, monkeypatch):
+    import time
+
+    from app.auth.access import mint_session_jwt
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, users_repo
+
+    survivor_email = users_repo().get_by_id("analyst1")["email"]
+    chat = chat_session_repo().create_session(user_email=survivor_email, surface=Surface.WEB)
+    real_time = time.time
+    with monkeypatch.context() as clock:
+        clock.setattr(time, "time", lambda: real_time() - 60)
+        stale = mint_session_jwt(survivor_email, chat.id)
+    _merge(keep_email="survivor")
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE account_merges SET merged_at = merged_at - interval '30 seconds' WHERE merged_user_id = 'dup1'"
+            )
+        )
+    fresh = mint_session_jwt(survivor_email, chat.id)
+
+    assert resolve_token_to_user(None, stale) == (None, "invalid_token")
+    user, reason = resolve_token_to_user(None, fresh)
+    assert reason is None
+    assert user["id"] == "analyst1"
+
+
 def _agent_pat(env) -> str:
     from app.auth.jwt import create_access_token
 
