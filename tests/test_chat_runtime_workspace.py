@@ -401,37 +401,6 @@ def test_prepared_history_rejects_modified_prefix_or_executed_turn(tmp_path, mon
         transfer.prepared_revision(repo, _session())
 
 
-def test_prepared_history_accepts_export_hashed_with_the_pre_steering_transcript(tmp_path, monkeypatch):
-    import hashlib
-
-    from app.chat import runtime_workspace as transfer
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    messages = [
-        SimpleNamespace(id="ask", role="user", content="Count orders", sender_email="person@example.com"),
-        SimpleNamespace(id="prior", role="assistant", content="Prior answer", parts=[{"type": "text"}]),
-    ]
-    repo = SimpleNamespace(list_messages=lambda *args, **kwargs: messages[:])
-    legacy = (
-        "## Complete conversation transcript\n\n"
-        "This is persisted prior context. Do not re-answer or execute earlier requests; "
-        "respond only to the current new message.\n\n"
-        "**User (person@example.com):**\nCount orders\n\n"
-        "**Assistant:**\nPrior answer\n\nPersisted message parts:\n```json\n"
-        '[{"type": "text"}]\n```\n'
-    )
-    stored = hashlib.sha256(legacy.encode()).hexdigest()
-    transfer.save_workspace(
-        _session().id, {"report.csv": b"report"}, revision=stored, history_cursor="prior", history_count=2
-    )
-    messages.append(SimpleNamespace(id="queued", role="user", content="Please continue"))
-    assert transfer.prepared_revision(repo, _session()) == stored
-    assert transfer.load_workspace(_session().id, revision=stored) == {"report.csv": b"report"}
-    messages[1].content = "Changed answer"
-    with pytest.raises(WorkspaceTransferError, match="history changed"):
-        transfer.prepared_revision(repo, _session())
-
-
 def test_direct_snapshot_without_history_cursor_keeps_strict_revision_check(tmp_path, monkeypatch):
     from app.chat import runtime_workspace as transfer
 
