@@ -38,6 +38,7 @@ import {
   pageTitle,
   shareDialogNote,
 } from '../../../../features/library-file/words'
+import { brandNames } from '../../../../brand'
 
 const FALLBACK_BACK = { href: '/library?section=files', label: 'Library' }
 
@@ -55,7 +56,7 @@ function FileRoute() {
   const navigate = useNavigate()
   const client = useMemo(() => fileApi(api), [api])
   const collections = useMemo(() => collectionApi(api), [api])
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = bootstrap.user.can_chat === true
 
   const query = useQuery({

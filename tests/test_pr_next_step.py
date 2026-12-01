@@ -225,6 +225,21 @@ STATE_CASES = [
     ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
     (
         {
+            "devin_status": DevinStatus("FAILURE", "Review skipped: diff exceeds the size limit", _at(1)),
+            "review_decision": "REVIEW_REQUIRED",
+        },
+        30,
+        State.DEVIN_TOO_LARGE,
+        Verdict.ACT,
+    ),
+    (
+        {"devin_status": DevinStatus("FAILURE", "Review skipped: diff exceeds the size limit", _at(1))},
+        30,
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+    ),
+    (
+        {
             "devin_status": DevinStatus(
                 "SUCCESS", "Full review skipped: trial expired and no credits remaining", _at(1)
             ),

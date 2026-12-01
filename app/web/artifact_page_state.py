@@ -375,7 +375,7 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
     }
     from app.instance_config import get_instance_brand_short
 
-    brand = get_instance_brand_short() or "Agnes"
+    brand = get_instance_brand_short()
     return {
         "reach": reach,
         "public_links": public_links,

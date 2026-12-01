@@ -31,14 +31,21 @@ from __future__ import annotations
 import json as _json
 from typing import Any, NoReturn
 
+import httpx
 import typer
 
+from cli.client import error_detail_object
+from cli.error_render import plain_sentence, render_error
+from cli.lib.terminal_text import terminal_plain
 from cli.v2_client import V2ClientError
 from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL, REAUTH_FIXES_IT_DETAILS
 
 CODE_NOT_SIGNED_IN = "not_signed_in"
 CODE_CREDENTIAL_EXPIRED = "credential_expired"
 CODE_CREDENTIAL_REJECTED = "credential_rejected"
+_LOGIN_SUFFIX = " Run: agnes auth login"
+_NOT_SIGNED_IN_REASON = "Not signed in."
+_EXPIRED_REASON = "Your credential expired."
 
 
 class AuthError(V2ClientError):
@@ -68,12 +75,12 @@ class AuthError(V2ClientError):
 
 class NotSignedIn(AuthError):
     code = CODE_NOT_SIGNED_IN
-    default_message = "Not signed in. Run: agnes auth login"
+    default_message = _NOT_SIGNED_IN_REASON + _LOGIN_SUFFIX
 
 
 class CredentialExpired(AuthError):
     code = CODE_CREDENTIAL_EXPIRED
-    default_message = "Your credential expired. Run: agnes auth login"
+    default_message = _EXPIRED_REASON + _LOGIN_SUFFIX
 
 
 class CredentialRejected(AuthError):
@@ -92,16 +99,13 @@ class CredentialRejected(AuthError):
     default_message = "This credential was rejected by the server."
 
 
-_REAUTH_MESSAGE_BY_DETAIL: dict[str, str] = {
-    AUTH_DETAIL_BY_REASON["pat_revoked"]: "Your token was revoked. Run: agnes auth login",
-    AUTH_DETAIL_BY_REASON["pat_unknown"]: "The server does not recognize your token. Run: agnes auth login",
-    AUTH_DETAIL_BY_REASON["pat_mismatch"]: "The server does not recognize your token. Run: agnes auth login",
-    AUTH_DETAIL_BY_REASON["invalid_token"]: "Your credential is invalid or expired. Run: agnes auth login",
-    AUTH_DETAIL_BY_REASON["session_revoked"]: "Your session was revoked. Run: agnes auth login",
+_REAUTH_REASON_BY_DETAIL: dict[str, str] = {
+    AUTH_DETAIL_BY_REASON["pat_revoked"]: "Your token was revoked.",
+    AUTH_DETAIL_BY_REASON["pat_unknown"]: "The server does not recognize your token.",
+    AUTH_DETAIL_BY_REASON["pat_mismatch"]: "The server does not recognize your token.",
+    AUTH_DETAIL_BY_REASON["invalid_token"]: "Your credential is invalid or expired.",
+    AUTH_DETAIL_BY_REASON["session_revoked"]: "Your session was revoked.",
 }
-
-
-_LOGIN_SUFFIX = " Run: agnes auth login"
 
 
 def _sent_token(request: Any) -> str | None:
@@ -121,7 +125,9 @@ def response_request(r: Any) -> Any:
         return None
 
 
-def _reauth_message(message: str, request: Any = None) -> str:
+def _reauth_message(reason: str, request: Any, include_recovery: bool) -> str:
+    if not include_recovery:
+        return reason
     from cli.config import get_token
     from cli.token_status import service_account_renewal_hint, service_account_slug
 
@@ -130,10 +136,10 @@ def _reauth_message(message: str, request: Any = None) -> str:
         slug = service_account_slug(token)
     except Exception:
         slug = None
-    if slug and message.endswith(_LOGIN_SUFFIX):
+    if slug:
         hint = service_account_renewal_hint(slug)
-        return f"{message[: -len(_LOGIN_SUFFIX)]} Please {hint}."
-    return message
+        return f"{reason} Please {hint}."
+    return reason + _LOGIN_SUFFIX
 
 
 def _detail_of(body: Any) -> Any:
@@ -153,7 +159,7 @@ def _looks_like_prose(detail: str) -> bool:
     return " " in detail
 
 
-def classify_401(body: Any, *, request: Any = None) -> AuthError:
+def classify_401(body: Any, *, request: Any = None, include_recovery: bool = True) -> AuthError:
     """Map a 401 response body to one of the three typed classes.
 
     - `NotSignedIn` only when the server itself says no credential arrived
@@ -170,17 +176,24 @@ def classify_401(body: Any, *, request: Any = None) -> AuthError:
     """
     detail = _detail_of(body)
     if detail == MISSING_AUTH_HEADER_DETAIL:
-        return NotSignedIn(body=body)
+        return NotSignedIn(None if include_recovery else _NOT_SIGNED_IN_REASON, body=body)
     if isinstance(detail, str) and detail:
         if detail in REAUTH_FIXES_IT_DETAILS:
-            mapped = _REAUTH_MESSAGE_BY_DETAIL.get(detail)
-            return CredentialExpired(_reauth_message(mapped or CredentialExpired.default_message, request), body=body)
+            reason = _REAUTH_REASON_BY_DETAIL.get(detail, _EXPIRED_REASON)
+            return CredentialExpired(_reauth_message(reason, request, include_recovery), body=body)
         if _looks_like_prose(detail):
             return CredentialRejected(detail, body=body)
         return CredentialRejected(body=body)
     return CredentialExpired(
-        _reauth_message("The server refused your credential. Run: agnes auth login", request), body=body
+        _reauth_message("The server refused your credential.", request, include_recovery), body=body
     )
+
+
+def emit_setup_401(response: httpx.Response, server_url: str) -> NoReturn:
+    error = classify_401({"detail": error_detail_object(response)}, include_recovery=False)
+    hint = f"{plain_sentence(error.message)} Get a fresh token at {server_url.rstrip('/')}/setup"
+    typer.echo(render_error(401, {"detail": {"kind": "auth_failed", "hint": terminal_plain(hint)}}), err=True)
+    raise typer.Exit(1)
 
 
 def emit(exc: AuthError, *, as_json: bool) -> NoReturn:
@@ -189,5 +202,5 @@ def emit(exc: AuthError, *, as_json: bool) -> NoReturn:
     if as_json:
         typer.echo(_json.dumps({"error": exc.code, "message": exc.message}, indent=2))
     else:
-        typer.echo(exc.message, err=True)
+        typer.echo(terminal_plain(exc.message), err=True)
     raise typer.Exit(1)

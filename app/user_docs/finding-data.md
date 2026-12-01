@@ -167,6 +167,8 @@ From a terminal, `agnes collections reindex-folder <collection> <folder or link>
 
 In **Library → Files**, choose **New folder** to create an empty folder. Drag a file into the folder or choose **Move to folder…** in the file’s menu. A folder you create this way keeps its name and opens as a folder even if it contains only one file or you move its last file elsewhere.
 
+For a file listed directly in **Library → Files** with a label such as **Image uploaded** followed by a date, search for `Image uploaded` or the original stored name. The Library page, `agnes library list`, and the Library API and MCP tool all search these names. The date in the label is for display.
+
 An older folder holding one file may still open as that file. Choose **⋯ → Open containing folder** on the file page to see the folder and its actions.
 
 To remove a folder you own, open its page and choose **⋯ → Delete folder**. The confirmation shows how many files it holds. Deleting the folder also deletes those files. Move any you want to keep before you confirm.
@@ -267,6 +269,8 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 ### Spreadsheets and CSV files as tables
 
 A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone. The file's page in the Library shows the name of the table it became under **Table**, with a button that copies it. In a workflow you pick the table by the file's name instead (see [Data for workflow agents](/documentation/workflow-data)).
+
+By default, the catalog description for an uploaded table includes the collection's name. People who can access the table through a data package can see that name.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 

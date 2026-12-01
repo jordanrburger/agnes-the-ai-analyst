@@ -188,7 +188,9 @@ def move_request(
 @decision_request_app.command("decide")
 def decide_request(
     request_id: str = typer.Argument(..., help="The request id"),
-    title: str = typer.Option("", "--title", help="Title of the new decision"),
+    title: str = typer.Option(
+        "", "--title", help="Title of the new decision (with --keep, the subject is used when left out)"
+    ),
     statement: str = typer.Option(
         "", "--statement", help="What was decided (with --keep, the chosen statement is used when left out)"
     ),
@@ -198,7 +200,7 @@ def decide_request(
     keep: str = typer.Option(
         "",
         "--keep",
-        help="For a conflict in corporate memory: new (apply the newer statement) or current (keep the item)",
+        help="For a contradiction in the Brain: new (the new statement replaces it) or current (the Brain keeps it)",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON"),
 ):
@@ -208,7 +210,7 @@ def decide_request(
     if link:
         body: dict[str, Any] = {"link_decision_id": link}
     else:
-        body = {"title": title}
+        body = {"title": title} if title else {}
         if statement:
             body["statement"] = statement
         if rationale:

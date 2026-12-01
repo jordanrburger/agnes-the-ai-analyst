@@ -351,6 +351,18 @@ def _agent_conversations_enabled() -> bool:
     return conversations_enabled()
 
 
+def _agent_topics_enabled() -> bool:
+    from app.chat.agent_conversations import topics_enabled
+
+    return topics_enabled()
+
+
+def _approval_levels_enabled() -> bool:
+    from app.chat.approval_level import enabled
+
+    return enabled()
+
+
 def _directory_enabled() -> bool:
     from src.directory.resolve import directory_enabled
 
@@ -408,6 +420,8 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "agent_chat_setup": _agent_chat_setup_available,
     "agent_chat_setup_switch": _agent_chat_setup_switched_on,
     "agent_conversations": _agent_conversations_enabled,
+    "agent_topics": _agent_topics_enabled,
+    "approval_levels": _approval_levels_enabled,
     "directory": _directory_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -2191,8 +2205,16 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
         "requires": requires,
     }
     if look_next(request):
-        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name))}
+        flags["off"] = {
+            name: off_payload(off, user) for name in FEATURES if name != "wallet" and (off := feature_off(name))
+        }
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    if (
+        isinstance(user, dict)
+        and access.get("wallet") is False
+        and _flag("wallet_off", lambda: feature_off("wallet") is not None)
+    ):
+        flags.setdefault("off", {})["wallet"] = off_payload(FEATURES["wallet"], user)
     return flags
 
 

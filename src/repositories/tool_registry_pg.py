@@ -17,6 +17,13 @@ PASSTHROUGH = "passthrough"
 _VALID_MODES = {MATERIALIZE, PASSTHROUGH}
 
 
+def _check_mode(mode: str, schedule: Optional[str]) -> None:
+    if mode not in _VALID_MODES:
+        raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
+    if mode == MATERIALIZE and not schedule:
+        raise ValueError("materialize mode requires a schedule")
+
+
 class ToolRegistryPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -52,10 +59,7 @@ class ToolRegistryPgRepository:
         read_only_hint: Optional[bool] = None,
         admin_read_only: Optional[bool] = None,
     ) -> None:
-        if mode not in _VALID_MODES:
-            raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
-        if mode == MATERIALIZE and not schedule:
-            raise ValueError("materialize mode requires a schedule")
+        _check_mode(mode, schedule)
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
@@ -111,6 +115,65 @@ class ToolRegistryPgRepository:
                     "now": now,
                 },
             )
+
+    def create(
+        self,
+        *,
+        tool_id: str,
+        source_id: str,
+        original_name: str,
+        exposed_name: str,
+        mode: str,
+        table_id: Optional[str] = None,
+        input_schema: Optional[Dict[str, Any]] = None,
+        description: Optional[str] = None,
+        mutating: bool = False,
+        pii_fields: Optional[List[str]] = None,
+        rate_limit_pm: Optional[int] = None,
+        schedule: Optional[str] = None,
+        enabled: bool = True,
+        projection_map: Optional[Dict[str, str]] = None,
+        read_only_hint: Optional[bool] = None,
+        admin_read_only: Optional[bool] = None,
+    ) -> bool:
+        _check_mode(mode, schedule)
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            inserted = conn.execute(
+                sa.text(
+                    """INSERT INTO tool_registry
+                       (tool_id, source_id, original_name, exposed_name, mode, table_id,
+                        input_schema, description, mutating, pii_fields, rate_limit_pm,
+                        schedule, enabled, projection_map, read_only_hint, admin_read_only,
+                        created_at, updated_at)
+                       VALUES (:tool_id, :source_id, :original_name, :exposed_name,
+                               :mode, :table_id, :input_schema, :description, :mutating,
+                               :pii_fields, :rate_limit_pm, :schedule, :enabled,
+                               CAST(:projection_map AS JSONB), :read_only_hint, :admin_read_only, :now, :now)
+                       ON CONFLICT (tool_id) DO NOTHING
+                       RETURNING tool_id"""
+                ),
+                {
+                    "tool_id": tool_id,
+                    "source_id": source_id,
+                    "original_name": original_name,
+                    "exposed_name": exposed_name,
+                    "mode": mode,
+                    "table_id": table_id,
+                    "input_schema": json.dumps(input_schema) if input_schema is not None else None,
+                    "description": description,
+                    "mutating": mutating,
+                    "pii_fields": json.dumps(pii_fields) if pii_fields is not None else None,
+                    "rate_limit_pm": rate_limit_pm,
+                    "schedule": schedule,
+                    "enabled": enabled,
+                    "projection_map": json.dumps(projection_map) if projection_map is not None else None,
+                    "read_only_hint": read_only_hint,
+                    "admin_read_only": admin_read_only,
+                    "now": now,
+                },
+            ).first()
+        return inserted is not None
 
     def set_projection_map(self, tool_id: str, projection_map: Optional[Dict[str, str]]) -> None:
         """Set (or clear, with ``None``) which columns the projection reads.

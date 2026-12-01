@@ -11,6 +11,7 @@ import {
   summary,
   useKnowledge,
 } from '../library/KnowledgeMapCard'
+import { brandNames } from '../../brand'
 
 const VIEW_KEY = 'library-knowledge-map-view'
 
@@ -56,7 +57,7 @@ export function KnowledgeMapBody({
   doc?: string
   onPick: (next: MapPick, how: 'push' | 'replace') => void
 }) {
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const knowledge = useKnowledge(api, bootstrap.switches?.knowledge === true, pick)
   const overview = knowledge.overview.data
   const collections = useQuery({

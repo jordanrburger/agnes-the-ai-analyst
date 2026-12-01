@@ -10,6 +10,7 @@ import {
   useFacetMenu,
 } from './FacetFilter'
 import { applyFacets, countText, type ExclusiveFacet, type FacetSelection } from './facets'
+import { personLabel } from './personLabel'
 import {
   DATASETS,
   DATASET_FACETS,
@@ -254,7 +255,9 @@ export const ValuesShownByName: Story = {
         key: 'owner',
         label: 'Owner',
         values: (d: Dataset) => [d.owner],
-        display: (v: string) => OWNER_NAMES[v] ?? v,
+        options: ['former-owner-a', 'former-owner-b'],
+        display: (id: string) => personLabel({ id, name: OWNER_NAMES[id] }),
+        valueInTitle: true,
       },
     ],
   },
@@ -263,6 +266,8 @@ export const ValuesShownByName: Story = {
     await userEvent.click(body.getByRole('button', { name: /Filter/ }))
     await userEvent.click(await body.findByRole('button', { name: /Owner/ }))
     await expect(body.getByRole('checkbox', { name: 'Jane Doe' })).toBeVisible()
+    await expect(body.getAllByRole('checkbox', { name: 'Deleted user' })).toHaveLength(2)
+    await expect(body.getByTitle('former-owner-a')).toHaveTextContent('Deleted user')
   },
 }
 

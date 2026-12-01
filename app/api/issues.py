@@ -63,6 +63,8 @@ from app.utils import get_data_dir
 from src import url_safety
 from src.issue_answer_hold import ACTIVE_STATES as ANSWER_HOLD_ACTIVE_STATES
 from src.issue_answer_hold import EFFECT_RESOLVED, is_thanks, thanks_phrases
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
+from src.issue_connectors import SOURCE_SURFACE as ISSUE_CONNECTOR_SURFACE
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
@@ -71,7 +73,6 @@ from src.issue_duplicates import (
     REFUSED_SAME_REPORT,
 )
 from src.issue_participants import MAX_PARTICIPANTS, may_see
-from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -462,6 +463,12 @@ class IssueQueueRow(BaseModel):
     comment_count: int
 
 
+class IssueSharedQueueRow(IssueQueueRow):
+    created_by_deleted: bool | None = Field(
+        default=None, description="The report points to a reporter account that no longer exists."
+    )
+
+
 class IssueCommentVia(BaseModel):
     name: str = Field(description="The Issue Connector the comment or report came through.")
 
@@ -475,7 +482,7 @@ class IssueExternalReporter(BaseModel):
     name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
 
 
-class IssueStaffQueueRow(IssueQueueRow):
+class IssueStaffQueueRow(IssueSharedQueueRow):
     created_by_name: str | None = Field(
         default=None, description="The reporter's name on their account, when it has one; `created_by_email` otherwise."
     )
@@ -531,6 +538,9 @@ class IssueComment(BaseModel):
     author_id: str | None = None
     author_email: str | None = None
     author_display_name: str | None = None
+    author_deleted: bool | None = Field(
+        default=None, description="The comment points to an author account that no longer exists."
+    )
     author_kind: str
     author_team: str | None = Field(
         default=None,
@@ -695,6 +705,10 @@ class IssueQueueEnvelope(BaseModel):
     categorizes: bool | None = None
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
+
+
+class IssueSharedQueueEnvelope(IssueQueueEnvelope):
+    data: list[IssueSharedQueueRow]
 
 
 class IssueStaffQueueEnvelope(IssueQueueEnvelope):
@@ -1409,7 +1423,7 @@ def _envelope(rows: list[dict], total: int, limit: int) -> dict[str, Any]:
 
 
 def _clamp(limit: int) -> int:
-    return max(1, min(int(limit), 500))
+    return min(limit, 500)
 
 
 def _status_or_400(status: str | None) -> str | None:
@@ -2137,7 +2151,7 @@ def view_linked_screenshot(issue_id: str, expires: str, signature: str) -> FileR
 @router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2162,10 +2176,10 @@ async def list_my_issues(
     }
 
 
-@router.get("/api/issues/shared", response_model=IssueQueueEnvelope)
+@router.get("/api/issues/shared", response_model=IssueSharedQueueEnvelope)
 def list_shared_issues(
     status: str | None = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2186,13 +2200,14 @@ def list_shared_issues(
         repo.count_shared_with(reporter_id, status=st, exclude_surface=withheld, exclude_pages=pages, q=q),
         lim,
     )
+    _with_reporter_names(envelope["data"], include_name=False)
     return {**envelope, "categorizes": support_tracker_categorizes()}
 
 
 @router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
     q: str | None = Query(default=None, max_length=200),
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -2221,7 +2236,7 @@ async def list_assigned_issues(
         lim,
     )
     return {
-        **_staff_envelope(envelope),
+        **(await run_in_threadpool(_staff_envelope, envelope)),
         "categorizes": support_tracker_categorizes(),
         "responder_queue": True,
     }
@@ -2242,7 +2257,7 @@ async def get_issue(
     """
     row = _owned_or_admin(repo, issue_id, user)
     comments = repo.list_comments(row["id"])
-    _fill_author_names(comments)
+    await run_in_threadpool(_fill_author_names, comments)
     for comment in comments:
         own = _is_comment_author(comment, user)
         for upload in comment["uploads"]:
@@ -2262,8 +2277,7 @@ async def get_issue(
     for comment in comments:
         if comment["id"] in comment_via:
             comment["via"] = {"name": comment_via[comment["id"]]}
-    if staff:
-        _with_reporter_names([row])
+    await run_in_threadpool(_with_reporter_names, [row], include_name=staff)
     return {
         **row,
         "comments": comments,
@@ -2283,16 +2297,24 @@ async def get_issue(
 
 
 def _fill_author_names(comments: list[dict]) -> None:
-    unnamed = [c for c in comments if c["author_id"] and not c["author_display_name"]]
-    if not unnamed:
-        return
-    from src.repositories import users_repo
+    from app.services.issue_responders import accounts
 
-    info = users_repo().get_info_by_ids(sorted({c["author_id"] for c in unnamed}))
-    for comment in unnamed:
-        name = (info.get(comment["author_id"], {}).get("name") or "").strip()
-        if name:
-            comment["author_display_name"] = name
+    attributed = [
+        comment
+        for comment in comments
+        if comment.get("author_id")
+        and not comment["author_id"].startswith("system:")
+        and not comment.get("automated")
+        and comment["author_kind"] != "support"
+    ]
+    known = accounts(comment["author_id"] for comment in attributed)
+    for comment in attributed:
+        author = known.get(comment["author_id"])
+        comment["author_deleted"] = author is None
+        if author is not None and not comment.get("author_display_name"):
+            name = (author.get("name") or "").strip()
+            if name:
+                comment["author_display_name"] = name
 
 
 def _connector_view(
@@ -2328,13 +2350,17 @@ def _staff_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
     return _with_responders(_with_connector_names(envelope))
 
 
-def _with_reporter_names(rows: list[dict[str, Any]]) -> None:
+def _with_reporter_names(rows: list[dict[str, Any]], *, include_name: bool = True) -> None:
     from app.services.issue_responders import accounts, usable_name
 
-    reported = [row for row in rows if row.get("created_by_email")]
+    reported = [row for row in rows if not row["created_by"].startswith("system:")]
     known = accounts(row["created_by"] for row in reported)
     for row in reported:
-        row["created_by_name"] = usable_name(known.get(str(row["created_by"]), {}).get("name"))
+        reporter = known.get(row["created_by"])
+        account_backed = row.get("source_surface") != ISSUE_CONNECTOR_SURFACE or bool(row.get("created_by_email"))
+        row["created_by_deleted"] = account_backed and reporter is None
+        if include_name and reporter is not None:
+            row["created_by_name"] = usable_name(reporter.get("name"))
 
 
 def _with_responders(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -2686,7 +2712,7 @@ async def add_comment(
 
     await after_comment(background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=hold_effect)
     shown = {**comment, "uploads": uploads}
-    _fill_author_names([shown])
+    await run_in_threadpool(_fill_author_names, [shown])
     return shown
 
 
@@ -2744,7 +2770,7 @@ async def after_comment(
 @router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1),
     q: str | None = Query(default=None, max_length=200),
     _admin: dict = Depends(require_admin),
     repo: Any = Depends(_issues_repo),
@@ -2764,7 +2790,7 @@ async def list_issue_queue(
         lim,
     )
     return {
-        **_staff_envelope(envelope),
+        **(await run_in_threadpool(_staff_envelope, envelope)),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }

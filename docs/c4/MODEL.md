@@ -1029,7 +1029,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
 
 *Component · Python*
 
-ingest_file routes one file: tabular files become parquet published atomically under extracts/collection\_\<id>/ with an extract.duckdb, a registry row and a rebuild; prose becomes structure-aware chunks; bundles become child files; app/corpus_ingest.py creates a single-file collection from an upload. Blobs are stored content-addressed by sha256; a per-collection lease on the coordination backend serializes tabular ingests, which proceed unserialized when coordination is down.
+ingest_file routes one file: tabular files become parquet published atomically under extracts/collection\_\<id>/ with an extract.duckdb, a registry row and a rebuild (a collection upload or reingest instead shares one rebuild of its collection with the files queued alongside, and the file stays processing until it); prose becomes structure-aware chunks; bundles become child files; app/corpus_ingest.py creates a single-file collection from an upload. Blobs are stored content-addressed by sha256; a per-collection lease on the coordination backend serializes tabular ingests, which proceed unserialized when coordination is down.
 
 - Uses:
   - → `wkConvert` Document conversion — Text extraction [in-process]
@@ -1042,6 +1042,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
   - ← `apiCollectionsApi` Collections and fact graph API — Ingests uploads when the process holds the worker role [in-process]
   - ← `gwChatApi` Chat API — Saves a session file or chat upload to the Library [in-process]
   - ← `wkRuntime` Job runtime — collections-purge re-ingests the file [in-process]
+  - ← `wkRuntime` Job runtime — collections-rebuild rebuilds a collection once for the table files waiting on it [in-process]
   - ← `wkCrawler` SharePoint crawler — Ingests the converted document [in-process]
 
 ##### Knowledge search — `apiKnowledgeSearch`
@@ -1469,7 +1470,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - → `apiRender` Render service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — Writes and streams version blobs; presigns raw downloads [in-process]
   - → `apiContentSystems` Content systems — Resolves and pins a version's content system [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Validates a version's queries.json at publish [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
   - → `apiArtifactsSharing` Artifacts sharing — Watches, grants and mention fan-out [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues summarize and the security review for each head version [job queue]
   - → `wkDeliveries` Outbound deliveries — Owner change webhooks [job queue]
@@ -1515,7 +1516,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1530,10 +1531,11 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiGrants` Grant resolution — Re-checks the viewer's table access on every serve [in-process]
   - → `apiPolicies` Table access policies — Policy revision a cached viewer result is bound to [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Tells the owner when a committed shared refresh turns a query over its row cap [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
-  - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish [in-process]
+  - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]
   - ← `wkRuntime` Job runtime — artifacts-refresh under a per-artifact lease [in-process]
   - ← `wkMonitoring` Indicator evaluation — Refreshes and reads authorized numeric snapshots [in-process]
@@ -2061,6 +2063,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiWorkflows` Workflows API — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
+  - ← `apiArtifactsLiveData` Artifacts live data — Tells the owner when a committed shared refresh turns a query over its row cap [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Review verdict and verification notices to submitters and authors [in-process]
   - ← `apiOnboarding` Onboarding and self-service API — Notification inbox [in-process]
   - ← `apiIssues` Issue reports and support mirror — Mirrors reports and comments to the tracker [in-process]
@@ -2648,6 +2651,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
+  - → `apiCollectionsIngest` Collections ingestion — collections-rebuild rebuilds a collection once for the table files waiting on it [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch and service-account-token-expiry [in-process]
   - → `appsRunner` apps-runner — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]

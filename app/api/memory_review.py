@@ -95,6 +95,7 @@ from src.corporate_memory.who_decides import curators_domain_sets, needs_curator
 from src.repositories import (
     RequiresPostgresBackend,
     chat_session_repo,
+    decision_requests_repo,
     improvement_proposals_repo,
     memory_checks_repo,
     memory_item_usage_repo,
@@ -364,6 +365,14 @@ class ConflictItemOut(BaseModel):
     title: str | None
 
 
+class ProposalConflictRequestOut(BaseModel):
+    id: str
+    status: str = Field(
+        description="The decision request's status: `open` while the people behind each version can settle it, then "
+        "`decided`, or `withdrawn` once the proposal was decided in memory review."
+    )
+
+
 class TeamHintGroupOut(BaseModel):
     id: str
     name: str
@@ -629,6 +638,13 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
         description="Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations "
         "sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of "
         "people; empty when Topic Findings are off.",
+    )
+    conflict_request: ProposalConflictRequestOut | None = Field(
+        None,
+        description="For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, "
+        "else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and "
+        "`memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not "
+        "see the request.",
     )
 
 
@@ -987,6 +1003,16 @@ class MemoryAutopilotResultOut(BaseModel):
     trimmed: bool = False
 
 
+class MemoryAutopilotMergeOut(BaseModel):
+    source_gap_id: str
+    into: str
+
+
+class MemoryAutopilotRepairOut(BaseModel):
+    converted: list[str] = Field(default_factory=list)
+    merged: list[MemoryAutopilotMergeOut] = Field(default_factory=list)
+
+
 class MemoryAutopilotRunOut(BaseModel):
     open: int
     remaining: int
@@ -996,6 +1022,7 @@ class MemoryAutopilotRunOut(BaseModel):
     skipped: int
     error: int
     results: list[MemoryAutopilotResultOut]
+    repaired: MemoryAutopilotRepairOut = Field(default_factory=lambda: MemoryAutopilotRepairOut())
     questions_answered: int = Field(
         0, description="Open knowledge questions this run closed because a stored fact answers them."
     )
@@ -1656,6 +1683,7 @@ def _proposal(
                 "evidence_withheld": True,
                 "evidence_summary": _evidence_summary(rows, evidence),
                 "verification": _verification(latest, reviewer),
+                "conflict_request": _conflict_request(row, reviewer),
             }
         )
     names = _user_names(
@@ -1684,8 +1712,23 @@ def _proposal(
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest, reviewer),
             "topic_findings": _teaching_findings(rows),
+            "conflict_request": _conflict_request(row, reviewer),
         }
     )
+
+
+def _conflict_request(row: dict[str, Any], reviewer: _Reviewer) -> ProposalConflictRequestOut | None:
+    from src.company_decisions.requests import can_see, caller_for
+
+    if not is_conflict(row):
+        return None
+    try:
+        found = decision_requests_repo().memory_conflict_for(row["id"])
+    except RequiresPostgresBackend:
+        return None
+    if found is None or not can_see(caller_for(reviewer.user, person_credential=True, via="web"), found):
+        return None
+    return ProposalConflictRequestOut(id=found["id"], status=found["status"])
 
 
 def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any]) -> MemoryEvidenceSummaryOut:
@@ -2771,6 +2814,8 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
     each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
     a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
     (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    Before judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or
+    merged into the open contradiction about the same stored item; `repaired` lists both.
     With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.
     """
     if not autopilot_on():
@@ -2783,6 +2828,8 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
         params={
             "rejudged": body.rejected,
             **{key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+            "converted": len((swept.get("repaired") or {}).get("converted") or []),
+            "merged": len((swept.get("repaired") or {}).get("merged") or []),
         },
         result="success",
     )

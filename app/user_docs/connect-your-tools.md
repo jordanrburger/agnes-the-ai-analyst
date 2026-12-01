@@ -128,8 +128,8 @@ account cannot add {{ brand }} there.
 ## Tools that can't do the browser sign-in
 
 Some clients or locked-down setups can't finish a browser sign-in. For those,
-open [Connect your editor](/mcp-connect). It gives you a personal token and
-ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
+open [Connect your editor](/mcp-connect). It gives you a personal access token
+and ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
 - Until you generate a token, the snippets show `<your-token>` where it goes.
 - After you generate one, it is masked in the snippet. The eye button shows it;
@@ -142,6 +142,10 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
 You can also reach this page from the **Client can't complete the browser
 sign-in?** link under the tool guides on [Use {{ brand }} in your AI tool](/connect).
+
+If a client reports `401 invalid_token` from the connector URL, sign in
+through the client's OAuth flow or configure it with a personal access token.
+The browser session used to sign in is separate from the connector credential.
 
 ## What your assistant can do once connected
 
@@ -210,19 +214,19 @@ Google account, connect yours once. See
 - **A Cowork setup bundle** is exchanged for a token named
   "Agnes Cowork (bundle a1b2c3d4)" when Cowork setup reaches {{ brand }},
   where `a1b2c3d4` is the prefix of the bundle's "Agnes Cowork Setup
-  (auto-generated)" token. When setup cannot reach {{ brand }}, it uses the
-  "Agnes Cowork Setup (auto-generated)" token instead, and the bundle can
-  still be exchanged by anyone who holds it until it expires, 24 hours after
-  it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
+  (auto-generated)" token. New bundles show this prefix in `README.txt`.
+  When setup cannot reach {{ brand }}, it uses the "Agnes Cowork Setup
+  (auto-generated)" token instead, and anyone who holds the bundle can
+  still exchange it until it expires, 24 hours after it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
   under **Personal access tokens** stops neither the exchange nor the
   "Agnes Cowork (bundle a1b2c3d4)" token. If a bundle leaked:
-  1. Stop the bundle: with one of your tokens, call
-     `GET /api/user/setup-tokens`, take the `id` that starts with `a1b2c3d4`
-     once its dashes are removed, and call
-     `DELETE /api/user/setup-tokens/<id>`. This also revokes the "Agnes
-     Cowork Setup (auto-generated)" token. If the bundle is not in the list,
-     it was already exchanged or has expired, which does not mean its tokens
-     are revoked.
+  1. In [API & CLI](/settings/api), under **Cowork setup bundles**, find the
+     bundle by its prefix and choose **Revoke** from its actions menu. In the CLI, run
+     `agnes auth token setup-bundle list`, then
+     `agnes auth token setup-bundle revoke <id>` with the full ID. Revoking
+     the bundle also revokes its "Agnes Cowork Setup (auto-generated)" token.
+     If the bundle is missing from the list, check **Personal access tokens**
+     for any tokens that still work.
   2. Under **Personal access tokens**, revoke the "Agnes Cowork Setup
      (auto-generated)" token and the "Agnes Cowork (bundle a1b2c3d4)"
      token, if there is one.

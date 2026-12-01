@@ -114,7 +114,7 @@ function usageSection(usage: Usage, days: number): DetailSection {
   return {
     id: 'claude-enterprise',
     title: SEAT_TITLE,
-    meta: `${scopeText(usage, days)}. Counted apart from your other numbers on this page.`,
+    meta: `${scopeText(usage, days)}.`,
     body:
       usage.products.length === 0 ? (
         <Nothing what="seat usage" days={days} />

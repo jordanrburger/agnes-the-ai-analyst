@@ -117,10 +117,13 @@ Wallet grant (managers) and to members of a group that holds the Agent Wallet
 investigator grant (read, export and notices) and to members of a group that
 holds the Finance Reader grant (read-only), while the `wallet` switch is on or once a wallet has
 ever been set up on this instance, so finance can still follow and freeze an
-old wallet after the switch goes off. Anyone else does not see the item and
-the page answers 403. A header on every page says whether the wallet holds
-real or test funds, on which network, whether it is active or frozen and how
-recently reconciliation ran; banners under it list what needs action.
+old wallet after the switch goes off. If the switch is off and no wallet has
+been set up, a direct link explains that the Agent Wallet is off. When the
+wallet is available, the same access rules apply to direct links.
+
+A header on every page says whether the wallet holds real or test funds, on
+which network, whether it is active or frozen and how recently reconciliation
+ran. Banners under it list what needs action.
 
 Each page has its own address, so a filtered view can be bookmarked or shared.
 A search on these pages looks through every record, not only the rows already
@@ -144,7 +147,8 @@ accents. Amounts, dates and states are filters, not search words.
 - **Allowances** (`/wallet/allowances`): each person's daily and monthly
   ceilings, what they used today and this month as a share of each ceiling,
   and their freeze. Sort by utilisation to see who is closest to a ceiling.
-  A person's name opens their page (`/wallet/allowances/<user id>`).
+  A current user's name opens their page (`/wallet/allowances/<user id>`).
+  References to removed accounts read **Deleted user**.
 - **Mandates** (`/wallet/mandates`): every Spending Mandate with its person,
   agent, task, usage window and what is left, searched by task, agent or
   person. A mandate opens its own page (`/wallet/mandates/<id>`).

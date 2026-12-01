@@ -7,7 +7,7 @@ user sees there, and when to send them.
 
 - `/chat` — a new conversation with you. The empty state is the landing
   dashboard: greeting, composer, task-starter suggestions. With Home on, the
-  way in is the "Ask or search" field at the top of the sidebar (⌘K or ⇧⌘O):
+  way in is the "Ask or search" field in the navigation (⌘K or ⇧⌘O):
   its first row starts a new chat, and typing a question asks it right away.
 - `/chats` — every conversation the user has had: tabs (Active, Pinned,
   Shared, Archived, All), search, filter, ordering under Display, rename,
@@ -301,8 +301,10 @@ user sees there, and when to send them.
   Enterprise (seat)": tokens and requests by product over the rows their row
   rule allows (their own, or everyone's), with Claude Code shown for reference
   and left out of the total, and a seat activity section when they can read the
-  engagement table.
-- `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are on, the `chat_admin_writes` switch): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
+  engagement table. With the leaderboard on and more than their own row
+  readable, the leaderboard adds each person's seat tokens outside Claude Code
+  to their tokens, with a Claude Enterprise badge.
+- `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are available): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
 - `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.

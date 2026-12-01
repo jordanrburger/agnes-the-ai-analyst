@@ -1,2 +1,0 @@
-### Changed
-- **Brain uses one name for each thing on every screen.** Subjects and Area are now **Domain**; Learned and Corporate memory are now **Company memory**; Ready answers are now **Certified queries**; Definitions and the metric registry are now the **Semantic layer**; curators are now **domain owners**. Settings › Memory is now **Settings › My memory**, with **My notes** and a link to **Company memory I get** (formerly Items you receive). Addresses and old links keep working. See [Brain](/documentation/brain).

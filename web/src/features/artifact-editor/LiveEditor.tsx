@@ -140,6 +140,7 @@ import {
   type RangeChange,
 } from './transaction'
 import { useViewportRest } from './useViewportRest'
+import { brandNames } from '../../brand'
 
 type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
@@ -875,7 +876,7 @@ export function LiveEditor({
   })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const assistantSettings = useAssistantSettings()
   const agnesPanelOn =
     !embedded &&
@@ -2119,6 +2120,7 @@ export function LiveEditor({
             artifactId={artifactId}
             title={title}
             me={userId}
+            ownerName={artifactView.data?.viewer?.owner_name ?? ''}
             canManage={canShare}
             onRename={() => {
               setArtifactPanel(null)

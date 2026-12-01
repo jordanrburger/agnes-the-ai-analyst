@@ -83,6 +83,8 @@
 
   window.AgnesWhen = { parse: parse, text: text, exact: exact, element: element, hydrate: hydrate };
 
+  var own = document.currentScript;
+  if (own && own.getAttribute("data-hydrate") === "off") { return; }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { hydrate(); });
   } else {

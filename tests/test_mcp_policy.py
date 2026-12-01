@@ -2,6 +2,7 @@
 
 Pure tests with no FastAPI / DB / mcp dependencies.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -172,3 +173,15 @@ def test_remedy_falls_back_to_cli_without_public_url(monkeypatch):
     msg = str(p.PerUserCredentialMissing(source_label="CRM", source_id="abc123"))
     assert "agnes mcp my-secret set abc123" in msg
     assert "http" not in msg
+
+
+def test_a_bounded_embedded_file_stays_within_the_cap_and_loses_terminal_controls():
+    from app.api.mcp_policy import bounded_file_text
+    from src.mcp_tooling import passthrough_max_chars
+
+    cap = passthrough_max_chars()
+    assert bounded_file_text("ok\x1b[2J\x07\tdone\n") == "ok[2J\tdone\n"
+    long_file = "\x1b" + "x" * (cap * 2)
+    bounded = bounded_file_text(long_file)
+    assert len(bounded) <= cap
+    assert "\x1b" not in bounded

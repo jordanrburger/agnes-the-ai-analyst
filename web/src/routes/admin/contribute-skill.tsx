@@ -16,6 +16,7 @@ import {
   type FormSection,
   type FormValues,
 } from '../../patterns/FormPage'
+import { brandNames } from '../../brand'
 
 const PLACEHOLDER = '---\nname: my-skill\ndescription: ...\n---\n\n# My skill ...'
 
@@ -25,7 +26,7 @@ export const Route = createFileRoute('/admin/contribute-skill')({
 
 function ContributeSkillRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
   const client = useMemo(() => contributeSkillApi(api), [api])
   const [published, setPublished] = useState<ContributedSkill | null>(null)
   const [baseline, setBaseline] = useState<FormValues | null>(null)

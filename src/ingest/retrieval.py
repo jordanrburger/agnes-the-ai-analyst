@@ -76,13 +76,17 @@ DB fetch order, not relevance. Fixed by:
 
 from __future__ import annotations
 
+import logging
 import math
+import re
+import time
 from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 
+from src.artifacts.search_models import RerankerConfig, SearchModelError, rerank, reranker_config
 from src.db_pg import exceeded_statement_bound
 from src.ingest.embeddings import (
     builtin_capability,
@@ -94,6 +98,8 @@ from src.ingest.embeddings import (
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.search.words import words as _tokenize
 from src.source_links import source_details_for_files
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
@@ -172,6 +178,7 @@ class SearchResults(list):
 # with the query can ever lose a genuinely vector-best candidate this way —
 # see search_with_meta's docstring for the accepted, documented trade-off.
 _VECTOR_SHORTLIST_SIZE = 500
+_RERANK_SCORE_STEP = 0.0001
 
 # Sentinel distinguishing "no q_vec argument given" (compute it via
 # embed_query, the original contract) from "q_vec=None" meaning "no vector is
@@ -796,7 +803,40 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
 
 def reaches_collections(scope: RetrievalScope) -> bool:
     readable = scope.accessible_collection_ids
-    return readable is None or bool(readable)
+    return readable is None or bool(readable or scope.direct_search_files)
+
+
+_LOOKUP_MIN_WORDS = 5
+_LOOKUP_NAME_SHARE = 0.34
+
+
+def _is_lookup_query(query: str) -> bool:
+    if any(ch.isdigit() for ch in query):
+        return True
+    words = re.findall(r"\w[\w'\u2019-]*", query)
+    if len(words) < _LOOKUP_MIN_WORDS:
+        return True
+    return sum(w[0].isupper() for w in words[1:]) / (len(words) - 1) >= _LOOKUP_NAME_SHARE
+
+
+def _rerank_top(
+    top: list[tuple[float, dict[str, Any]]], query: str, reranker: RerankerConfig
+) -> list[tuple[float, dict[str, Any]]]:
+    head, tail = top[: reranker.top_n], top[reranker.top_n :]
+    if len(head) < 2:
+        return top
+    passages = [(chunk.get("text") or "")[: reranker.passage_chars] for _score, chunk in head]
+    try:
+        relevance = rerank(reranker, query, passages, time.monotonic() + reranker.timeout_ms / 1000)
+    except SearchModelError as exc:
+        log.info("collections: re-ranking skipped: %s", exc)
+        return top
+    order = sorted(range(len(head)), key=lambda i: (-relevance[i], i))
+    chunks = [head[i][1] for i in order] + [chunk for _score, chunk in tail]
+    ranked: list[tuple[float, dict[str, Any]]] = []
+    for (score, _chunk), chunk in zip(top, chunks, strict=True):
+        ranked.append((max(0.0, min(score, ranked[-1][0] - _RERANK_SCORE_STEP)) if ranked else score, chunk))
+    return ranked
 
 
 def _search_with_meta(
@@ -959,7 +999,13 @@ def _search_with_meta(
             dict(ch, embedding=embeddings.get(ch.get("id"))) for ch in body_chunks if ch.get("id") in shortlist_ids
         ]
 
-    top, confidence = rank_chunks(body_chunks, query, k=k, q_vec=q_vec)
+    from app.switches import switch_value
+
+    reranker = reranker_config() if switch_value("collections_rerank") and not _is_lookup_query(query) else None
+    top, confidence = rank_chunks(body_chunks, query, k=max(k, reranker.top_n) if reranker else k, q_vec=q_vec)
+    if reranker is not None and not body_timed_out:
+        top = _rerank_top(top, query, reranker)
+    top = top[:k]
 
     # The pool the name pass judges "does any passage explain the whole
     # question" over: the (shortlisted) body candidates plus the filename

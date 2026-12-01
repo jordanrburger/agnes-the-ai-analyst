@@ -26,6 +26,7 @@ MAX_SWEEP_LIMIT = 200
 JUDGE_TIMEOUT_SECONDS = 60.0
 TRIMMED_NOTE = "Kept only what the person said."
 REPAIRED_NOTE = "Kept what the stored fact already said."
+GONE_NOTE = "The stored item it disputes is no longer in the Brain."
 
 
 def autopilot_on() -> bool:
@@ -157,7 +158,6 @@ def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
 
 
 def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
-    from src.company_decisions.memory_conflicts import file_for_proposal
     from src.corporate_memory.ai_judge import judge
     from src.corporate_memory.review import ReviewError, decide, evidence_withdrawn
     from src.corporate_memory.policy import DEFINED_TERMS_KEY
@@ -181,15 +181,9 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     if (proposal.get("target_kind") or TARGET_KIND_MEMORY) != TARGET_KIND_MEMORY:
         return done("skipped", "not a memory proposal")
     held = held_reason(proposal)
+    if held == HELD_CONFLICT:
+        return _hold_conflict(proposal, judging, done)
     if held is not None:
-        if held == HELD_CONFLICT:
-            file_for_proposal(proposal_id)
-            agreed = _settle_by_agreement(str(proposal.get("target_id") or ""), judging)
-            if agreed is not None:
-                _answer_questions(agreed.item_id, judging)
-            if agreed is not None and proposal_id in (agreed.applied, *agreed.closed):
-                outcome = APPROVED if proposal_id == agreed.applied else REJECTED
-                return done(outcome, agreed.note, agreed.item_id)
         return done("held", held)
     if evidence_withdrawn(proposal_id):
         return done("skipped", "evidence withdrawn")
@@ -245,6 +239,64 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
         "brain autopilot: proposal %s %s in %.1fs: %s", proposal_id, settled.outcome, settled.seconds, verdict.reason
     )
     return settled
+
+
+def _disputed_active(proposal: dict[str, Any]) -> bool:
+    from src.corporate_memory.conflict_owner import contradicted_item_ids
+    from src.repositories import memory_items_repo
+
+    items = memory_items_repo()
+    found = (items.get(i, reader=MemoryReader.organisation()) for i in contradicted_item_ids(proposal))
+    target = _target(proposal)
+    return (
+        target is not None
+        and target.get("status") == "active"
+        and any(i is not None and i.get("status") == "active" for i in found)
+    )
+
+
+def _reject(proposal: dict[str, Any], reason: str, done: Callable[..., Settled]) -> Settled:
+    from src.corporate_memory.review import ReviewError, decide
+
+    try:
+        decide(str(proposal["id"]), decision="reject", actor_id=AUTOPILOT_ACTOR, note=reason, policy_decision="auto")
+    except ReviewError as exc:
+        logger.info("brain autopilot: contradiction %s not dropped: %s", proposal["id"], exc.code)
+        return done("skipped", exc.code)
+    settled = done(REJECTED, reason)
+    _audit(settled, proposal)
+    return settled
+
+
+def _hold_conflict(proposal: dict[str, Any], judging: Judging, done: Callable[..., Settled]) -> Settled:
+    from src.company_decisions.memory_conflicts import file_for_proposal
+    from src.corporate_memory.ai_judge import screen_conflict
+    from src.corporate_memory.conflict_reports import SCREENED_KEY, is_held
+    from src.repositories import improvement_proposals_repo
+
+    proposal_id = str(proposal["id"])
+    payload = proposal.get("payload") or {}
+    if not payload.get(SCREENED_KEY) and is_held(proposal):
+        improvement_proposals_repo().set_payload_value(proposal_id, SCREENED_KEY, True)
+    elif not is_held(proposal):
+        if not _disputed_active(proposal):
+            return _reject(proposal, GONE_NOTE, done)
+        if not any(row.get("withdrawn_at") is None for row in proposal.get("evidence") or []):
+            return done("skipped", "no visible evidence yet")
+        verdict = screen_conflict(judging.model(), proposal, target=_target(proposal), timeout_s=JUDGE_TIMEOUT_SECONDS)
+        if verdict is None:
+            return done("error", "the model gave no usable answer; the next sweep retries")
+        if not verdict.approve:
+            return _reject(proposal, verdict.reason, done)
+        improvement_proposals_repo().set_payload_value(proposal_id, SCREENED_KEY, True)
+    file_for_proposal(proposal_id)
+    agreed = _settle_by_agreement(str(proposal.get("target_id") or ""), judging)
+    if agreed is not None:
+        _answer_questions(agreed.item_id, judging)
+        if proposal_id in (agreed.applied, *agreed.closed):
+            outcome = APPROVED if proposal_id == agreed.applied else REJECTED
+            return done(outcome, agreed.note, agreed.item_id)
+    return done("held", HELD_CONFLICT)
 
 
 def _answer_questions(item_id: str, judging: Judging) -> None:
@@ -381,22 +433,31 @@ def _summary(judging: Judging, *, opened: int, remaining: int) -> dict[str, Any]
 
 
 def sweep(*, limit: int = SWEEP_LIMIT, deadline: float | None = None, extractor=None) -> dict[str, Any]:
+    from src.corporate_memory.conflict_reports import repair_misrouted
+
     if not autopilot_on():
         return {"status": "skipped", "reason": "brain_autopilot off"}
     judging = Judging(extractor=extractor)
-    judged = 0
-    remaining = 0
+
+    def spent() -> bool:
+        return len(judging.results) >= limit or (deadline is not None and time.monotonic() >= deadline)
+
+    repaired = repair_misrouted(AUTOPILOT_ACTOR, lambda proposal_id: settle_quietly(proposal_id, judging), stop=spent)
+    judged = len(judging.results)
+    remaining = int(repaired.pop("left", 0))
     ids = open_memory_proposal_ids()
     for position, proposal_id in enumerate(ids):
         if judged >= limit or (deadline is not None and time.monotonic() >= deadline):
-            remaining = len(ids) - position
+            remaining += len(ids) - position
             break
         result = settle_quietly(proposal_id, judging)
         if result is None or result.outcome in (APPROVED, REJECTED, "error"):
             judged += 1
-    summary = _summary(judging, opened=len(ids), remaining=remaining)
-    summary["questions_answered"] = _sweep_questions(judging)
-    return summary
+    return {
+        **_summary(judging, opened=len(ids), remaining=remaining),
+        "repaired": repaired,
+        "questions_answered": _sweep_questions(judging),
+    }
 
 
 def improve_at_once(source: str, thread_id: str, status: Any) -> bool:

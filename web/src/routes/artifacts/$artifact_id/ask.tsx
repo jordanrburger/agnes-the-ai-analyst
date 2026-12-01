@@ -4,6 +4,7 @@ import {
   useArtifactAskPage,
   type ArtifactAskContext,
 } from '../../../features/artifact-ask/useArtifactAskPage'
+import { brandNames } from '../../../brand'
 
 type AskSearch = { v?: number }
 
@@ -22,7 +23,7 @@ function ArtifactAskRoute() {
     api,
     artifact_id,
     v,
-    bootstrap.instance.brand_short || 'Agnes',
+    brandNames(bootstrap.instance).short,
     bootstrap.instance.name,
   )
   return <DetailPage<ArtifactAskContext> {...page} />

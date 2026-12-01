@@ -19,6 +19,7 @@ import type {
 } from '../../../features/studio-suggestions/types'
 import { humanError } from '../../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
+import { brandNames } from '../../../brand'
 
 const SUBJECT =
   'Proposals submitted by non-admins from the authoring studio. Approve or reject each.'
@@ -131,7 +132,7 @@ function StudioSuggestionsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: `${bootstrap.instance.brand || 'Agnes'} Studio`,
+        eyebrow: `${brandNames(bootstrap.instance).full} Studio`,
         title: 'Studio suggestions',
         subtitle: SUBJECT,
       }}

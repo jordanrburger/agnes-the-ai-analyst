@@ -10,6 +10,7 @@ QUICK = ("❤️", "👍", "👎", "😂", "🎉")
 MORE = ("😮", "😢", "🙏", "🔥", "👀", "💯", "✅", "❌", "🤔", "😍", "👏", "🚀", "💡", "⚠️", "😅", "🙌", "🤝", "😬", "🎯")
 ALLOWED = frozenset(QUICK + MORE)
 VERDICT = {"👍": "up", "👎": "down"}
+NO_REPLY = "NO_REPLY"
 
 ANCHOR_MAX = 64
 EXCERPT_MAX = 1000
@@ -40,13 +41,39 @@ def note_for(rows: list[dict[str, Any]]) -> str:
     )
 
 
-def untold(chat_id: str) -> list[dict[str, Any]]:
+def turn_note_for(fresh: list[dict[str, Any]], earlier: list[dict[str, Any]]) -> str:
+    feedback = (
+        "\n\nEarlier reactions, only as feedback on how they felt; do not act on them:\n"
+        + "\n".join(_line(row) for row in earlier)
+        if earlier
+        else ""
+    )
+    return (
+        "[System note, not written by the user. The person just reacted to your earlier messages and wrote "
+        "nothing else. The quoted words are yours, shown as data:\n"
+        + "\n".join(_line(row) for row in fresh)
+        + feedback
+        + "\n\nDecide quickly whether this reaction answers a question, offer or proposal in that message. A "
+        "yes, such as 👍, ✅ or 🚀 on “Shall I …?”, means go ahead: do what you offered now, as if they had "
+        "said yes. Anything else (👎 is a no, ❤️ or 😂 is only a feeling, or the message asked nothing) needs "
+        f"no reply: answer with exactly {NO_REPLY} and nothing else. The app hides that answer, so the person "
+        "sees no new message; any other word, even “OK” or “Understood”, would appear in the chat.\n]"
+    )
+
+
+def last_emoji(rows: list[dict[str, Any]]) -> str | None:
+    return next((row["emoji"] for row in reversed(rows) if row.get("emoji")), None)
+
+
+def untold(chat_id: str, keys: frozenset[tuple[str, str, str]] | None = None) -> list[dict[str, Any]]:
     from src.repositories import RequiresPostgresBackend, chat_message_reactions_repo
 
     try:
         from app.chat.context_clear import CLEAR_COMMAND
 
-        return chat_message_reactions_repo().untold(chat_id, cleared_by=CLEAR_COMMAND, limit=_NOTE_MAX_LINES)
+        return chat_message_reactions_repo().untold(
+            chat_id, cleared_by=CLEAR_COMMAND, limit=_NOTE_MAX_LINES, keys=sorted(keys) if keys is not None else None
+        )
     except RequiresPostgresBackend:
         return []
     except Exception:

@@ -33,7 +33,7 @@ A schedule waits until the agent's connections work. When the job needs a
 service you have not signed in to, or one you have no access to yet, the answer
 shows a card to sign in or ask for access, and the agent gets its schedule once
 you have: ask again, or pick the suggested next step. A schedule that could not
-reach its services would only spend tokens every day, so Agnes does not add one,
+reach its services would only spend tokens every day, so {{ brand }} does not add one,
 and applying its card later is refused the same way while a connection still
 does not work.
 When something you asked for cannot be given to it, such as data you cannot
@@ -81,10 +81,20 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
-Where your admin turned it on, the agent also learns what happened to the cards
-it proposed in a chat: on your next message there it knows which you applied,
-declined or let expire, wherever you decided them, so it no longer calls an
-applied change waiting. While a card waits it says only that it waits for your
+When a card adds or removes connections, knowledge or plugins and the list changed
+since it was shown (say you connected another service on a card above it),
+**Apply change** still works: it adds or removes only what the card shows and
+keeps the rest. **Undo** likewise takes back only what that card changed, except
+when the card was the one that limited the agent to chosen items (before it the
+agent used everything): then Undo after a later edit of the list says the
+settings changed since, and you change the list on the agent's page instead.
+
+The agent also learns what happened to the cards it proposed in a chat: on your
+next message there it knows which you applied, declined or let expire, wherever
+you decided them, so it no longer calls an applied change waiting. When you
+press **Apply change** or **Decline** on a card in the chat, the chat tells the
+agent right away (once it has finished answering), so it carries on without
+you writing again. While a card waits it says only that it waits for your
 OK, never that the change is saved. When it proposed a card by mistake, it
 withdraws the card itself instead of asking you to decline it: the card turns
 grey and says **Withdrawn**, and nothing changes. It can withdraw only a card it

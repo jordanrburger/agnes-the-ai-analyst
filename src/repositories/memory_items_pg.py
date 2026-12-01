@@ -668,6 +668,78 @@ class MemoryItemsPgRepository:
                         found.setdefault(item_id, set()).add(str(user_id))
         return {item_id: frozenset(people) for item_id, people in found.items()}
 
+    def last_taught(
+        self,
+        item_ids: Sequence[str],
+        *,
+        reader: MemoryReader,
+        as_of: datetime | None = None,
+        upto: dict[str, int] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        proposals = ImprovementProposal.__table__
+        evidence = ImprovementProposalEvidence.__table__
+        stmt = sa.select(
+            revisions.c.item_id,
+            revisions.c.revision,
+            revisions.c.created_at,
+            revisions.c.created_by,
+            revisions.c.proposal_id,
+            revisions.c.scope,
+            revisions.c.domain_ids,
+        ).where(revisions.c.item_id.in_(wanted), revisions.c.item_id.in_(self._admitted(reader)))
+        if as_of is not None:
+            stmt = stmt.where(revisions.c.created_at <= as_of)
+        latest: dict[str, dict[str, Any]] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(stmt).mappings():
+                key = str(row["item_id"])
+                revision = int(row["revision"])
+                cap = (upto or {}).get(key)
+                if cap and revision > cap:
+                    continue
+                if key not in latest or revision > latest[key]["revision"]:
+                    latest[key] = {**dict(row), "revision": revision}
+            proposal_ids = sorted({str(r["proposal_id"]) for r in latest.values() if r["proposal_id"]})
+            speakers: dict[str, list[str]] = {}
+            proposers: dict[str, str] = {}
+            if proposal_ids:
+                for proposal_id, user_id in conn.execute(
+                    sa.select(evidence.c.proposal_id, evidence.c.user_id)
+                    .where(
+                        evidence.c.proposal_id.in_(proposal_ids),
+                        evidence.c.user_id.is_not(None),
+                        evidence.c.withdrawn_at.is_(None),
+                    )
+                    .order_by(evidence.c.created_at.desc(), evidence.c.id)
+                ):
+                    speakers.setdefault(str(proposal_id), []).append(str(user_id))
+                for proposal_id, created_by in conn.execute(
+                    sa.select(proposals.c.id, proposals.c.created_by).where(
+                        proposals.c.id.in_(proposal_ids), proposals.c.created_by.is_not(None)
+                    )
+                ):
+                    proposers[str(proposal_id)] = str(created_by)
+        out: dict[str, dict[str, Any]] = {}
+        for item_id, row in latest.items():
+            proposal_id = str(row["proposal_id"]) if row["proposal_id"] else None
+            people = list(speakers.get(proposal_id, [])) if proposal_id else []
+            if proposal_id and proposal_id in proposers:
+                people.append(proposers[proposal_id])
+            if row["created_by"]:
+                people.append(str(row["created_by"]))
+            out[item_id] = {
+                "revision": row["revision"],
+                "changed_at": row["created_at"],
+                "people": list(dict.fromkeys(people)),
+                "scope": row["scope"],
+                "domain_ids": list(row["domain_ids"] or []),
+            }
+        return out
+
     def support_counts(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:

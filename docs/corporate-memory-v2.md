@@ -1575,7 +1575,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Tab | Path | Who | What |
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
-| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement first (beside the current item's for an update), evidence, checks and their runs, and for a semantic proposal its edit; Why, Created and who decides sit in Details. A contradiction with an open `memory_conflict` decision request (`conflict_request` on the detail) leads with the decide page's choice of the two versions and settles through `POST /api/decision-requests/{id}/decision`; a settled one says who settled it. Approve asks only for an optional note (Change who it reaches opens the scope and domains); Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
 | Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
@@ -1775,8 +1775,10 @@ written from another person's conversation.
   author is in none, nobody when in several); otherwise a `team` signal reaches
   the members of its author's groups and any other signal everyone. It matches when the
   conversation's Conversation Topic is one of the question's, or the person's
-  message is close to the question's wording (bge-small cosine of at least
-  0.62; lexical overlap of at least 0.3 without embeddings).
+  message is close to the question's wording (cosine of at least 0.70 with
+  bge-small or 0.57 with bge-m3, `SAME_TOPIC_COSINE` in
+  `src/ingest/embeddings.py`; lexical overlap of at least 0.3 without
+  embeddings).
 - **Limits.** One offer per conversation (a unique index on
   `memory_question_asks.chat_id`), three asks per person in seven days counted
   across chat and the inbox, never a question the person asked in the last
@@ -1852,7 +1854,14 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
 - **When and how often.** After a finished turn in the person's own plain web
   conversation (same rules as question offers). The item matches when one of
   its terms appears as a whole word in the person's message, else on wording
-  (bge-small ≥ 0.62, lexical ≥ 0.3). One card per conversation, counting a
+  (the same cosine bar as question offers, lexical ≥ 0.3). Its terms are what
+  the card is about: the definition's names for a rule against a definition,
+  and, for two answers and for a fact nobody confirmed, the glossary or metric
+  names in the card's subject plus the names one of its statements defines
+  ("churn is counted from …"). A name that only appears in a statement, such as
+  "customer" in a warranty rule, does not make every conversation that says it
+  about the card; it still brings the owner of a metric it names into the
+  card. One card per conversation, counting a
   question offer; three a week per person, counting question offers and inbox
   asks; never the same item twice in a week, never again after the person
   answered or chose Not me; off for a person who chose "Don't ask me about
@@ -1860,7 +1869,13 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   keeps an open card visible after later turns and on reload, and never asks
   for one after a failed or stopped turn); when the same item comes up in a
   newer conversation, the open card moves there instead of a new one counting
-  against the week.
+  against the week. In web chat the card is a `ChatCard` that starts closed:
+  the head (question, kind, **×**) and an actions row with **Answer**, which
+  opens the readings and actions. **×** waits while an answer is being sent or
+  an Ask someone note is typed. **×** hides it in that conversation only, remembered in the browser
+  (`agnes.decision-offer.hidden`, keyed by conversation and offer); the offer
+  stays open on the server, so it still counts for the conversation and can
+  move to a newer conversation about the item.
 - **Answering: an answer is binding only with the right to decide.** The
   card says which (`binding`). For an item in several domains that means
   every one of them. Answers to one item are serialised (a Postgres advisory
@@ -2173,7 +2188,8 @@ storing. Off, every step below behaves as described in the rest of this document
    the policy rules that otherwise make retire wait and want one domain do not apply. A model error leaves the
    proposal open for the next sweep: the hourly run judges up to 20 open proposals, oldest first.
 5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
-   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`); a proposal naming an agreed
+   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`) once it passes the
+   contradiction screen (below); a proposal naming an agreed
    metric or glossary term (`defined_terms`); one that widens an item's scope; an admin-only proposal; a
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
@@ -2208,6 +2224,42 @@ storing. Off, every step below behaves as described in the rest of this document
    `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
    is left. With `{"rejected": true}` (`--rejected`) the run reopens up to `limit` proposals Agnes rejected and
    judges them again, for example after a change to the judge.
+
+8. **One contradiction per disputed fact.** Both the fast path and the session-analysis path reach the same
+   code: when the improvement agent decides `resolve_conflict` on a stored item, the proposal is a memory
+   proposal whatever kind the signal had (`_as_contradiction` in `improvement_agent.py`), so a statement read
+   as a `source_gap` no longer lands in the Source gaps queue. Before writing a new one, `_joined_conflict`
+   looks for an open contradiction about any of the same items (`open_conflicts_about`, keyed on `target_id`
+   and `conflict_item_ids`, which also place it on its Brain page). Under the switch it joins only one that
+   is already held for people (screened, or with an open decision request: `conflict_reports.is_held`), so a
+   report never rides on a contradiction the screen may still drop. It joins only when every item it disputes
+   is already on the open one (`covers`), so the open one's items, card key and settling stay as they were;
+   a report that names more items stays a contradiction of its own. The report attaches as evidence, so its
+   person becomes a party and gets the card. A statement that differs from the open one's, from a person not
+   already on it, is kept in `payload.other_versions` (`note_version`, under the proposal's lock, at most 5)
+   and shown on the decide page under the new side as "Also said", but only when that conversation used no
+   files the restricted-source manifest guards (`shareable`), because voters see it. An `attach` the model
+   picks from a source-gap signal to an open contradiction is honoured the same way; the screen reads the
+   first eight evidence quotes that are not withdrawn. Settling closes the one proposal and its one decision request.
+9. **The contradiction screen.** The first time `settle()` meets a contradiction that is not yet held, one
+   call (`memory_autopilot_conflict_screen`, `ai_judge.screen_conflict`) applies the judge's rules
+   (`JUDGE_RULES`) plus two of its own: a guess ("I think", "maybe") and a statement that does not actually
+   disagree with the stored item are dropped. It never decides which side is right. A no rejects the proposal
+   as `agnes-autopilot` with the reason (`review._autopilot_allows` lets Agnes reject a held conflict only while
+   it is unscreened); a yes sets `payload.conflict_screened` and files the decision request. Under the switch
+   `file_for_proposal` files only a screened contradiction, and `open_items` offers cards and the Brain page
+   comment only for one, so neither a card answer nor a page link can skip the screen; a contradiction already held through an open request is marked
+   screened on its next settle. A
+   contradiction whose stored item is no longer active is rejected without a call. A model error leaves it
+   for the next sweep.
+10. **Repairing misrouted contradictions.** Each autopilot sweep (hourly, and `agnes admin memory autopilot run`)
+   first runs `conflict_reports.repair_misrouted`, oldest first. An open source gap with `action`
+   `resolve_conflict` is merged into a held contradiction about the same item (destination locked and
+   rechecked, its items covered, evidence moved, status `merged`, its statement noted as another version), or, when there is
+   none, turned into a memory proposal in place (`move_to_memory`, gap-only payload keys dropped) and screened
+   at once, before the next gap is looked at. Each of those screens counts against the run's `limit` and
+   deadline, and the gaps left count in `remaining`, so the CLI keeps going until none is left. It is idempotent; the run's `repaired` field lists what it
+   changed.
 
 Delivery without domains and conflict cards are separate parts of the same rollout.
 

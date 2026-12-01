@@ -54,6 +54,11 @@ Preconditions:
   `link "CLI verify report"`; `http://127.0.0.1:9100/admin/issues` lists `#2`
   under `Open`, and after clicking `radio "Resolved"`, `link "Verify probe
   report"`.
+- **List limits.** On the same instance, send `?limit=0` and `?limit=-1` to
+  `/api/issues/mine`, `/api/issues/shared`, `/api/issues/assigned`, and
+  `/api/admin/issues`. Each returns 422 for `limit`. Pass `--limit 0` and
+  `--limit -1` to `cli issue list`, `cli issue shared`, `cli issue assigned`,
+  and `cli admin issue list`. Each exits with usage error code 2.
 
 ## Gotchas
 

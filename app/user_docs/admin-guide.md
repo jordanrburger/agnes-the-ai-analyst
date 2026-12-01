@@ -730,6 +730,12 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+`agnes admin config export` reports settings it leaves out because their
+values are invalid (`hidden_invalid_keys`) or their keys are unknown
+(`hidden_unknown_keys`). Look for these lists on stderr and in the YAML
+comments, including when you save the export with `--out`. With `--json`,
+the lists are on stderr only.
+
 The settings history lists changes that were saved. A request that was refused,
 for example one from a signed-in person who is not an admin, changed nothing and is not
 listed there; it stays in the [Audit log](/admin/activity) with its status.
@@ -740,10 +746,21 @@ script; a query with no matching setting shows **Nothing found**. Clear the
 search to return to the normal overview or area controls. Searching does not
 save configuration changes.
 
-For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
-`access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
-The response names the unknown keys and the known settings. You can still
-remove a previously saved unknown key by sending `null`.
+For API patches, unknown settings and unknown keys inside declared
+objects are refused with HTTP 422. You can still remove a previously
+saved unknown key by sending `null`.
+
+If the overview lists stored settings that need attention, choose
+**Review stored settings**. In **Server & operations**, choose **Remove**
+beside each setting you want to clear, then **Review and save**.
+If saving would restore group source settings that change how the source is
+used, the save is refused. Open **Group sources** to review and repair that
+source.
+
+If an old audience hint is invalid, **Knowledge & memory** shows a warning.
+Choose **Review audience settings** to open the field. Select **Keep these
+audiences**, then **Review and save**, to keep the valid choices and clear the
+invalid hint.
 `corporate_memory_v2.auto_audience_hints` accepts only a list of `org-wide`
 and `team`; an empty list uses `org-wide`, and `null` restores the default.
 An invalid hint or a value that is not a list is refused before anything is saved.
@@ -848,6 +865,10 @@ query timeout), and beyond **Built-in table queries waiting**
 (`query.internal_max_queued`, default 8) it is refused at once. A refused query
 answers `429` with `Retry-After`, and its audit record says `internal_busy`.
 Raise the number of copies only together with the server's memory limit.
+
+When statement preparation refuses a query over a built-in table, its audit
+record includes a hash of the statement and the built-in table IDs. Execution
+requests use `query.internal` and dry runs use `query.dry_run`.
 
 **Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
 default 500), in the same place, caps how often one report's data may be
@@ -1066,7 +1087,8 @@ budget of a protected account. Every change is in the [Audit log](/admin/activit
 
 From the command line (technical): `agnes admin user daily-budget show <email>`,
 `agnes admin user daily-budget set <email> 30 --reason "Month-end close"` and
-`agnes admin user daily-budget clear <email>`.
+`agnes admin user daily-budget clear <email>`. For `set`, enter a finite dollar
+amount greater than zero. To remove the extra budget, use `clear` instead.
 
 ### AI providers in one list
 
@@ -1660,6 +1682,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  In the [REST API](/documentation/api), `GET /api/admin/activity` treats `%`
+  and `_` literally in its `action_prefix` and `resource_prefix` parameters.
+  When an event refers to an account that has been removed, its user is
+  shown as **Deleted user**.
   With super admin mode on, reading the audit log of everyone needs Audit log
   access, which only a super admin grants (see [Admin guide: people, groups and
   access](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)).
@@ -1719,6 +1745,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
   sessions and count as active users.
+  Activity linked to a removed account appears under **Deleted user**.
   With the telemetry off notice switch on, a person who holds no telemetry
   token is marked **Uploads only** in Users by activity and on their own
   Adoption page: their numbers count only sessions uploaded from their

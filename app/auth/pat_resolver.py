@@ -24,13 +24,16 @@ import logging
 import re
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
 import duckdb
 from fastapi import Request
 
 from app.auth.admin_gate import ADMIN_CHANGE_CLAIM, verified_admin_change
 from app.auth.jwt import verify_token
+
+if TYPE_CHECKING:
+    from app.auth.session_principal import Principal
 
 logger = logging.getLogger(__name__)
 
@@ -276,7 +279,7 @@ def _is_storable_text(value: Any) -> bool:
     return True
 
 
-def _is_epoch_seconds(value: Any) -> bool:
+def _is_epoch_seconds(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -324,6 +327,10 @@ def credential_anchor_refusal(
     return None
 
 
+def _redacted_exception(exc: Exception) -> Exception:
+    return RuntimeError(type(exc).__name__)
+
+
 def _stash_payload(request: Request | None, payload: dict) -> None:
     """Stash the verified JWT payload on ``request.state.token_payload`` so
     `agent_id_from_request` can read claims off the request without
@@ -343,8 +350,8 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
     if request is not None:
         try:
             request.state.token_payload = payload
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Could not stash verified token claims", exc_info=_redacted_exception(exc))
 
 
 # Scope prefix minted by `app.api.data_apps._mint_git_credential` for the
@@ -358,35 +365,6 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
 DIRECTORY_SCIM_SCOPE_PREFIX = "directory-scim:"
 TELEMETRY_SCOPE = "telemetry"
-_RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
-
-
-def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], payload: Mapping[str, Any]) -> bool:
-    stored = record.get("scopes")
-    if stored is None:
-        claim = payload.get("scope") or ""
-        if claim.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX):
-            if payload.get("exp") is None:
-                return True
-            lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
-            return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
-        if claim.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
-            from src.data_apps.identity import runtime_principal_id
-            from src.repositories import data_apps_repo
-
-            app = data_apps_repo().get_by_slug(claim[len(DATA_APP_SERVICE_SCOPE_PREFIX) :])
-            return app is None or runtime_principal_id(app) != str(record.get("user_id"))
-        if claim != TELEMETRY_SCOPE:
-            return False
-        stored = claim
-    if stored not in _RESOLVABLE_STORED_PAT_SCOPES:
-        return True
-    if stored == TELEMETRY_SCOPE and record.get("expires_at") is not None:
-        from src.service_accounts import is_service_account
-
-        return not is_service_account(user)
-    return False
-
 
 # Scope prefix minted by `app.api.data_apps._mint_preview_token` for the
 # short-TTL in-chat preview-iframe capability (wave 3C, spec §7 / Q4). Mirrors
@@ -430,6 +408,35 @@ DATA_APP_VIEWER_SCOPE_PREFIX = "data-app-viewer:"
 DATA_APP_VIEWER_TYP = "data_app_viewer"
 TOKEN_SCOPES_CLAIM = "scopes"
 JOB_RUN_CLAIM = "job_run"
+
+_RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
+
+
+def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], payload: Mapping[str, Any]) -> bool:
+    stored = record.get("scopes")
+    if stored is None:
+        claim = payload.get("scope") or ""
+        if claim.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX):
+            if payload.get("exp") is None:
+                return True
+            lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
+            return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
+        if claim.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            from src.data_apps.identity import runtime_principal_id
+            from src.repositories import data_apps_repo
+
+            app = data_apps_repo().get_by_slug(claim[len(DATA_APP_SERVICE_SCOPE_PREFIX) :])
+            return app is None or runtime_principal_id(app) != str(record.get("user_id"))
+        if claim != TELEMETRY_SCOPE:
+            return False
+        stored = claim
+    if stored not in _RESOLVABLE_STORED_PAT_SCOPES:
+        return True
+    if stored == TELEMETRY_SCOPE and record.get("expires_at") is not None:
+        from src.service_accounts import is_service_account
+
+        return not is_service_account(user)
+    return False
 
 
 def _job_run_refused(payload: Mapping[str, Any]) -> bool:
@@ -570,7 +577,7 @@ def resolve_token_to_user(
     allow_data_app_preview_scope: bool = False,
     allow_telemetry_scope: bool = False,
     allow_directory_scim_scope: bool = False,
-) -> tuple[dict | None, ResolutionReason | None]:
+) -> tuple[dict[str, Any] | Principal | None, str | None]:
     """Validate a bearer token and return (user_dict, None) on success.
 
     On failure returns `(None, reason)` — the reason identifies which check
@@ -969,13 +976,13 @@ def resolve_token_to_user(
                 resource=f"token:{payload['jti']}",
                 params={"ip": current_ip, "previous_ip": previous_ip},
             )
-        except Exception:
-            pass  # audit failure must not block auth
+        except Exception as exc:
+            logger.warning("Could not audit PAT use from a new IP", exc_info=_redacted_exception(exc))
 
     try:
         tokens_repo.mark_used(payload["jti"], ip=current_ip)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Could not record PAT use", exc_info=_redacted_exception(exc))
 
     # v106: credential data-read surface. Stashed on the user dict so the
     # RBAC primitives (src/rbac.py get_accessible_tables/can_access_table)

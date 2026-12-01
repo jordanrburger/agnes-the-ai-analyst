@@ -436,7 +436,7 @@ kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
-When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for as long as {{ brand }} is away, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice changes to say so; when it came back as a new version, the same notice says so and offers Reload, so you don't get a second message about the update. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If {{ brand }} answers again but the conversation still cannot reconnect within two minutes, the notice is replaced by one that offers Reload. Anything you click while {{ brand }} is away says once that it didn't go through because {{ brand }} isn't answering, and that you can try again in a minute.
 
 ### Stopping an answer
 
@@ -570,7 +570,7 @@ With the new look, Copy, Ask again and the answer's time stay in the row, and **
 
 Every message bubble of {{ brand }} or an agent can take a reaction or a reply, the way a messaging app does. Hover a bubble and three quiet buttons appear beside it: **React**, **Reply** and **⋯**. Right-click the bubble to open the same menu at once (select text first if you want your browser's own menu to copy it). On a touch screen the **⋯** stays in view.
 
-- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. The agent does not answer a reaction. It reads your reactions at the start of its next turn, so a 👍 tells it you agree with that message and a 👎 that you don't. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
+- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. When the agent is not busy, it considers a new reaction straight away (the chat shows **Considering your 👍…** for a moment). If the message offered or asked something, a 👍 is your yes: react 👍 to "Shall I build an artifact from this?" and the agent builds it. Any other reaction, such as a 👎, gets no reply; the agent keeps it in mind, so a 👍 tells it you agree with that message and a 👎 that you don't. A reaction you add while the agent is working reaches it at the start of its next turn. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
 - **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
 - **Copy** copies the text of that one bubble.
 
@@ -666,6 +666,12 @@ Good to know:
   Agents page, the agent panel's **Outputs** card). To use
   it in another conversation, pick it from **From another chat** instead of
   uploading it again.
+- A PNG, JPEG, WebP or GIF image in the conversation's own files shows a
+  small preview in the **Files** panel, in **Outputs** and in **From
+  another chat**, so a screenshot can be told apart without reading its
+  name. In **From another chat**, click a preview to see the image at full
+  size before you pick it. An animated image, and an image the preview
+  cannot be made for, shows the file icon instead.
 - With the Copilot engine enabled, the assistant looks at an attached image,
   and at the chart images of an artifact region you select, the same way it
   does on the default engine. A model your administrator added from another

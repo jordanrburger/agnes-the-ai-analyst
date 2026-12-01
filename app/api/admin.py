@@ -8,6 +8,7 @@ behaves as ``require_admin`` until super admin mode is on.
 """
 
 import contextlib
+import copy
 import glob
 import json
 import logging
@@ -17,7 +18,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -35,7 +36,11 @@ from app.api.server_config_overview import (
     ServerConfigHistoryResponse,
     ServerConfigOverviewResponse,
 )
-from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
+from app.api.server_config_settings import (
+    ServerConfigSettingsResponse,
+    ServerConfigUpdateResponse,
+    StoredConfigIssue,
+)
 from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import (
     require_admin,
@@ -93,6 +98,7 @@ from src.identifier_validation import (
 from src.identifier_validation import (
     is_safe_quoted_identifier as _is_safe_quoted_identifier,
 )
+from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from src.orchestrator_security import (
     get_allowed_config_overlay_env_refs,
     is_anonymization_llm_key_env_allowed,
@@ -1217,27 +1223,21 @@ def _validate_chat_gateway_provider(prospective: dict, *, only_when_in_use: bool
         )
 
 
-def _validate_chat_gateway(before: dict, prospective: dict) -> None:
-    from app.chat.llm_gateway import (
-        BASE_URL_FIELD,
-        PROVIDER,
-        SET_KEY_COMMAND,
-        base_url_problem,
-        configured_base_url,
-        configured_provider,
-        host_allowed,
-    )
+def _validate_chat_gateway_block(gateway: Any, *, allow_removals: bool = False) -> None:
+    if gateway is None:
+        return
+    from app.chat.llm_gateway import SET_KEY_COMMAND
     from connectors.llm.providers import SECRET_KEYS
 
-    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
-    if before_llm == after_llm:
-        return
-    gateway = after_llm.get("gateway")
-    if gateway is not None and not isinstance(gateway, dict):
+    if not isinstance(gateway, dict):
         raise _ai_routing_refusal(
             "chat_llm_gateway_invalid", "chat.llm.gateway", "chat.llm.gateway maps base_url to the gateway's address"
         )
-    for key in sorted(str(key) for key in (gateway or {}) if key not in ("base_url", "provider")):
+    for key in sorted(
+        str(key)
+        for key, value in gateway.items()
+        if key not in ("base_url", "provider") and not (allow_removals and value is None)
+    ):
         if key in SECRET_KEYS:
             raise _ai_routing_refusal(
                 "chat_llm_gateway_key_in_config",
@@ -1247,6 +1247,22 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         raise _ai_routing_refusal(
             "chat_llm_gateway_invalid", f"chat.llm.gateway.{key}", "chat.llm.gateway takes base_url and provider only"
         )
+
+
+def _validate_chat_gateway(before: dict, prospective: dict) -> None:
+    from app.chat.llm_gateway import (
+        BASE_URL_FIELD,
+        PROVIDER,
+        base_url_problem,
+        configured_base_url,
+        configured_provider,
+        host_allowed,
+    )
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    if before_llm == after_llm:
+        return
+    _validate_chat_gateway_block(after_llm.get("gateway"))
     uses_gateway = _chat_llm_provider(after_llm) == PROVIDER
     _validate_chat_gateway_provider(prospective, only_when_in_use=False)
     named = configured_provider(after_llm)
@@ -2414,7 +2430,6 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
-_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync", "mcp", "voice", "access_policies", "features")
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
 
@@ -2540,6 +2555,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("chat", "marketplace_delivery", key)] = (int, 1, None)
     rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
     rules[("extraction", "scan_ocr", "concurrency")] = (int, 1, SCAN_OCR_MAX_CONCURRENCY)
+    rules[("extraction", "scan_ocr", "daily_spend_cap_usd")] = (float, 0, None)
     rules[("extraction", "scan_ocr", "triage", "preview_pages")] = (int, 1, None)
     for key in ("min_pages", "max_pages_for_preview"):
         rules[("extraction", "scan_ocr", "triage", key)] = (int, 0, None)
@@ -2605,42 +2621,6 @@ def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> N
             )
 
 
-def _chat_admin_writes_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-
-    features = config.get("features")
-    return isinstance(features, dict) and coerce_flag_value(features.get("chat_admin_writes"), False)
-
-
-def _same_origin_apps_flag(config: dict) -> bool:
-    from app.instance_config import coerce_flag_value
-    from app.switches import get_switch
-
-    switch = get_switch("data_apps_allow_same_origin")
-    raw = os.environ.get(switch.env_var) if switch.env_var else None
-    if raw is None:
-        section = config.get("data_apps")
-        raw = section.get("allow_same_origin") if isinstance(section, dict) else None
-    return switch.default if raw is None else coerce_flag_value(raw, switch.default)
-
-
-def _validate_chat_admin_writes(before: dict, prospective: dict) -> None:
-    if not (_chat_admin_writes_flag(prospective) and _same_origin_apps_flag(prospective)):
-        return
-    if _chat_admin_writes_flag(before) and _same_origin_apps_flag(before):
-        return
-    raise HTTPException(
-        status_code=422,
-        detail={
-            "error": "chat_admin_writes_same_origin_apps",
-            "message": (
-                "Admin changes from a chat cannot be turned on while data apps run on the main origin "
-                "(data_apps.allow_same_origin). Turn that off first."
-            ),
-        },
-    )
-
-
 _CHAT_PROTECTED_REFUSAL = "This cannot be done from a chat. Make the change yourself in the web app."
 
 
@@ -2674,23 +2654,213 @@ def _validate_memory_auto_audience_hints_in_patch(sections: dict[str, dict[str, 
         )
 
 
+_OVERLAY_SETTING_LEAVES = {
+    "ai": ("provider", "model", "api_key", "anthropic_api_key", "verify_ssl"),
+    "auth": ("providers",),
+    "chat": (
+        "idle_ttl_seconds",
+        "per_tool_call_seconds",
+        "per_session_bq_scan_bytes",
+        "max_session_seconds",
+        "tool_calls_per_turn_budget",
+        "approval_timeout_seconds",
+        "question_timeout_seconds",
+        "marketplace_sha_debounce_seconds",
+        "docker_image",
+        "docker_network",
+        "docker_mem_limit",
+        "docker_cpus",
+        "docker_pids_limit",
+        "docker_egress_mode",
+        "docker_egress_allow_hosts",
+        "docker_egress_proxy_url",
+        "docker_max_total_sandboxes",
+        "on_detach",
+        "detach_linger_seconds",
+        "idle_grace_seconds",
+        "paused_ttl_seconds",
+        "agent_api_utility_models",
+        "agent_api_budget_cache_ttl_s",
+        "agent_api_artifact_max_bytes",
+        "agent_api_artifact_max_files",
+        "agent_api_webhook_max_failures",
+        "agent_memory_max_chars",
+        "agent_memory_writes_per_hour",
+        "agent_memory_max_pending",
+        "agent_memory_pending_ttl_days",
+        "llm.auth",
+        "llm.model",
+        "llm.vertex.project_id",
+        "llm.vertex.region",
+        "slack.transport",
+    ),
+    "collections": ("search_max_chunks",),
+    "data_source": (
+        "bigquery.materialize_fetch_timeout_seconds",
+        "bigquery.session_pool_size",
+        "databricks.token_env",
+        "keboola.token_env",
+    ),
+    "email": ("from_address",),
+    "extraction": (
+        "model",
+        "anonymization.hmac_key_env",
+        "anonymization.detector",
+        "anonymization.custom_terms",
+        "anonymization.detect.phones",
+        "anonymization.detect.ibans",
+        "anonymization.detect.national_ids",
+        "anonymization.llm.base_url",
+        "anonymization.llm.model",
+        "anonymization.llm.api_key_env",
+        "anonymization.llm.max_output_tokens",
+        "crawler.shard_target_docs",
+        "crawler.convert_recycle_after_docs",
+        "crawler.convert_recycle_rss_mb",
+        "crawler.max_converted_mb",
+        "crawler.unsupported_extensions",
+        "facts.max_doc_chars",
+        "facts.max_prompt_tokens",
+        "facts.llm_cache",
+        "facts.batch_size",
+        "facts.batch_poll_s",
+        "facts.retry_transport",
+        "scan_ocr.model",
+        "scan_ocr.provider",
+        "scan_ocr.max_pages",
+        "scan_ocr.concurrency",
+        "scan_ocr.triage.enabled",
+        "scan_ocr.triage.preview_pages",
+        "scan_ocr.triage.skip_path_patterns",
+        "scan_ocr.triage.full_path_patterns",
+        "scan_ocr.triage.max_size_mb",
+        "scan_ocr.triage.min_pages",
+        "scan_ocr.triage.max_pages_for_preview",
+    ),
+    "graph": ("single_valued_edges",),
+    "guardrails": ("lint_audit_min_interval_hours", "lint_duplicate_top_n", "lint_max_body_chars"),
+    "instance": (
+        "logo_mark_svg",
+        "overview",
+        "privacy_policy_url",
+        "workspace_dir",
+        "custom_preamble",
+        "brand_file",
+        "environment",
+        "experience",
+        "home_route",
+        "home.show_automode",
+        "home.show_status_frame",
+        "gws.client_id",
+        "gws.client_secret",
+        "gws.project_id",
+        "id",
+        "infra_repo_url",
+        "sync_interval",
+        "ui_layout",
+        "workload_type",
+    ),
+    "knowledge": ("retrieval.max_candidate_chunks",),
+    "retention": (
+        "agent_scope_snapshots_days",
+        "chat_feedback_days",
+        "llm_calls_days",
+        "llm_usage_days",
+        "sync_history_days",
+        "usage_events_days",
+    ),
+    "server": ("hostname",),
+    "session_analysis": (
+        "clustering.refit_drift_threshold",
+        "sensitivity.actions.*",
+        "sensitivity.categories.*.action",
+        "sensitivity.builtin.categories.*.question",
+        "sensitivity.builtin.categories.*.threshold",
+        "sensitivity.builtin.categories.*.aggregate",
+        "sensitivity.not_saved_hold_days",
+    ),
+    "telegram": ("domain_suffix",),
+    "theme": ("font_url",),
+}
+_OVERLAY_SETTING_MAPS = {
+    "chat": ("docker_images",),
+}
+_CUSTOM_CONFIG_VALIDATORS = frozenset({"group_sources", "jira", "ops_export", "product_events", "support", "teams"})
+
+
 def _closed_section_keys(section: str) -> set[str]:
-    from app.switches import SWITCHES
-
-    return set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+    return set(_config_schema(section))
 
 
-def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
-    hidden: list[str] = []
-    for section in _CLOSED_SCHEMA_SECTIONS:
-        patch = sections.get(section)
-        if not isinstance(patch, dict):
+@cache
+def _config_schema(section: str) -> dict[str, Any]:
+    def fields_tree(fields: dict[str, Any]) -> dict[str, Any]:
+        return {key: fields_tree(spec["fields"]) if "fields" in spec else spec["kind"] for key, spec in fields.items()}
+
+    from app.instance_config import SESSION_ANALYSIS_CLUSTERING_BOUNDS, THEME_CSS_VAR_MAP
+
+    tree = fields_tree(_KNOWN_FIELDS.get(section, {}))
+
+    def declare(path: tuple[str, ...], kind: str) -> None:
+        *parents, leaf = path
+        node = tree
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node.setdefault(leaf, kind)
+
+    for path in _OVERLAY_SETTING_LEAVES.get(section, ()):
+        declare(tuple(path.split(".")), "leaf")
+    for path in _OVERLAY_SETTING_MAPS.get(section, ()):
+        declare(tuple(path.split(".")), "map")
+    if section == "theme":
+        tree.update(dict.fromkeys(THEME_CSS_VAR_MAP, "string"))
+    if section == "session_analysis":
+        for key in SESSION_ANALYSIS_CLUSTERING_BOUNDS:
+            declare(("clustering", key), "int")
+    if section == "group_sources":
+        for source, keys in _GROUP_SOURCES_KEYS.items():
+            for key in keys:
+                declare((source, key), "leaf")
+    for switch in SWITCHES:
+        if len(switch.config_keys) > 1 and switch.config_keys[0] == section:
+            declare(tuple(switch.config_keys[1:]), switch.kind)
+    return tree
+
+
+def _config_shape_issues(
+    path: tuple[str, ...], patch: dict[str, Any], schema: dict[str, Any]
+) -> Iterator[tuple[tuple[str, ...], Literal["unknown", "invalid"], dict[str, Any]]]:
+    for key, value in patch.items():
+        if not isinstance(key, str):
             continue
-        allowed = _closed_section_keys(section)
-        for key in [key for key in patch if key not in allowed]:
-            patch.pop(key)
-            hidden.append(f"{section}.{key}")
-    return sorted(hidden)
+        here = (*path, key)
+        if key not in schema and "*" not in schema:
+            yield here, "unknown", schema
+            continue
+        spec = schema.get(key, schema.get("*"))
+        if value is None:
+            continue
+        if isinstance(spec, dict):
+            if isinstance(value, dict):
+                yield from _config_shape_issues(here, value, spec)
+            else:
+                yield here, "invalid", schema
+        elif spec in ("map", "object") and not isinstance(value, dict):
+            yield here, "invalid", schema
+
+
+def _section_shape_issues(
+    section: str, patch: dict[str, Any]
+) -> Iterator[tuple[tuple[str, ...], Literal["unknown", "invalid"], dict[str, Any]]]:
+    if section not in _FREE_FORM_EXPORT_SECTIONS and section not in _PARTIAL_SECTION_LEAVES:
+        yield from _config_shape_issues((section,), patch, _config_schema(section))
+
+
+def _config_path_parent(sections: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any] | None:
+    node: Any = sections
+    for key in path[:-1]:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node if isinstance(node, dict) else None
 
 
 def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2712,37 +2882,71 @@ def _validate_email_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
-def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
-    hidden: list[str] = []
+def _invalid_stored_values(sections: dict[str, Any]) -> list[tuple[str, ...]]:
+    hidden: list[tuple[str, ...]] = []
     patch = sections.get("corporate_memory_v2")
     if isinstance(patch, dict):
         try:
             _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
         except HTTPException:
-            patch.pop("auto_audience_hints")
-            hidden.append("corporate_memory_v2.auto_audience_hints")
+            hidden.append(("corporate_memory_v2", "auto_audience_hints"))
     email = sections.get("email")
     if isinstance(email, dict):
         try:
             _validate_email_section({"email": email})
         except HTTPException:
-            email.pop("from_address")
-            hidden.append("email.from_address")
+            hidden.append(("email", "from_address"))
     return hidden
 
 
-def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
-    for section in _CLOSED_SCHEMA_SECTIONS:
-        patch = sections.get(section)
-        if not isinstance(patch, dict):
-            continue
-        allowed = _closed_section_keys(section)
-        unknown = sorted(key for key, value in patch.items() if key not in allowed and value is not None)
+def _stored_config_issues(sections: dict[str, Any]) -> list[StoredConfigIssue]:
+    issues = [
+        StoredConfigIssue(path=list(path), problem=problem)
+        for section in _EDITABLE_SECTIONS
+        if isinstance(patch := sections.get(section), dict)
+        for path, problem, _ in _section_shape_issues(section, patch)
+        if path not in _RETIRED_CONFIG_KEYS
+    ]
+    issues.extend(StoredConfigIssue(path=list(path), problem="invalid") for path in _invalid_stored_values(sections))
+    return sorted(issues, key=lambda issue: issue.path)
+
+
+def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], list[tuple[str, ...]]]:
+    removals: list[tuple[str, ...]] = []
+    for section, patch in sections.items():
+        issues = sorted(_section_shape_issues(section, patch), key=lambda issue: issue[0])
+        unknown: dict[tuple[str, ...], tuple[list[str], dict[str, Any]]] = {}
+        for path, problem, schema in issues:
+            if problem == "invalid":
+                raise HTTPException(status_code=422, detail=f"{'.'.join(path)} must be an object")
+            parent = _config_path_parent(sections, path)
+            if parent is not None and parent[path[-1]] is None:
+                removals.append(path)
+            elif section not in _CUSTOM_CONFIG_VALIDATORS:
+                names, _ = unknown.setdefault(path[:-1], ([], schema))
+                names.append(path[-1] if len(path) == 2 else ".".join(path))
         if unknown:
+            parent_path, (names, schema) = next(iter(unknown.items()))
+            known = ", ".join(sorted(schema))
+            location = f" in {section}" if len(parent_path) == 1 else ""
             raise HTTPException(
                 status_code=422,
-                detail=f"unknown setting(s) in {section}: {', '.join(unknown)}. Known: {', '.join(sorted(allowed))}",
+                detail=f"unknown setting(s){location}: {', '.join(names)}. Known: {known}",
             )
+    if not removals:
+        return sections, removals
+    validated = copy.deepcopy(sections)
+    for path in removals:
+        _pop_config_path(validated, path)
+    return validated, removals
+
+
+def _pop_config_path(sections: dict[str, Any], path: tuple[str, ...]) -> None:
+    parent = _config_path_parent(sections, path)
+    if parent is not None:
+        parent.pop(path[-1], None)
+        if not parent and len(path) > 1:
+            _pop_config_path(sections, path[:-1])
 
 
 def _validate_setting_value_sizes_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -2898,8 +3102,11 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_cache_bytes_per_artifact",
         "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
+        "viewer_result_retention_s",
         "max_rows_per_query",
+        "max_parameters_per_query",
         "max_result_bytes",
+        "publish_row_check_s",
         "action_approval_ttl_seconds",
         "action_call_max_bytes",
         "max_working_copies_per_user",
@@ -2992,6 +3199,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
     "viewer_query_concurrency_per_reader": (1, 16),
     "viewer_query_concurrency_total": (1, 64),
+    "viewer_result_retention_s": (0, 2592000),
+    "publish_row_check_s": (1, 20),
 }
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
@@ -3294,6 +3503,20 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422,
                 detail=f"artifacts.limits.max_rows_per_query must be an integer from 1 to {HARD_MAX_ROWS}",
+            )
+        from src.semantic.certified_query import HARD_MAX_PARAMETERS
+
+        parameters = limits.get("max_parameters_per_query")
+        if parameters is not None and (
+            isinstance(parameters, bool)
+            or not isinstance(parameters, int)
+            or not 1 <= parameters <= HARD_MAX_PARAMETERS
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.limits.max_parameters_per_query must be an integer from 1 to {HARD_MAX_PARAMETERS}"
+                ),
             )
         low, high = _ARTIFACTS_MAX_RESULT_BYTES_RANGE
         result_bytes = limits.get("max_result_bytes")
@@ -4507,6 +4730,8 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
         if source not in section:
             continue
         values = section[source]
+        if values is None:
+            continue
         if not isinstance(values, dict):
             raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
         unknown = sorted(set(values) - allowed)
@@ -4525,6 +4750,41 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
                     f"or `agnes admin group-source {source} disable`, which test the connection before turning "
                     "the source on and remove its memberships when it is turned off",
                 )
+
+
+def _group_source_restore_changes_settings(config: dict[str, Any], source: str) -> bool:
+    settings = _config_path_parent(config, ("group_sources", source, "enabled"))
+    if settings is None:
+        return False
+    if source != "google":
+        return settings.get("enabled") is True or bool(str(settings.get("group_prefix") or "").strip())
+
+    from app.auth.group_sources import google_config
+    from app.instance_config import coerce_flag_value
+
+    switch = get_switch(google_config.SWITCH)
+    features = _config_path_parent(config, switch.config_keys) or {}
+    return settings.get("enabled") is not None and coerce_flag_value(
+        features.get(switch.config_keys[-1]), switch.default
+    )
+
+
+def _validate_group_source_removals(
+    sections: dict[str, dict[str, Any]], overlay_before: dict[str, Any], prospective: dict[str, Any]
+) -> None:
+    for source, value in sections.get("group_sources", {}).items():
+        if value is not None:
+            continue
+        stored = _config_path_parent(overlay_before, ("group_sources", source)) or {}
+        previous = stored.get(source)
+        if previous is None or isinstance(previous, dict):
+            raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
+        if _group_source_restore_changes_settings(prospective, source):
+            raise HTTPException(
+                status_code=422,
+                detail=f"group_sources.{source}: removing this override would change the active group source "
+                "settings. Review the source in the Group sources panel first.",
+            )
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
@@ -4655,7 +4915,7 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
     if not isinstance(chat, dict):
         return
     message_cap = chat.get("max_message_chars")
-    if "max_message_chars" in chat and (
+    if message_cap is not None and (
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
@@ -5501,8 +5761,11 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
-        "artifacts.limits.max_rows_per_query "
+        "artifacts.limits.viewer_result_retention_s, "
+        "artifacts.limits.max_rows_per_query, "
+        "artifacts.limits.max_parameters_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
+        "artifacts.limits.publish_row_check_s (the publish row check deadline) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
@@ -5531,8 +5794,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "and _validate_agents_section refuses everything else"
     ),
 }
-
-_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
@@ -5593,8 +5854,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_cache_bytes_per_artifact"),
         ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
+        ("limits", "viewer_result_retention_s"),
         ("limits", "max_rows_per_query"),
+        ("limits", "max_parameters_per_query"),
         ("limits", "max_result_bytes"),
+        ("limits", "publish_row_check_s"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
         ("limits", "max_transfer_bytes"),
@@ -7043,7 +7307,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, starting and stopping hosted data apps. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "tables": {
@@ -7053,7 +7317,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for editing table descriptions and metadata, and syncing tables. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "jobs_routine": {
@@ -7063,7 +7327,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for starting and re-running routine background jobs. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "knowledge": {
@@ -7073,7 +7337,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for corporate memory items, reviews and standing instructions. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "semantic": {
@@ -7083,7 +7347,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for semantic models, certified queries and semantic checks. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_peoples_content": {
@@ -7093,7 +7357,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for changing content that belongs to other people. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "ownership_transfers": {
@@ -7103,7 +7367,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for handing the ownership of a resource to another person. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "authority_graph": {
@@ -7113,7 +7377,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for groups, memberships, grants and access policies. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "accounts": {
@@ -7123,7 +7387,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for creating, changing, deactivating and merging people and accounts. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "secrets_and_sign_in": {
@@ -7133,7 +7397,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for vault secrets, tokens and sign-in configuration. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "instance_config": {
@@ -7143,7 +7407,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for instance settings, connectors, sources and schedules. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "audit_trail": {
@@ -7153,7 +7417,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for retention and handling of the audit trail. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "deletes_and_purges": {
@@ -7163,7 +7427,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for deleting or purging data, and destructive maintenance. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
         "other_admin": {
@@ -7173,7 +7437,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What an admin's own web chat does for every other admin write that has no category of its own. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
-                "Applies only while features.chat_admin_writes is on. Read on every request."
+                "Read on every request."
             ),
         },
     },
@@ -9375,6 +9639,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
+                "viewer_result_retention_s": {
+                    "kind": "int",
+                    "default": 259200,
+                    "hint": (
+                        "Seconds a reader's own last good result of a certified query with MCP inputs or of a "
+                        "catalog query stays available to that reader while a newer one is fetched (0 to 2592000; "
+                        "never shorter than two refresh cadences). A catalog result over a table with a row policy "
+                        "for that reader, or in a passthrough artifact, keeps two cadences. At 0, a certified "
+                        "result with MCP inputs is dropped after a failed refresh, a catalog result is kept after a "
+                        "failed refresh for up to two cadences as before, and numbers from an earlier day are not "
+                        "shown but computed again. Read per refresh."
+                    ),
+                },
                 "max_working_copies_per_user": {
                     "kind": "int",
                     "default": 100,
@@ -9684,12 +9961,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "its own max_rows gets this many; a declared max_rows is clamped to it. Read per call."
                     ),
                 },
+                "max_parameters_per_query": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Most reader parameters one live-data SQL query of an artifact may declare (1 to 100). "
+                        "Checked when an author publishes queries; already published artifacts keep working "
+                        "after it is lowered. Read per call."
+                    ),
+                },
                 "max_result_bytes": {
                     "kind": "int",
                     "default": 5242880,
                     "hint": (
                         "Largest stored live-data result, in bytes (65536 to 33554432). A larger result is "
                         "refused as result_too_large. Read per call."
+                    ),
+                },
+                "publish_row_check_s": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Seconds a publish of a shared-data artifact may spend running its new or changed queries "
+                        "once to check their row cap (1 to 20), so a publish still answers within the CLI's 30 "
+                        "second and MCP's 60 second request timeouts. "
+                        "A query the check cannot finish in time is published with a row_check_unavailable "
+                        "warning. Read per call."
                     ),
                 },
                 "max_refreshes_per_day": {
@@ -11395,6 +11692,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "the model provider. Read on every file; no restart required."
                     ),
                 },
+                "daily_spend_cap_usd": {
+                    "kind": "float",
+                    "default": DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD,
+                    "hint": (
+                        "Most scan OCR may spend in one UTC day, in US dollars. At the cap scanned documents wait "
+                        "until 00:00 UTC; 0 stops scan OCR. Needs the Postgres app-state backend: on DuckDB an unset amount "
+                        "leaves scan OCR uncapped and an amount set stops it. Read on every check."
+                    ),
+                },
             },
         },
         "schedule": {
@@ -12266,6 +12572,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "message gets its own answer, one after another."
             ),
         },
+        "chat_reaction_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_reaction_turns", True),
+            "hint": (
+                "A reaction starts a short agent turn: an emoji reaction in the web chat, while the agent is not "
+                "busy, lets it act at once (a 👍 on its offer is a yes); other reactions get no reply. Each turn "
+                "is billed like a message. OFF: the agent sees reactions only at the start of its next turn."
+            ),
+        },
         "autonomous_agent_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "autonomous_agent_enabled", False),
@@ -12786,22 +13101,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
                 "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "plain_approval_cards": {
-            "kind": "bool",
-            "default": _flag_default("features", "plain_approval_cards", False),
-            "hint": (
-                "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
-                "for every tool. OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "settings_card_outcomes": {
-            "kind": "bool",
-            "default": _flag_default("features", "settings_card_outcomes", False),
-            "hint": (
-                "Agents learn whether their settings cards were applied, declined or expired, and can withdraw a "
-                "card they proposed by mistake. OFF by default. Takes effect on the next chat turn."
             ),
         },
         "semantic_drafter_access": {
@@ -14766,7 +15065,13 @@ def _redact(value: Any, key_hint: str = "") -> Any:
     return value
 
 
-def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any]]:
+def _diff_dicts(
+    before: dict,
+    after: dict,
+    *,
+    removed_unknown: tuple[tuple[str, ...], ...] = (),
+    invalid_before: tuple[tuple[str, ...], ...] = (),
+) -> list[dict[str, Any]]:
     """Flat list of changed fields between two dicts.
 
     Output: [{"path": "email.smtp_host", "before": "...", "after": "..."}].
@@ -14784,57 +15089,30 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
     first time.
     """
     changes: list[dict[str, Any]] = []
-    keys = set(before.keys()) | set(after.keys())
-    for key in sorted(keys):
-        new_path = f"{path}.{key}" if path else key
-        b_val = before.get(key)
-        a_val = after.get(key)
-        b_is_dict = isinstance(b_val, dict)
-        a_is_dict = isinstance(a_val, dict)
-        # Dict-vs-dict (or dict-vs-None) → recurse for per-field paths.
-        if b_is_dict and a_is_dict:
-            changes.extend(_diff_dicts(b_val, a_val, new_path))
-        elif b_is_dict and a_val is None:
-            changes.extend(_diff_dicts(b_val, {}, new_path))
-        elif a_is_dict and b_val is None:
-            changes.extend(_diff_dicts({}, a_val, new_path))
-        # Dict↔scalar shape change is recorded as a single replacement at
-        # the parent path. Recursing with `{}` would lose the scalar side
-        # entirely (admin sets `keboola: {…}` to `keboola: "disabled"` —
-        # auditor would see members removed but never the new value).
-        # The dict side may itself contain secret-keyed children (e.g.
-        # `keboola: {token_env: ${KEBOOLA_TOKEN}}` resolved to cleartext);
-        # `_redact` masks those children even when the parent key isn't
-        # secret-named, so the audit log doesn't leak ${ENV_VAR}-resolved
-        # values when a section is replaced wholesale.
-        elif b_is_dict != a_is_dict:
-            if _is_secret_key(key):
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _mask(b_val),
-                        "after": _mask(a_val),
-                    }
-                )
-            else:
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _redact(b_val, key) if b_is_dict else b_val,
-                        "after": _redact(a_val, key) if a_is_dict else a_val,
-                    }
-                )
-        elif b_val != a_val:
-            if _is_secret_key(key):
-                changes.append(
-                    {
-                        "path": new_path,
-                        "before": _mask(b_val),
-                        "after": _mask(a_val),
-                    }
-                )
-            else:
-                changes.append({"path": new_path, "before": b_val, "after": a_val})
+    for path in _changed_leaf_paths(before, after):
+        key = path[-1]
+        previous = (_config_path_parent(before, path) or {}).get(key)
+        current = (_config_path_parent(after, path) or {}).get(key)
+        ignored = any(path[: len(parent)] == parent for parent in removed_unknown)
+        invalid = any(path[: len(parent)] == parent for parent in invalid_before)
+        secret = _is_secret_key(key)
+        change = {
+            "path": ".".join(path),
+            "before": _mask(previous)
+            if ignored or invalid or secret
+            else _redact(previous, key)
+            if isinstance(previous, dict)
+            else previous,
+            "after": _mask(current)
+            if ignored or secret
+            else _redact(current, key)
+            if isinstance(current, dict)
+            else current,
+        }
+        if ignored:
+            change["ignored_setting"] = True
+            change["path_parts"] = list(path)
+        changes.append(change)
     return changes
 
 
@@ -15620,7 +15898,7 @@ async def get_server_config(
 
 
 @router.get("/server-config/overlay")
-async def get_server_config_overlay(
+def get_server_config_overlay(
     user: dict = Depends(require_admin),
 ):
     """Return the raw, editable-section-only instance.yaml OVERLAY.
@@ -15674,8 +15952,9 @@ async def get_server_config_overlay(
         if isinstance(raw.get(section), dict)
     }
     hidden_retired_keys = _hide_retired_keys(projected)
-    hidden_unknown_keys = _hide_unknown_closed_keys(projected)
-    hidden_invalid_keys = _hide_invalid_stored_values(projected)
+    stored_issues = _stored_config_issues(projected)
+    for issue in stored_issues:
+        _pop_config_path(projected, tuple(issue.path))
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
@@ -15700,8 +15979,9 @@ async def get_server_config_overlay(
         "omitted_keys": sorted(omitted),
         "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
         "hidden_retired_keys": hidden_retired_keys,
-        "hidden_unknown_keys": hidden_unknown_keys,
-        "hidden_invalid_keys": hidden_invalid_keys,
+        "hidden_unknown_keys": [".".join(issue.path) for issue in stored_issues if issue.problem == "unknown"],
+        "hidden_invalid_keys": [".".join(issue.path) for issue in stored_issues if issue.problem == "invalid"],
+        "stored_issues": [issue.model_dump() for issue in stored_issues],
     }
 
 
@@ -15801,6 +16081,14 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "settings_card_outcomes"): (
+        "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
+        "a card proposed by mistake. Send null to remove a leftover value."
+    ),
+    ("features", "plain_approval_cards"): (
+        "it is ignored; every approval card says in one plain sentence what the agent wants to do. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "claude_enterprise_analytics"): (
         "it is ignored; Claude Enterprise usage sync is always available and needs no switch. "
         "Send null to remove a leftover value."
@@ -16245,11 +16533,7 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
-    _refuse_locked_switch_sections(
-        request.sections,
-        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
-        touched_only=True,
-    )
+    _refuse_locked_switch_sections(request.sections, sorted(request.sections), touched_only=True)
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -16263,7 +16547,6 @@ def update_server_config(
 
     _validate_setting_value_sizes_in_patch(request.sections)
     _validate_retired_keys_in_patch(request.sections)
-    _validate_closed_sections_in_patch(request.sections)
     _validate_select_switches_in_patch(request.sections)
     _validate_memory_auto_audience_hints_in_patch(request.sections)
 
@@ -16282,44 +16565,46 @@ def update_server_config(
     _validate_ai_section(request.sections)
     _validate_ai_routing(request.sections)
     _validate_ai_vertex_model_regions(request.sections)
+    _validate_chat_gateway_block(_chat_llm_block(request.sections).get("gateway"), allow_removals=True)
 
-    _validate_server_section(request.sections)
+    sections, unknown_removals = _split_config_patch(request.sections)
+    _validate_server_section(sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
     # the per-section patch (e.g. data_source.keboola.stack_url).
-    _validate_urls_in_patch(request.sections)
+    _validate_urls_in_patch(sections)
 
     # Field-level constraints for sections whose values have documented ranges.
-    _validate_materialize_section(request.sections)
-    _validate_disk_guard_section(request.sections)
+    _validate_materialize_section(sections)
+    _validate_disk_guard_section(sections)
 
     # extraction.*: field-level constraints AND the env-lock refusal (409
     # field_locked_by_deployment) for a leaf a deploy-time env var pins.
-    _validate_extraction_section(request.sections)
+    _validate_extraction_section(sections)
 
     # chat.concurrency_per_user: floor of 1 — the runtime ignores anything
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
-    _validate_chat_section(request.sections)
-    _validate_upload_section(request.sections)
+    _validate_chat_section(sections)
+    _validate_upload_section(sections)
 
-    _validate_retention_section(request.sections)
-    _validate_backup_section(request.sections)
-    _validate_mcp_edge_identity_section(request.sections)
-    _validate_graph_section(request.sections)
-    _validate_search_section(request.sections)
-    _validate_certified_queries_section(request.sections)
-    _validate_access_requests_section(request.sections)
-    _validate_email_section(request.sections)
+    _validate_retention_section(sections)
+    _validate_backup_section(sections)
+    _validate_mcp_edge_identity_section(sections)
+    _validate_graph_section(sections)
+    _validate_search_section(sections)
+    _validate_certified_queries_section(sections)
+    _validate_access_requests_section(sections)
+    _validate_email_section(sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
     # typo surfaces to the operator who made it.
-    _validate_session_analysis_section(request.sections)
-    _validate_bounded_numbers_in_patch(request.sections)
-    _validate_agent_review_section(request.sections)
-    _validate_personal_agent_section(request.sections)
+    _validate_session_analysis_section(sections)
+    _validate_bounded_numbers_in_patch(sections)
+    _validate_agent_review_section(sections)
+    _validate_personal_agent_section(sections)
     facts_model_before = _facts_model_or_none()
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
@@ -16328,7 +16613,7 @@ def update_server_config(
     # the GET payload could otherwise overwrite real overlay secrets with
     # the placeholder shown in the form.
     scrubbed_sections: dict[str, dict[str, Any]] = {
-        section: _strip_redacted_sentinels(patch, section) for section, patch in request.sections.items()
+        section: _strip_redacted_sentinels(patch, section) for section, patch in sections.items()
     }
 
     # Runs on the SCRUBBED sections: the auth.providers availability check reads
@@ -16385,7 +16670,7 @@ def update_server_config(
 
     leased = _bigquery_project_lease_needed(
         lambda: _effective_config_after(config_path, scrubbed_sections),
-        touches_bigquery=_sections_touch_bigquery(scrubbed_sections),
+        touches_bigquery=_sections_touch_bigquery(request.sections),
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
@@ -16423,11 +16708,23 @@ def update_server_config(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
-        prospective = _effective_config_after(config_path, scrubbed_sections)
+        write_sections = copy.deepcopy(scrubbed_sections) if unknown_removals else scrubbed_sections
+        removed_unknown = []
+        for path in unknown_removals:
+            parent = _config_path_parent(overlay_before, path)
+            if parent is None or path[-1] not in parent:
+                continue
+            node = write_sections
+            for key in path[:-1]:
+                node = node.setdefault(key, {})
+            node[path[-1]] = None
+            removed_unknown.append(path)
+        prospective = _effective_config_after(config_path, write_sections)
+        _validate_group_source_removals(scrubbed_sections, overlay_before, prospective)
         _validate_copilot_activation(before, prospective)
         _guard_connection_repoint(
             before,
-            scrubbed_sections,
+            write_sections,
             request.confirm_connection_change,
             prospective=prospective,
         )
@@ -16438,7 +16735,6 @@ def update_server_config(
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
-        _validate_chat_admin_writes(before, prospective)
         _validate_chat_llm_route(before, prospective)
         _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
@@ -16461,10 +16757,7 @@ def update_server_config(
         # static-evolution and the env-var-placeholder properties intact.
         reset_cache()
         _validate_group_sources_section(scrubbed_sections)
-        _write_overlay_sections(
-            config_path,
-            {section: patch for section, patch in scrubbed_sections.items() if section in _EDITABLE_SECTIONS},
-        )
+        _write_overlay_sections(config_path, write_sections)
         logger.info("server-config: wrote %d section(s) to %s", len(request.sections), config_path)
 
         # Invalidate cached instance config so subsequent reads pick up the
@@ -16511,7 +16804,14 @@ def update_server_config(
     # security-relevant changes from the audit log. We log even if no
     # fields changed so the operator's intent (touched the page, hit
     # save) is auditable.
-    diff = _diff_dicts(before, after)
+    diff = _diff_dicts(
+        before,
+        after,
+        removed_unknown=tuple(removed_unknown),
+        invalid_before=tuple(
+            tuple(issue.path) for issue in _stored_config_issues(overlay_before) if issue.problem == "invalid"
+        ),
+    )
     audit_repo().log(
         user_id=user.get("id"),
         action="instance_config.update",
@@ -16534,9 +16834,13 @@ def update_server_config(
         section: _effect_for_section(
             section,
             patch,
-            _section_changes(
-                before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
-            ),
+            [
+                leaf
+                for leaf in _section_changes(
+                    before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
+                )
+                if not any((section, *leaf)[: len(path)] == path for path in removed_unknown)
+            ],
         )
         for section, patch in request.sections.items()
     }
@@ -25412,28 +25716,9 @@ def run_knowledge_packaging(
     enqueue. Returns 409 with the in-flight ``job_id`` when a run is
     already ``'queued'``/``'running'`` (the scheduler's own cadence can
     legitimately outpace a slow pass — this is expected, not an error to
-    page on). Returns 501 (typed ``requires_worker_role``) when this
-    process has no worker role: enqueueing here would leave the job
-    ``'queued'`` forever with nothing to claim it — see
-    ``docs/observability.md`` -> "Knowledge packaging" for the operator
-    fix (give a process ``AGNES_ROLE`` including ``worker`` — the default
-    ``all`` role already does).
+    page on).
     """
-    from app.roles import Role, role_enabled
     from src.repositories import jobs_repo
-
-    if not role_enabled(Role.WORKER):
-        raise HTTPException(
-            status_code=501,
-            detail={
-                "error": "requires_worker_role",
-                "message": (
-                    "knowledge packaging needs the worker role — this process has no "
-                    "worker loop to claim the job. Run it on (or add) a process whose "
-                    "AGNES_ROLE includes 'worker' (the default 'all' role already does)."
-                ),
-            },
-        )
 
     job = jobs_repo().enqueue("knowledge-packaging", {}, idempotency_key="knowledge-packaging")
     already_in_progress = job["deduped"]

@@ -37,6 +37,7 @@ export interface ApprovalPreview {
   facts: { label: string; value: string }[]
   link?: { href: string; label: string }
   message?: string
+  destructive?: boolean
 }
 
 interface Part {
@@ -509,6 +510,7 @@ const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview 
     facts: factList(preview.facts),
   }
   if (sentence.message) out.message = sentence.message
+  if (preview.destructive === true) out.destructive = true
   if (refusals.length) {
     out.refusal = `This request will fail even if you allow it: ${refusals.join('; ')}. Deny it and ask ${who} again.`
   }

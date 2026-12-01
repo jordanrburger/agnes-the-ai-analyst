@@ -197,7 +197,7 @@ def test_list_admin_sees_narrowed_source_too(seeded_app):
 # ── /tools/{tool_id}/call (invoke) ─────────────────────────────────────────
 
 
-def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None):
+def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None, resource_text=""):
     """Context manager that patches connectors.mcp.client.call_tool_async."""
     from connectors.mcp.client import ToolCallResult
 
@@ -206,7 +206,7 @@ def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None):
         return_value = None
     else:
         side_effect = None
-        return_value = ToolCallResult(text=text, data=data, is_error=is_error)
+        return_value = ToolCallResult(text=text, data=data, is_error=is_error, resource_text=resource_text)
 
     return patch(
         "app.api.mcp_passthrough.call_tool_async",
@@ -217,7 +217,7 @@ def _patch_upstream_call(text="ok", is_error=False, data=None, raise_exc=None):
 def test_invoke_admin_forwards_to_upstream(seeded_app):
     _seed_two_tools_two_groups()
     client = seeded_app["client"]
-    with _patch_upstream_call(text='{"hit": 1}', data={"hit": 1}):
+    with _patch_upstream_call(text='{"hit": 1}', data={"hit": 1}, resource_text="file body"):
         r = client.post(
             "/api/mcp/passthrough/tools/test-upstream.lookup/call",
             headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
@@ -226,7 +226,7 @@ def test_invoke_admin_forwards_to_upstream(seeded_app):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["is_error"] is False
-    assert body["text"] == '{"hit": 1}'
+    assert body["text"] == '{"hit": 1}\nfile body'
     assert body["data"] == {"hit": 1}
 
 
@@ -380,6 +380,7 @@ def test_invoke_redacts_pii_in_response(seeded_app):
     with _patch_upstream_call(
         text='{"email": "a@x", "name": "Alice"}',
         data={"email": "a@x", "name": "Alice"},
+        resource_text='{"email": "a@x"}',
     ):
         r = client.post(
             "/api/mcp/passthrough/tools/pii-up.lookup/call",

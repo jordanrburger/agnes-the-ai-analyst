@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useRef } from 'react'
+import { createContext, useCallback, useContext, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
+import { guardOn } from '../../bootstrap'
 import { profileKeys, type ApprovalLevel } from '../me-profile/api'
 import {
   APPROVAL_LEVEL_NAMES,
@@ -9,6 +10,11 @@ import {
   approvalLevelOptionsWithin,
 } from '../me-profile/approvalLevelOptions'
 import { toast } from '../../patterns/toast'
+import {
+  approvalHintFor,
+  forgetApprovalHint,
+  rememberApprovalHint,
+} from '../agents-list/revealHints'
 
 export interface ChatApprovalLevel {
   scope: 'default' | 'agent'
@@ -33,6 +39,27 @@ export const StopAskingContext = createContext<StopAsking>(NO_STOP)
 
 export const useStopAsking = () => useContext(StopAskingContext)
 
+interface LevelRead {
+  effective: ApprovalLevel
+  override: ApprovalLevel | null
+  limit: ApprovalLevel
+}
+
+const isLevel = (value: string | null): value is ApprovalLevel =>
+  value !== null && Object.prototype.hasOwnProperty.call(APPROVAL_LEVEL_NAMES, value)
+
+const rememberedLevel = (key: string): LevelRead | undefined => {
+  const hint = approvalHintFor(key)
+  if (!hint || !isLevel(hint.effective) || !isLevel(hint.limit)) return undefined
+  if (hint.override !== null && !isLevel(hint.override)) return undefined
+  return { effective: hint.effective, override: hint.override, limit: hint.limit }
+}
+
+const remembered = (key: string, read: LevelRead): LevelRead => {
+  rememberApprovalHint(key, read)
+  return read
+}
+
 const switchedOff = (error: unknown) =>
   error instanceof ApiError && (error.status === 404 || error.status === 501)
 
@@ -40,10 +67,12 @@ export function useChatApprovalLevel({
   api,
   agentId,
   isDefault,
+  known = true,
 }: {
   api: ApiClient
   agentId: string | null
   isDefault: boolean
+  known?: boolean
 }): {
   level: ChatApprovalLevel | null
   failed: boolean
@@ -52,9 +81,15 @@ export function useChatApprovalLevel({
 } {
   const queryClient = useQueryClient()
   const agent = !isDefault && agentId ? agentId : null
-  const queryKey = [...APPROVAL_LEVEL_QUERY_KEY, agent ?? 'default']
+  const hintKey = agent ?? 'default'
+  const queryKey = [...APPROVAL_LEVEL_QUERY_KEY, hintKey]
+  const [levelsOn] = useState(() => guardOn('approval_levels'))
+  const hinted = known && levelsOn ? rememberedLevel(hintKey) : undefined
   const read = useQuery({
     queryKey,
+    enabled: known && levelsOn,
+    initialData: hinted,
+    initialDataUpdatedAt: 0,
     staleTime: 30_000,
     retry: false,
     queryFn: async () => {
@@ -65,12 +100,19 @@ export function useChatApprovalLevel({
               params: { path: { agent_id: agent } },
             }),
           )
-          return { effective: row.effective, override: row.level ?? null, limit: row.limit }
+          return remembered(hintKey, {
+            effective: row.effective,
+            override: row.level ?? null,
+            limit: row.limit,
+          })
         }
         const row = await unwrap(api.GET('/api/me/preferences/approval-level'))
-        return { effective: row.effective, override: null, limit: row.limit }
+        return remembered(hintKey, { effective: row.effective, override: null, limit: row.limit })
       } catch (error) {
-        if (switchedOff(error)) return null
+        if (switchedOff(error)) {
+          forgetApprovalHint(hintKey)
+          return null
+        }
         throw error
       }
     },
@@ -113,12 +155,12 @@ export function useChatApprovalLevel({
     if (!pending.current.delete(requestId)) return
     if (decision === 'allow' || decision === 'allow_session') mutate.current('except_critical')
   }, [])
-  const data = read.data
+  const data = levelsOn ? read.data : null
   if (!data)
     return {
       level: null,
-      failed: read.isError,
-      pending: read.isPending,
+      failed: levelsOn && read.isError,
+      pending: levelsOn && read.isPending,
       stopAsking: { ...NO_STOP, settle },
     }
   const options = approvalLevelOptionsWithin(data.limit)
