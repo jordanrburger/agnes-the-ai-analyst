@@ -19,6 +19,7 @@ prefixes:
   "tests/remote/codex/test_06_features.py::test_issue_": "domain:shared"
   "tests/remote/codex/test_06_features.py::test_library_": "domain:shared"
   "tests/remote/codex/test_07_sessions.py": "domain:brain"
+  "tests/remote/codex/test_07_sessions.py::test_a_model_without_a_price_table_": "domain:operation"
   "tests/remote/codex/test_llm_tasks.py": "domain:brain"
   "tests/remote/test_admin_config.py": "domain:operation"
   "tests/remote/test_artifacts_flag_off.py": "domain:artifacts"
