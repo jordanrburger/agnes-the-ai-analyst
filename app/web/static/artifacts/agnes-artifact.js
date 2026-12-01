@@ -175,6 +175,8 @@
     disclosureEpoch += 1;
     resetCache();
     fetchedAt = {};
+    if (pass) { pass.delivered = Object.create(null); }
+    if (delivering) { delivering = Object.create(null); }
   }
 
   function refusedSince(epoch) {
@@ -824,7 +826,9 @@
       if (kept && !(kept.body.verification && seedLapsed(kept))) {
         return { promise: Promise.resolve(copyBody(kept.body)), at: kept.at };
       }
-      if (pass.done[name] && pass.delivered[name]) { return seedRead(pass.delivered[name], name); }
+      if (pass.done[name] && pass.delivered[name] && pass.epoch === disclosureEpoch) {
+        return seedRead(pass.delivered[name], name);
+      }
       if (!pass.done[name] && pass.cold[name]) { return { promise: Promise.reject(notYetRun()), at: 0 }; }
     }
     return { promise: readRows(name), at: 0 };
@@ -1096,7 +1100,10 @@
          `refresh_required` share ONE refresh (in `viewer` mode each would
          otherwise run the whole query bundle against the warehouse). */
       if (refreshing) { return refreshing; }
-      pass = { progressive: false, cold: Object.create(null), done: Object.create(null), delivered: Object.create(null) };
+      pass = {
+        progressive: false, cold: Object.create(null), done: Object.create(null), delivered: Object.create(null),
+        epoch: disclosureEpoch
+      };
       var current = pass;
       refreshing = startRefresh(1).then(function (outcome) {
         var summary = refreshSummary(outcome);

@@ -561,6 +561,35 @@ const scenarios = {
     return {early, listened, later, reads: count('GET /a')};
   },
 
+  async a_refusal_drops_delivered_progressive_entries() {
+    const running = {run_id: 'r1', status: 'running', sequence: 0, completed: [], error: null, poll_after_ms: 500};
+    const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /refresh': [[202, running]],
+      'GET /refresh/r1': [[200, {...running, sequence: 1, completed: ['a'], refused: {}, omitted: [],
+        snapshots: {a: {columns: ['v'], rows: [['new']]}}}], [200, {...running, sequence: 1, refused: {}, omitted: [], snapshots: {}}]],
+      'GET /a': [refused],
+      'GET /b': [refused],
+    };
+    const Agnes = load();
+    await settle();
+    let delivered = null;
+    Agnes.onData((freshness, reason) => {
+      if (reason === 'progress') { Agnes.data('a').then(r => { delivered = r.rows; }); }
+    });
+    Agnes.refresh();
+    await settle();
+    await runNext();
+    await settle();
+    let blocked = null;
+    await Agnes.data('b').catch(e => { blocked = e.code; });
+    const before = count('GET /a');
+    let after = null;
+    await Agnes.data('a').then(r => { after = r.rows; }, e => { after = e.code; });
+    return {delivered, blocked, after, reads: count('GET /a') - before};
+  },
+
   async kpi_value_outlasts_the_still_running_timer() {
     routes = {
       'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
@@ -947,6 +976,9 @@ def test_parallel_cold_panels_share_one_refresh():
     assert selective["during"] == selective["before"] and selective["reads"] == 1
     assert (selective["plain"], selective["warm"], selective["valueBeforeTarget"]) == ("2", "3", "2")
     assert selective["warmReads"] == [1, 1] and selective["progressive"] == ["progressive=1"]
+
+    refused = _run("a_refusal_drops_delivered_progressive_entries")
+    assert refused == {"delivered": [["new"]], "blocked": "audience_exceeded", "after": "audience_exceeded", "reads": 1}
 
     late = _run("a_late_read_never_replaces_a_delivered_entry")
     assert (late["early"], late["listened"], late["later"], late["reads"]) == ([["new"]], [["new"]], [["new"]], 1)
