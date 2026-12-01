@@ -4,10 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { DetailPage } from '../../patterns'
-import {
-  PREPARED_NUMBERS_KEY,
-  preparedNumbersApi,
-} from '../../features/prepared-numbers/api'
+import { PREPARED_NUMBERS_KEY, preparedNumbersApi } from '../../features/prepared-numbers/api'
 import { OffForAll, PreparedList } from '../../features/prepared-numbers/PreparedList'
 
 export const Route = createFileRoute('/me/prepared-numbers')({

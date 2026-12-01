@@ -203,7 +203,9 @@ export function DataMark({
           </DropdownMenu.Item>
         )}
         {prepared?.action && (
-          <DropdownMenu.Item onSelect={prepared.action.onSelect}>{prepared.action.label}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={prepared.action.onSelect}>
+            {prepared.action.label}
+          </DropdownMenu.Item>
         )}
       </DropdownMenu.Content>
     </DropdownMenu>

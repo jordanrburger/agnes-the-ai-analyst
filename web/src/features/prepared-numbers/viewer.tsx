@@ -5,7 +5,12 @@ import { humanError } from '../../api/errorMessages'
 import { ConfirmAction, dayAndClock } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { LiveDataState } from '../artifact-viewer/liveData'
-import { CONSENT_TEXT, preparedNumbersApi, preparedStateKey, type PreparedNumbersState } from './api'
+import {
+  CONSENT_TEXT,
+  preparedNumbersApi,
+  preparedStateKey,
+  type PreparedNumbersState,
+} from './api'
 
 const OFFER_AFTER_MS = 10_000
 const BUSY = ['checking', 'waiting', 'running', 'confirming']
@@ -15,7 +20,10 @@ export interface PreparedMark {
   action: { label: string; onSelect: () => void } | null
 }
 
-export function preparedFacts(state: PreparedNumbersState | null, slowSeconds: number | null): string[] {
+export function preparedFacts(
+  state: PreparedNumbersState | null,
+  slowSeconds: number | null,
+): string[] {
   if (!state?.available) return []
   const facts: string[] = []
   if (state.consent && state.state === 'needs_reconsent')
@@ -24,7 +32,8 @@ export function preparedFacts(state: PreparedNumbersState | null, slowSeconds: n
     facts.push(`Prepared for you ${dayAndClock(state.prepared_at)} · only you can see this`)
   if (state.consent && state.state === 'paused_signin')
     facts.push('Reconnect your sign-in to keep your numbers ready.')
-  if (state.consent && state.state === 'paused_capacity') facts.push('Not prepared today: capacity.')
+  if (state.consent && state.state === 'paused_capacity')
+    facts.push('Not prepared today: capacity.')
   if (!state.consent && slowSeconds !== null)
     facts.push(`These numbers took ${slowSeconds} s. Keep them ready?`)
   return facts
@@ -42,7 +51,12 @@ export function usePreparedNumbers(
   const status = live.status
   const enabled = switchOn && status?.mode === 'viewer' && status.reader === 'self' && !status.held
   const key = preparedStateKey(artifactId)
-  const state = useQuery({ queryKey: key, queryFn: () => client.state(artifactId), enabled, retry: false })
+  const state = useQuery({
+    queryKey: key,
+    queryFn: () => client.state(artifactId),
+    enabled,
+    retry: false,
+  })
   const [asking, setAsking] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [slowSeconds, setSlowSeconds] = useState<number | null>(null)
@@ -102,20 +116,20 @@ export function usePreparedNumbers(
         onConfirm={() => stop.mutate()}
       />
       <ConfirmAction
-      open={asking}
-      tone="primary"
-      title="Keep your numbers ready?"
-      body={`${brand} ${CONSENT_TEXT}`}
-      confirmLabel="Keep my numbers ready"
-      busyLabel="Switching on…"
-      busy={keep.isPending}
-      error={keep.isError ? humanError(keep.error) : undefined}
-      onCancel={() => {
-        keep.reset()
-        setAsking(false)
-      }}
-      onConfirm={() => keep.mutate()}
-    />
+        open={asking}
+        tone="primary"
+        title="Keep your numbers ready?"
+        body={`${brand} ${CONSENT_TEXT}`}
+        confirmLabel="Keep my numbers ready"
+        busyLabel="Switching on…"
+        busy={keep.isPending}
+        error={keep.isError ? humanError(keep.error) : undefined}
+        onCancel={() => {
+          keep.reset()
+          setAsking(false)
+        }}
+        onConfirm={() => keep.mutate()}
+      />
     </>
   )
   return { mark, dialog }
