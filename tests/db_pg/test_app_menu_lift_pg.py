@@ -71,7 +71,9 @@ def test_patch_first_order_reaches_the_same_schema(pg_under_app):
     command.upgrade(cfg, "heads")
     _assert_at_head_with_menu_table(pg_under_app)
     assert sa.inspect(pg_under_app).has_table("user_agent_admin_tools")
-    assert "directory_absences_view" in sa.inspect(pg_under_app).get_view_names()
+    with pg_under_app.connect() as conn:
+        view = conn.execute(sa.text("SELECT pg_get_viewdef('directory_absences_view')")).scalar()
+    assert "LIMIT 1" in view
 
 
 def test_main_line_first_order_reaches_the_same_schema(pg_under_app):
@@ -107,7 +109,10 @@ def test_a_database_stamped_at_an_old_app_menu_id_is_repaired_to_head(pg_under_a
 
     _assert_at_head_with_menu_table(pg_under_app)
     with pg_under_app.connect() as conn:
-        assert conn.execute(sa.text("SELECT label FROM app_menu_sections WHERE app_slug = 'demo-app'")).scalar() == "Financial"
+        assert (
+            conn.execute(sa.text("SELECT label FROM app_menu_sections WHERE app_slug = 'demo-app'")).scalar()
+            == "Financial"
+        )
 
 
 def test_the_lifted_menu_migration_can_be_exported_as_sql_without_a_database():
@@ -124,13 +129,25 @@ def test_the_lifted_menu_migration_can_be_exported_as_sql_without_a_database():
 
 
 @pytest.mark.parametrize(
-    ("stranded", "base", "body"),
+    ("stranded", "base", "body", "name_before_repair"),
     [
-        ("0696_passthrough_tool_names", "0695_absences_view_one_account", LIFTED_PASSTHROUGH),
-        ("0697_upload_collection_labels", "0696_user_agent_admin_tools", "0699_upload_collection_labels"),
+        (
+            "0696_passthrough_tool_names",
+            "0695_absences_view_one_account",
+            LIFTED_PASSTHROUGH,
+            "fi_chart_of_accounts_coa_chart",
+        ),
+        (
+            "0697_upload_collection_labels",
+            "0696_user_agent_admin_tools",
+            "0699_upload_collection_labels",
+            "fi_chart_of_accounts.coa_chart",
+        ),
     ],
 )
-def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(pg_under_app, stranded, base, body):
+def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(
+    pg_under_app, stranded, base, body, name_before_repair
+):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
@@ -159,11 +176,17 @@ def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(pg_unde
         with Operations.context(MigrationContext.configure(conn)):
             script.get_revision(body).module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+        before = conn.execute(
+            sa.text("SELECT exposed_name FROM tool_registry WHERE tool_id = 'src_coa.coa_chart'")
+        ).scalar()
+    assert before == name_before_repair
 
     ensure_pg_at_head()
 
     _assert_at_head_with_menu_table(pg_under_app)
     assert sa.inspect(pg_under_app).has_table("user_agent_admin_tools")
     with pg_under_app.connect() as conn:
-        name = conn.execute(sa.text("SELECT exposed_name FROM tool_registry WHERE tool_id = 'src_coa.coa_chart'")).scalar()
+        name = conn.execute(
+            sa.text("SELECT exposed_name FROM tool_registry WHERE tool_id = 'src_coa.coa_chart'")
+        ).scalar()
     assert name == "fi_chart_of_accounts_coa_chart"
