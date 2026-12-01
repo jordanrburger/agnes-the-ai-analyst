@@ -55,6 +55,7 @@
   var progressUrl = "/p/" + encodeURIComponent(share) + "/fetch-progress";
   var preparedUrl = "/p/" + encodeURIComponent(share) + "/prepared";
   var preparedShown = null;
+  var preparedStamps = Object.create(null);
   var preparedGate = null;
   var preparedOpen = null;
   var lastRefreshMs = null;
@@ -448,6 +449,13 @@
       var names = Object.keys(snapshots);
       if (!body || !body.prepared_at || !names.length) { return false; }
       seedEntries({ snapshots: snapshots, refused: {}, omitted: [] });
+      preparedStamps = Object.create(null);
+      for (var i = 0; i < names.length; i++) {
+        var entry = snapshots[names[i]];
+        if (entry && entry.refreshed_at && !entry.error && Array.isArray(entry.rows)) {
+          preparedStamps[names[i]] = { refreshed_at: entry.refreshed_at, as_of: entry.as_of || null };
+        }
+      }
       preparedShown = { at: body.prepared_at, names: names };
       return true;
     }, function () { return false; });
@@ -472,6 +480,18 @@
       }
       return shown;
     });
+  }
+
+  function withPrepared(q) {
+    if (!q || q.refreshed_at || !manifest || manifest.mode !== "viewer" || disconnected || !preparedShown) { return q; }
+    var kept = Object.prototype.hasOwnProperty.call(preparedStamps, q.name) ? preparedStamps[q.name] : null;
+    if (!kept) { return q; }
+    var shown = {};
+    for (var key in q) { if (Object.prototype.hasOwnProperty.call(q, key)) { shown[key] = q[key]; } }
+    shown.refreshed_at = kept.refreshed_at;
+    shown.as_of = kept.as_of || null;
+    shown.last_error = null;
+    return shown;
   }
 
   function loadManifest() {
@@ -1215,7 +1235,7 @@
       var earlierDay = false;
       var today = Math.floor(Date.now() / 86400000);
       for (var i = 0; i < queries.length; i++) {
-        var q = queries[i];
+        var q = withPrepared(queries[i]);
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }

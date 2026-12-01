@@ -409,3 +409,30 @@ def test_a_public_link_reader_is_not_offered_consent_and_an_old_consent_points_t
     assert flag["consent"] is True and flag["manage_url"].endswith("/me/prepared-numbers")
     state = prepared_numbers.reader_host_state(object(), artifact, user, "/p/s/prepared/consent")
     assert state["consent_url"].endswith("/me/prepared-numbers")
+
+
+def test_a_certified_result_is_kept_with_its_rows_not_as_a_pointer_to_the_page_cache():
+    from src.artifacts import certified_input_live
+
+    meta = {"columns": ["mrr"], "row_count": 1, "refreshed_at": "2026-12-02T06:12:00+00:00", "run_id": "run-7"}
+    plain = {"columns": ["n"], "rows": [[1]], "refreshed_at": "2026-12-02T06:12:00+00:00"}
+
+    class Live:
+        def _viewer_cached(self, artifact, viewer):
+            return {"refreshed_at": None, "enforcement_mode": "service", "results": {"c_mrr": meta, "f": plain}}
+
+        def _with_rows(self, artifact, viewer, results):
+            filled = {}
+            for name, entry in results.items():
+                if certified_input_live.ROWS_OF in entry:
+                    assert entry[certified_input_live.ROWS_OF] == "run-7"
+                    entry = {k: v for k, v in entry.items() if k != certified_input_live.ROWS_OF}
+                    entry = {**entry, "rows": [[918273645]]}
+                filled[name] = entry
+            return filled
+
+    captured = prepared_numbers.capture(Live(), {"id": "art_1"}, {"id": "reader"})
+    assert captured["results"]["c_mrr"]["rows"] == [[918273645]]
+    assert certified_input_live.ROWS_OF not in captured["results"]["c_mrr"]
+    assert captured["results"]["c_mrr"]["run_id"] == "run-7"
+    assert captured["results"]["f"]["rows"] == [[1]]

@@ -431,12 +431,14 @@ def capture(live: Any, artifact: dict, viewer: dict) -> dict[str, Any] | None:
     cached = live._viewer_cached(artifact, viewer)
     if not cached:
         return None
-    filled = live._with_rows(artifact, viewer, cached.get("results") or {})
+    staged = {
+        name: _with_rows_marker(entry, certified_input_live.ROWS_OF)
+        for name, entry in (cached.get("results") or {}).items()
+    }
+    filled = live._with_rows(artifact, viewer, staged)
     results = {}
     for name, entry in filled.items():
-        if not isinstance(entry, dict):
-            continue
-        if certified_input_live.ROWS_OF in entry or ("rows" not in entry and entry.get("result_id")):
+        if not isinstance(entry, dict) or "rows" not in entry or certified_input_live.ROWS_OF in entry:
             continue
         results[name] = entry
     if not results:
@@ -446,6 +448,12 @@ def capture(live: Any, artifact: dict, viewer: dict) -> dict[str, Any] | None:
         "enforcement_mode": cached.get("enforcement_mode"),
         "results": results,
     }
+
+
+def _with_rows_marker(entry: Any, marker: str) -> Any:
+    if isinstance(entry, dict) and "rows" not in entry and marker not in entry and entry.get("run_id"):
+        return {**entry, marker: entry["run_id"]}
+    return entry
 
 
 def _computed_at(captured: dict) -> datetime:
@@ -642,8 +650,9 @@ def take(live: Any, artifact: dict, user: dict) -> dict[str, Any] | None:
         return None
     kept_until = _iso(result["expires_at"])
     results = {
-        name: ({**entry, "expires_at": kept_until} if isinstance(entry, dict) and entry.get("expires_at") else entry)
+        name: ({**entry, "expires_at": kept_until} if entry.get("expires_at") else entry)
         for name, entry in (captured.get("results") or {}).items()
+        if isinstance(entry, dict) and isinstance(entry.get("rows"), list)
     }
     served = live._served_results(artifact, manifest, user, results, prepared=True)
     _audit(user_id, "artifact.prepared_numbers.read", artifact, {"queries": len(served)})
