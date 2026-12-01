@@ -24,7 +24,6 @@ REJECTED = "rejected"
 SWEEP_LIMIT = 20
 MAX_SWEEP_LIMIT = 200
 JUDGE_TIMEOUT_SECONDS = 60.0
-REPAIRABLE_CHARS = 600
 TRIMMED_NOTE = "Kept only what the person said."
 REPAIRED_NOTE = "Kept what the stored fact already said."
 GONE_NOTE = "The stored item it disputes is no longer in the Brain."
@@ -342,44 +341,8 @@ def _settle_by_agreement(item_id: str, judging: Judging):
 
     if not item_id:
         return None
-
-    def prepare(proposal: dict[str, Any], statement: str, backers: dict[str, str]) -> str | None:
-        from src.corporate_memory.ai_judge import MAX_REPAIRED_CHARS, repair, screen_conflict
-        from src.corporate_memory.conflict_reports import SCREENED_KEY
-        from src.repositories import improvement_proposals_repo
-        from src.repositories.improvement_proposals_pg import normalise_statement
-
-        fresh = improvement_proposals_repo().get(str(proposal["id"]), reader=MemoryReader.organisation()) or proposal
-        payload = fresh.get("payload") or {}
-        wanted = {u: normalise_statement(said) for u, said in backers.items()}
-        evidence = [
-            e
-            for e in fresh.get("evidence") or []
-            if normalise_statement(str(e.get("statement") or "")) == wanted.get(str(e.get("user_id") or ""), None)
-        ]
-        heard = {str(e.get("user_id") or "") for e in evidence}
-        evidence += [{"user_id": u, "statement": said} for u, said in backers.items() if u not in heard]
-        target = _target(fresh)
-        if target is None or len(str(target.get("statement") or "")) > REPAIRABLE_CHARS:
-            return None
-        candidate = {**fresh, "evidence": evidence, "payload": {**payload, "statement": statement}}
-        kept = repair(judging.model(), candidate, target=target, timeout_s=JUDGE_TIMEOUT_SECONDS)
-        if not kept or len(kept) >= MAX_REPAIRED_CHARS:
-            return None
-        if normalise_statement(kept) == normalise_statement(str(payload.get("statement") or "")) and payload.get(
-            SCREENED_KEY
-        ):
-            return kept
-        verdict = screen_conflict(
-            judging.model(),
-            {**candidate, "payload": {**payload, "statement": kept}},
-            target=target,
-            timeout_s=JUDGE_TIMEOUT_SECONDS,
-        )
-        return kept if verdict is not None and verdict.approve else None
-
     try:
-        return settle_by_agreement(item_id, model=judging.model, prepare=prepare)
+        return settle_by_agreement(item_id, model=judging.model)
     except Exception:
         logger.exception("brain agreement: item %s could not be checked; the next sweep retries", item_id)
         return None

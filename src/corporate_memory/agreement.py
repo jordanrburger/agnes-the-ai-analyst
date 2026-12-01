@@ -17,7 +17,6 @@ HIDDEN_EVIDENCE = ("withdrawal", "recheck")
 GROUP_PURPOSE = "memory_agreement_versions"
 GROUP_MAX_TOKENS = 600
 GROUP_TIMEOUT_SECONDS = 45.0
-FINAL_KEY = "final"
 
 GROUP_SYSTEM = """You group what people said about one fact in an organisation's shared memory into versions.
 
@@ -76,7 +75,6 @@ class Said:
     user_id: str
     statement: str
     proposal_id: str
-    own: bool = True
 
 
 def _norm(text: Any) -> str:
@@ -125,7 +123,7 @@ def _said(proposals: list[dict]) -> list[Said]:
         for version in (proposal.get("payload") or {}).get(OTHER_VERSIONS_KEY) or []:
             if isinstance(version, dict) and version.get("user_id") and version.get("statement"):
                 key = (str(version["user_id"]), _norm(version["statement"]))
-                found.setdefault(key, Said(key[0], str(version["statement"]), str(proposal["id"]), own=False))
+                found.setdefault(key, Said(key[0], str(version["statement"]), str(proposal["id"])))
     return list(found.values())
 
 
@@ -258,71 +256,29 @@ def _people_word(count: int) -> str:
     return "1 person" if count == 1 else f"{count} people"
 
 
-Prepare = Callable[[dict, str, dict[str, str]], str | None]
-
-
-def _choice(chosen: Version, proposals: list[dict], said: list[Said]) -> tuple[dict, str | None] | None:
+def _choice(chosen: Version, proposals: list[dict]) -> dict | None:
     from src.corporate_memory.conflict_reports import SCREENED_KEY
 
     by_id = {str(p["id"]): p for p in proposals}
     for proposal_id in chosen.worded_by:
         proposal = by_id.get(proposal_id)
-        if proposal is not None and (proposal.get("payload") or {}).get(SCREENED_KEY):
-            return proposal, None
-    for s in said:
-        if not s.own and s.user_id in chosen.people and s.proposal_id in by_id:
-            return by_id[s.proposal_id], s.statement
+        payload = (proposal or {}).get("payload") or {}
+        if proposal is not None and payload.get(SCREENED_KEY) and str(payload.get("statement") or "").strip():
+            return proposal
     return None
 
 
-def _backers(chosen: Version, said: list[Said]) -> dict[str, str]:
-    wordings: dict[str, set[str]] = {}
-    first: dict[str, str] = {}
-    for s in said:
-        if s.user_id in chosen.people:
-            wordings.setdefault(s.user_id, set()).add(_norm(s.statement))
-            first.setdefault(s.user_id, s.statement)
-    return {user: first[user] for user, seen in wordings.items() if len(seen) == 1}
-
-
-def _still_wins(final: str, chosen: Version, item: dict, said: list[Said], model: Callable[[], Any]) -> bool:
-    grouped = group(model(), str(item.get("statement") or ""), said, str(item["id"]), {FINAL_KEY: final})
-    for entry in grouped or []:
-        if not isinstance(entry, dict) or FINAL_KEY not in [str(p) for p in entry.get("proposals") or []]:
-            continue
-        if entry.get("stored") is True:
-            return False
-        members = {str(p) for p in entry.get("people") or []} & chosen.people
-        return len(members) >= MIN_PEOPLE and len(members) * 2 > len(chosen.people)
-    return False
-
-
-def _apply(
-    chosen: Version,
-    proposals: list[dict],
-    said: list[Said],
-    stored: int,
-    note: str,
-    prepare: Prepare | None,
-    check: Callable[[str], bool],
-) -> tuple[str, list[str]] | None:
+def _apply(chosen: Version, proposals: list[dict], stored: int, note: str) -> tuple[str, list[str]] | None:
     from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, audit_decision
     from src.corporate_memory.review import ReviewError, decide
     from src.repositories import improvement_proposals_repo
 
-    picked = _choice(chosen, proposals, said)
-    if picked is None:
+    proposal = _choice(chosen, proposals)
+    if proposal is None:
         return None
-    proposal, wording = picked
     current = str((proposal.get("payload") or {}).get("statement") or "")
-    statement = current if wording is None else wording
-    backers = _backers(chosen, said)
-    final = prepare(proposal, statement, backers) if prepare is not None and backers else None
-    if not final or not check(final):
-        return None
     repo = improvement_proposals_repo()
     applied = str(proposal["id"])
-    edits = None if _norm(final) == _norm(current) else {"statement": final}
     repo.set_payload_value(applied, AGREEMENT_KEY, {"people": len(chosen.people), "stored": stored, "note": note})
     try:
         result = decide(
@@ -331,7 +287,6 @@ def _apply(
             actor_id=AUTOPILOT_ACTOR,
             note=note,
             policy_decision="auto",
-            edits=edits,
             expected_statement=current,
         )
     except ReviewError as exc:
@@ -365,9 +320,7 @@ def _apply(
     return applied, closed
 
 
-def settle_by_agreement(
-    item_id: str, *, model: Callable[[], Any] | None = None, prepare: Prepare | None = None
-) -> Outcome | None:
+def settle_by_agreement(item_id: str, *, model: Callable[[], Any] | None = None) -> Outcome | None:
     from src.corporate_memory.autopilot import autopilot_on
     from src.repositories import memory_items_repo
 
@@ -397,15 +350,7 @@ def settle_by_agreement(
         else "nobody had said what the Brain said in a conversation."
     )
     note = f"{_people_word(len(chosen.people))} independently said this, in their own conversations; {behind}"
-    done = _apply(
-        chosen,
-        proposals,
-        said,
-        len(stored),
-        note,
-        prepare,
-        lambda final: _still_wins(final, chosen, item, said, model),
-    )
+    done = _apply(chosen, proposals, len(stored), note)
     if done is None:
         return None
     applied, closed = done

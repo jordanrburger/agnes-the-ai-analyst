@@ -2202,8 +2202,8 @@ storing. Off, every step below behaves as described in the rest of this document
    one model call (`memory_agreement_versions`) made to group their statements into versions (the same answer
    in other words is one version); identical wordings need no call. The version with the most people wins when
    it has at least 2 (`MIN_PEOPLE`), more than the stored item and more than every other version: its
-   proposal is approved as `agnes-autopilot` with `policy_decision` `auto`, the winning wording as the
-   statement when it differs, and the payload key `settled_by_agreement` (`{people, stored, note}`), which lifts
+   proposal is approved as `agnes-autopilot` with `policy_decision` `auto`, as its own drafted statement (screened
+   when the conflict was held; a version no screened proposal words is left to people), and the payload key `settled_by_agreement` (`{people, stored, note}`), which lifts
    the conflict hold for that one decision; any other open conflict proposal on the item is rejected with a note
    naming the winner, and each decision request closes with "Settled by agreement: …". One person against the
    stored item, a tie, or fewer people than the stored side changes nothing. Once a person decided a conflict
