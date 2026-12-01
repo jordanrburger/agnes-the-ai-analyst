@@ -155,7 +155,7 @@ The bell and the Needs you tab show "99+" when more than 99 things need you. To 
 
 ## What you get, and for how long
 
-Your Inbox keeps notifications for 90 days; a flag from an agent or a message from an app that was still open stays until 90 days after it was closed. You see only your own; nobody else, including admins, can read your notifications. The background sync's own runs are not kept here; a folder reindex you started yourself is, when it finishes or fails.
+Your Inbox keeps notifications for 90 days; an agent flag or an app message under Needs you that was still open stays until 90 days after it was closed. You see only your own; nobody else, including admins, can read your notifications. The background sync's own runs are not kept here; a folder reindex you started yourself is, when it finishes or fails.
 
 You still get the same messages by email, Telegram or Slack where your instance sends them. The Inbox is the copy that stays in {{ brand }}, so nothing is lost when you are offline or have no chat linked.
 
