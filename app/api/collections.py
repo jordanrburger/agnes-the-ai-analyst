@@ -237,14 +237,12 @@ def _files_out(rows: list[dict], scope: ReadScope) -> list[dict]:
 
 
 def _file_out(row: dict, source_url: str | None = None) -> dict:
-    from src.ingest.spreadsheet import XLSX_RETAINED_TABLES_KEY, XLSX_SCHEMAS_KEY
+    from src.ingest.spreadsheet import XLSX_SCHEMAS_KEY
 
     turn_marks.note_files([row["id"]])
     detail = row.get("processing_detail")
     if detail is not None:
-        detail = {
-            key: value for key, value in detail.items() if key not in (XLSX_SCHEMAS_KEY, XLSX_RETAINED_TABLES_KEY)
-        }
+        detail = {key: value for key, value in detail.items() if key != XLSX_SCHEMAS_KEY}
     return {
         "file_id": row["id"],
         "corpus_id": row["corpus_id"],
@@ -1077,13 +1075,18 @@ def _reingest_detail(row: dict, tables: list[dict]) -> dict:
     detail = row.get("processing_detail") or {}
     if not tables or not is_xlsx_file(row):
         return detail
-    schemas = existing_xlsx_schemas([table["id"] for table in tables], detail.get(XLSX_SCHEMAS_KEY) or {})
-    return {**detail, XLSX_SCHEMAS_KEY: schemas} if schemas else detail
+    table_ids = [table["id"] for table in tables]
+    schemas = existing_xlsx_schemas(table_ids, detail.get(XLSX_SCHEMAS_KEY) or {}, row)
+    return {
+        **detail,
+        XLSX_SCHEMAS_KEY: schemas,
+        "derived_table_id": detail.get("derived_table_id") or table_ids[0],
+        "derived_table_ids": table_ids,
+    }
 
 
 def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str], None]) -> None:
     from src.ingest.runner import ingest_file, is_tabular_file, is_xlsx_file
-    from src.ingest.spreadsheet import XLSX_RETAINED_TABLES_KEY
 
     if _policied_derived_rows_for_file(corpus_id, file_id):
         raise ReingestRefused(
@@ -1108,7 +1111,7 @@ def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str],
         if preserve_tables and status == "processing":
             current = corpus_files_repo().get(file_id) or {}
             detail = current.get("processing_detail") or {}
-            kept = set(detail.get("derived_table_ids") or ()) | set(detail.get(XLSX_RETAINED_TABLES_KEY) or ())
+            kept = set(detail.get("derived_table_ids") or ())
             obsolete = [table["id"] for table in tables if table["id"] not in kept]
             if kept and obsolete:
                 for table_id in obsolete:
@@ -1807,12 +1810,16 @@ def _upsert_corpus_file(
 
     claims_purged = 0
     if existing is not None:
-        from src.ingest.runner import xlsx_schema_detail
+        from src.ingest.runner import is_xlsx_file, xlsx_schema_detail
 
         file_id = existing["id"]
-        schemas = xlsx_schema_detail(existing.get("processing_detail"))
         content_changed = existing.get("sha256") != sha256
         old_blob = existing.get("storage_path")
+        needs_processing = content_changed or _ingest_incomplete(existing)
+        schemas = {}
+        if needs_processing and is_xlsx_file(existing) and is_xlsx_file({"filename": filename, "file_type": file_type}):
+            detail = _reingest_detail(existing, _derived_rows_for_file(collection_id, file_id))
+            schemas = xlsx_schema_detail(detail)
         if content_changed:
             # A changed-content match purges + re-registers the SAME derived
             # table_id, so it is a re-ingest by another name: refuse it while
@@ -1843,7 +1850,6 @@ def _upsert_corpus_file(
         # being stranded (see `_ingest_incomplete`). No purge for that case —
         # a row that never indexed has nothing to purge, and the ingest
         # itself is idempotent over chunks.
-        needs_processing = content_changed or _ingest_incomplete(existing)
         if needs_processing:
             cf_repo.set_status(file_id, status="pending", detail=schemas or None)
         # The old blob is cleaned up whenever the row's storage_path moved,

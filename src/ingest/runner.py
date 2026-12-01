@@ -28,7 +28,6 @@ from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import (
     TEXT_COLUMNS_NOTE,
     XLSX_EXTENSIONS,
-    XLSX_RETAINED_TABLES_KEY,
     XLSX_SCHEMAS_KEY,
     XLSX_TYPING_NOTE_KEY,
 )
@@ -321,8 +320,9 @@ def keeps_text_vectors(filename: str) -> bool:
 
 
 def xlsx_schema_detail(detail: dict | None) -> dict:
-    schemas = (detail or {}).get(XLSX_SCHEMAS_KEY)
-    return {XLSX_SCHEMAS_KEY: schemas} if schemas else {}
+    if not detail or not detail.get(XLSX_SCHEMAS_KEY):
+        return {}
+    return {key: detail[key] for key in (XLSX_SCHEMAS_KEY, "derived_table_id", "derived_table_ids") if key in detail}
 
 
 def is_xlsx_file(row: dict) -> bool:
@@ -461,23 +461,26 @@ def ingest_file(
                 schema = getattr(table, "xlsx_schema", None)
                 if schema is not None:
                     schemas.setdefault(XLSX_SCHEMAS_KEY, {})[str(table)] = schema
+            published_ids = table_ids + loaded.retained_tables
+            if XLSX_SCHEMAS_KEY in schemas:
+                schemas[XLSX_SCHEMAS_KEY] = {
+                    key: value for key, value in schemas[XLSX_SCHEMAS_KEY].items() if key in published_ids
+                }
             if missing_views:
                 return _set_unsearchable_status(
                     cf_repo,
                     row,
                     status="needs_review",
-                    detail={**_view_unavailable_detail(table_ids, missing_views, row), **schemas},
+                    detail={**schemas, **_view_unavailable_detail(published_ids, missing_views, row)},
                 )
             detail = {
+                **schemas,
                 "tier": 1,
                 "kind": "tabular",
                 "derived_table_id": table_ids[0],
-                "derived_table_ids": table_ids,
+                "derived_table_ids": published_ids,
                 "note": _tabular_note(loaded.table_ids, loaded.skipped),
-                **schemas,
             }
-            if loaded.retained_tables:
-                detail[XLSX_RETAINED_TABLES_KEY] = loaded.retained_tables
             notes = list(loaded.typing_notes)
             if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True

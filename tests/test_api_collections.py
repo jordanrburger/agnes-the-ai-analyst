@@ -941,7 +941,13 @@ def test_list_collections_session_principal_filters_without_crash(seeded_app):
     granted = repo.create(name="SP Granted", slug="sp-granted", description=None, created_by="admin1")
     other = repo.create(name="SP Other", slug="sp-other", description=None, created_by="admin1")
 
-    principal = AgentPrincipal(session_id="chat_sp", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({granted})})
+    principal = AgentPrincipal(
+        session_id="chat_sp",
+        agent_id="agent-restricted",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"collection": frozenset({granted})},
+    )
     result = list_collections(user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
@@ -2023,6 +2029,7 @@ def test_incompatible_xlsx_replacement_keeps_the_existing_table(seeded_app, tmp_
         in row["processing_detail"]["reason"]
     )
     assert "The previous table is still available" in row["processing_detail"]["reason"]
+    assert row["processing_detail"]["derived_table_ids"] == [table_id]
     query = client.post("/api/query", json={"sql": f"SELECT sum(amount) FROM {table_id}"}, headers=headers)
     assert query.status_code == 200, query.text
     assert query.json()["rows"] == [[12]]
@@ -3331,7 +3338,13 @@ class TestFilePreview:
         fid_out = corpus_files_repo().add(
             corpus_id=outside, filename="out.txt", sha256="s", file_type="txt", size_bytes=1, storage_path=None
         )
-        principal = AgentPrincipal(session_id="chat_sp_preview", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({inside})})
+        principal = AgentPrincipal(
+            session_id="chat_sp_preview",
+            agent_id="agent-restricted",
+            owner_user_id="analyst1",
+            owner_email="analyst@test.com",
+            intersection={"collection": frozenset({inside})},
+        )
 
         # Inside the intersection: reached. These rows carry no blob, and a
         # textual row without one degrades to the explanatory shape rather than

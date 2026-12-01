@@ -626,7 +626,7 @@ async def chat_upload(
         if recorded and superseded:
             async with workspace_lock:
                 with contextlib.suppress(OSError):
-                    remove_upload_storage(email, superseded)
+                    await critical_thread(remove_upload_storage, email, superseded)
             try:
                 from src.repositories import chat_upload_conversions_repo
 

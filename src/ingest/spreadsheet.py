@@ -9,7 +9,7 @@ from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from uuid import uuid4
 
 import duckdb
@@ -24,7 +24,6 @@ TEXT_COLUMNS_NOTE = "Some columns could not be typed automatically, so every col
 XLSX_EXTENSIONS = frozenset({"xlsx", "xlsm"})
 XLSX_SCHEMAS_KEY = "xlsx_schemas"
 XLSX_TYPING_NOTE_KEY = "xlsx_typing_note"
-XLSX_RETAINED_TABLES_KEY = "xlsx_retained_tables"
 _XLSX_MAX_ROWS = 1_048_576
 _XLSX_LOCAL_BYTES = 4 * 1024 * 1024
 _XLSX_WORKERS = BoundedSemaphore(2)
@@ -37,6 +36,7 @@ UNREADABLE_XLSX_MESSAGE = (
 class XlsxSchema(TypedDict):
     column_types: dict[str, str]
     legacy: bool
+    sheet_name: NotRequired[str]
 
 
 class ExcelExtensionUnavailable(Exception):
@@ -174,6 +174,7 @@ _CELL_TYPES = {
 }
 _XLSX_TYPES = frozenset(_CELL_TYPES.values())
 _DATE_TYPES = {"DATE", "TIMESTAMP"}
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 def _temporal_value(cell, epoch, duration_styles):
@@ -191,8 +192,11 @@ def _temporal_value(cell, epoch, duration_styles):
     format_kind = is_datetime(cell.number_format)
     if isinstance(parsed, time) and format_kind in ("date", "datetime"):
         parsed = datetime.combine(epoch.date(), parsed)
-    if isinstance(parsed, datetime) and format_kind == "date" and parsed.time() == time():
-        return parsed.date()
+    if isinstance(parsed, datetime):
+        if format_kind == "time":
+            return parsed.time()
+        if format_kind == "date" and parsed.time() == time():
+            return parsed.date()
     return parsed
 
 
@@ -252,6 +256,11 @@ def _validate_column_types(conn, staging: str, previous: dict[str, str], inferre
             )
 
 
+def _match_column_types(names: list[str], previous: dict[str, str] | None) -> dict[str, str]:
+    by_name = {name.translate(_ASCII_LOWER): kind for name, kind in (previous or {}).items()}
+    return {name: by_name[key] for name in names if (key := name.translate(_ASCII_LOWER)) in by_name}
+
+
 def _open_typed_xlsx(
     conn,
     path: Path | str,
@@ -294,7 +303,7 @@ def _open_typed_xlsx(
             conn.unregister(batch_name)
 
     inferred, fallback = _typed_columns(observed, names)
-    previous = {name: kind for name, kind in (column_types or {}).items() if name in inferred}
+    previous = _match_column_types(names, column_types)
     types = inferred | previous
     if not set(types.values()) <= _XLSX_TYPES:
         raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE)
@@ -355,20 +364,27 @@ def open_xlsx(
         raise ExcelExtensionUnavailable(str(exc)) from exc
 
     try:
-        if legacy:
-            reader = _open_legacy_xlsx(conn, path, sheet)
-            actual = xlsx_column_types(conn, reader.relation)
-            if all(actual.get(name, kind) == kind for name, kind in (column_types or {}).items()):
-                return reader
-            if column_types and set(column_types.values()) == {"VARCHAR"}:
-                as_text = _relation(path, all_varchar=True, sheet=sheet)
-                _scan_completes(conn, as_text)
-                return XlsxReader(as_text, True)
         book = workbook if workbook is not None else XlsxWorkbook(path)
         try:
-            if book.expanded_bytes > _XLSX_LOCAL_BYTES:
-                return _open_xlsx_in_worker(conn, book, sheet, column_types)
-            return _open_typed_xlsx(conn, path, sheet, column_types, book)
+            large = book.expanded_bytes > _XLSX_LOCAL_BYTES
+            legacy_reader = None
+            if legacy:
+                original = _open_legacy_xlsx(conn, path, sheet)
+                actual = xlsx_column_types(conn, original.relation)
+                matched = _match_column_types(list(actual), column_types)
+                if all(actual[name] == kind for name, kind in matched.items()):
+                    if not set(matched.values()) - {"VARCHAR"}:
+                        return original
+                    legacy_reader = original
+                elif column_types and set(column_types.values()) == {"VARCHAR"}:
+                    as_text = _relation(path, all_varchar=True, sheet=sheet)
+                    _scan_completes(conn, as_text)
+                    return XlsxReader(as_text, True)
+            if large:
+                typed = _open_xlsx_in_worker(conn, book, sheet, column_types)
+            else:
+                typed = _open_typed_xlsx(conn, path, sheet, column_types, book)
+            return legacy_reader or typed
         finally:
             if workbook is None:
                 book.close()
