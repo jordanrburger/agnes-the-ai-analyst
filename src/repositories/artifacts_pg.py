@@ -431,7 +431,6 @@ def _row(mapping: Any) -> dict[str, Any] | None:
 
 _ANN_MAX_SECTIONS = 1000
 _ANN_MAX_INDEX_SECTIONS = 2000
-_HNSW_MAX_EF_SEARCH = 1000
 
 
 _MEMORY_SIMS = (
@@ -1774,7 +1773,11 @@ class ArtifactsPgRepository:
         on_exact_cut: Callable[[], None] | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
-        from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
+        from src.repositories.artifact_search_sections_pg import (
+            HNSW_MAX_DIMENSIONS,
+            hnsw_ef_search,
+            hnsw_index_state,
+        )
 
         where, params, _personal = self._list_view_where(user_id, q=None, **self._candidate_scope(filters))
         params.update(
@@ -1816,8 +1819,9 @@ class ArtifactsPgRepository:
                 widest = _ANN_MAX_INDEX_SECTIONS if index_model else _ANN_MAX_SECTIONS
                 first = max(1, min(int(ann_sections), widest))
                 for ann in dict.fromkeys((first, widest)):
-                    ef = min(max(100, ann), _HNSW_MAX_EF_SEARCH)
-                    conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(ef)})
+                    conn.execute(
+                        sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(hnsw_ef_search(ann))}
+                    )
                     statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
                     rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
                     if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
@@ -1826,7 +1830,7 @@ class ArtifactsPgRepository:
             remaining = statement_budget_ms()
             cap = max(1, remaining // 2) if rows and remaining is not None else 0
             try:
-                with capped_statements(cap), conn.begin_nested():
+                with capped_statements(cap):
                     rows = conn.execute(sa.text(statement), params).mappings().all()
             except sa.exc.DBAPIError as exc:
                 if not cap or not exceeded_statement_bound(exc):

@@ -3319,7 +3319,8 @@ predicate, so no unreadable artifact ever reaches re-ranking or the answer. When
 nearest passes found readable artifacts, the exact scan gets half of the time left; if the
 deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
 scan runs directly. The one search index only picks the nearest sections: every score comes
-from the section table. With `search.reranker.*` set, the best `top_n` are
+from the section table. The nearest pass of Nearby and Similar sections still leaves out an
+outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both
 together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
 each passage), all of them from artifacts the caller may read. Only the returned page is
