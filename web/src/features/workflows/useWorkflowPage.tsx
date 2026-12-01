@@ -9,7 +9,7 @@ import { stopRunBody } from './RunDetail'
 import { ApiError } from '../../api/errors'
 import { forgetRun, newestRun, openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
-import { WaitingLine, runName } from './RunStrip'
+import { WaitingLine, stopTitle } from './RunStrip'
 import { useNow } from './useNow'
 import {
   askAbout,
@@ -73,6 +73,7 @@ import {
   Note,
   type NoteAction,
   type NoteItem,
+  SkeletonShape,
   StateView,
   UrlTabs,
 } from '../../patterns'
@@ -118,6 +119,12 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const takeDesignerRequest = useCallback(() => setDesignerRequest(null), [])
   const role = roleOf(show, viewer.id)
   const runsPage = useRuns(client, id, show?.can_manage === true && !query.isError)
+  const waiting = useWaiting(
+    api,
+    id,
+    show !== undefined && !query.isError && show.deputy_view !== true && show.instance !== true,
+    runsPage.data?.rows,
+  )
   useShowFollowsRuns(id, runsPage.data?.rows)
   const runNow = useRunNow(api, id, show?.instance)
   const state = workflowState(show ?? {})
@@ -135,7 +142,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const runParam = params.get('run') || null
   const allRuns = params.get('all') === '1'
   const onRunsTab = show !== undefined && !deputyView && onTab === 'runs' && !allRuns
-  const shownRunId = onRunsTab ? (runParam ?? runToShow(id, runs) ?? null) : null
+  const shownRunId = onRunsTab ? (runParam ?? runToShow(id, runs, waiting.settled ? waiting.runIds[0] : undefined) ?? null) : null
   const shownRun = useQuery({
     queryKey: RUN_KEY(id, shownRunId ?? ''),
     queryFn: () => client.run(shownRunId as string),
@@ -193,26 +200,6 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const arrival = useRef(searchStr)
   const [arrived, setArrived] = useState(false)
   const runsSettled = runsPage.isSuccess || runsPage.isError || show?.can_manage !== true
-  useEffect(() => {
-    if (arrived || !show) return
-    const finish = () => setArrived(true)
-    if (searchStr !== arrival.current || show.deputy_view === true) return finish()
-    const landed = new URLSearchParams(arrival.current)
-    const tab = landed.get('tab')
-    if (landed.get('run')) {
-      if (tab === null || tab === 'diagram') goSearch((next) => next.set('tab', 'runs'), true)
-      return finish()
-    }
-    if (tab !== null) return finish()
-    if (!runsSettled) return
-    const open = openRun(runsPage.data?.rows)
-    if (open)
-      goSearch((next) => {
-        next.set('tab', 'runs')
-        next.set('run', open.id)
-      }, true)
-    finish()
-  }, [arrived, show, searchStr, runsSettled, runsPage.data?.rows, goSearch])
   const deputyRunElsewhere = deputyView && runParam !== null && params.get('tab') !== 'runs'
   useEffect(() => {
     if (deputyRunElsewhere) goSearch((next) => next.set('tab', 'runs'), true)
@@ -306,7 +293,9 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   const startsFromForm = startForm.form !== undefined
   const startProblem = startCheckProblem(startForm)
   const schedule = runsPage.data?.schedule
-  const runNowButton = startsFromForm ? (
+  const runNowButton = startForm.checking ? (
+    <SkeletonShape size="button" />
+  ) : startsFromForm ? (
     <IconButton
       variant={controls.canActivate ? 'secondary' : 'primary'}
       label="Fill in the form"
@@ -332,12 +321,6 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     >
       {runNow.busy ? 'Starting…' : 'Run now'}
     </IconButton>
-  )
-  const waiting = useWaiting(
-    api,
-    id,
-    show !== undefined && !query.isError && show.deputy_view !== true && show.instance !== true,
-    runsPage.data?.rows,
   )
   const tabParam = params.get('tab')
   const readinessTabRedirect = tabParam === 'readiness' && show?.deputy_view === false
@@ -386,6 +369,26 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
       if (firstWaiting) next.set('run', firstWaiting)
     }, true)
   }, [approvalsTab, waiting.settled, firstWaiting, opensRuns, goSearch])
+  useEffect(() => {
+    if (arrived || !show) return
+    const finish = () => setArrived(true)
+    if (searchStr !== arrival.current || show.deputy_view === true) return finish()
+    const landed = new URLSearchParams(arrival.current)
+    const tab = landed.get('tab')
+    if (landed.get('run')) {
+      if (tab === null || tab === 'diagram') goSearch((next) => next.set('tab', 'runs'), true)
+      return finish()
+    }
+    if (tab !== null) return finish()
+    if (!runsSettled || !waiting.settled) return
+    const pick = waiting.runIds[0] ?? openRun(runsPage.data?.rows)?.id
+    if (pick)
+      goSearch((next) => {
+        next.set('tab', 'runs')
+        next.set('run', pick)
+      }, true)
+    finish()
+  }, [arrived, show, searchStr, runsSettled, runsPage.data?.rows, waiting, goSearch])
 
   useEffect(() => {
     if (show)
@@ -700,7 +703,10 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     },
     body: (
       <>
-        {show && (
+        {show && approvalsTab && (
+          <StateView state="loading" message="Opening the run that waits for you…" />
+        )}
+        {show && !approvalsTab && (
           <CheckActionsProvider value={checkActions}>
             <WorkflowDesigner
               show={show}
@@ -895,7 +901,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
         <CheckActionsProvider value={fixActions(true)}>{controls.dialogs}</CheckActionsProvider>
         <ConfirmAction
           open={stopping}
-          title={shownDetail ? `Stop ${runName(shownDetail.run, now, runs)}?` : 'Stop this run?'}
+          title={shownDetail ? stopTitle(shownDetail.run, now, runs) : 'Stop this run?'}
           body={shownDetail ? stopRunBody(shownDetail.run) : ''}
           confirmLabel="Yes, stop the run"
           busyLabel="Stopping…"

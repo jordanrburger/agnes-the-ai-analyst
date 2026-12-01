@@ -2058,8 +2058,10 @@ function Diagram({
             : stack || nextVertical(vertical, widthRef.current, rowFor(row.current, key), wrap)
         if (wanted !== vertical) setVertical(wanted)
       })
-      .catch(() => {
-        if (!stale) setFailed(true)
+      .catch((error: unknown) => {
+        if (stale) return
+        console.error('The workflow diagram could not be laid out', error)
+        setFailed(true)
       })
     return () => {
       stale = true

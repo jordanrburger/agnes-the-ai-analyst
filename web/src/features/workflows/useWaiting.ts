@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
 import { APPROVALS_KEY, TASKS_KEY } from './keys'
+import { orderWaiting } from './runPick'
 import { liveRunsKey } from './runs'
 import type { WorkflowRun } from './types'
 import { RUNS_POLL_MS } from './useRuns'
@@ -18,7 +19,7 @@ export function useWaiting(
   api: ApiClient,
   id: string,
   enabled: boolean,
-  runs: readonly Pick<WorkflowRun, 'id' | 'state'>[] | undefined,
+  runs: readonly Pick<WorkflowRun, 'id' | 'state' | 'mode' | 'created_at' | 'started_at'>[] | undefined,
 ): Waiting {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -59,8 +60,8 @@ export function useWaiting(
     return {
       count: items.length,
       perRun,
-      runIds: [...new Set(runIds)],
+      runIds: orderWaiting([...new Set(runIds)], runs),
       settled: !enabled || (!approvals.isPending && !tasks.isPending),
     }
-  }, [approvals.data, tasks.data, approvals.isPending, tasks.isPending, enabled])
+  }, [approvals.data, tasks.data, approvals.isPending, tasks.isPending, enabled, runs])
 }

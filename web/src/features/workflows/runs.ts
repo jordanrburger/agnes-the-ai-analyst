@@ -268,7 +268,7 @@ export function approvalReason(approval: StepApproval): string {
   const reason = approval.reason?.trim()
   if (approval.outcome === 'expired') return 'Nobody answered in time.'
   if (approval.outcome === 'unavailable') return 'Nothing was sent.'
-  return reason ? `${reason}` : 'No reason was given.'
+  return reason ? readableSentence(reason) : 'No reason was given.'
 }
 
 export function approvalCause(approval: StepApproval, title: string): string {
@@ -281,7 +281,7 @@ export function approvalCause(approval: StepApproval, title: string): string {
   if (approval.outcome === 'unavailable')
     return `${who} could not answer the approval of '${title}', so nothing was sent.`
   const reason = approval.reason?.trim()
-  return `${who} refused the approval of '${title}'${reason ? `: ${reason}` : '.'}`
+  return `${who} refused the approval of '${title}'${reason ? `: ${readableSentence(reason)}` : '.'}`
 }
 
 const ERROR_WORDS: Record<string, string> = {
@@ -289,7 +289,11 @@ const ERROR_WORDS: Record<string, string> = {
   input_schema: 'input schema',
 }
 
+const LOST_REPLY = /persisted but not delivered|\bmsg_[0-9a-f]{6,}/i
+
 export function plainRunError(error: string, titles?: StepTitles): string {
+  if (LOST_REPLY.test(error))
+    return "The agent's reply was lost before it reached the step. Run it again."
   const named = error.replace(/\bstep ([A-Za-z0-9_.[\]~/-]+)/g, (match, path: string) => {
     const bare = path.replace(/[.:]+$/, '')
     const title = titles?.get(bare)
@@ -512,7 +516,7 @@ export function pathFacts(
 
 const RERUN_PROBLEMS: Record<string, string> = {
   version_changed:
-    'The workflow was activated again, or its authority changed, after this run. Start a new run instead.',
+    'This run used a version that is not the active one now. Replay it as a test run, or start a new run.',
   workflow_paused: 'The workflow is paused. Resume it first.',
   feature_disabled: 'Workflows are turned off on this instance.',
   failed_in_nested:

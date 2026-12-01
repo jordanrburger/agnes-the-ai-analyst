@@ -164,7 +164,10 @@ export function unrollRun(input: {
         const index = seen[at] as number
         for (const node of body) {
           const id = name(node.id, at)
-          copies.push({ ...node, id })
+          const copy: FlowNodeSpec = { ...node, id }
+          if (node.parent !== undefined && ids.has(node.parent)) copy.parent = name(node.parent, at)
+          if (node.unit !== undefined && ids.has(node.unit)) copy.unit = name(node.unit, at)
+          copies.push(copy)
           baseOf.set(id, base(node.id))
           rounds.set(id, [...scope, [key, index]])
         }
@@ -253,6 +256,17 @@ export function unrollRun(input: {
     nodes = nodes.filter((node) => !dropped.has(node.id))
     wires = wires.filter((wire) => !dropped.has(wire.edge.from) && !dropped.has(wire.edge.to))
   }
+
+  const present = new Set(nodes.map((node) => node.id))
+  nodes = nodes.map((node) => {
+    if (node.parent === undefined || (present.has(node.parent) && node.parent !== node.id))
+      return node
+    const orphan = { ...node }
+    delete orphan.parent
+    return orphan
+  })
+  const kept = wires.filter((wire) => present.has(wire.edge.from) && present.has(wire.edge.to))
+  wires = kept
 
   const info = new Map<string, DiagramInfo>()
   for (const node of nodes) {

@@ -37,9 +37,25 @@ export function openRun(runs: readonly WorkflowRun[] | undefined): WorkflowRun |
   return newest(open.filter((run) => run.mode !== 'test')) ?? newest(open)
 }
 
+type Pickable = Pick<WorkflowRun, 'id' | 'mode' | 'created_at' | 'started_at'>
+
+export function orderWaiting(
+  runIds: readonly string[],
+  runs: readonly Pickable[] | undefined,
+): string[] {
+  const byId = new Map((runs ?? []).map((run) => [run.id, run]))
+  const stamp = (id: string) => {
+    const run = byId.get(id)
+    return run ? (run.started_at ?? run.created_at) : ''
+  }
+  const live = (id: string) => (byId.get(id)?.mode === 'test' ? 1 : 0)
+  return [...runIds].sort((a, b) => live(a) - live(b) || (stamp(a) < stamp(b) ? 1 : -1))
+}
+
 export function runToShow(
   workflowId: string,
   runs: readonly WorkflowRun[] | undefined,
+  waitingRunId?: string,
 ): string | undefined {
-  return rememberedRun(workflowId) ?? openRun(runs)?.id ?? newestRun(runs)?.id
+  return waitingRunId ?? rememberedRun(workflowId) ?? openRun(runs)?.id ?? newestRun(runs)?.id
 }

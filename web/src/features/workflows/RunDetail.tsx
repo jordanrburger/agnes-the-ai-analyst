@@ -1171,7 +1171,7 @@ export function RunDetail({
             <Note tone="neutral" heading="Running from a step is not offered here">
               {versionTest
                 ? 'This test ran a version that was not active. Start a new test of that version to run it again.'
-                : 'This run was made before the workflow was activated again. Open a newer run to start from one of its steps.'}
+                : 'This run used a version that is not the active one now. Open a newer run to start from one of its steps.'}
             </Note>
           )}
           {items.length === 0 ? (
