@@ -36,7 +36,7 @@ def test_0697_renames_dotted_names_so_a_marked_tool_matches_the_name_chat_calls(
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "0696_user_agent_admin_tools")
+    command.upgrade(cfg, "0692_session_claude_account")
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text(
