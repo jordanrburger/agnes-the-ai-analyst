@@ -66,6 +66,7 @@ _LOCK_NOT_AVAILABLE = "55P03"
 _PURGE_DELETE_CHUNK = 500
 _MERGE_CHUNK = 1000
 _HASHED_MATCH_WINDOW = timedelta(hours=1)
+_UNTIMED = datetime(1970, 1, 2, tzinfo=UTC)
 _ANALYSIS_PENDING = (
     "from client_sessions s left join session_processor_state p "
     "on p.processor_name = :ledger and p.session_file = s.legacy_key "
@@ -669,7 +670,7 @@ def _replaced_hashed_usage(hashed: Sequence[Mapping[str, Any]], usage: Sequence[
         if not rows:
             continue
         row = min(rows, key=lambda r: abs(r["occurred_at"] - event["occurred_at"]))
-        if abs(row["occurred_at"] - event["occurred_at"]) > _HASHED_MATCH_WINDOW:
+        if event["occurred_at"] > _UNTIMED and abs(row["occurred_at"] - event["occurred_at"]) > _HASHED_MATCH_WINDOW:
             continue
         rows.remove(row)
         replaced[row["event_key"]] = event["event_key"]
@@ -1081,8 +1082,10 @@ class ClientSessionsPgRepository:
         if not usage:
             return 0, []
         where = {"part": part, "session_id": sid}
-        kept = set(conn.execute(_KEPT_HASHED_KEYS, where).scalars())
         hashed = [dict(row) for row in conn.execute(_MAIN_HASHED_USAGE, where).mappings()]
+        if not hashed:
+            return 0, []
+        kept = set(conn.execute(_KEPT_HASHED_KEYS, where).scalars())
         duplicates = [row["event_key"] for row in hashed if row["event_key"] in kept]
         dropped = len(conn.execute(_TAKE_TELEMETRY_ROWS, {**where, "keys": duplicates}).all()) if duplicates else 0
         hashed = [row for row in hashed if row["event_key"] not in kept]
