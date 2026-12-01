@@ -6250,6 +6250,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="account_email_change_and_merge",
+        purpose="rollout",
+        issue=7221,
+        introduced="2026-11-11",
+        config_keys=("features", "account_email_change_and_merge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An admin can change an account's email and merge a duplicate account into the original "
+            "(POST /api/users/{user_id}/email, POST /api/users/{user_id}/merge, agnes admin change-email, "
+            "agnes admin merge-accounts), and an account linked through the External SSO Sign-in takes the "
+            "email its identity provider asserts at sign-in when no other account holds it and neither "
+            "address is privileged. Off: both endpoints answer 404 feature_disabled and SSO sign-in keeps "
+            "the account's email (drift is only logged). Postgres only. Live, read on every request."
+        ),
+    ),
+    Switch(
         name="ai_settings_redesign",
         purpose="rollout",
         issue=7316,

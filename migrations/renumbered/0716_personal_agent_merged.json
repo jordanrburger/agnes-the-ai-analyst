@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0716_memory_signal_placements"
+    "0716_memory_signal_placements",
+    "0717_account_merges"
   ],
-  "stamp": "0717_personal_agent_merged"
+  "stamp": "0718_personal_agent_merged"
 }

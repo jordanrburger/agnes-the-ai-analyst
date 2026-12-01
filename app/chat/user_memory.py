@@ -37,6 +37,25 @@ def user_memory_page_visible(user: dict[str, Any] | None, *, resync: bool = True
         return False
 
 
+def _merged_into(merged_id: str, survivor_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        return account_merges_repo().merged_into(merged_id) == survivor_id
+    except RequiresPostgresBackend:
+        return False
+    except Exception:
+        logger.exception("chat user memory: the merge record could not be read; refusing")
+        return False
+
+
+def _subject_of(user: dict[str, Any], claims: dict[str, Any]) -> str | None:
+    user_id, subject = str(user.get("id")), str(claims.get("sub"))
+    if user_id == subject or _merged_into(subject, user_id):
+        return user_id
+    return None
+
+
 def _token_claims(authorization: str) -> dict[str, Any]:
     from app.auth.jwt import verify_token
     from app.auth.pat_resolver import resolve_token_to_user
@@ -55,9 +74,10 @@ def _token_claims(authorization: str) -> dict[str, Any]:
         return {}
     if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES):
         return {}
-    if str(user.get("id")) != str(claims.get("sub")):
+    subject = _subject_of(user, claims)
+    if subject is None:
         return {}
-    return claims
+    return {**claims, "sub": subject}
 
 
 def _may_chat(user_id: str) -> bool:
@@ -216,7 +236,7 @@ def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None
     except Exception:
         logger.exception("chat user memory: personal token could not be verified")
         return None, "not_a_chat_session", {}
-    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or str(user.get("id")) != str(claims.get("sub")):
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or _subject_of(user, claims) is None:
         return None, "not_a_chat_session", claims
     if (user.get("credential_surface") or "all") not in ("all", "stack"):
         return None, "not_a_chat_session", claims

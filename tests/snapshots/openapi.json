@@ -2677,6 +2677,217 @@
         "title": "AccessView",
         "type": "object"
       },
+      "AccountMergeRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "keep_email": {
+            "default": "merged",
+            "enum": [
+              "survivor",
+              "merged"
+            ],
+            "title": "Keep Email",
+            "type": "string"
+          },
+          "merged_user_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Merged User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "merged_user_id"
+        ],
+        "title": "AccountMergeRequest",
+        "type": "object"
+      },
+      "AccountMergeResponse": {
+        "properties": {
+          "access_kept": {
+            "description": "When the merged account was already deactivated before the merge: the access it held that stays with it instead of moving, by name (`group <name> (<id>)`, marked `(privileged)` for Admin, Super admin and any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, `data app <slug> (<role>)`, `chat channel <id> (<role>)`, `chat session <id> (<role>)`, `workflow approval <id>`, `workflow task <id>`, `issue <id>`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance <id>`, `metric owner <id>`, `owned group <name> (<id>)`, rights named by its address such as `agent exchange allow-list of <owner id>`, `workflow person binding <id>` or `source connection owner <id>`, then its own credentials to outside systems by type and id, never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of them to the surviving account deliberately.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Access Kept",
+            "type": "array"
+          },
+          "agents_paused": {
+            "description": "Agents of a merged account that was already deactivated before the merge that moved to the survivor paused, so their schedules and triggers do not start again by themselves; its default agent is not paused (see `default_agent_disabled`).",
+            "title": "Agents Paused",
+            "type": "integer"
+          },
+          "deactivated_credentials_revoked": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Per table, the credentials of a merged account that was already deactivated before the merge, ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens are revoked, an unlocked phone PIN is locked and pending phone enrolments expire; the PIN and the enrolments stay on the deactivated account.",
+            "title": "Deactivated Credentials Revoked",
+            "type": "object"
+          },
+          "default_agent_disabled": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Per table, the enabled schedules and inbound triggers of the default agent of a merged account that was already deactivated before the merge, switched off because a default agent cannot be paused.",
+            "title": "Default Agent Disabled",
+            "type": "object"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How long each phase this call ran took: `database`, `files`.",
+            "title": "Duration Ms",
+            "type": "object"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What this call's files step did per path; empty when it ran none.",
+            "title": "Files",
+            "type": "object"
+          },
+          "files_status": {
+            "title": "Files Status",
+            "type": "string"
+          },
+          "final_email": {
+            "title": "Final Email",
+            "type": "string"
+          },
+          "groups_brought": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GroupBrought"
+            },
+            "description": "When the merged account is active: the groups its memberships bring to the surviving account (groups the survivor was not in), keyed by group id, each with its display `name` and `privileged: true` for Admin, Super admin, or a group that grants transcript or audit log access.",
+            "title": "Groups Brought",
+            "type": "object"
+          },
+          "identity_swaps": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Identity Swaps",
+            "type": "object"
+          },
+          "kept_by_policy": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Kept By Policy",
+            "type": "object"
+          },
+          "kept_email": {
+            "title": "Kept Email",
+            "type": "string"
+          },
+          "merged_email": {
+            "title": "Merged Email",
+            "type": "string"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          },
+          "moved": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ColumnRewrite"
+            },
+            "title": "Moved",
+            "type": "object"
+          },
+          "oauth_tokens_revoked": {
+            "description": "MCP OAuth access tokens of the merged account issued before its sessions were last revoked (sign-out, password reset, admin revoke), revoked so the merge does not bring them back.",
+            "title": "Oauth Tokens Revoked",
+            "type": "integer"
+          },
+          "owned_groups_brought": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "When the merged account is active: its owned groups (groups whose members their owner manages), whose ownership moves to the surviving account, keyed by group id, with the group name. A merged account that was already deactivated keeps its owned groups; they are listed in `access_kept`.",
+            "title": "Owned Groups Brought",
+            "type": "object"
+          },
+          "phone_numbers_released": {
+            "description": "Phone numbers of a merged account that was already deactivated before the merge, released instead of moving: the link from each number to that account is deleted, so a call from it is not recognised as the survivor and the person can enrol and verify it again on the survivor.",
+            "title": "Phone Numbers Released",
+            "type": "integer"
+          },
+          "replay": {
+            "description": "The pair was already merged: this call only finished the files step, `files` is what it moved now, and the row counts in `moved` are those the original merge recorded.",
+            "title": "Replay",
+            "type": "boolean"
+          },
+          "survivor_email": {
+            "title": "Survivor Email",
+            "type": "string"
+          },
+          "survivor_id": {
+            "title": "Survivor Id",
+            "type": "string"
+          },
+          "unhandled_json": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "JSON columns the merge does not rewrite that mention the duplicate's id or an address that goes away, by `table.column`, with the number of rows, counted just before the merge; these mentions stay. Columns with a rewrite handler, such as workflow person bindings, are rewritten and not counted. `-1` marks a column the scan did not check (each column is cut off after 5 seconds, and no column starts once the next one could end past 60 seconds).",
+            "title": "Unhandled Json",
+            "type": "object"
+          },
+          "user_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "User Fields",
+            "type": "object"
+          },
+          "workflows_paused": {
+            "description": "Workflows of a merged account that was already deactivated before the merge, paused as they move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations do not run until the new owner resumes them.",
+            "title": "Workflows Paused",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "survivor_id",
+          "merged_id",
+          "survivor_email",
+          "merged_email",
+          "final_email",
+          "kept_email",
+          "moved",
+          "kept_by_policy",
+          "identity_swaps",
+          "user_fields",
+          "unhandled_json",
+          "access_kept",
+          "groups_brought",
+          "owned_groups_brought",
+          "oauth_tokens_revoked",
+          "deactivated_credentials_revoked",
+          "phone_numbers_released",
+          "agents_paused",
+          "default_agent_disabled",
+          "workflows_paused",
+          "files_status",
+          "files",
+          "duration_ms",
+          "replay",
+          "dry_run"
+        ],
+        "title": "AccountMergeResponse",
+        "type": "object"
+      },
       "AckBody": {
         "properties": {
           "lanes": {
@@ -38734,6 +38945,31 @@
         "title": "ChainObservation",
         "type": "object"
       },
+      "ChangeEmailRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "email": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Email",
+            "type": "string"
+          },
+          "relink": {
+            "default": false,
+            "title": "Relink",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "ChangeEmailRequest",
+        "type": "object"
+      },
       "ChangesOut": {
         "properties": {
           "channel_id": {
@@ -45804,6 +46040,35 @@
           "columns"
         ],
         "title": "ColumnMetadataSave",
+        "type": "object"
+      },
+      "ColumnRewrite": {
+        "properties": {
+          "before": {
+            "title": "Before",
+            "type": "integer"
+          },
+          "kept_conflict": {
+            "title": "Kept Conflict",
+            "type": "integer"
+          },
+          "kept_invalid": {
+            "description": "Rows that stayed because moving them would break a check, foreign key or not-null rule.",
+            "title": "Kept Invalid",
+            "type": "integer"
+          },
+          "moved": {
+            "title": "Moved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "before",
+          "moved",
+          "kept_conflict",
+          "kept_invalid"
+        ],
+        "title": "ColumnRewrite",
         "type": "object"
       },
       "CommandEntry": {
@@ -71249,6 +71514,79 @@
         "title": "ElevationResponse",
         "type": "object"
       },
+      "EmailChangeResponse": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "object"
+          },
+          "linked_identity_warning": {
+            "title": "Linked Identity Warning",
+            "type": "boolean"
+          },
+          "new_email": {
+            "title": "New Email",
+            "type": "string"
+          },
+          "old_email": {
+            "title": "Old Email",
+            "type": "string"
+          },
+          "orphans_adopted": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Orphans Adopted",
+            "type": "object"
+          },
+          "orphans_replaced": {
+            "title": "Orphans Replaced",
+            "type": "integer"
+          },
+          "relinked": {
+            "title": "Relinked",
+            "type": "boolean"
+          },
+          "replay": {
+            "description": "The address was already changed but its file step had not finished: this call only finished the files step, `files` is what it moved now, `old_email` is the address the files were still under, and no rows were rewritten.",
+            "title": "Replay",
+            "type": "boolean"
+          },
+          "rewritten": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ColumnRewrite"
+            },
+            "title": "Rewritten",
+            "type": "object"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "old_email",
+          "new_email",
+          "rewritten",
+          "orphans_replaced",
+          "orphans_adopted",
+          "files",
+          "relinked",
+          "linked_identity_warning",
+          "dry_run",
+          "replay"
+        ],
+        "title": "EmailChangeResponse",
+        "type": "object"
+      },
       "EmbedCodesBody": {
         "properties": {
           "page_id": {
@@ -83286,6 +83624,24 @@
           "display_name"
         ],
         "title": "GroupBrief",
+        "type": "object"
+      },
+      "GroupBrought": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "privileged": {
+            "title": "Privileged",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "privileged"
+        ],
+        "title": "GroupBrought",
         "type": "object"
       },
       "GroupMember": {
@@ -163727,6 +164083,17 @@
             ],
             "title": "Binding Refusal"
           },
+          "binding_rename_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Rename Refusal"
+          },
           "display_name": {
             "default": "",
             "title": "Display Name",
@@ -180157,6 +180524,17 @@
               }
             ],
             "title": "Last Pull At"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into"
           },
           "name": {
             "anyOf": [
@@ -310170,6 +310548,81 @@
         ]
       }
     },
+    "/api/users/{user_id}/email": {
+      "post": {
+        "description": "Change an account's email and move everything keyed by the old address to the new one.\n\nStops the person's running conversations first unless `dry_run`. `relink` also removes the account's\nlinked SSO identity, group-sync links and SharePoint membership snapshot. Postgres only.",
+        "operationId": "change_user_email_api_users__user_id__email_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailChangeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change User Email",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/users/{user_id}/identity-relink": {
       "post": {
         "description": "Remove the user's linked SSO identity and their SharePoint membership snapshot.\n\nThe next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or\nwhen a sign-in is refused with `sso_identity_conflict`.",
@@ -310230,6 +310683,81 @@
           }
         },
         "summary": "Relink User Identity",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{user_id}/merge": {
+      "post": {
+        "description": "Merge a duplicate account (`merged_user_id`) into this one (the account that survives).\n\nEverything the duplicate owns moves to this account; the duplicate is deactivated and cannot be\nactivated again. `keep_email` picks which address the surviving account ends up with. Unless\n`dry_run`, the duplicate's running conversations are stopped first (and the survivor's too when its\naddress changes), and the duplicate's web sessions are revoked. Postgres only.",
+        "operationId": "merge_user_accounts_api_users__user_id__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountMergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMergeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge User Accounts",
         "tags": [
           "users"
         ]

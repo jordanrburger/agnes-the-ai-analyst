@@ -21583,6 +21583,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{user_id}/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["change_user_email_api_users__user_id__email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{user_id}/identity-relink": {
         parameters: {
             query?: never;
@@ -21593,6 +21609,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["relink_user_identity_api_users__user_id__identity_relink_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["merge_user_accounts_api_users__user_id__merge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29102,6 +29134,60 @@ export interface components {
             status: "provisioning" | "active" | "provisioning_failed" | "failed" | "expired" | "revoked";
             tools: string[];
         };
+        AccountMergeRequest: {
+            dry_run: boolean;
+            keep_email: "survivor" | "merged";
+            merged_user_id: string;
+        };
+        AccountMergeResponse: {
+            access_kept: string[];
+            agents_paused: number;
+            deactivated_credentials_revoked: {
+                [key: string]: number;
+            };
+            default_agent_disabled: {
+                [key: string]: number;
+            };
+            dry_run: boolean;
+            duration_ms: {
+                [key: string]: number;
+            };
+            files: {
+                [key: string]: string;
+            };
+            files_status: string;
+            final_email: string;
+            groups_brought: {
+                [key: string]: components["schemas"]["GroupBrought"];
+            };
+            identity_swaps: {
+                [key: string]: string;
+            };
+            kept_by_policy: {
+                [key: string]: string;
+            };
+            kept_email: string;
+            merged_email: string;
+            merged_id: string;
+            moved: {
+                [key: string]: components["schemas"]["ColumnRewrite"];
+            };
+            oauth_tokens_revoked: number;
+            owned_groups_brought: {
+                [key: string]: string;
+            };
+            phone_numbers_released: number;
+            replay: boolean;
+            survivor_email: string;
+            survivor_id: string;
+            unhandled_json: {
+                [key: string]: number;
+            };
+            user_fields: {
+                [key: string]: string;
+            };
+            workflows_paused: number;
+        };
         AckBody: {
             lanes?: string[];
             outcome: "restarting" | "skipped_unsupervised";
@@ -34158,6 +34244,11 @@ export interface components {
             error: ("chain_mismatch" | "not_configured" | "chain_unavailable") | null;
             observed_at: string | null;
         };
+        ChangeEmailRequest: {
+            dry_run: boolean;
+            email: string;
+            relink: boolean;
+        };
         ChangesOut: {
             channel_id: string;
             main?: components["schemas"]["SessionChangesOut"] | null;
@@ -35240,6 +35331,12 @@ export interface components {
         };
         ColumnMetadataSave: {
             columns: components["schemas"]["ColumnMetadataItem"][];
+        };
+        ColumnRewrite: {
+            before: number;
+            kept_conflict: number;
+            kept_invalid: number;
+            moved: number;
         };
         CommandEntry: {
             description?: string | null;
@@ -38907,6 +39004,25 @@ export interface components {
             paused: boolean;
             status: "ok";
         };
+        EmailChangeResponse: {
+            dry_run: boolean;
+            files: {
+                [key: string]: string;
+            };
+            linked_identity_warning: boolean;
+            new_email: string;
+            old_email: string;
+            orphans_adopted: {
+                [key: string]: number;
+            };
+            orphans_replaced: number;
+            relinked: boolean;
+            replay: boolean;
+            rewritten: {
+                [key: string]: components["schemas"]["ColumnRewrite"];
+            };
+            user_id: string;
+        };
         EmbedCodesBody: {
             page_id?: string | null;
             purpose: "embed" | "ask" | "view";
@@ -40659,6 +40775,10 @@ export interface components {
             is_system: boolean;
             name: string;
             origin: string;
+        };
+        GroupBrought: {
+            name: string;
+            privileged: boolean;
         };
         GroupMember: {
             email: string;
@@ -52817,6 +52937,7 @@ export interface components {
             binding_account_email?: string | null;
             binding_outcome?: string | null;
             binding_refusal?: string | null;
+            binding_rename_refusal?: string | null;
             display_name: string;
             domain: string;
             domain_allowed: boolean;
@@ -55203,6 +55324,7 @@ export interface components {
             is_admin: boolean;
             is_sso_user: boolean;
             last_pull_at?: string | null;
+            merged_into?: string | null;
             name: string | null;
             role: string;
         };
@@ -129118,6 +129240,53 @@ export interface operations {
             };
         };
     };
+    change_user_email_api_users__user_id__email_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeEmailRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailChangeResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     relink_user_identity_api_users__user_id__identity_relink_post: {
         parameters: {
             query?: never;
@@ -129137,6 +129306,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentityRelinkResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_user_accounts_api_users__user_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountMergeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountMergeResponse"];
                 };
             };
             401: {

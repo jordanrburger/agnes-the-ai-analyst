@@ -105,6 +105,14 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
     ),
+    "sso.identity.email_drift": AuditEvent(
+        "sso.identity.email_drift",
+        "auth",
+        "An SSO sign-in asserted a different email than the account holds and the account kept its email; the "
+        "reason says why (email_taken: merge the other account into this one; address_has_references: records "
+        "already exist under the asserted address, an admin changes the email with change-email after its dry run; "
+        "privileged_address, not_a_person, invalid_email).",
+    ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     "teams.bind": AuditEvent("teams.bind", "auth", "A Microsoft Teams account was linked to an Agnes user."),
     "teams.bind_code.read": AuditEvent(
@@ -2422,6 +2430,18 @@ CATALOG: dict[str, AuditEvent] = {
         "user.identity_relink",
         "mutation",
         "An admin removed a user's linked SSO identity and SharePoint membership snapshot so the next sign-in relinks.",
+    ),
+    "user.email_change": AuditEvent(
+        "user.email_change",
+        "mutation",
+        "An account's email was changed (by an admin, or at SSO sign-in to follow the identity provider) and every "
+        "record keyed by the old address moved to the new one; a dry run changed nothing.",
+    ),
+    "user.merge": AuditEvent(
+        "user.merge",
+        "mutation",
+        "A duplicate account was merged into the original: everything it owned moved to the surviving account and "
+        "the duplicate was deactivated; a dry run changed nothing.",
     ),
     "sso.identity_unlink": AuditEvent(
         "sso.identity_unlink", "mutation", "An admin unlinked a user's external SSO identity."
