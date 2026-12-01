@@ -1,9 +1,7 @@
 import { Button, Tooltip } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
 import { useEffect, useState, type ReactNode } from 'react'
-import { formatNumber, KindTile, StateView, type OverflowMenuItem } from '../../patterns'
-import { ListRow } from '../../patterns/ListRow'
-import { pluralize } from '../../patterns/pluralize'
+import { StateView, type OverflowMenuItem } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
@@ -32,8 +30,6 @@ export interface SimpleAgentsListProps {
   onRename: (agent: AgentIndexRow, name: string) => void
   renamingId: string | null
   onRenameDone: () => void
-  shared: { total: number; listed: number }
-  onShared: () => void
 }
 
 export function SimpleAgentsList({
@@ -53,12 +49,10 @@ export function SimpleAgentsList({
   onRename,
   renamingId,
   onRenameDone,
-  shared,
-  onShared,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
   const [skeletonRows] = useState(rememberedListRows)
-  const rowCount = agents.length + (shared.total > 0 ? 1 : 0)
+  const rowCount = agents.length
   const unfiltered = term.trim() === ''
   useEffect(() => {
     if (state === 'ready' && unfiltered) rememberListRows(rowCount)
@@ -133,16 +127,6 @@ export function SimpleAgentsList({
           />
         ) : null}
         {rows()}
-        {shared.total > 0 && !searching ? (
-          <section className="agents-simple__list" aria-label="Shared with you">
-            <ListRow
-              mark={<KindTile kind="agent" size={28} />}
-              title="Shared with you"
-              sub={`${pluralize(shared.total, 'agent')}, ${formatNumber(shared.listed)} in your list`}
-              onClick={onShared}
-            />
-          </section>
-        ) : null}
       </>
     )
   }

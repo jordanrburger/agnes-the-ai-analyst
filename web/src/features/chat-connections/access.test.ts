@@ -5,7 +5,6 @@ import { canAddConnection } from './access'
 const agent = (over: Partial<AgentIndexRow> = {}): AgentIndexRow => ({
   id: 'a1',
   name: 'Reporter',
-  listed: true,
   status: 'ready',
   asking: 0,
   attention: 0,

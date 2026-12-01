@@ -92,6 +92,9 @@ import {
   waitingTitle,
   waitsForApproval,
 } from './tileView'
+import { HOME_ITEM_NUMBER } from './homeEvents'
+
+const REPORT_TRACK = { item: HOME_ITEM_NUMBER, kind: 'agent' }
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -259,11 +262,13 @@ function PinnedTile({
     onRetry: retry,
   })
   const remove = () => onRemove(pin)
+  const track = { item: HOME_ITEM_NUMBER, kind: pin.kind }
   const openEarly = monitoring?.opener(pin, flagged)
   if (!pin.available) {
     const why = unavailableOf(pin)
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -285,6 +290,7 @@ function PinnedTile({
   if (data.isPending)
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -306,6 +312,7 @@ function PinnedTile({
     if (known)
       return (
         <MetricTile
+          track={track}
           shaped={shaped}
           after={after}
           status={flagged}
@@ -330,6 +337,7 @@ function PinnedTile({
     const reason = failure(data.error)
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -354,6 +362,7 @@ function PinnedTile({
   if (view.state.kind === 'unavailable')
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -383,6 +392,7 @@ function PinnedTile({
     (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
   return (
     <MetricTile
+      track={track}
       after={after}
       label={label}
       showSource={sameName}
@@ -1530,6 +1540,7 @@ export function Tiles({
                     tag={reportTag(agents?.find((agent) => agent.id === n.agentId)?.name)}
                     onOpen={byAttention ? () => setReport(n.key) : undefined}
                     note={byAttention ? n.headline : undefined}
+                    track={REPORT_TRACK}
                     tagHint={
                       n.stale
                         ? n.staleWhy === 'running'
