@@ -135,6 +135,11 @@ class CorpusChunk(Base):
         # migration time — see that migration's docstring for the operator
         # follow-up; the query it backs still works without it.
         sa.Index("idx_corpus_chunks_corpus_id", "corpus_id"),
+        sa.Index(
+            "idx_corpus_chunks_missing_embedding",
+            "id",
+            postgresql_where=sa.text("embedding IS NULL"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
