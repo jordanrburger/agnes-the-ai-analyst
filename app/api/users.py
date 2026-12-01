@@ -487,11 +487,16 @@ async def get_user(
     """Single-user payload used by the /admin/users/{id} detail page header
     and the account-status block. Same shape as the list endpoint, so the
     page can reuse the same response shape."""
-    target = users_repo().get_by_id(user_id)
-    if not target:
+    def load() -> UserResponse | None:
+        target = users_repo().get_by_id(user_id)
+        if not target:
+            return None
+        return _to_response(target, viewer_super=is_super_admin_session(user), merged_into=_merged_into(user_id))
+
+    response = await run_in_threadpool(load)
+    if response is None:
         raise HTTPException(status_code=404, detail="User not found")
-    merged_into = await run_in_threadpool(_merged_into, user_id)
-    return _to_response(target, viewer_super=is_super_admin_session(user), merged_into=merged_into)
+    return response
 
 
 @router.post("", response_model=UserResponse, status_code=201)
@@ -909,10 +914,9 @@ async def stop_user_sessions(
     from app.chat.persistence import ChatRepository
 
     sessions = await asyncio.to_thread(
-        ChatRepository(cast(duckdb.DuckDBPyConnection, conn)).list_sessions,
-        user_email,
-        include_archived=True,
-        include_profiled=True,
+        lambda: ChatRepository(cast(duckdb.DuckDBPyConnection, conn)).list_sessions(
+            user_email, include_archived=True, include_profiled=True
+        )
     )
     chat_ids = [s.id for s in sessions]
     await asyncio.to_thread(
