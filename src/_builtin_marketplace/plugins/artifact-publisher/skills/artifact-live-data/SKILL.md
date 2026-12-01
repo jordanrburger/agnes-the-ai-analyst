@@ -58,7 +58,8 @@ numbers, so tell the user to ask the artifact's owner; with `reason:
 The account must also be able to read every table the queries use: switching
 to `shared`, or publishing a version of a `shared` artifact whose queries read
 a table the account cannot, is refused with `409 identity_cannot_read` naming
-the tables.
+the tables. A table that is not in the table catalog is refused the same way,
+marked `(not in the table catalog)`, even when the file is synced locally.
 
 **`viewer`** hands each reader's own rows to the document's script, so it
 is gated twice:

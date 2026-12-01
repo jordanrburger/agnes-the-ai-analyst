@@ -4937,7 +4937,12 @@ def _dependency_reading(text: str, text_lower: str):
 
 
 def resolve_table_dependencies(
-    sql: str, *, catalog=None, require_resolved: bool = False, skip_names: Iterable[str] = ()
+    sql: str,
+    *,
+    catalog=None,
+    require_resolved: bool = False,
+    require_registered: bool = False,
+    skip_names: Iterable[str] = (),
 ) -> list[str]:
     """Registry ids of every table ``sql`` reads, resolved the way execution
     resolves them — or :class:`UnresolvedTableDependency`.
@@ -5059,8 +5064,8 @@ def resolve_table_dependencies(
                 continue  # resolved by its path pass above
             if cat or schema not in _PLAIN_SCHEMAS:
                 raise UnresolvedTableDependency(".".join(p for p in (cat, schema, table) if p))
-            if require_resolved and schema != "information_schema" and schema != "pg_catalog":
-                known = {i.lower() for i in ids}
+            if (require_resolved or require_registered) and schema not in ("information_schema", "pg_catalog"):
+                known = {i.lower() for i in ids} | skipped
                 known |= {str(r.get("name") or "").lower() for r in rows if str(r.get("id") or "") in ids}
                 if table.lower() not in known:
                     raise UnresolvedTableDependency(table)

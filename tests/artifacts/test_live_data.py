@@ -1530,6 +1530,30 @@ def test_a_shared_artifact_refuses_a_version_whose_tables_its_account_cannot_rea
     assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
 
 
+def test_a_shared_artifact_refuses_a_version_naming_a_table_outside_the_catalog(svc, repos, runner):
+    pub = _artifact(svc, repos, mode="shared")
+    with pytest.raises(ArtifactError) as exc:
+        _replace_head_queries(svc, repos, pub, [{"name": "ghost", "sql": "SELECT n FROM synced_but_unregistered"}])
+    assert exc.value.code == "identity_cannot_read" and exc.value.status == 409
+    assert exc.value.extra["tables"] == ["synced_but_unregistered (not in the table catalog)"]
+    assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
+    assert runner.calls == []
+
+
+def test_a_shared_artifact_accepts_ctes_table_functions_and_values_over_registered_tables(svc, repos):
+    pub = _artifact(svc, repos, mode="shared")
+    sql = (
+        "WITH recent AS (SELECT n FROM orders), "
+        "seq AS (SELECT range AS n FROM range(3)), "
+        "lit AS (SELECT * FROM (VALUES (1), (2)) AS v(n)) "
+        "SELECT r.n FROM recent r JOIN seq USING (n) JOIN lit USING (n) "
+        "CROSS JOIN unnest([1, 2]) AS u(x) "
+        "WHERE EXISTS (SELECT 1 FROM information_schema.tables)"
+    )
+    pub = _replace_head_queries(svc, repos, pub, [{"name": "mixed", "sql": sql}])
+    assert pub["head_version"] == 2
+
+
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
     """A stored snapshot outlives its query; the token must not reach it."""
     pub = _artifact(svc, repos, mode="shared")
