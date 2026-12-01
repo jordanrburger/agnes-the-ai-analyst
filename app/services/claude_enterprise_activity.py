@@ -15,6 +15,7 @@ from src.access_policy_schema import reader_masked_columns
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
 from src.repositories import sync_state_repo, table_registry_repo, users_repo
+from src.session_telemetry import cowork
 from src.sql_ident import quote_ident
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 SOURCE_TYPE = "claude_enterprise"
 USAGE_SOURCE_TABLE, ENGAGEMENT_SOURCE_TABLE = SOURCE_TABLES
 OTEL_PRODUCT = "claude_code"
+COWORK_PRODUCT = "cowork"
 SEAT_USERS = "actor_type = 'user_actor'"
 ENGAGEMENT_METRICS = (
     "chat_messages",
@@ -49,6 +51,7 @@ LEADERS_TOP_N = 10
 LEADERS_MAX_ROWS = 50
 MAX_EMAILS_PER_SEAT = 2
 LEADERBOARD_COLUMNS = frozenset({"date", "email", "actor_type", "product", "total_tokens", "requests"})
+SEAT_TOKEN_COLUMNS = frozenset({"date", "email", "actor_type", "product", "total_tokens"})
 NO_AGNES_ACCOUNT = "Seat user without an Agnes account"
 OUTSIDE_CLAUDE_CODE = f"product IS DISTINCT FROM '{OTEL_PRODUCT}'"
 
@@ -72,6 +75,35 @@ def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.D
     finally:
         analytics.close()
     return found
+
+
+def read_seat_tokens_by_email(user: dict, period_days: int, conn: duckdb.DuckDBPyConnection) -> dict[str, dict] | None:
+    usage_row = _granted(table_registry_repo().list_by_source(SOURCE_TYPE), USAGE_SOURCE_TABLE, user, conn)
+    if usage_row is None:
+        return None
+    params = {"since": period_start(period_days).date(), "me": str(user.get("email") or "").lower()}
+    analytics = get_analytics_db_readonly()
+    try:
+        governed = _governed_source(analytics, usage_row, user, tuple(sorted(SEAT_TOKEN_COLUMNS)))
+        if governed is None:
+            return None
+        source, bound, masked, numbers = governed
+        if masked & SEAT_TOKEN_COLUMNS or "total_tokens" not in numbers:
+            return None
+        telemetry_products = (OTEL_PRODUCT, COWORK_PRODUCT) if cowork.enabled() else (OTEL_PRODUCT,)
+        outside = f"coalesce(product, '') NOT IN ({', '.join(repr(product) for product in telemetry_products)})"
+        measured = analytics.execute(
+            f"SELECT lower(email), coalesce(sum(total_tokens) FILTER (WHERE {outside}), 0), "
+            f'count(DISTINCT "date") FILTER (WHERE {outside}), '
+            "sum(total_tokens) IS NOT NULL "
+            f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since AND email IS NOT NULL GROUP BY 1',
+            {**bound, "since": params["since"]},
+        ).fetchall()
+    finally:
+        analytics.close()
+    if not measured or all(email == params["me"] for email, *_ in measured) or not any(row[3] for row in measured):
+        return None
+    return {email: {"tokens": int(tokens), "days": int(days)} for email, tokens, days, _ in measured}
 
 
 def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict | None:
