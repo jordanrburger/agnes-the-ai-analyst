@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from src.artifacts import row_cap
+from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, NAME_RE, _sql_error, decimal_type
 
 logger = logging.getLogger(__name__)
@@ -442,5 +444,18 @@ def run_fetch_sql(
             prepared.append({"name": name, "sql": sql, "max_rows": max_rows})
     except FetchSqlInputError as exc:
         return _all_failed(names, "fetch_sql_invalid_input", str(exc))
-    results.update(run_child(encoded, prepared, deadline=deadline, max_result_bytes=int(limits["max_result_bytes"])))
+    budget = int(limits["max_result_bytes"])
+    results.update(run_child(encoded, prepared, deadline=deadline, max_result_bytes=budget))
+    for query in prepared:
+        results[query["name"]] = _whole(query["name"], results[query["name"]], query["max_rows"], budget)
     return {name: results[name] for name in names}
+
+
+def _whole(name: str, result: dict, cap: int, budget: int) -> dict:
+    if "error" in result:
+        return result
+    try:
+        row_cap.check(name, int(result["row_count"]), bool(result["truncated"]), cap, budget)
+    except ArtifactError as exc:
+        return _failure(exc.code, exc.message)
+    return result

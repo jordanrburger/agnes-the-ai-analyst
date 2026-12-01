@@ -1,0 +1,2 @@
+### Changed
+- **Changing a Collection file embeds only the chunks that changed.** Each stored Collection vector now records which model made it. When a file is replaced, a chunk whose text is the same and whose vector came from the current model keeps its vector; every other chunk is embedded again, and a model change embeds all of them. Vectors stored before this release have no recorded model, so a file changed for the first time after the upgrade is embedded in full once.

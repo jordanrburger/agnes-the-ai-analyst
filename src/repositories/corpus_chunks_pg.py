@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 # mirrors src/repositories/corpus_chunks.py's ``_SELECT_NO_EMBED``. Never
 # selects ``embedding``; ``list_embeddings_for_ids`` is the only path that
 # fetches vectors, and only for a caller-bounded id set.
+_TEXT_SHA256 = "encode(sha256(convert_to(text, 'UTF8')), 'hex')"
 _SELECT_NO_EMBED = "id, corpus_id, file_id, ordinal, text, section_path, page, bbox, metadata, created_at"
 # Qualified variant for the ``search_by_filename`` JOIN, where ``corpus_files``
 # also has ``id``/``corpus_id``/``created_at`` columns.
@@ -173,10 +174,10 @@ class CorpusChunksPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO corpus_chunks "
-                        "(id, corpus_id, file_id, ordinal, text, tsv, embedding, "
+                        "(id, corpus_id, file_id, ordinal, text, tsv, embedding, embedding_model, "
                         " section_path, page, bbox, metadata) "
                         "VALUES (:id, :corpus_id, :file_id, :ordinal, :text, "
-                        f"        to_tsvector('{_FTS_CONFIG}', :tsv_text), :embedding, "
+                        f"        to_tsvector('{_FTS_CONFIG}', :tsv_text), :embedding, :embedding_model, "
                         "        :section_path, :page, :bbox, :metadata)"
                     ),
                     {
@@ -191,6 +192,7 @@ class CorpusChunksPgRepository:
                         # text argument disagree ("inconsistent types deduced").
                         "tsv_text": chunk.get("text"),
                         "embedding": embedding,
+                        "embedding_model": chunk.get("embedding_model") if embedding is not None else None,
                         "section_path": chunk.get("section_path"),
                         "page": chunk.get("page"),
                         "bbox": chunk.get("bbox"),
@@ -199,6 +201,36 @@ class CorpusChunksPgRepository:
                 )
             mirror_safely(conn, "the collection chunks", lambda: collection_mirror.sync_chunks(conn, added))
         return len(chunks)
+
+    def reusable_vectors(self, file_id: str, model: str) -> dict[str, list[float]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT text_sha256, embedding FROM corpus_chunk_reuse WHERE file_id = :file_id AND model = :model "
+                    "UNION ALL "
+                    f"SELECT {_TEXT_SHA256}, embedding FROM corpus_chunks "
+                    "WHERE file_id = :file_id AND embedding_model = :model AND embedding IS NOT NULL "
+                    "AND text IS NOT NULL"
+                ),
+                {"file_id": file_id, "model": model},
+            ).all()
+        return {digest: list(vector) for digest, vector in rows}
+
+    def park_vectors(self, file_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_chunk_reuse (file_id, text_sha256, model, embedding) "
+                    f"SELECT file_id, {_TEXT_SHA256}, embedding_model, embedding FROM corpus_chunks "
+                    "WHERE file_id = :file_id AND embedding_model IS NOT NULL AND embedding IS NOT NULL "
+                    "AND text IS NOT NULL ON CONFLICT DO NOTHING"
+                ),
+                {"file_id": file_id},
+            )
+
+    def clear_parked_vectors(self, file_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM corpus_chunk_reuse WHERE file_id = :file_id"), {"file_id": file_id})
 
     def delete_for_file(self, file_id: str) -> None:
         """Remove all chunks for the given file (idempotent)."""
@@ -537,7 +569,7 @@ class CorpusChunksPgRepository:
             if len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         written: list[str] = []
-        if model is not None:
+        if model is not None and self._legacy_column_may_hold_another_dimension(model, dim):
             with self._engine.begin() as conn:
                 for chunk_id, embedding in vectors.items():
                     result = conn.execute(
@@ -558,7 +590,7 @@ class CorpusChunksPgRepository:
             for chunk_id, embedding in vectors.items():
                 result = conn.execute(
                     sa.text(
-                        "UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id "
+                        "UPDATE corpus_chunks SET embedding = :embedding, embedding_model = NULL WHERE id = :id "
                         "AND (embedding IS NULL OR cardinality(embedding) <> :dim)"
                     ),
                     {"id": chunk_id, "embedding": list(embedding), "dim": dim},

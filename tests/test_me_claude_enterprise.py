@@ -57,9 +57,11 @@ class FakeAnalytics:
 
 
 def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_app, monkeypatch):
+    from app.services.claude_enterprise_activity import read_seat_tokens_by_email
     from src.db import get_system_db
     from src.orchestrator import SyncOrchestrator
-    from src.repositories import audit_repo, sync_state_repo, table_registry_repo
+    from src.repositories import audit_repo, sync_state_repo, table_registry_repo, users_repo
+    from src.session_telemetry import cowork
     from tests.conftest import grant_table_via_package
 
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
@@ -100,6 +102,14 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
         assert response.status_code == 200, response.text
         return response.json()
 
+    def summary_board():
+        response = seeded_app["client"].get(
+            "/api/me/stats/summary",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["leaderboard"]
+
     def audited():
         return len(audit_repo().query(action="usage.claude_enterprise_view", user_id="analyst1")[0])
 
@@ -113,6 +123,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     assert first["engagement"] is None
     assert (own["people"], own["only_you"], own["tokens_outside_claude_code"]) == (1, True, 10)
     assert own["leaderboard"] is None
+    assert summary_board()["rows"] == []
     assert own["synced_at"] is None
     sync_state_repo().update_sync(table_id=USAGE, rows=5, file_size_bytes=1, hash="h")
     assert read()["usage"]["synced_at"] is not None
@@ -141,11 +152,22 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
         (r["rank"], r["display_name"], r["tokens"], r["claude_code_tokens"], r["is_me"]) for r in board["rows"]
     ] == [(1, "Analyst", 10, 500, True), (2, NO_AGNES_ACCOUNT, 7, 0, False)]
     assert board["top_count"] == 2
+    merged = summary_board()
+    assert [(r["display_name"], r["tokens"], r["seat_tokens"], r["enterprise"]) for r in merged["rows"]] == [
+        ("Analyst", 10, 10, True)
+    ]
+    analyst = users_repo().get_by_id("analyst1")
+    assert read_seat_tokens_by_email(analyst, 30, conn)["other@test.com"]["tokens"] == 7
+    with monkeypatch.context() as scope:
+        scope.setattr(cowork, "enabled", lambda: True)
+        assert read_seat_tokens_by_email(analyst, 30, conn)["other@test.com"] == {"tokens": 0, "days": 0}
     policy(USAGE, f"SELECT * REPLACE ('redacted' AS user_id) FROM {USAGE}")
     redacted = read()["usage"]
     assert [r["tokens"] for r in redacted["leaderboard"]["rows"]] == [10, 7]
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS VARCHAR) AS user_id) FROM {USAGE}")
     assert [r["tokens"] for r in read()["usage"]["leaderboard"]["rows"]] == [10, 7]
+    policy(USAGE, f'SELECT "date", email, actor_type, product, total_tokens FROM {USAGE}')
+    assert summary_board()["rows"] == merged["rows"]
     policy(USAGE, f"SELECT * FROM {USAGE} WHERE product = 'claude_code'")
     assert read()["usage"]["leaderboard"] is None
     policy(USAGE, None)
@@ -175,6 +197,7 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     }
     assert {(p["tokens"], p["requests"]) for p in text["usage"]["products"]} == {(None, 1), (None, 2)}
     assert text["usage"]["leaderboard"] is None
+    assert summary_board()["rows"] == []
 
     policy(USAGE, f"SELECT * REPLACE (CAST(NULL AS BIGINT) AS total_tokens) FROM {USAGE}")
     masks = ", ".join(f"CAST(NULL AS BIGINT) AS {metric}" for metric in ENGAGEMENT_METRICS)
@@ -182,5 +205,6 @@ def test_the_activity_sections_follow_the_table_grants_and_row_policies(seeded_a
     masked = read()
     assert masked["usage"]["tokens_outside_claude_code"] is None
     assert masked["usage"]["leaderboard"] is None
+    assert summary_board()["rows"] == []
     assert {(p["tokens"], p["requests"]) for p in masked["usage"]["products"]} == {(None, 1), (None, 2)}
     assert {count["value"] for count in masked["engagement"]["counts"]} == {None}

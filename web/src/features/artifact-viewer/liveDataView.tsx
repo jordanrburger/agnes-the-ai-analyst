@@ -107,7 +107,6 @@ function facts(state: LiveDataState): string[] {
   if (s && !s.held) {
     if (s.incomplete) out.push('Numbers may be incomplete.')
     if (s.stale) out.push('Some numbers are from an earlier refresh.')
-    if (s.truncated) out.push('A result hit its row limit and is truncated.')
     if (s.mode === 'viewer' && (s.withheld ?? []).length)
       out.push(`Numbers not shown for ${joinNames(s.withheld ?? [])}.`)
     if (s.mode === 'viewer' && (s.not_computed ?? []).length && !BUSY.includes(state.refresh))

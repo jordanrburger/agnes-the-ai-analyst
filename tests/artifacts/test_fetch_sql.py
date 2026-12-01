@@ -344,7 +344,7 @@ def test_child_env_carries_no_parent_secrets(monkeypatch, tmp_path):
 
 
 @linux_only
-def test_output_caps_truncate_rows():
+def test_output_caps_refuse_a_partial_result():
     table = _one_col("t", "VARCHAR", ["x" * 100 for _ in range(1000)])
     out = _run(
         [table],
@@ -355,10 +355,10 @@ def test_output_caps_truncate_rows():
         ],
         limits={"max_result_bytes": 8192, "max_rows_per_query": 5000},
     )
-    assert out["bytes"]["truncated"] is True
-    assert 0 < out["bytes"]["row_count"] < 1000
-    assert len(json.dumps(out["bytes"])) <= 8192
-    assert out["rows"]["row_count"] == 10 and out["rows"]["truncated"] is True
+    assert out["bytes"]["error"] == "result_too_large" and "8192 byte" in out["bytes"]["message"]
+    assert "rows" not in out["bytes"]
+    assert out["rows"]["error"] == "row_cap_exceeded" and "more than 10 rows" in out["rows"]["message"]
+    assert "rows" not in out["rows"]
     assert out["exact"]["row_count"] == 10 and out["exact"]["truncated"] is False
 
 

@@ -11,6 +11,7 @@ import { EditorSetup } from '../features/mcp-connect/EditorSetup'
 import { editorList, otherEditorsMarkdown } from '../features/mcp-connect/setupMarkdown'
 import { TokenStatus, type TokenState } from '../features/mcp-connect/TokenStatus'
 import type { McpConnectConfig } from '../features/mcp-connect/types'
+import { brandNames } from '../brand'
 
 export const Route = createFileRoute('/mcp-connect')({
   component: McpConnectRoute,
@@ -30,7 +31,7 @@ function McpConnectRoute() {
     mutationFn: client.issueToken,
     onSuccess: (issued) => setToken(issued.token),
   })
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
 
   function tokenState(entity: McpConnectConfig): TokenState {
     if (issue.isPending) return { kind: 'pending' }

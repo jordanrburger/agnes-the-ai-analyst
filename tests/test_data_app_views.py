@@ -164,6 +164,11 @@ class TestActionDeclaration:
         assert declaration.identity_headers == (("x-user-code", "{email}"), ("x-user-role", "AGENT"))
         assert "path" not in action.public()
 
+    def test_an_app_can_declare_more_than_twenty_actions(self):
+        actions = [{"name": f"act-{i}", "description": "Do it.", "method": "POST", "path": f"/api/a{i}"} for i in range(60)]
+        declaration = parse_views_file(_actions_file(actions=actions))
+        assert len(declaration.actions) == 60
+
     @pytest.mark.parametrize(
         ("override", "code"),
         [

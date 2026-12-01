@@ -4,6 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { DetailPage, LoadFailed, Note, StateView } from '../patterns'
 import { setupApi, type SetupInstall } from '../features/setup/api'
 import { setupSections } from '../features/setup/sections'
+import { brandNames } from '../brand'
 
 export const Route = createFileRoute('/setup')({
   component: SetupRoute,
@@ -13,7 +14,7 @@ function SetupRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => setupApi(api), [api])
   const install = useQuery({ queryKey: ['setup', 'install'], queryFn: () => client.install() })
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
 
   useEffect(() => {
     document.title = `Setup local agent — ${bootstrap.instance.name || 'AI Harness'}`
