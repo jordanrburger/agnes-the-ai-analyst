@@ -221,6 +221,7 @@ apiCollectionsApi -> extracts "Deletes a purged derived table's parquet and drop
 apiCollectionsApi -> wkOrchestrator "Rebuilds the collection source after a purge" "in-process"
 
 apiCollectionsIngest -> wkConvert "Text extraction" "in-process"
+apiCollectionsIngest -> xlsxParser "Reads large Excel sheets and returns typed parquet before replacing a table" "subprocess, stdio, files"
 apiCollectionsIngest -> wkOrchestrator "Rebuilds the collection's source after a tabular ingest" "in-process"
 apiCollectionsIngest -> extracts "collection parquet and extract.duckdb" "File"
 apiCollectionsIngest -> stateDisk "Content-addressed corpus files" "File"
@@ -442,6 +443,9 @@ apiWorkspaceTemplates -> appState "Template overrides and sync state" "SQL"
 apiWorkspaceTemplates -> apiSemanticApi "Readable semantic models listed in CLAUDE.md" "in-process"
 
 apiDataApps -> appsRunner "Up, stop, resume, status and logs; starts an App job run by hand" "HTTP"
+apiDataApps -> apiRender "Queues an app screenshot after a succeeded deployment, checks the job-bound screenshot grant on the app's subdomain, and reads the stored picture for cover_url" "in-process"
+apiRender -> appsRunner "Takes one app screenshot at a time with a job-bound grant cookie and a ready marker" "HTTP"
+apiRender -> objectStore "Stores and deletes app screenshots in the data-app files store" "S3"
 apiDataApps -> dataApp "Proxies /apps/<slug> and bridges WebSockets" "HTTP / WebSocket"
 apiDataApps -> apiConfig "App secrets" "in-process"
 apiDataApps -> coordination "Wake lease and last-request touch" "in-process or Redis"

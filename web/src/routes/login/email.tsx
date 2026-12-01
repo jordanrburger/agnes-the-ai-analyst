@@ -10,6 +10,7 @@ import type { MagicLinkSent } from '../../features/login/emailLink'
 import { validateLoginSearch } from '../../features/login/search'
 import { SignInPage } from '../../patterns/SignInPage'
 import { searchFlag } from '../../searchParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/login/email')({
   validateSearch: (raw: Record<string, unknown>) => ({
@@ -21,7 +22,7 @@ export const Route = createFileRoute('/login/email')({
 
 function EmailLoginRoute() {
   const { api } = Route.useRouteContext()
-  const { next = '', sent = false, error = '' } = Route.useSearch()
+  const { next = '', sent = false, error = '' } = useValidatedSearch(Route)
   const options = useLoginOptions(api, next, error)
   const [result, setResult] = useState<MagicLinkSent | null>(null)
   const done = Boolean(result) || sent

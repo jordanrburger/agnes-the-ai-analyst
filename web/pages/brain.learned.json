@@ -1,0 +1,18 @@
+{
+  "path": "/brain/learned",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "What the Brain learned",
+    "chrome": "app",
+    "guard": "brain_learned",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Behind the brain_learned_page and brain_pages switches, which are off on the gate server, so the route answers 404 there."
+  }
+}

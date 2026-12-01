@@ -296,7 +296,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
   - ← `stateApplier` DB backend state applier — Stops and recreates the app container around a backend switch [Docker socket]
   - ← `renderEgressProxy` Render egress proxy — Artifact version pages and assets on the reader host, opened with a render grant [HTTPS]
-  - ← `previewEgressProxy` Preview egress proxy — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant [HTTPS]
+  - ← `previewEgressProxy` Preview egress proxy — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant; a hosted app's own subdomain, opened with a job-bound screenshot grant cookie [HTTPS]
   - ← `stepEgressProxy` Workflow step egress proxy — The step sandbox's Agnes API and MCP calls, to the Agnes server's own host and port only [HTTP]
   - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
@@ -1033,6 +1033,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 - Uses:
   - → `wkConvert` Document conversion — Text extraction [in-process]
+  - → `xlsxParser` Excel ingest parser — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the collection's source after a tabular ingest [in-process]
   - → `extracts` Extracts tree — collection parquet and extract.duckdb [File]
   - → `stateDisk` Instance data disk — Content-addressed corpus files [File]
@@ -1358,17 +1359,20 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI, Python*
 
-/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. Results are readable by the same caller only and deleted after render.retention_minutes. Also the preview service, behind artifact_static_previews and render.previews.enabled: a Postgres queue (artifact_previews) of head versions without an author or version picture, filled after each live publish and by render-sweep, worked one row at a time under an expiring lease by one thread per process, which skips viewer data, MCP fetches, passwords and trashed artifacts, opens the version with an identity-less single-use preview grant, keeps only a loaded, non-blank screenshot, stores it as a 1200x630 JPEG and records it as cover source rendered after re-checking every condition in one transaction. Postgres-only.
+/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. Results are readable by the same caller only and deleted after render.retention_minutes. Also the preview service, behind artifact_static_previews and render.previews.enabled: a Postgres queue (artifact_previews) of head versions without an author or version picture, filled after each live publish and by render-sweep, worked one row at a time under an expiring lease by one thread per process, which skips viewer data, MCP fetches, passwords and trashed artifacts, opens the version with an identity-less single-use preview grant, keeps only a loaded, non-blank screenshot, stores it as a 1200x630 JPEG and records it as cover source rendered after re-checking every condition in one transaction. Also app screenshots, behind data_app_screenshots: a Postgres queue (data_app_screenshots) filled after a succeeded prod deployment and by render-sweep, worked by its own thread under the same one-browser-job rule, which opens the app's own subdomain with a job-bound grant cookie as a neutral viewer and stores the picture in the data-app files store after re-checking eligibility and data authority in one transaction. Postgres-only.
 
 - Uses:
   - → `appsRunner` apps-runner — Builds the render image and runs one render job [HTTP]
   - → `appState` App state — Render jobs, findings and screenshots [SQL]
   - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
   - → `appsRunner` apps-runner — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
+  - → `appsRunner` apps-runner — Takes one app screenshot at a time with a job-bound grant cookie and a ready marker [HTTP]
+  - → `objectStore` Object store — Stores and deletes app screenshots in the data-app files store [S3]
 - Used by:
   - ← `apiArtifactsReader` Artifacts reader host — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
+  - ← `apiDataApps` Hosted data apps — Queues an app screenshot after a succeeded deployment, checks the job-bound screenshot grant on the app's subdomain, and reads the stored picture for cover_url [in-process]
 
 ##### Artifacts API — `apiArtifacts`
 
@@ -1738,6 +1742,7 @@ The hosted data apps control plane (deploy, readiness, app-owned tables, idle re
 
 - Uses:
   - → `appsRunner` apps-runner — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
+  - → `apiRender` Render service — Queues an app screenshot after a succeeded deployment, checks the job-bound screenshot grant on the app's subdomain, and reads the stored picture for cover_url [in-process]
   - → `dataApp` Hosted data app — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
   - → `apiConfig` Runtime configuration, switches and secrets — App secrets [in-process]
   - → `coordination` Coordination backend — Wake lease and last-request touch [in-process or Redis]
@@ -2241,6 +2246,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming, uploads, session f
   - → `objectStore` Object store — Reads harvested session deliverables after the sandbox is gone [S3]
   - → `apiArtifacts` Artifacts API — Saves a session file as an artifact [in-process]
   - → `stateDisk` Instance data disk — Stores chat uploads; serves session files from the user's workspace [File]
+  - → `xlsxParser` Excel ingest parser — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
   - → `gwReplay` Replay and inbound streams — Replays the gap since last_seq; forwards a kill to the owning replica [in-process]
   - → `gwRouting` Routing lease — Reads which replica owns a session [in-process]
   - → `gwFileIntake` File intake and previews — Upload type checks, office and deck previews, thumbnails [in-process]
@@ -3432,7 +3438,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - → `renderBrowser` Render browser — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
   - → `renderEgressProxy` Render egress proxy — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
   - → `previewBrowser` Preview browser — Creates the preview network and the long-lived preview browser, runs one screenshot per docker exec, recycles it and reconciles leftovers every minute [Docker socket]
-  - → `previewEgressProxy` Preview egress proxy — Creates the preview egress proxy with the reader host allowlist and removes it with the preview browser [Docker socket]
+  - → `previewEgressProxy` Preview egress proxy — Creates the preview egress proxy with the reader host or app host allowlist and removes it with the preview browser [Docker socket]
   - → `stepEgressProxy` Workflow step egress proxy — Creates the step's internal network and its egress proxy with the step's hosts, the Agnes address and the lease before the sandbox starts; removes both with the sandbox and sweeps leftovers whose sandbox is gone [Docker socket]
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
@@ -3446,6 +3452,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
   - ← `apiRender` Render service — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
   - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
+  - ← `apiRender` Render service — Takes one app screenshot at a time with a job-bound grant cookie and a ready marker [HTTP]
   - ← `apiInstanceAdmin` Instance admin and operations — Support bundle probes the sidecar [HTTP]
   - ← `gwProvider` Sandbox providers — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
   - ← `wkRuntime` Job runtime — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
@@ -3510,9 +3517,9 @@ One long-lived container per apps-runner from the Agnes image that photographs a
 A long-lived instance of the egress-proxy code (the apps-runner's own image) for the preview browser, on its internal network and Docker's default bridge, allowing only the reader host and the reader origin's port. Created and thrown away together with the preview browser.
 
 - Uses:
-  - → `api` role: api — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant [HTTPS]
+  - → `api` role: api — Artifact version pages, assets and shared data snapshots on the reader host, opened with an identity-less preview grant; a hosted app's own subdomain, opened with a job-bound screenshot grant cookie [HTTPS]
 - Used by:
-  - ← `appsRunner` apps-runner — Creates the preview egress proxy with the reader host allowlist and removes it with the preview browser [Docker socket]
+  - ← `appsRunner` apps-runner — Creates the preview egress proxy with the reader host or app host allowlist and removes it with the preview browser [Docker socket]
   - ← `previewBrowser` Preview browser — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
 
 ### Workflow step egress proxy — `stepEgressProxy`
@@ -3626,6 +3633,16 @@ Short-lived Python child process, one per Sheet operation (create, import, apply
 
 - Used by:
   - ← `apiSheetEngine` Sheet engine — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
+
+### Excel ingest parser — `xlsxParser`
+
+*Container · Python, openpyxl, DuckDB*
+
+Short-lived Python child process for each large worksheet read. Inspects the worksheet cells, keeps compatible column types, and hands typed parquet and the names of mixed columns back to the caller. Excel archive expansion and DuckDB memory are bounded, the parser uses a disposable working directory, each caller process runs at most two of these children at once, and the process group is killed at the deadline.
+
+- Used by:
+  - ← `apiCollectionsIngest` Collections ingestion — Reads large Excel sheets and returns typed parquet before replacing a table [subprocess, stdio, files]
+  - ← `gwChatApi` Chat API — Reads large Excel uploads registered as chat workspace tables [subprocess, stdio, files]
 
 ### Hosted data app — `dataApp`
 
@@ -4328,7 +4345,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
 - **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
-- **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
+- **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `apiRender`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
 - **Marketplace git repositories** — `marketplaceRepos`: Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to. Linked to: `agnes`, `wkMarketplaceSync`.
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.

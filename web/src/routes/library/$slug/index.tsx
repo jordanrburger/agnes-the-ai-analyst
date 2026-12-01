@@ -43,6 +43,7 @@ import {
   type UploadTarget,
 } from '../../../features/library-collection/words'
 import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const FALLBACK_BACK = { href: '/library', label: 'Library' }
 
@@ -69,7 +70,7 @@ export const Route = createFileRoute('/library/$slug/')({
 
 function CollectionRoute() {
   const { slug } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const selectedFolder = search.folder?.replace(/^\/+|\/+$/g, '') || undefined
   const navigate = useNavigate()
   const { api, bootstrap } = Route.useRouteContext()

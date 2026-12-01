@@ -16,6 +16,7 @@ import {
   type SubmissionsFilters,
 } from '../../../../features/store-submissions/types'
 import { humanError } from '../../../../api/errorMessages'
+import { useValidatedSearch } from '../../../../useValidatedSearch'
 
 const SUBTITLE =
   'Plugins, skills and agent templates awaiting review. Requests to share an agent are under Agents → Requests.'
@@ -65,7 +66,10 @@ function StoreSubmissionsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeSubmissionsApi(api), [api])
   const navigate = Route.useNavigate()
-  const filters: SubmissionsFilters = { ...DEFAULT_FILTERS, ...validateSearch(Route.useSearch()) }
+  const filters: SubmissionsFilters = {
+    ...DEFAULT_FILTERS,
+    ...validateSearch(useValidatedSearch(Route)),
+  }
 
   const submissions = useQuery({
     queryKey: ['store-submissions', filters],

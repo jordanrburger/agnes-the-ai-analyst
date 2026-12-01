@@ -5242,6 +5242,16 @@ FIELDS: dict[str, _Field] = {
         "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
         "control": "toggle",
     },
+    "features.brain_learned_page": {
+        "label": "What the Brain learned",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "A page in the Brain Space that shows what changed in company memory and why: facts learned, changed "
+        "and removed, contradictions to settle, each with the reason it was decided. People who may retire memory can undo a "
+        "fact there. Needs Brain pages. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",
@@ -5397,6 +5407,15 @@ FIELDS: dict[str, _Field] = {
         "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
         "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
         "next group sync. Off: a group appears when its first member is synced.",
+        "control": "toggle",
+    },
+    "features.agent_builder_retired": {
+        "label": "Retire the agent builder",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "+ on the Agents page creates an agent that asks for its job and names itself after it; the agent "
+        "panel sets it up and the rest is changed by asking it in its chat; the agent builder is gone. Off by default.",
         "control": "toggle",
     },
     "features.simple_agents_list": {
@@ -7043,6 +7062,16 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
+    "features.data_app_screenshots": {
+        "label": "App screenshots",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "After each new deployment reaches running, the server takes an app screenshot of the app's first "
+        "screen and shows it on the app's card, unless the author uploaded a cover. Off takes no new app "
+        "screenshots and cards show only author covers.",
+        "control": "toggle",
+    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",
@@ -7517,6 +7546,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "KB",
         "display_scale": 1024,
         "help": "Longer queries are refused, because checking them costs too much time and memory.",
+    },
+    "query.max_rows": {
+        "label": "Max rows per query answer",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A query answer returns up to this many rows. Larger request limits are clamped to this ceiling.",
     },
     "query.max_result_bytes": {
         "label": "Max query answer size",

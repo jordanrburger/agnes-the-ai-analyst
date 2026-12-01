@@ -25,6 +25,19 @@ export function cliAuthApi(api: ApiClient) {
   }
 }
 
+export function validateLoopbackSearch(raw: Record<string, unknown>) {
+  const text = (value: unknown) => (typeof value === 'string' || value === undefined ? value : null)
+  const numeric = (value: unknown) => (typeof value === 'number' ? value : text(value))
+  return {
+    port: numeric(raw.port),
+    redirect: text(raw.redirect),
+    state: text(raw.state),
+    code_challenge: text(raw.code_challenge),
+    code_challenge_method: text(raw.code_challenge_method),
+    elevate: numeric(raw.elevate),
+  }
+}
+
 export function parseLoopbackRequest(search: Record<string, unknown>): LoopbackParse {
   const state = search.state
   const hasPort = search.port !== undefined

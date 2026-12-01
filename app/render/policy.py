@@ -127,3 +127,25 @@ def plan_for_reader(reader_origin: str) -> EgressPlan:
         raise RenderRefused(409, "render_reader_unavailable", "artifacts have no reader host on this instance")
     port = parts.port or (443 if parts.scheme == "https" else 80)
     return EgressPlan(allow_hosts=(parts.hostname.lower(),), block_private=False, allow_ports=(port,))
+
+
+def plan_for_app(app_origin: str) -> EgressPlan:
+    refused = RenderRefused(409, "render_app_origin_unavailable", "hosted apps have no subdomain origin here")
+    try:
+        parts = urlsplit(app_origin)
+        port = parts.port or 443
+    except ValueError:
+        raise refused from None
+    host = (parts.hostname or "").rstrip(".").lower()
+    if (
+        parts.scheme != "https"
+        or not host
+        or "*" in host
+        or parts.username
+        or parts.password
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise refused
+    return EgressPlan(allow_hosts=(host,), block_private=False, allow_ports=(port,))

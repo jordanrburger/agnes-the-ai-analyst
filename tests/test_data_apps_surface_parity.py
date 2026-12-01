@@ -292,6 +292,8 @@ EXEMPT_ROUTES: dict[str, str] = {
     "POST /api/data-apps/runner-events": "apps-runner sidecar report channel, authenticated by a shared runner token",
     "POST /api/data-apps/compact-tables": "scheduler-triggered app-owned-tables compaction sweep",
     "POST /api/data-apps/rotate-credentials": "scheduler-triggered credential renewal sweep",
+    "GET /api/data-apps/{slug}/screenshot": "image bytes for the app card; reached through cover_url, which the "
+    "REST list and detail, agnes app show and data_app_get already return",
 }
 
 HTTP_ONLY_TOOLS: frozenset[str] = frozenset({"data_app_link", "agnes_data_app_preview"})

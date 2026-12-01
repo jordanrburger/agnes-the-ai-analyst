@@ -9,6 +9,7 @@ import { ComputersList } from '../../features/computers/ComputersList'
 import { byDefaultThenName } from '../../features/computers/model'
 import { NewComputerDialog } from '../../features/computers/NewComputerDialog'
 import { settingsNav } from '../../features/settings/nav'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type ComputersSearch = { computer?: string; q?: string; from?: string; add_site?: string }
 
@@ -31,7 +32,7 @@ export const Route = createFileRoute('/computers/')({
 const HREF = '/computers'
 
 function ComputersRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { bootstrap } = Route.useRouteContext()
   const client = useQueryClient()

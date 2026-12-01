@@ -14,14 +14,29 @@ shards_mod = importlib.util.module_from_spec(spec)
 sys.modules["rc_shards_under_test"] = shards_mod
 spec.loader.exec_module(shards_mod)
 
+domains_spec = importlib.util.spec_from_file_location("rc_domains_for_shards", REPO_ROOT / "scripts/rc/domains.py")
+assert domains_spec and domains_spec.loader
+domains_mod = importlib.util.module_from_spec(domains_spec)
+sys.modules["rc_domains_for_shards"] = domains_mod
+domains_spec.loader.exec_module(domains_mod)
+
 
 def _shard(shard_id: str, *paths: str, exclusive: bool = False):
     return shards_mod.Shard(shard_id, paths, "remote", exclusive)
 
 
-def test_every_collected_remote_test_file_belongs_to_exactly_one_shard():
-    shards = shards_mod.load_shards()
-    assert shards_mod.check(shards, shards_mod.collect_node_ids()) == []
+def test_every_collected_remote_test_file_belongs_to_exactly_one_shard_and_has_a_domain():
+    node_ids = shards_mod.collect_node_ids()
+    problems: list[str] = []
+    try:
+        problems += shards_mod.check(shards_mod.load_shards(), node_ids)
+    except shards_mod.ShardError as exc:
+        problems.append(str(exc))
+    try:
+        problems += domains_mod.check(domains_mod.load_domains(), node_ids)
+    except domains_mod.DomainError as exc:
+        problems.append(str(exc))
+    assert not problems, "\n".join(problems)
 
 
 def test_a_file_in_no_shard_and_a_file_in_two_shards_are_both_reported():

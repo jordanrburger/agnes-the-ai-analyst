@@ -36,6 +36,8 @@ export function describeDeclaration(spec: ParamDeclaration): string {
   if (spec.allowed) parts.push(`one of ${spec.allowed.map((v) => JSON.stringify(v)).join(', ')}`)
   if (spec.min != null) parts.push(`min ${String(spec.min)}`)
   if (spec.max != null) parts.push(`max ${String(spec.max)}`)
+  if (spec.format === 'year_month') parts.push('a year and month YYYY-MM, such as 2026-01')
+  else if (spec.format) parts.push(`format ${spec.format}`)
   return parts.join(', ')
 }
 

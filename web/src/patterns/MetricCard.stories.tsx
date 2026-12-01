@@ -25,6 +25,12 @@ export const Plain: Story = {
 
 export const Current: Story = { args: { current: true } }
 
+export const WithInfo: Story = {
+  args: {
+    info: 'People who sent at least one message in the last 7 days, counted once each.',
+  },
+}
+
 export const Grid: Story = {
   render: (args) => (
     <MetricCardGrid label="Adoption" columns={3}>

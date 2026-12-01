@@ -3300,7 +3300,8 @@ class ArtifactsService:
                 409,
                 f"the backing account {name} cannot read: {', '.join(missing)}",
                 hint="ask an admin to give the account access to these tables (a data package granted to "
-                "one of its groups), or pick another account",
+                "one of its groups) and to register any table that is not in the table catalog, "
+                "or pick another account",
                 extra={"tables": missing},
             )
 

@@ -992,6 +992,18 @@ def _memory_question_asks_schedule() -> "str | None":
     return "cron 0 8 * * *"
 
 
+def _new_agent_cleanup_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no new-agent-cleanup row")
+        return None
+    return "cron 30 3 * * *"
+
+
 def _sharepoint_crawl_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1614,6 +1626,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "memory-question-asks": {
         "kind": "memory-question-asks",
         "idempotency_key": "memory-question-asks",
+    },
+    "new-agent-cleanup": {
+        "kind": "new-agent-cleanup",
+        "idempotency_key": "new-agent-cleanup",
     },
     "sharepoint-origin-classify": {
         "kind": "sharepoint-origin-classify",
@@ -2621,6 +2637,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["memory-question-asks"],
+            )
+        )
+
+    new_agent_cleanup_sched = _new_agent_cleanup_schedule()
+    if new_agent_cleanup_sched is not None:
+        jobs.append(
+            (
+                "new-agent-cleanup",
+                new_agent_cleanup_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["new-agent-cleanup"],
             )
         )
 

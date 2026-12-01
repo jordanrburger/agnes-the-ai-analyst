@@ -11,6 +11,7 @@ import { chatSettings } from '../features/chat/chatSettings'
 import type { DiscussSearch } from '../features/chat/discussLink'
 import { StreamSealingContext } from '../features/chat/streamSealing'
 import { useOpenChatEvent } from '../features/chat/useOpenChatEvent'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 type ChatSearch = DiscussSearch & {
   preview?: string
@@ -71,7 +72,7 @@ function SealedChatRoute() {
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const framed = embedded === true || bootstrap.framed === true
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { session, agent, preview, channel, channel_thread: thread, workflow } = search
   const proposing = framed && !!workflow && search.propose === '1'
   const pane = workflow ? { workflow, ...(proposing ? { propose: '1' } : {}) } : {}

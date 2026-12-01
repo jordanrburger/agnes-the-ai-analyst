@@ -238,6 +238,7 @@ _VIEWS = {
     "everyone": "everyone",
     "my-unit": "my_unit",
     "leads": "leads",
+    "agents": "agents",
     "operations": "operations",
     "coverage": "coverage",
     "away": "away",
@@ -265,7 +266,11 @@ def _row_line(row: dict) -> str:
 @directory_app.command("search", rich_help_panel=_SECTION_FIND)
 def search(
     query: str = typer.Argument("", help="Words to find in a name, title, unit or Responsibility"),
-    view: str = typer.Option("everyone", "--view", help="everyone, my-unit, leads, operations, coverage or away"),
+    view: list[str] | None = typer.Option(
+        None,
+        "--view",
+        help="everyone, my-unit, leads, agents, operations, coverage or away; repeat to keep the rows of several",
+    ),
     unit_path: str | None = typer.Option(None, "--unit", help='Keep one unit and below, e.g. "Finance / Treasury"'),
     agents: bool = typer.Option(False, "--agents", help="Also list the agents you may run or own"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
@@ -281,10 +286,14 @@ def search(
     With --from and --to each person shows their absences in that range, and --view away keeps the people
     away at any time in it, for example who is away next week.
     """
-    if view not in _VIEWS:
-        typer.echo("Error: --view is everyone, my-unit, leads, operations, coverage or away", err=True)
+    views = view or ["everyone"]
+    if any(v not in _VIEWS for v in views):
+        typer.echo("Error: --view is everyone, my-unit, leads, agents, operations, coverage or away", err=True)
         raise typer.Exit(2)
-    params: dict = {"view": _VIEWS[view], "limit": limit}
+    if len(views) > 1 and {"everyone", "my-unit"} & set(views):
+        typer.echo("Error: --view everyone and --view my-unit work alone; repeat only the other views.", err=True)
+        raise typer.Exit(2)
+    params: dict = {"view": [_VIEWS[v] for v in views], "limit": limit}
     if cursor:
         params["cursor"] = cursor
     if query.strip():
@@ -299,6 +308,8 @@ def search(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
+    if len(views) > 1 and "views" not in body:
+        typer.echo(_OLDER_SERVER.format(flag="--view"), err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
@@ -309,7 +320,10 @@ def search(
     if body.get("directory_empty"):
         typer.echo("No directory has been imported yet; only accounts are listed.")
     for row in body.get("data") or []:
-        typer.echo(_row_line(row))
+        line = _row_line(row)
+        if len(views) > 1 and row.get("matched_views"):
+            line += " · lit for " + ", ".join(row["matched_views"])
+        typer.echo(line)
         for absence in row.get("absences") or []:
             typer.echo(_absence_line(absence))
         if row.get("absences_truncated"):
@@ -663,6 +677,11 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     return marker + " · ".join(parts)
 
 
+_OLDER_SERVER = (
+    "Warning: this server answers one {flag} at a time; the result may cover only one of them. "
+    "Ask for each one separately, or update the server."
+)
+
 _LENSES = ("my_unit", "leads", "agents", "needs_fixing", "operations", "coverage", "access_group", "away")
 
 
@@ -693,10 +712,10 @@ def reporting_lines(
     roots_offset: int = typer.Option(
         0, "--roots-offset", min=0, help="Skip this many people at the top of the company (50 are shown at a time)"
     ),
-    highlight: str | None = typer.Option(
+    highlight: list[str] | None = typer.Option(
         None,
         "--highlight",
-        help="Mark one view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations, coverage, away or access_group (with --access-group)",
+        help="Mark a view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations, coverage, away or access_group (with --access-group); repeat to light up several at once",
     ),
     access_group: list[str] | None = typer.Option(
         None,
@@ -717,19 +736,20 @@ def reporting_lines(
     tree; the output says how many have an account but are not in it. A branch whose people are not shown
     says how many sit below it; open it with --root and its email.
     """
-    if access_group and not highlight:
-        highlight = "access_group"
-    if highlight and highlight not in _LENSES:
+    lenses = list(dict.fromkeys(highlight or []))
+    if access_group and "access_group" not in lenses:
+        lenses.append("access_group")
+    if any(lens not in _LENSES for lens in lenses):
         typer.echo(
             "Error: --highlight takes my_unit, leads, agents, needs_fixing, operations, coverage, away or access_group.",
             err=True,
         )
         raise typer.Exit(2)
-    if highlight == "access_group" and not access_group:
-        typer.echo("Error: --highlight access_group needs --access-group with the group's id.", err=True)
+    if "my_unit" in lenses and len(lenses) > 1:
+        typer.echo("Error: --highlight my_unit works alone; use --unit to narrow the other highlights.", err=True)
         raise typer.Exit(2)
-    if access_group and highlight != "access_group":
-        typer.echo("Error: --access-group only works with --highlight access_group; leave --highlight out.", err=True)
+    if "access_group" in lenses and not access_group:
+        typer.echo("Error: --highlight access_group needs --access-group with the group's id.", err=True)
         raise typer.Exit(2)
     params: dict = {"depth": depth}
     if focus:
@@ -740,8 +760,8 @@ def reporting_lines(
         params["include_agents"] = "true"
     if roots_offset:
         params["roots_offset"] = roots_offset
-    if highlight:
-        params["highlight"] = highlight
+    if lenses:
+        params["highlight"] = lenses
     if access_group:
         params["access_group"] = access_group
     if unit:
@@ -760,6 +780,8 @@ def reporting_lines(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
+    if len(lenses) > 1 and "highlights" not in body:
+        typer.echo(_OLDER_SERVER.format(flag="--highlight"), err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
@@ -769,10 +791,13 @@ def reporting_lines(
     elif nodes:
         top = min(node.get("level", 0) for node in nodes)
         for node in nodes:
-            typer.echo("  " * (node.get("level", 0) - top) + _line_node(node, body.get("focus_id")))
+            line = _line_node(node, body.get("focus_id"))
+            if len(lenses) > 1 and node.get("highlight_lenses"):
+                line += " · lit for " + ", ".join(node["highlight_lenses"])
+            typer.echo("  " * (node.get("level", 0) - top) + line)
         shown = len(nodes)
         typer.echo(f"({shown:,} of {body.get('total', shown):,} shown)")
-        if highlight or unit:
+        if lenses or unit:
             matched = body.get("highlight_total") or 0
             typer.echo(f"{matched:,} match{'' if matched == 1 else 'es'} (marked *)")
             opened = body.get("highlight_revealed") or 0

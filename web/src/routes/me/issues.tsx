@@ -22,6 +22,7 @@ import { useIssueResponderPanel } from '../../features/issues/useIssueResponderP
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 import { humanError } from '../../api/errorMessages'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 declare global {
   interface Window {
@@ -85,7 +86,7 @@ function MyIssuesRoute() {
   const client = useMemo(() => issuesApi(api), [api])
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const { report: openId, scope, q } = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
   const { term, setTerm } = useUrlSearchTerm()

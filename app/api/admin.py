@@ -8947,6 +8947,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read on every request; a save applies without a restart."
             ),
         },
+        "max_rows": {
+            "kind": "int",
+            "hint": (
+                "Maximum rows per /api/query answer. Larger request limits are clamped to this ceiling. "
+                "Default 1000000. When unset, an existing AGNES_MAX_QUERY_ROWS value still applies. "
+                "A save takes effect on the next request without a restart."
+            ),
+        },
         "max_result_bytes": {
             "kind": "int",
             "default": 268_435_456,
@@ -13112,6 +13120,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
+        "agent_builder_retired": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_builder_retired", False),
+            "hint": (
+                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
+                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
+                "agent's chat. OFF by default. "
+                "Takes effect on the next page load."
+            ),
+        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),
@@ -13303,6 +13321,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "proposal with one model call (no checks, no domains), conflicts go to the people behind them as "
                 "decision cards, and conversations get company memory as Brain pages. OFF by default. Takes "
                 "effect on the next call."
+            ),
+        },
+        "brain_learned_page": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_learned_page", False),
+            "hint": (
+                "What the Brain learned: a page in the Brain Space that shows what changed in company memory and "
+                "why, with Undo for people who may retire memory and the refusals for admins. Needs Brain "
+                "pages on. OFF by default. Takes effect on the next page load."
             ),
         },
         "agent_instruction_proposals": {
@@ -15645,9 +15672,11 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
+    from app.api.query import _default_max_query_rows
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
+    fields["query"]["max_rows"]["default"] = _default_max_query_rows()
     fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
@@ -16685,6 +16714,9 @@ def update_server_config(
     _validate_graph_section(sections)
     _validate_search_section(sections)
     _validate_certified_queries_section(sections)
+    query_rows = (sections.get("query") or {}).get("max_rows")
+    if query_rows is not None and (type(query_rows) is not int or query_rows < 1):
+        raise HTTPException(status_code=422, detail="query.max_rows must be a positive integer")
     _validate_access_requests_section(sections)
     _validate_email_section(sections)
 

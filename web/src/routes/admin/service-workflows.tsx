@@ -11,6 +11,7 @@ import { validateWorkflowsSearch, type WorkflowsSearch } from '../../features/wo
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import { serviceWorkflowsEmpty } from '../../features/workflows/ServiceWorkflows'
 import { SERVICE_WORKFLOWS, WorkflowsList } from '../../features/workflows/WorkflowsList'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type ServiceWorkflowsSearch = WorkflowsSearch & BuiltInJobsSearch
 
@@ -27,7 +28,7 @@ const OFF = <p>Workflows are off on this server.</p>
 
 function ServiceWorkflowsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => workflowsApi(api), [api])
   const viewer = useMemo(

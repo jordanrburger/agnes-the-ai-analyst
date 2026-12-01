@@ -59,6 +59,7 @@ export function useListState(
 }
 
 export interface UrlSearchTermOptions {
+  search?: Pick<ListSearch, 'q'>
   enabled?: boolean
   pin?: Record<string, string | undefined>
   count?: number
@@ -66,7 +67,7 @@ export interface UrlSearchTermOptions {
 
 export function useUrlSearchTerm(
   param = 'q',
-  { enabled = true, pin, count }: UrlSearchTermOptions = {},
+  { enabled = true, pin, count, search }: UrlSearchTermOptions = {},
 ) {
   const router = useRouter()
   const latestPin = useRef(pin)
@@ -75,15 +76,10 @@ export function useUrlSearchTerm(
   })
   const routed = useRouterState({
     select: (state) =>
-      enabled ? (state.location.search as Record<string, unknown>)[param] : undefined,
+      enabled && !search ? (state.location.search as Record<string, unknown>)[param] : undefined,
   })
-  const search = useMemo<ListSearch>(
-    () =>
-      routed === undefined || routed === null || String(routed).trim() === ''
-        ? {}
-        : { q: String(routed) },
-    [routed],
-  )
+  const value = enabled ? (search ? search.q : routed) : undefined
+  const termSearch = useMemo(() => listSearch({ q: value }), [value])
   const update = useCallback(
     (patch: ListSearch) => {
       if (!('q' in patch)) return
@@ -104,14 +100,14 @@ export function useUrlSearchTerm(
     },
     [router, param],
   )
-  const { term, setTerm } = useListState(search, update, enabled)
-  const emptied = enabled && count === 0 && search.q !== undefined
+  const { term, setTerm } = useListState(termSearch, update, enabled)
+  const emptied = enabled && count === 0 && termSearch.q !== undefined
   useEffect(() => {
     if (!emptied) return
     setTerm('')
     update({ q: undefined })
   }, [emptied, setTerm, update])
-  return { term, setTerm, committed: search.q ?? '' }
+  return { term, setTerm, committed: termSearch.q ?? '' }
 }
 
 export function viewHref(path: string, search: ListSearch, view: string | undefined): string {
