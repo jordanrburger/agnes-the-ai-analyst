@@ -255,6 +255,18 @@ def active_binding() -> ScoringBinding | None:
     return _active_binding.get()
 
 
+_SCOPE_STATE_KEY = "brain_score_binding"
+
+
+def stash_on_scope(scope: dict, binding: ScoringBinding) -> None:
+    scope.setdefault("state", {})[_SCOPE_STATE_KEY] = binding
+
+
+def binding_from_scope(scope: dict) -> ScoringBinding | None:
+    value = (scope.get("state") or {}).get(_SCOPE_STATE_KEY)
+    return value if isinstance(value, ScoringBinding) else None
+
+
 SCORING_READ_POSTS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^/api/query$"),
     re.compile(r"^/api/certified-queries/[^/]+/run$"),

@@ -13,6 +13,7 @@ from app.auth.scoring_identity import (
     request_allowed,
     reset_active_binding,
     set_active_binding,
+    stash_on_scope,
 )
 from app.middleware.view_as_readonly import routed_path
 
@@ -87,6 +88,7 @@ class ScoringReadOnlyMiddleware:
             await run_in_threadpool(_record_refusal, binding, method, path)
             await self._refuse(send)
             return
+        stash_on_scope(scope, binding)
         token = set_active_binding(binding)
         try:
             await self.app(scope, receive, send)

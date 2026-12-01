@@ -659,6 +659,12 @@ def test_query_audit_row_names_initiator_persona_run_and_quota_charges_runner(sc
     assert row["user_id"] == INITIATOR
     assert row["params"]["viewed_as"] == PERSONA and row["params"]["brain_score_run"] == "run1"
     assert row["params"]["brain_score_attempt"] == "att1"
+    client.get("/api/memory/bundle", headers=scoring_world.chat_headers())
+    client.get("/api/me/effective-access", headers=scoring_world.chat_headers())
+    for action in ("memory.bundle_download", "view_as.read"):
+        (read,), _ = audit_repo().query(action=action, limit=1)
+        assert read["user_id"] == INITIATOR, action
+        assert read["params"]["viewed_as"] == PERSONA and read["params"]["brain_score_attempt"] == "att1"
 
     monkeypatch.setattr(v2_quota, "_quota_singleton", None, raising=False)
     table_registry_repo().register(
@@ -669,4 +675,8 @@ def test_query_audit_row_names_initiator_persona_run_and_quota_charges_runner(sc
     tracker.record_bytes(BRAIN_SCORE_RUNNER_USER_EMAIL, tracker._max_daily_bytes + 1)
     capped = client.post("/api/query", headers=scoring_world.chat_headers(), json={"sql": "SELECT count(*) FROM ue"})
     assert capped.status_code == 429, capped.text
-    assert tracker.bytes_used_today("analyst@test.com") == 0
+    monkeypatch.setattr(v2_quota, "_quota_singleton", None, raising=False)
+    tracker = v2_quota._build_quota_tracker()
+    tracker.record_bytes("analyst@test.com", tracker._max_daily_bytes + 1)
+    uncapped = client.post("/api/query", headers=scoring_world.chat_headers(), json={"sql": "SELECT count(*) FROM ue"})
+    assert uncapped.status_code != 429, uncapped.text

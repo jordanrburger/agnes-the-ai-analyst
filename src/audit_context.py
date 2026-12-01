@@ -235,8 +235,13 @@ def apply_view_as_attribution(user_id: "str | None", params: "dict | None") -> "
     Rewrites ONLY when the row names the target — a row a view-as request
     writes about somebody else (rare, but possible) keeps its own subject.
 
-    No-op outside a view-as, which is every request on an instance that never
-    uses the feature.
+    A Brain Score attempt (``app/auth/scoring_identity.py``) is re-attributed
+    the same way: a row naming the persona, or no one, goes to the initiator,
+    and ``params`` gains ``viewed_as``, ``brain_score_run`` and
+    ``brain_score_attempt``.
+
+    No-op outside a view-as or a Brain Score attempt, which is every request on
+    an instance that never uses either feature.
     """
     from app.auth.scoring_identity import active_binding
     from app.auth.view_as import active_ticket
