@@ -34,7 +34,36 @@ export const SIMPLE_FIELDS = [
 
 type FieldKey = (typeof SIMPLE_FIELDS)[number]['key']
 
+export const SIMPLE_DISPLAY_KEY = 'agnes.agents.display'
+const DISPLAY_PARAMS = ['order', 'topics', 'done', 'preview'] as const
+
+function rememberedSearch(): SimpleDisplaySearch {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(SIMPLE_DISPLAY_KEY) ?? '{}')
+    if (!parsed || typeof parsed !== 'object') return {}
+    const raw = parsed as Record<string, unknown>
+    return Object.fromEntries(
+      DISPLAY_PARAMS.filter((key) => typeof raw[key] === 'string').map((key) => [key, raw[key]]),
+    )
+  } catch {
+    return {}
+  }
+}
+
+export function rememberSimpleDisplay(display: SimpleDisplay) {
+  try {
+    window.localStorage.setItem(SIMPLE_DISPLAY_KEY, JSON.stringify(simpleDisplaySearch(display)))
+  } catch {
+    return
+  }
+}
+
 export function readSimpleDisplay(search: SimpleDisplaySearch): SimpleDisplay {
+  const named = DISPLAY_PARAMS.some((key) => search[key] !== undefined)
+  return displayFrom(named ? search : rememberedSearch())
+}
+
+function displayFrom(search: SimpleDisplaySearch): SimpleDisplay {
   return {
     order: search.order === 'name' ? 'name' : 'activity',
     topics: search.topics !== 'hide',

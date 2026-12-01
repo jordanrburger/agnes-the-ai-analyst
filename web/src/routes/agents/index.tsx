@@ -75,7 +75,11 @@ import { useAgentActivity } from '../../features/agents-list/useAgentActivity'
 import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { SimpleDisplayMenu } from '../../features/agents-list/SimpleDisplayMenu'
-import { readSimpleDisplay, simpleDisplaySearch } from '../../features/agents-list/simpleDisplay'
+import {
+  readSimpleDisplay,
+  rememberSimpleDisplay,
+  simpleDisplaySearch,
+} from '../../features/agents-list/simpleDisplay'
 import {
   openTopicsOf,
   readTopicExpansion,
@@ -1453,7 +1457,10 @@ function AgentsRoute() {
       display={
         <SimpleDisplayMenu
           value={simpleDisplay}
-          onChange={(next) => setSearch(simpleDisplaySearch(next))}
+          onChange={(next) => {
+            rememberSimpleDisplay(next)
+            setSearch(simpleDisplaySearch(next))
+          }}
           topicsOn={topicsOn}
         />
       }

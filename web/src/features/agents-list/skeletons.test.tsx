@@ -12,8 +12,16 @@ describe('compact list skeleton', () => {
     expect(compactFromLocation()).toBe(false)
   })
 
+  it('draws compact rows from the remembered display when the address names none', () => {
+    window.localStorage.setItem('agnes.agents.display', JSON.stringify({ preview: 'hide' }))
+    window.history.replaceState(null, '', '/agents?open=a1')
+    expect(compactFromLocation()).toBe(true)
+    window.localStorage.clear()
+  })
+
   it('marks the first paint compact before the bundle runs', () => {
-    expect(AGENTS_SHAPE_SCRIPT).toContain("get('preview')==='hide'")
+    expect(AGENTS_SHAPE_SCRIPT).toContain("q.get('preview')")
+    expect(AGENTS_SHAPE_SCRIPT).toContain('agnes.agents.display')
     expect(AGENTS_SHAPE_SCRIPT).toContain("setAttribute('data-compact','')")
   })
 

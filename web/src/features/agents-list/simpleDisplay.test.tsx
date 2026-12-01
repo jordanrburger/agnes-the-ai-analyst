@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { AgentIndexRow } from './model'
 import { simpleListOrder } from './activity'
 import {
   DEFAULT_SIMPLE_DISPLAY,
   readSimpleDisplay,
+  rememberSimpleDisplay,
   shownFields,
   simpleDisplayChanged,
   simpleDisplaySearch,
@@ -14,6 +15,28 @@ const agent = (id: string, name: string, isDefault = false) =>
   ({ id, name, is_default: isDefault }) as AgentIndexRow
 
 describe('simple list display', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  it('uses the last display this browser chose when the address names none', () => {
+    rememberSimpleDisplay({ order: 'name', topics: true, done: true, preview: false })
+    expect(readSimpleDisplay({})).toEqual({
+      order: 'name',
+      topics: true,
+      done: true,
+      preview: false,
+    })
+  })
+
+  it('lets the address win over the remembered display', () => {
+    rememberSimpleDisplay({ order: 'name', topics: true, done: true, preview: false })
+    expect(readSimpleDisplay({ preview: 'hide' })).toEqual({
+      order: 'activity',
+      topics: true,
+      done: false,
+      preview: false,
+    })
+  })
+
   it('shows topics and the preview, hides done topics and orders by activity by default', () => {
     expect(readSimpleDisplay({})).toEqual({
       order: 'activity',
